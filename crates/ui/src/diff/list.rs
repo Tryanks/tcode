@@ -1224,11 +1224,7 @@ fn render_gap<H: DiffListHost>(
                     div()
                         .id(("diff-gap-fixed", file_index * 100_000 + start as usize))
                         .child(crate::widgets::fade_text(label))
-                        .when_some(reason, |this, reason| {
-                            this.with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(reason.clone())
-                            })
-                        }),
+                        .when_some(reason, |this, reason| this.with_text_tooltip(reason)),
                 )
                 .into_any_element();
         }

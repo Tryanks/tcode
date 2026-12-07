@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 mod components;
 
 pub(crate) use components::force_terminate::{UNANSWERED, confirm_force_terminate};
@@ -24,7 +25,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::overlay::{ConfirmSpec, DialogButtons, Notification, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, DialogButtons, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -869,11 +870,11 @@ impl Composer {
             return;
         }
         if !composer_state.has_active_session {
-            window.push_notification(Notification::info(crate::tr!("composer.no_session")), cx);
+            window.notify_info(crate::tr!("composer.no_session"), cx);
             return;
         }
         if self.files_unsettled() {
-            window.push_notification(Notification::info(crate::tr!("attach.wait_for_files")), cx);
+            window.notify_info(crate::tr!("attach.wait_for_files"), cx);
             return;
         }
         if terminal_contexts.is_empty()
@@ -889,7 +890,7 @@ impl Composer {
                         ),
                         _ => crate::tr!("composer.later_usage"),
                     };
-                    window.push_notification(Notification::error(text), cx);
+                    window.notify_error(text, cx);
                     return;
                 }
             };
@@ -923,10 +924,7 @@ impl Composer {
             if let SlashIntent::Goal(GoalIntent::Edit) = command {
                 match current_goal {
                     Some(goal) => self.edit_goal(&goal.objective, window, cx),
-                    None => window.push_notification(
-                        Notification::info(crate::tr!("composer.goal_usage")),
-                        cx,
-                    ),
+                    None => window.notify_info(crate::tr!("composer.goal_usage"), cx),
                 }
                 return;
             }
@@ -1230,17 +1228,17 @@ impl Composer {
         let request = self.workspace_store.update(cx, |store, cx| {
             store.command(tcode_protocol::Command::Interrupt { session_id }, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = request.await;
-            let _ = this.update_in(cx, |this, window, cx| match answer {
+        cx.spawn_in_then(
+            window,
+            request,
+            move |this, answer, window, cx| match answer {
                 Ok(tcode_protocol::CommandResponse::Unsent(messages)) => {
                     this.take_back_unsent(messages, window, cx)
                 }
                 Ok(_) => {}
-                Err(error) => window.push_notification(Notification::error(error.message), cx),
-            });
-        })
-        .detach();
+                Err(error) => window.notify_error(error.message, cx),
+            },
+        );
     }
 
     fn take_back_unsent(
@@ -1279,12 +1277,8 @@ impl Composer {
                 Ok(bytes) => {
                     self.add_image_bytes(name, attachment.media_type, bytes, window, cx);
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!(
-                        "attach.read_failed",
-                        name = name,
-                        error = error.to_string()
-                    )),
+                Err(error) => window.notify_error(
+                    crate::tr!("attach.read_failed", name = name, error = error.to_string()),
                     cx,
                 ),
             }

@@ -625,8 +625,7 @@ impl SettingsPage {
                             ))
                             .child(
                                 Button::new(crate::ss!("edit-rules-{id}"))
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .label(crate::tr!("settings.auto_settle.edit"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.edit_project_rules(edit.clone(), window, cx)
@@ -634,8 +633,7 @@ impl SettingsPage {
                             )
                             .child(
                                 Button::new(crate::ss!("remove-rules-{id}"))
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .icon(IconName::Close)
                                     .tooltip(crate::tr!("settings.auto_settle.remove_override"))
                                     .on_click(cx.listener(move |this, _, _, cx| {

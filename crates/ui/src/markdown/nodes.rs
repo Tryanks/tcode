@@ -295,30 +295,8 @@ pub(crate) struct TextMark {
 }
 
 impl TextMark {
-    pub(crate) fn bold(mut self) -> Self {
-        self.bold = true;
-        self
-    }
-
-    pub(crate) fn italic(mut self) -> Self {
-        self.italic = true;
-        self
-    }
-
-    pub(crate) fn strikethrough(mut self) -> Self {
-        self.strikethrough = true;
-        self
-    }
-
-    pub(crate) fn code(mut self) -> Self {
-        self.code = true;
-        self
-    }
-
-    pub(crate) fn link(mut self, link: impl Into<LinkMark>) -> Self {
-        self.link = Some(link.into());
-        self
-    }
+    crate::builders!(flag => pub(crate) bold, pub(crate) italic, pub(crate) strikethrough, pub(crate) code);
+    crate::builders!(into into => pub(crate) link(impl Into<LinkMark>));
 
     pub(crate) fn merge(&mut self, other: TextMark) {
         self.bold |= other.bold;

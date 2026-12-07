@@ -512,11 +512,8 @@ impl SessionsSidebar {
                     };
                     if let Err(error) = request.await {
                         let _ = cx.update(|window, cx| {
-                            window.push_notification(
-                                Notification::error(crate::tr!(
-                                    "sidebar.undo_failed",
-                                    reason = error.message
-                                )),
+                            window.notify_error(
+                                crate::tr!("sidebar.undo_failed", reason = error.message),
                                 cx,
                             )
                         });

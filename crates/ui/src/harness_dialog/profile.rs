@@ -126,7 +126,7 @@ impl HarnessDialog {
                 .bg(rgb(value))
                 .border_2()
                 .border_color(border)
-                .with_tooltip(move |_, _| crate::widgets::tooltip::Tooltip::new(label.clone()))
+                .with_text_tooltip(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let color = (!selected).then(|| hex.clone());
                     this.update_profile(
@@ -265,9 +265,7 @@ impl HarnessDialog {
                                 .id(("model-info", index))
                                 .flex_none()
                                 .child(Icon::new(IconName::Info).text_color(muted))
-                                .with_tooltip(move |_, _| {
-                                    crate::widgets::tooltip::Tooltip::new(capabilities.clone())
-                                }),
+                                .with_text_tooltip(capabilities),
                         )
                     })
                     .when(model.custom, |row| {
@@ -280,8 +278,7 @@ impl HarnessDialog {
             .when(model.custom, |row| {
                 row.child(
                     Button::new(("model-remove", index))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(IconName::Delete)
                         .tooltip(crate::tr!("providers.models.remove"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -308,8 +305,7 @@ impl HarnessDialog {
             })
             .child(
                 Button::new(("model-fav", index))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(if model.favorite {
                         IconName::StarFill
                     } else {

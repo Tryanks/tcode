@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 mod archived;
 mod browser;
 mod computer_use;
@@ -880,26 +881,22 @@ impl SettingsPage {
         let listing = self
             .store
             .update(cx, |store, cx| store.browse_directories("~".into(), cx));
-        cx.spawn(async move |this, cx| {
-            let listing = listing.await;
-            let _ = this.update(cx, |page, cx| match listing {
-                Ok(listing) => {
-                    page.host_home = listing
-                        .home
-                        .map(|home| home.to_string_lossy().into_owned().into());
-                    cx.notify();
-                }
-                Err(error) => page.store.update(cx, |_, cx| {
-                    cx.emit(tcode_protocol::RuntimeNotification::Error(
-                        tcode_protocol::RuntimeError::External(crate::tr_s!(
-                            "sidebar.folders_failed",
-                            reason = error
-                        )),
-                    ))
-                }),
-            });
-        })
-        .detach();
+        cx.spawn_then(listing, move |page, listing, cx| match listing {
+            Ok(listing) => {
+                page.host_home = listing
+                    .home
+                    .map(|home| home.to_string_lossy().into_owned().into());
+                cx.notify();
+            }
+            Err(error) => page.store.update(cx, |_, cx| {
+                cx.emit(tcode_protocol::RuntimeNotification::Error(
+                    tcode_protocol::RuntimeError::External(crate::tr_s!(
+                        "sidebar.folders_failed",
+                        reason = error
+                    )),
+                ))
+            }),
+        });
     }
 
     fn commit_home_url(&self, cx: &mut Context<Self>) {

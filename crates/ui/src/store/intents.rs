@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use std::path::PathBuf;
 
 use agent::{ApprovalDecision, PluginAction, ProviderKind, RewindMode};
@@ -717,39 +718,35 @@ impl WorkspaceStore {
         let selection_generation = self.selection_generation;
         self.draft_fallback_pending = true;
         let request = self.command(command, cx);
-        cx.spawn(async move |this, cx| {
-            let response = request.await;
-            let _ = this.update(cx, |store, cx| {
-                let created = match response {
-                    Ok(CommandResponse::SessionId(id)) => id,
-                    Ok(_) => None,
-                    Err(error) => {
-                        if asked {
-                            cx.emit(tcode_protocol::RuntimeNotification::Error(
-                                tcode_protocol::RuntimeError::External(error.message),
-                            ));
-                        }
-                        None
+        cx.spawn_then(request, move |store, response, cx| {
+            let created = match response {
+                Ok(CommandResponse::SessionId(id)) => id,
+                Ok(_) => None,
+                Err(error) => {
+                    if asked {
+                        cx.emit(tcode_protocol::RuntimeNotification::Error(
+                            tcode_protocol::RuntimeError::External(error.message),
+                        ));
                     }
-                };
-                if store.creation_request_generation != request_generation {
-                    return;
+                    None
                 }
-                store.draft_fallback_pending = false;
-                if store.selection_generation == selection_generation
-                    && let Some(id) = created
-                {
-                    match beside {
-                        Some((from, text)) => {
-                            store.append_to_composer(id.clone(), text, cx);
-                            store.place_thread_beside(id, from, cx);
-                        }
-                        None => store.place_thread(id, None, asked, cx),
+            };
+            if store.creation_request_generation != request_generation {
+                return;
+            }
+            store.draft_fallback_pending = false;
+            if store.selection_generation == selection_generation
+                && let Some(id) = created
+            {
+                match beside {
+                    Some((from, text)) => {
+                        store.append_to_composer(id.clone(), text, cx);
+                        store.place_thread_beside(id, from, cx);
                     }
+                    None => store.place_thread(id, None, asked, cx),
                 }
-            });
-        })
-        .detach();
+            }
+        });
     }
     pub fn set_draft_text(&self, session_id: String, text: String, cx: &mut App) -> Task<()> {
         let ack = self

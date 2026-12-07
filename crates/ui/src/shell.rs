@@ -634,7 +634,7 @@ impl AppShell {
                         error = error.to_string()
                     ),
                 };
-                window.push_notification(Notification::error(message.into_owned()), cx);
+                window.notify_error(message.into_owned(), cx);
             },
         );
         let client = cx.global::<crate::remote::ClientAttachment>().host();
@@ -645,7 +645,7 @@ impl AppShell {
         {
             let message = crate::tr_s!("errors.file_unreadable", error = error.to_string());
             cx.defer_in(window, move |_, window, cx| {
-                window.push_notification(Notification::error(message), cx);
+                window.notify_error(message, cx);
             });
         }
         if let Some(settings) = &setup.local_settings

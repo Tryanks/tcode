@@ -16,7 +16,7 @@ use crate::icon::IconName;
 use crate::sizing::{Sizable as _, Size};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
+use crate::widgets::tooltip::TooltipTrigger as _;
 
 fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
     rail.session_id
@@ -154,9 +154,7 @@ fn row(
                 .pl_1()
                 .text_color(cx.theme().muted_foreground)
                 .child(crate::icon::Icon::new(IconName::Eye).xsmall())
-                .with_tooltip(move |_, _| {
-                    Tooltip::new(crate::tr!("background.keeps_watch", number = number))
-                })
+                .with_text_tooltip(crate::tr!("background.keeps_watch", number = number))
                 .into_any_element(),
         )
     });
@@ -247,7 +245,7 @@ fn glyph(
             window,
             cx,
         ))
-        .with_tooltip(move |_, _| Tooltip::new(crate::tr!(word)))
+        .with_text_tooltip(crate::tr!(word))
         .into_any_element()
 }
 

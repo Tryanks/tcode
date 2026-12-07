@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
@@ -180,32 +181,28 @@ impl Picker {
         let task = self
             .store
             .update(cx, |store, cx| store.browse_icon_images(directory, cx));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.generation != generation {
-                    return;
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            if this.generation != generation {
+                return;
+            }
+            this.loading = false;
+            match result {
+                Ok(QueryResponse::IconImages {
+                    directory,
+                    parent,
+                    entries,
+                }) => {
+                    this.path.update(cx, |input, cx| {
+                        input.set_value(directory.to_string_lossy().to_string(), window, cx)
+                    });
+                    this.parent = parent;
+                    this.entries = entries;
                 }
-                this.loading = false;
-                match result {
-                    Ok(QueryResponse::IconImages {
-                        directory,
-                        parent,
-                        entries,
-                    }) => {
-                        this.path.update(cx, |input, cx| {
-                            input.set_value(directory.to_string_lossy().to_string(), window, cx)
-                        });
-                        this.parent = parent;
-                        this.entries = entries;
-                    }
-                    Err(error) => this.error = Some(error.message),
-                    _ => this.error = Some(crate::tr_s!("project_icon.load_failed")),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => this.error = Some(error.message),
+                _ => this.error = Some(crate::tr_s!("project_icon.load_failed")),
+            }
+            cx.notify();
+        });
         cx.notify();
     }
 
@@ -218,20 +215,16 @@ impl Picker {
         let task = self.store.update(cx, |store, cx| {
             store.set_project_icon(self.project.id.clone(), path, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.saving = false;
-                match result {
-                    Ok(_) => {
-                        window.close_dialog(cx);
-                    }
-                    Err(error) => this.error = Some(error.message),
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            this.saving = false;
+            match result {
+                Ok(_) => {
+                    window.close_dialog(cx);
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                Err(error) => this.error = Some(error.message),
+            }
+            cx.notify();
+        });
         cx.notify();
     }
 

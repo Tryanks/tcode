@@ -84,8 +84,7 @@ impl SettingsPage {
         }
         header = header.child(
             Button::new("refresh-providers")
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .loading(checking)
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                 .tooltip(crate::tr!("providers.refresh"))

@@ -119,20 +119,9 @@ impl Header {
         }
     }
 
-    pub(in crate::chat) fn undone_when_failed(mut self) -> Self {
-        self.undone_when_failed = true;
-        self
-    }
-
-    pub(in crate::chat) fn shimmer(mut self) -> Self {
-        self.shimmer = true;
-        self
-    }
-
-    pub(in crate::chat) fn subject(mut self, subject: impl Into<SharedString>) -> Self {
-        self.subject = Some(subject.into());
-        self
-    }
+    crate::builders!(flag => pub(in crate::chat) undone_when_failed, pub(in crate::chat) shimmer);
+    crate::builders!(opt_str => pub(in crate::chat) subject);
+    crate::builders!(val => pub(in crate::chat) argument(Option<Argument>), pub(in crate::chat) error(Option<String>));
 
     pub(in crate::chat) fn title(mut self, title: impl Into<SharedString>) -> Self {
         self.verb = None;
@@ -140,18 +129,8 @@ impl Header {
         self
     }
 
-    pub(in crate::chat) fn argument(mut self, argument: Option<Argument>) -> Self {
-        self.argument = argument;
-        self
-    }
-
     pub(in crate::chat) fn chip(mut self, chip: Option<Chip>) -> Self {
         self.chips.extend(chip);
-        self
-    }
-
-    pub(in crate::chat) fn error(mut self, error: Option<String>) -> Self {
-        self.error = error;
         self
     }
 

@@ -17,9 +17,8 @@ use super::hosting::{
 };
 use crate::icon::{Icon, IconName};
 use crate::material::group_caption;
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::settings_rows::{ToggleRow, footnote};
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -174,7 +173,7 @@ impl TraversePanel {
             Some(traverse) if traverse != controller.local_settings().traverse => {
                 self.saved = traverse.clone();
                 if let Err(error) = apply_hosting_settings(traverse, name, cx) {
-                    window.push_notification(Notification::error(error), cx);
+                    window.notify_error(error, cx);
                 }
             }
             _ => {}
@@ -297,8 +296,7 @@ impl TraversePanel {
                             Err(error) => error.clone(),
                         };
                         let remove = Button::new(crate::ss!("remote-traverse-remove-{index}"))
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::Close)
                             .aria_label(crate::tr!("remote.traverse.remove"))
                             .on_click(cx.listener(move |this, _, window, cx| {

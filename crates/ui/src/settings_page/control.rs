@@ -828,8 +828,7 @@ impl SettingsPage {
         };
         let refresh = Button::new("control-activity-refresh")
             .debug_selector(|| "control-activity-refresh".into())
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(IconName::RefreshCw)
             .label(crate::tr!("control.settings.activity_refresh"))
             .disabled(self.control.activity_task.is_some())
@@ -1034,8 +1033,7 @@ impl SettingsPage {
                         error = error
                     )),
                     Button::new("control-activity-retry")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("control.settings.activity_retry"))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_control_activity(cx))),
                     cx,

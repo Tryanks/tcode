@@ -11,7 +11,6 @@ use gpui_base::{h_flex, v_flex};
 use crate::icon::{Icon, IconName};
 use crate::motion::{GlideState, SizeGlide, owned::Owned, reflow::Reflow};
 use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -101,8 +100,7 @@ pub fn footnote(text: impl Into<SharedString>, compact: bool, cx: &App) -> gpui:
 
 pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: String) -> Button {
     Button::new(id.into())
-        .ghost()
-        .xsmall()
+        .ghost_xs()
         .icon(IconName::ExternalLink)
         .label(label)
         .on_click(move |_, _, cx| cx.open_url(&url))
@@ -162,8 +160,7 @@ impl RenderOnce for ResetAction {
         shown.fade(
             div().pl_1().child(
                 Button::new(self.id)
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Undo)
                     .tooltip(label.clone())
                     .aria_label(label)
@@ -372,30 +369,9 @@ impl ToggleRow {
         }
     }
 
-    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    pub fn error(mut self, error: Option<SharedString>) -> Self {
-        self.error = error;
-        self
-    }
-
-    pub fn reset(mut self, reset: impl Into<Option<AnyElement>>) -> Self {
-        self.reset = reset.into();
-        self
-    }
-
-    pub fn accessory(mut self, accessory: Option<AnyElement>) -> Self {
-        self.accessory = accessory;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
+    crate::builders!(opt_str => pub description);
+    crate::builders!(val => pub error(Option<SharedString>), pub accessory(Option<AnyElement>), pub disabled(bool));
+    crate::builders!(into => pub reset(impl Into<Option<AnyElement>>));
 }
 
 impl RenderOnce for ToggleRow {

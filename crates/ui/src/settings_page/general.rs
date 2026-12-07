@@ -258,8 +258,7 @@ impl SettingsPage {
             .p_3()
             .trigger(
                 Button::new("tcode-update-available")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(Icon::empty().path("icons/download.svg"))
                     .label(crate::tr!(
                         "providers.tcode_update_available",

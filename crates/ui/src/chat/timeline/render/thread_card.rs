@@ -514,9 +514,7 @@ impl TimelineView {
                     cx,
                 )
                 .debug_selector(selector)
-                .with_tooltip(|_, _| {
-                    crate::widgets::tooltip::Tooltip::new(crate::tr!("tools.open_thread"))
-                })
+                .with_text_tooltip(crate::tr!("tools.open_thread"))
                 .rounded(radius)
                 .cursor_pointer()
                 .on_click(move |_, window, cx| match &opens {
@@ -545,9 +543,7 @@ impl TimelineView {
                 Some(closed) => surface
                     .id(crate::ss!("thread-card-{id}"))
                     .debug_selector(selector)
-                    .with_tooltip(move |_, _| {
-                        crate::widgets::tooltip::Tooltip::new(closed.to_string())
-                    })
+                    .with_text_tooltip(closed.to_string())
                     .into_any_element(),
                 None => surface.debug_selector(selector).into_any_element(),
             },

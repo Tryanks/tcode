@@ -1,6 +1,7 @@
+use crate::ContextSpawnExt as _;
 use std::rc::Rc;
 
-use crate::overlay::{DialogActions, Notification, OverlayExt as _};
+use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::ScrollableElement as _;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
@@ -107,7 +108,7 @@ pub(crate) fn open_plan(
             let templates = templates.await;
             let _ = cx.update(|window, cx| match templates {
                 Ok(templates) => PlanDialog::open(store, collaboration, templates, window, cx),
-                Err(error) => window.push_notification(Notification::error(error), cx),
+                Err(error) => window.notify_error(error, cx),
             });
         })
         .detach();
@@ -148,7 +149,7 @@ fn research(
                     });
                 }
                 Ok(_) => {}
-                Err(error) => window.push_notification(Notification::error(error.message), cx),
+                Err(error) => window.notify_error(error.message, cx),
             });
         })
         .detach();
@@ -203,18 +204,14 @@ impl CollaborationsPanel {
         let refreshed = self
             .store
             .update(cx, |store, cx| store.refresh_collaboration_templates(cx));
-        cx.spawn_in(window, async move |this, cx| {
-            let refreshed = refreshed.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.refreshing = false;
-                match refreshed {
-                    Ok(_) => this.load_templates(window, cx),
-                    Err(error) => window.push_notification(Notification::error(error.message), cx),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, refreshed, move |this, refreshed, window, cx| {
+            this.refreshing = false;
+            match refreshed {
+                Ok(_) => this.load_templates(window, cx),
+                Err(error) => window.notify_error(error.message, cx),
+            }
+            cx.notify();
+        });
     }
 
     fn plans(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -400,8 +397,7 @@ impl CollaborationsPanel {
                 .child(
                     Button::new(("collaboration-guide-edit", index))
                         .debug_selector(move || format!("collaboration-guide-edit-{index}"))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(IconName::Pencil)
                         .label(crate::tr!("collaborations.guide.edit"))
                         .on_click({
@@ -1092,8 +1088,7 @@ impl Render for PlanDialog {
                     )
                     .child(
                         Button::new("collaboration-lead-template")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!("collaborations.lead.template_restore"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let template = template.clone();
@@ -1139,8 +1134,7 @@ impl Render for PlanDialog {
                                     .debug_selector(move || {
                                         format!("collaboration-member-remove-{index}")
                                     })
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .icon(IconName::Close)
                                     .tooltip(crate::tr!("collaborations.members.remove"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1170,8 +1164,7 @@ impl Render for PlanDialog {
                             .child(div().flex_1())
                             .child(
                                 Button::new(("collaboration-member-guide", index))
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .icon(IconName::Pencil)
                                     .label(crate::tr!("collaborations.guide.edit"))
                                     .on_click(move |_, window, cx| {
@@ -1404,8 +1397,7 @@ impl Render for GuideDialog {
         let thread = guide.as_ref().and_then(|guide| guide.thread_id.clone());
         let thread_link = thread.map(|thread_id| {
             Button::new("collaboration-guide-thread")
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .label(crate::tr!("collaborations.guide.open_thread"))
                 .on_click(move |_, window, cx| {
                     window.close_all_dialogs(cx);

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
@@ -64,24 +65,20 @@ impl MoveThreadDialog {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |dialog, window, cx| {
-                dialog.busy = false;
-                match result {
-                    Ok(_) => window.close_dialog(cx),
-                    Err(error) => {
-                        window.refresh();
-                        dialog.error = Some(crate::tr_s!(
-                            "sidebar.move_thread_failed",
-                            reason = error.message
-                        ));
-                        cx.notify();
-                    }
+        cx.spawn_in_then(window, task, move |dialog, result, window, cx| {
+            dialog.busy = false;
+            match result {
+                Ok(_) => window.close_dialog(cx),
+                Err(error) => {
+                    window.refresh();
+                    dialog.error = Some(crate::tr_s!(
+                        "sidebar.move_thread_failed",
+                        reason = error.message
+                    ));
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+        });
     }
 }
 

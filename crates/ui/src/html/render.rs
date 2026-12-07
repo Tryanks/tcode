@@ -23,7 +23,7 @@ use crate::theme::{ActiveTheme as _, Theme};
 use crate::typography::TextRole as _;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::progress::Progress;
-use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
+use crate::widgets::tooltip::TooltipTrigger as _;
 
 const MAX_COLSPAN: usize = 1000;
 const MAX_COLUMNS: usize = 256;
@@ -588,7 +588,7 @@ fn render_link_element(
             cx.stop_propagation();
             cx.open_url(&url);
         })
-        .with_tooltip(move |_, _| Tooltip::new(shown.clone()))
+        .with_text_tooltip(shown)
         .into_any_element()
 }
 

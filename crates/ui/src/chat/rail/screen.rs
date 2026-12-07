@@ -15,10 +15,9 @@ use super::RailView;
 use crate::chat::tools::{Call, desktop};
 use crate::icon::IconName;
 use crate::material::{CARD_INSET, CHAT_RAIL_WIDEST};
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 
 const MIN_PICTURE: f32 = 80.;
 const ASPECT: f32 = 10. / 16.;
@@ -301,8 +300,7 @@ pub(super) fn body(
                     .child(
                         Button::new("rail-screen-earlier")
                             .motion(&rail.motion)
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::ChevronLeft)
                             .disabled(position == 0)
                             .tooltip(crate::tr!("chat.screen_earlier"))
@@ -315,8 +313,7 @@ pub(super) fn body(
                     .child(
                         Button::new("rail-screen-later")
                             .motion(&rail.motion)
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::ChevronRight)
                             .disabled(position + 1 >= total)
                             .tooltip(crate::tr!("chat.screen_later"))

@@ -272,6 +272,14 @@ pub trait OverlayExt {
     fn close_dialog(&mut self, cx: &mut App);
     fn close_all_dialogs(&mut self, cx: &mut App);
     fn push_notification(&mut self, note: impl Into<Notification>, cx: &mut App);
+    fn notify_error(&mut self, message: impl Into<gpui::SharedString>, cx: &mut App);
+    fn notify_info(&mut self, message: impl Into<gpui::SharedString>, cx: &mut App);
+    fn report_err<T: 'static, E: 'static>(
+        &mut self,
+        task: gpui::Task<Result<T, E>>,
+        format_err: impl FnOnce(E) -> gpui::SharedString + 'static,
+        cx: &mut App,
+    );
     fn remove_notification<T: Sized + 'static>(&mut self, cx: &mut App);
     fn remove_notification1<T: Sized + 'static>(&mut self, key: impl Into<ElementId>, cx: &mut App);
     fn has_notification<T: Sized + 'static>(&mut self, cx: &mut App) -> bool;
@@ -351,6 +359,29 @@ impl OverlayExt for Window {
             host.notifications
                 .update(cx, |list, cx| list.push(note, window, cx));
         });
+    }
+
+    fn notify_error(&mut self, message: impl Into<gpui::SharedString>, cx: &mut App) {
+        self.push_notification(Notification::error(message), cx);
+    }
+
+    fn notify_info(&mut self, message: impl Into<gpui::SharedString>, cx: &mut App) {
+        self.push_notification(Notification::info(message), cx);
+    }
+
+    fn report_err<T: 'static, E: 'static>(
+        &mut self,
+        task: gpui::Task<Result<T, E>>,
+        format_err: impl FnOnce(E) -> gpui::SharedString + 'static,
+        cx: &mut App,
+    ) {
+        self.spawn(cx, async move |cx| {
+            if let Err(error) = task.await {
+                let message = format_err(error);
+                let _ = cx.update(|window, cx| window.notify_error(message, cx));
+            }
+        })
+        .detach();
     }
 
     fn remove_notification<T: Sized + 'static>(&mut self, cx: &mut App) {

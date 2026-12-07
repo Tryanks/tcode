@@ -148,8 +148,7 @@ impl PluginsSettingsPanel {
                 let button_id = format!("plugin-ready-install-{}-{}", account.id, row.entry.id);
                 Button::new(SharedString::from(button_id.clone()))
                     .debug_selector(move || button_id.clone())
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .disabled(account.busy())
                     .label(crate::tr!(
                         "providers.plugins.install_in",
@@ -267,8 +266,7 @@ impl PluginsSettingsPanel {
             })
             .child(
                 Button::new(SharedString::from(id))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
                     .tooltip(crate::tr!("providers.plugins.more", name = row.entry.name))

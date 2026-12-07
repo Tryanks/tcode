@@ -165,6 +165,21 @@ macro_rules! builders {
     (into $target:ident => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
         $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(value.$target()); self } )*
     };
+    (opt_str => $( $vis:vis $name:ident ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: impl Into<gpui::SharedString>) -> Self { self.$name = Some(value.into()); self } )*
+    };
+    (clone => $( $vis:vis $name:ident (&$ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: &$ty) -> Self { self.$name = value.clone(); self } )*
+    };
+    (clone_some => $( $vis:vis $name:ident (&$ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: &$ty) -> Self { self.$name = Some(value.clone()); self } )*
+    };
+    (box_fn => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
+        $( $vis fn $name(mut self, value: $ty) -> Self { self.$name = Some(Box::new(value)); self } )*
+    };
+    (set => $( $vis:vis $name:ident : $field:ident = $val:expr ),* $(,)?) => {
+        $( $vis fn $name(mut self) -> Self { self.$field = $val; self } )*
+    };
     (rc => $( $vis:vis $name:ident ($ty:ty) ),* $(,)?) => {
         $( $vis fn $name(mut self, handler: $ty) -> Self { self.$name = Some(std::rc::Rc::new(handler)); self } )*
     };
@@ -181,11 +196,70 @@ macro_rules! ss {
 }
 pub(crate) use ss;
 
-macro_rules! any_vec {
-    ($($el:expr),* $(,)?) => {
-        vec![$(gpui::IntoElement::into_any_element($el)),*]
+macro_rules! actions {
+    ($ns:ident => $( $vis:vis struct $name:ident $(( $($fvis:vis $fty:ty),+ ))?; )* ) => {
+        $(
+            #[derive(gpui::Action, Clone, PartialEq, Eq, serde::Deserialize)]
+            #[action(namespace = $ns, no_json)]
+            $vis struct $name $( ( $($fvis $fty),+ ) )?;
+        )*
     };
 }
-pub(crate) use any_vec;
+pub(crate) use actions;
+
+macro_rules! impl_styled {
+    ($($ty:ty => $field:ident),+ $(,)?) => {
+        $(
+            impl gpui::Styled for $ty {
+                fn style(&mut self) -> &mut gpui::StyleRefinement {
+                    &mut self.$field
+                }
+            }
+        )+
+    };
+}
+pub(crate) use impl_styled;
+
+pub(crate) trait ContextSpawnExt<V: 'static> {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Context<V>) + 'static,
+    );
+
+    fn spawn_in_then<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    );
+}
+
+impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) {
+        self.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| on_done(this, result, cx));
+        })
+        .detach();
+    }
+
+    fn spawn_in_then<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) {
+        self.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |this, window, cx| on_done(this, result, window, cx));
+        })
+        .detach();
+    }
+}
 
 mod pull_requests;

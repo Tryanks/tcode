@@ -3,10 +3,7 @@ use crate::{
     icon::{Icon, IconName},
     theme::ActiveTheme as _,
     typography::TextRole as _,
-    widgets::{
-        Tooltip,
-        tabs::{Glide, item_key, label_color, segment, segment_list, segmented_track},
-    },
+    widgets::tabs::{Glide, item_key, label_color, segment, segment_list, segmented_track},
 };
 use gpui::{
     App, Axis, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
@@ -73,11 +70,7 @@ impl ChoiceGroup {
     }
 }
 
-impl Styled for ChoiceGroup {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(ChoiceGroup => style);
 
 impl RenderOnce for ChoiceGroup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -185,7 +178,7 @@ fn render_choice(
         .child(div().flex_none().child(super::fade_text(label)))
         .when(recommended, |this| {
             this.child(Icon::new(IconName::Star).flex_none())
-                .with_tooltip(|_, _| Tooltip::new(crate::tr!("choice.recommended")))
+                .with_text_tooltip(crate::tr!("choice.recommended"))
         });
     let mut radio = glide.measure(key, segment(radio, hover_fill, compact, cx));
     let corners = radio.style().corner_radii.clone();

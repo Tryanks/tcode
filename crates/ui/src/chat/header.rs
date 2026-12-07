@@ -564,8 +564,7 @@ impl ChatView {
             .motion(&self.motion)
             .debug_selector(|| "agent-parent-link".into())
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(IconName::ArrowLeft)
             .disabled(disabled)
             .when(labelled, |link| {
@@ -1559,7 +1558,7 @@ impl ChatView {
                             .text_color(muted);
                         if let Some(hint) = item.hint {
                             let text: SharedString = crate::tr!(git_hint_key(hint)).into();
-                            row = row.with_tooltip(move |_, _| Tooltip::new(text.clone()));
+                            row = row.with_text_tooltip(text);
                         }
                         row.into_any_element()
                     } else {

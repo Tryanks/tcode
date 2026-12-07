@@ -13,7 +13,7 @@ use crate::icon::IconName;
 use crate::settings::EnvVar;
 use crate::sizing::Sizable as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
@@ -261,8 +261,7 @@ impl Render for EnvEditor {
                     )
                     .child(
                         Button::new(crate::ss!("{id}-remove-{key}"))
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::Delete)
                             .tooltip(crate::tr!("providers.env.remove"))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove(key, cx))),

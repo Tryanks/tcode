@@ -190,8 +190,7 @@ impl SessionsSidebar {
 
     pub(super) fn add_project_button(&self, cx: &mut Context<Self>) -> Button {
         Button::new("add-project")
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .compact()
             .icon(
                 Icon::empty()
@@ -219,8 +218,7 @@ impl SessionsSidebar {
                     .when(one_host, |row| {
                         row.child(
                             Button::new("sort-projects")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .compact()
                                 .icon(IconName::SortAscending)
                                 .tooltip(crate::tr!("sidebar.sort", mode = sort_label))
@@ -236,8 +234,7 @@ impl SessionsSidebar {
                         let quick_chat = lead.clone();
                         row.child(
                             Button::new("quick-chat-grouped")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .compact()
                                 .icon(IconName::Plus)
                                 .tooltip(crate::tr!("sidebar.quick_chat"))
@@ -338,8 +335,7 @@ impl SessionsSidebar {
         let filter_hosts = hosts.clone();
         let filter_for_menu = active_filter.clone();
         let filter_button = Button::new("filter-sidebar-project")
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .compact()
             .icon(Icon::new(IconName::Folder).text_color(filter_icon_color))
             .tooltip(crate::tr!("sidebar.filter_project"))
@@ -373,8 +369,7 @@ impl SessionsSidebar {
         }
         .cloned();
         let new_thread = Button::new("new-flat-thread")
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .compact()
             .icon(IconName::Plus);
         let new_thread = if !hosts.iter().any(|host| host.starts) {
@@ -568,11 +563,9 @@ impl SessionsSidebar {
                 Button::new(plus_id)
                     .debug_selector(move || selector.clone())
                     .track_focus(&plus_focus)
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
-                    .aria_label(new_thread_label.clone())
-                    .tooltip(new_thread_label)
+                    .aria_tooltip(new_thread_label)
                     .opacity(hover)
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
@@ -804,8 +797,7 @@ impl SessionsSidebar {
         };
         let menu = Button::new(menu_id)
             .track_focus(&menu_focus)
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(Icon::new(IconName::Ellipsis).text_color(cx.theme().muted_foreground))
             .aria_label(crate::tr!("hosts.actions", name = title.clone()))
             .opacity(reveal)

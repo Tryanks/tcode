@@ -9,7 +9,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::TooltipTrigger as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-use crate::widgets::tooltip::Tooltip;
 use gpui::{
     AnyElement, App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
@@ -75,7 +74,7 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
             .cursor_pointer()
             .hover(move |pill| pill.bg(tint.opacity(if warning { 0.22 } else { 0.11 })))
             .on_click(move |event, window, cx| on_press(event, window, cx))
-            .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+            .with_text_tooltip(tooltip)
             .into_any_element()
         }
     }
@@ -153,7 +152,7 @@ fn thread_link(
         link.cursor_pointer()
             .hover(|link| link.underline())
             .on_click(move |event, window, cx| on_open(event, window, cx))
-            .with_tooltip(|_, _| Tooltip::new(crate::tr!("tools.open_thread")))
+            .with_text_tooltip(crate::tr!("tools.open_thread"))
     })
 }
 
@@ -490,7 +489,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                 .when(warning, |tag| {
                     tag.child(Icon::new(IconName::Info).xsmall().text_color(tint))
                 })
-                .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+                .with_text_tooltip(tooltip)
         }))
         .into_any_element()
 }
@@ -507,7 +506,7 @@ pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
         .text_token(&cx.theme().tokens.typography.xs)
         .text_color(cx.theme().warning)
         .child(crate::widgets::fade_text(label))
-        .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+        .with_text_tooltip(tooltip)
         .into_any_element()
 }
 
@@ -777,7 +776,7 @@ pub(crate) fn control_actions_line(
                 .child(actions)
                 .when(!details.is_empty(), |label| {
                     let details = details.join("\n");
-                    label.with_tooltip(move |_, _| Tooltip::new(details.clone()))
+                    label.with_text_tooltip(details)
                 }),
         )
         .into_any_element()

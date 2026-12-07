@@ -1170,9 +1170,7 @@ impl PullRequestsPanel {
                             .child(
                                 Icon::new(IconName::Lock).text_color(cx.theme().muted_foreground),
                             )
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(blocker.clone())
-                            }),
+                            .with_text_tooltip(blocker),
                     ),
                 ),
             );
@@ -1227,9 +1225,7 @@ impl PullRequestsPanel {
                         div()
                             .id("pr-signal-operation")
                             .child(Icon::empty().path(icon.clone()).text_color(*color))
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(tooltip.clone())
-                            })
+                            .with_text_tooltip(tooltip)
                             .into_any_element()
                     }
                     None => div()
@@ -1322,9 +1318,7 @@ impl PullRequestsPanel {
                             .relative()
                             .min_w_0()
                             .text_secondary(compact, cx)
-                            .with_tooltip(move |_, _| {
-                                crate::widgets::tooltip::Tooltip::new(detail.clone())
-                            })
+                            .with_text_tooltip(detail)
                             .child(line_two),
                     ),
             )
@@ -1345,11 +1339,7 @@ impl PullRequestsPanel {
                             .small()
                             .compact()
                             .icon(IconName::Ellipsis)
-                            .aria_label(crate::tr!(
-                                "pull_requests.actions_for",
-                                number = key.number.to_string()
-                            ))
-                            .tooltip(crate::tr!(
+                            .aria_tooltip(crate::tr!(
                                 "pull_requests.actions_for",
                                 number = key.number.to_string()
                             ))
@@ -1415,8 +1405,7 @@ impl PullRequestsPanel {
                 key.repository,
                 key.number
             ))
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(
                 Icon::new(if hovered {
                     IconName::EyeOff
@@ -1558,9 +1547,7 @@ fn snapshot_signals(
                             window,
                             cx,
                         ))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(crate::tr!(label))
-                        }),
+                        .with_text_tooltip(crate::tr!(label)),
                 ),
             ),
         );
@@ -1586,9 +1573,7 @@ fn snapshot_signals(
                             window,
                             cx,
                         ))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(crate::tr!(label))
-                        }),
+                        .with_text_tooltip(crate::tr!(label)),
                 ),
             ),
         );
@@ -1609,12 +1594,10 @@ fn snapshot_signals(
                     div()
                         .id("pr-conflict")
                         .child(Icon::new(IconName::GitMergeConflict).text_color(cx.theme().warning))
-                        .with_tooltip(move |_, _| {
-                            crate::widgets::tooltip::Tooltip::new(crate::tr!(
-                                "pull_requests.conflict",
-                                base = base.clone()
-                            ))
-                        }),
+                        .with_text_tooltip(crate::tr!(
+                            "pull_requests.conflict",
+                            base = base.clone()
+                        )),
                 ),
             ),
         );
@@ -1989,8 +1972,7 @@ impl PullRequestsPanel {
                         .when(*credential, |notice| {
                             notice.child(
                                 Button::new(crate::ss!("pr-settings-{host}"))
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .label(crate::tr!("pull_requests.open_settings"))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(OpenSourceControl), cx)
@@ -2178,8 +2160,7 @@ impl PullRequestsPanel {
                     .when(!read_only, |footer| {
                         footer.child(
                             link_button("link-pr")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(crate::tr!("pull_requests.link_short")),
                         )
                     }),

@@ -1,6 +1,6 @@
 use crate::motion::STEP;
+use crate::theme::ActiveTheme as _;
 use crate::widgets::TooltipTrigger as _;
-use crate::{theme::ActiveTheme as _, widgets::Tooltip};
 use gpui::{
     App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement,
     Styled, Window, div, prelude::FluentBuilder as _, px,
@@ -38,11 +38,7 @@ impl Switch {
     crate::builders!(into into => pub label(impl Into<SharedString>), pub aria_label(impl Into<SharedString>), pub tooltip(impl Into<SharedString>));
     crate::builders!(rc => pub on_click(impl Fn(&bool, &mut Window, &mut App) + 'static));
 }
-impl Styled for Switch {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Switch => style);
 
 impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -115,9 +111,7 @@ impl RenderOnce for Switch {
                             .bg(thumb_bg)
                             .left(thumb_left),
                     )
-                    .when_some(self.tooltip, |this, text| {
-                        this.with_tooltip(move |_, _| Tooltip::new(text.clone()))
-                    }),
+                    .when_some(self.tooltip, |this, text| this.with_text_tooltip(text)),
                 &focus,
                 crate::motion::focus_ring::corners(height),
                 cx,

@@ -7,10 +7,7 @@ use crate::{
     scroll::{ScrollArea, ScrollableElement as _},
     theme::ActiveTheme as _,
     typography::TextRole as _,
-    widgets::{
-        Tooltip,
-        menu::{ContextMenuExt as _, PopupMenu},
-    },
+    widgets::menu::{ContextMenuExt as _, PopupMenu},
 };
 use gpui::{
     AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, Hsla, InteractiveElement,
@@ -60,39 +57,14 @@ impl TabItem {
             context_menu: None,
         }
     }
-    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-    pub fn count(mut self, count: usize) -> Self {
-        self.count = Some(count);
-        self
-    }
-    pub fn trailing(
-        mut self,
-        build: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
-    ) -> Self {
-        self.trailing = Some(Rc::new(build));
-        self
-    }
-    pub fn on_click(
-        mut self,
-        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_click = Some(Rc::new(handler));
-        self
-    }
-    pub fn context_menu(
-        mut self,
-        builder: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
-    ) -> Self {
-        self.context_menu = Some(Rc::new(builder));
-        self
-    }
+    crate::builders!(into into => pub icon(impl Into<Icon>));
+    crate::builders!(val => pub selected(bool));
+    crate::builders!(some => pub count(usize));
+    crate::builders!(rc =>
+        pub trailing(impl Fn(&mut Window, &mut App) -> AnyElement + 'static),
+        pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static),
+        pub context_menu(impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static),
+    );
 }
 
 #[derive(IntoElement)]
@@ -123,40 +95,12 @@ impl TabBar {
             style: StyleRefinement::default(),
         }
     }
-    pub fn underline(mut self) -> Self {
-        self.form = Form::Underline;
-        self
-    }
-    pub fn hairline(mut self, hairline: bool) -> Self {
-        self.hairline = hairline;
-        self
-    }
-    pub fn segmented(mut self) -> Self {
-        self.form = Form::Segmented;
-        self
-    }
-    pub fn rail(mut self) -> Self {
-        self.form = Form::Rail;
-        self
-    }
-    pub fn compact(mut self, compact: bool) -> Self {
-        self.compact = compact;
-        self
-    }
-    pub fn icon_only(mut self, icon_only: bool) -> Self {
-        self.icon_only = icon_only;
-        self
-    }
-    pub fn label_max_w(mut self, width: impl Into<Pixels>) -> Self {
-        self.label_max_w = Some(width.into());
-        self
-    }
+    crate::builders!(set => pub underline: form = Form::Underline, pub segmented: form = Form::Segmented, pub rail: form = Form::Rail);
+    crate::builders!(val => pub hairline(bool), pub compact(bool), pub icon_only(bool));
+    crate::builders!(into into => pub label_max_w(impl Into<Pixels>));
+    crate::builders!(opt_str => pub aria_label);
     pub(crate) fn shared_mark(mut self, mark: Rc<Glide>) -> Self {
         self.mark = Some(mark);
-        self
-    }
-    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
-        self.aria_label = Some(label.into());
         self
     }
     pub fn item(mut self, item: TabItem) -> Self {
@@ -169,11 +113,7 @@ impl TabBar {
     }
 }
 
-impl Styled for TabBar {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(TabBar => style);
 
 struct Metrics {
     item: f32,
@@ -723,9 +663,7 @@ fn render_item(
                 )
             })
         })
-        .when(icon_only, |this| {
-            this.with_tooltip(move |_, _| Tooltip::new(label.clone()))
-        })
+        .when(icon_only, |this| this.with_text_tooltip(label))
         .when_some(on_click, |tab, handler| {
             tab.on_click(move |event, window, cx| handler(event, window, cx))
         });

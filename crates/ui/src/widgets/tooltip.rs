@@ -76,6 +76,11 @@ impl Styled for Tooltip {
 }
 
 pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
+    fn with_text_tooltip(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.with_tooltip(move |_, _| Tooltip::new(text.clone()))
+    }
+
     fn with_tooltip(self, build: impl Fn(&mut Window, &mut App) -> Tooltip + 'static) -> Self {
         let build: TooltipBuilder = Rc::new(build);
         self.child(

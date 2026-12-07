@@ -514,12 +514,10 @@ impl SessionsSidebar {
             .min_w_0()
             .items_center()
             .when(status.is_some(), |line| {
-                line.when_some(keeps, |line, keeps| {
-                    line.with_tooltip(move |_, _| Tooltip::new(keeps.clone()))
-                })
-                .when(failed, |line| {
-                    line.with_tooltip(|_, _| Tooltip::new(crate::tr!("sidebar.failed_tooltip")))
-                })
+                line.when_some(keeps, |line, keeps| line.with_text_tooltip(keeps))
+                    .when(failed, |line| {
+                        line.with_text_tooltip(crate::tr!("sidebar.failed_tooltip"))
+                    })
             })
             .children(lamp)
             .children(verb)

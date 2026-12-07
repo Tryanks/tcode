@@ -574,20 +574,8 @@ impl VirtualList {
         self
     }
 
-    pub(crate) fn measure_all(mut self) -> Self {
-        self.measure_all = true;
-        self
-    }
-
-    pub(crate) fn page(mut self) -> Self {
-        self.page = true;
-        self
-    }
-
-    pub(crate) fn reveal(mut self, index: Option<usize>) -> Self {
-        self.reveal = index;
-        self
-    }
+    crate::builders!(flag => pub(crate) measure_all, pub(crate) page, pub(crate) scrollbar);
+    crate::builders!(val => pub(crate) reveal(Option<usize>));
 
     pub(crate) fn width_from_row(mut self, index: usize) -> Self {
         if let Rows::Uniform { measure, .. } = &mut self.rows {
@@ -595,18 +583,9 @@ impl VirtualList {
         }
         self
     }
-
-    pub(crate) fn scrollbar(mut self) -> Self {
-        self.scrollbar = true;
-        self
-    }
 }
 
-impl Styled for VirtualList {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(VirtualList => style);
 
 impl RenderOnce for VirtualList {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {

@@ -1123,12 +1123,10 @@ fn render_model_pane(
                     header.child(
                         Button::new("collaboration-new")
                             .debug_selector(|| "collaboration-new".into())
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .touch(compact)
                             .icon(IconName::Plus)
-                            .aria_label(crate::tr!("collaborations.new"))
-                            .tooltip(crate::tr!("collaborations.new"))
+                            .aria_tooltip(crate::tr!("collaborations.new"))
                             .on_click(move |_, window, cx| {
                                 popover.update(cx, |state, cx| state.dismiss(window, cx));
                                 crate::collaboration_settings::open_plan(&store, None, window, cx);
@@ -1436,8 +1434,7 @@ fn render_model_row(
             this.child(
                 Button::new(("model-fav", index))
                     .debug_selector(move || format!("model-fav-{index}"))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .touch(compact)
                     .aria_label(if is_fav {
                         crate::tr!("composer.remove_favorite")
@@ -1483,11 +1480,9 @@ fn render_model_row(
             this.child(
                 Button::new(("collaboration-edit", index))
                     .debug_selector(move || format!("collaboration-edit-{index}"))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .touch(compact)
-                    .aria_label(crate::tr!("collaborations.dialog.edit"))
-                    .tooltip(crate::tr!("collaborations.dialog.edit"))
+                    .aria_tooltip(crate::tr!("collaborations.dialog.edit"))
                     .icon(Icon::new(IconName::Pencil).text_color(muted))
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
@@ -2321,11 +2316,9 @@ fn render_context_meter_pane(
                         title.child(
                             Button::new("context-window-edit")
                                 .debug_selector(|| "context-window-edit".into())
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .touch(compact)
-                                .aria_label(label.clone())
-                                .tooltip(label)
+                                .aria_tooltip(label)
                                 .icon(Icon::empty().path("icons/pencil.svg"))
                                 .on_click(move |_, window, cx| {
                                     popover.update(cx, |state, cx| state.dismiss(window, cx));

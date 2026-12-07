@@ -13,7 +13,7 @@ use crate::icon::IconName;
 use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 
 type Named = (String, Option<String>);
 
@@ -76,11 +76,9 @@ pub(super) fn body(
         let stop = session_id.clone().map(|session_id| {
             Button::new(crate::ss!("rail-stop-watching-{watched_id}"))
                 .motion(&rail.motion)
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .icon(IconName::EyeOff)
-                .aria_label(crate::tr!("chat.rail_stop_watching"))
-                .tooltip(crate::tr!("chat.rail_stop_watching"))
+                .aria_tooltip(crate::tr!("chat.rail_stop_watching"))
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
                     rail.workspace_store.update(cx, |store, _| {

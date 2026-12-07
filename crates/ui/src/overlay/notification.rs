@@ -126,29 +126,16 @@ impl Notification {
             .message(message)
             .with_type(NotificationType::Error)
     }
-    pub fn message(mut self, message: impl Into<SharedString>) -> Self {
-        self.message = Some(message.into());
-        self
-    }
-    pub(crate) fn compact_message(mut self, message: SharedString) -> Self {
-        self.compact_message = Some(message);
-        self
-    }
-
-    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
-        self.title = Some(title.into());
-        self
-    }
-    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
-        self.icon = Some(icon.into());
-        self
-    }
+    crate::builders!(opt_str => pub message, pub title);
+    crate::builders!(some => pub(crate) compact_message(SharedString));
+    crate::builders!(into into => pub icon(impl Into<Icon>));
+    crate::builders!(val => pub autohide(bool));
+    crate::builders!(rc =>
+        pub content(impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement + 'static),
+        pub action(impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> Button + 'static),
+    );
     pub fn with_type(mut self, type_: NotificationType) -> Self {
         self.type_ = Some(type_);
-        self
-    }
-    pub fn autohide(mut self, value: bool) -> Self {
-        self.autohide = value;
         self
     }
     pub fn id<T: Sized + 'static>(mut self) -> Self {
@@ -157,20 +144,6 @@ impl Notification {
     }
     pub fn id1<T: Sized + 'static>(mut self, key: impl Into<ElementId>) -> Self {
         self.id = NotificationId::Key(TypeId::of::<T>(), key.into());
-        self
-    }
-    pub fn content(
-        mut self,
-        builder: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> AnyElement + 'static,
-    ) -> Self {
-        self.content = Some(Rc::new(builder));
-        self
-    }
-    pub fn action(
-        mut self,
-        builder: impl Fn(&mut Self, &mut Window, &mut Context<Self>) -> Button + 'static,
-    ) -> Self {
-        self.action = Some(Rc::new(builder));
         self
     }
     fn is_error(&self) -> bool {
@@ -375,8 +348,7 @@ impl Render for Notification {
         .child(
             div().absolute().top_1().right_1().child(
                 Button::new("notification-close")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Close)
                     .on_click(cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -29,7 +30,6 @@ use crate::{
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
         spinner::Spinner,
-        tooltip::Tooltip,
     },
 };
 
@@ -132,7 +132,7 @@ impl MetaChip {
                     .child(crate::motion::Sampled::new(move |window, cx| {
                         crate::motion::status_icon(verdict, icon, color, STEP, window, cx)
                     }))
-                    .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+                    .with_text_tooltip(tooltip)
                     .into_any_element()
             }
             Self::Label {
@@ -152,7 +152,7 @@ impl MetaChip {
                 .child(dot(*color))
                 .child(crate::widgets::fade_text(name.clone()))
                 .when_some(description.clone(), |chip, description| {
-                    chip.with_tooltip(move |_, _| Tooltip::new(description.clone()))
+                    chip.with_text_tooltip(description)
                 })
                 .into_any_element(),
             Self::Edit => div().into_any_element(),
@@ -297,23 +297,19 @@ impl PullRequestView {
         };
         let task = self.command_write(action, cx);
         cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.written(&current, write, &result, window, cx);
-                if let Some(page) = this.pages.get_mut(&current) {
-                    if let Some(picker) = page.writes.picker.as_mut() {
-                        picker.applying = false;
-                    }
-                    if !matches!(result, PullRequestActionResult::Rejected(_)) {
-                        page.writes.picker = None;
-                        page.writes.sheet = None;
-                    }
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            this.written(&current, write, &result, window, cx);
+            if let Some(page) = this.pages.get_mut(&current) {
+                if let Some(picker) = page.writes.picker.as_mut() {
+                    picker.applying = false;
                 }
-                cx.notify();
-            });
-        })
-        .detach();
+                if !matches!(result, PullRequestActionResult::Rejected(_)) {
+                    page.writes.picker = None;
+                    page.writes.sheet = None;
+                }
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn meta_block(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -503,8 +499,7 @@ impl PullRequestView {
             })
             .trigger(
                 Button::new(id)
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .label(crate::tr!("pull_requests.meta.edit"))
                     .on_click(
                         cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)),
@@ -693,8 +688,7 @@ impl PullRequestView {
                     .border_color(cx.theme().border)
                     .child(
                         Button::new("pr-picker-cancel")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .disabled(applying)
                             .label(crate::tr!("pull_requests.meta.cancel"))
                             .on_click(move |_, _, cx| {

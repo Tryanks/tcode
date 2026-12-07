@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
@@ -370,20 +371,16 @@ impl PullRequestView {
         }
         cx.notify();
         let task = self.command_write(action, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(page) = this.pages.get_mut(&current) {
-                    page.writes.busy.remove(&busy);
-                }
-                this.written(&current, write, &result, window, cx);
-                if this.current.as_ref() == Some(&current) {
-                    then(this, &result, window, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            if let Some(page) = this.pages.get_mut(&current) {
+                page.writes.busy.remove(&busy);
+            }
+            this.written(&current, write, &result, window, cx);
+            if this.current.as_ref() == Some(&current) {
+                then(this, &result, window, cx);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn command_write(
@@ -475,11 +472,11 @@ impl PullRequestView {
                         "pull_request_not_in_diff" | "pull_request_head_changed"
                     )
                 {
-                    window.push_notification(
-                        Notification::error(crate::tr!(
+                    window.notify_error(
+                        crate::tr!(
                             "pull_requests.result.draft_failed",
                             reason = super::detail::reason(error)
-                        )),
+                        ),
                         cx,
                     );
                 }

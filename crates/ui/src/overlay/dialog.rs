@@ -167,11 +167,7 @@ impl ParentElement for DialogActions {
     }
 }
 
-impl Styled for DialogActions {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(DialogActions => style);
 
 impl RenderOnce for DialogActions {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
@@ -365,15 +361,15 @@ impl Dialog {
         pub on_ok(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static),
         pub on_cancel(handler: impl Fn(&ClickEvent, &mut Window, &mut App) -> bool + 'static)
     );
-    pub fn content<F>(mut self, builder: F) -> Self
-    where
-        F: Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static,
-    {
-        self.content = Some(Rc::new(builder));
-        self
-    }
+    crate::builders!(rc => pub content(impl Fn(DialogContent, &mut Window, &mut App) -> DialogContent + 'static));
+    crate::builders!(val => pub(crate) focus_handle(FocusHandle));
+    crate::builders!(some => pub(crate) presence(PresenceSample));
     pub fn w(mut self, width: impl Into<Pixels>) -> Self {
         self.width = width.into();
+        self
+    }
+    pub fn max_w(mut self, width: impl Into<Pixels>) -> Self {
+        self.max_width = Some(width.into());
         self
     }
     pub fn width(self, width: impl Into<Pixels>) -> Self {
@@ -381,10 +377,6 @@ impl Dialog {
     }
     pub fn wide(self) -> Self {
         self.w(px(DIALOG_WIDE_WIDTH))
-    }
-    pub fn max_w(mut self, width: impl Into<Pixels>) -> Self {
-        self.max_width = Some(width.into());
-        self
     }
     pub fn on_close(
         mut self,
@@ -398,14 +390,6 @@ impl Dialog {
         self.topmost = topmost;
         self
     }
-    pub(crate) fn focus_handle(mut self, focus: FocusHandle) -> Self {
-        self.focus_handle = focus;
-        self
-    }
-    pub(crate) fn presence(mut self, presence: PresenceSample) -> Self {
-        self.presence = Some(presence);
-        self
-    }
 }
 
 impl ParentElement for Dialog {
@@ -413,11 +397,7 @@ impl ParentElement for Dialog {
         self.children.extend(elements);
     }
 }
-impl Styled for Dialog {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Dialog => style);
 
 impl RenderOnce for Dialog {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
@@ -101,20 +102,17 @@ impl LocalPermissions {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let written = written.await;
-            let _ = this.update_in(cx, |this, window, cx| match written {
+        cx.spawn_in_then(
+            window,
+            written,
+            move |this, written, window, cx| match written {
                 Ok(_) => this.relaunch_now(window, cx),
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!(
-                        "permissions.relaunch_failed",
-                        error = error.message
-                    )),
+                Err(error) => window.notify_error(
+                    crate::tr!("permissions.relaunch_failed", error = error.message),
                     cx,
                 ),
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     fn relaunch_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -123,11 +121,8 @@ impl LocalPermissions {
                 self.store
                     .update(cx, |store, _cx| store.clear_relaunch_marker());
             }
-            window.push_notification(
-                Notification::error(crate::tr!(
-                    "permissions.relaunch_failed",
-                    error = error.to_string()
-                )),
+            window.notify_error(
+                crate::tr!("permissions.relaunch_failed", error = error.to_string()),
                 cx,
             );
             return;

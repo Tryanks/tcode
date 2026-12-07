@@ -507,78 +507,42 @@ fn project_view_timestamp(meta: &SessionMeta) -> u64 {
     }
 }
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadRename(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadRegenerateTitle(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadStopTitle(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadFork(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadMergeWorktree(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadMarkUnread(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadMoveToProject(ThreadKey);
+crate::actions!(tcode_thread =>
+    struct ThreadRename(ThreadKey);
+    struct ThreadRegenerateTitle(ThreadKey);
+    struct ThreadStopTitle(ThreadKey);
+    struct ThreadFork(ThreadKey);
+    struct ThreadMergeWorktree(ThreadKey);
+    struct ThreadMarkUnread(ThreadKey);
+    struct ThreadMoveToProject(ThreadKey);
+);
 
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = tcode_sidebar, no_json)]
 struct ThreadLinkPullRequest(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadCopyPath(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadCopyId(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadExportJsonl(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadExportMarkdown(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadArchive(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadSettle(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadAutoSettle(ThreadKey, bool);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadFollowUp(ThreadKey, bool);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadPark(ThreadKey, bool);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadStopWatches(ThreadKey);
+crate::actions!(tcode_thread =>
+    struct ThreadCopyPath(ThreadKey);
+    struct ThreadCopyId(ThreadKey);
+    struct ThreadExportJsonl(ThreadKey);
+    struct ThreadExportMarkdown(ThreadKey);
+    struct ThreadArchive(ThreadKey);
+    struct ThreadSettle(ThreadKey);
+    struct ThreadAutoSettle(ThreadKey, bool);
+    struct ThreadFollowUp(ThreadKey, bool);
+    struct ThreadPark(ThreadKey, bool);
+    struct ThreadStopWatches(ThreadKey);
+);
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode, no_json)]
 pub(crate) struct ThreadUndo;
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadPin(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadUnpin(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadMove(ThreadKey, bool);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadArrange(ThreadKey);
+crate::actions!(tcode_thread =>
+    struct ThreadPin(ThreadKey);
+    struct ThreadUnpin(ThreadKey);
+    struct ThreadMove(ThreadKey, bool);
+    struct ThreadArrange(ThreadKey);
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UndoKind {
@@ -597,23 +561,16 @@ struct UndoEntry {
     commands: Vec<Command>,
     reopen: Option<String>,
 }
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadMakeActive(ThreadKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_thread, no_json)]
-struct ThreadDelete(ThreadKey);
+crate::actions!(tcode_thread =>
+    struct ThreadMakeActive(ThreadKey);
+    struct ThreadDelete(ThreadKey);
+);
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_project, no_json)]
-struct ProjectArchiveAll(ProjectKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_project, no_json)]
-struct ProjectThreadRules(ProjectKey);
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_project, no_json)]
-struct ProjectDelete(ProjectKey);
+crate::actions!(tcode_project =>
+    struct ProjectArchiveAll(ProjectKey);
+    struct ProjectThreadRules(ProjectKey);
+    struct ProjectDelete(ProjectKey);
+);
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Action)]
 #[action(namespace = tcode_project, no_json)]
@@ -621,12 +578,10 @@ struct ChangeProjectIcon(ProjectKey);
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Action)]
 #[action(namespace = tcode_project, no_json)]
 struct ChangeProjectRoot(ProjectKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_project, no_json)]
-struct ProjectReveal(ProjectKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_project, no_json)]
-struct MoveProjectToMachine(ProjectKey);
+crate::actions!(tcode_project =>
+    struct ProjectReveal(ProjectKey);
+    struct MoveProjectToMachine(ProjectKey);
+);
 
 pub(super) fn confirm_remove_project(
     store: Entity<WorkspaceStore>,
@@ -666,21 +621,13 @@ pub(crate) struct StartDraftForProject(pub(crate) ProjectKey);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_sidebar, no_json)]
 pub(crate) struct QuickChat(pub(crate) HostKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct AddProject(HostKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct SortProjects(HostKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct ManageHosts;
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct HostSettings(HostKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct LeaveHost(HostKey);
+crate::actions!(tcode_sidebar =>
+    struct AddProject(HostKey);
+    struct SortProjects(HostKey);
+    struct ManageHosts;
+    struct HostSettings(HostKey);
+    struct LeaveHost(HostKey);
+);
 
 #[derive(Clone)]
 struct HostMenu {
@@ -1256,10 +1203,9 @@ pub(crate) fn confirm_delete(
                 Ok(count) => {
                     open_delete_confirmation(store, session_id, title, ok_text, count, window, cx)
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!("settings.archived_failed", error = error)),
-                    cx,
-                ),
+                Err(error) => {
+                    window.notify_error(crate::tr!("settings.archived_failed", error = error), cx)
+                }
             });
         })
         .detach();

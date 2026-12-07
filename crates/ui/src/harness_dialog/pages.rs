@@ -75,8 +75,7 @@ impl HarnessDialog {
                             .justify_end()
                             .child(
                                 Button::new("harness-reveal-home")
-                                    .ghost()
-                                    .xsmall()
+                                    .ghost_xs()
                                     .label(crate::tr!("chat.reveal_in_file_manager"))
                                     .on_click(move |_, _, cx| cx.reveal_path(&home)),
                             )

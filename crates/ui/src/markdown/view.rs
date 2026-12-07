@@ -63,42 +63,21 @@ impl MarkdownView {
         }
     }
 
-    pub fn compact_headings(mut self, compact: bool) -> Self {
-        self.compact_headings = Some(compact);
-        self
-    }
-
-    pub fn selectable(mut self, selectable: bool) -> Self {
-        self.selectable = Some(selectable);
-        self
-    }
+    crate::builders!(some =>
+        pub compact_headings(bool),
+        pub selectable(bool),
+        pub(crate) image_host(crate::store::ImageHost),
+        pub menu_extension(MenuExtension),
+    );
+    crate::builders!(into into => pub base_dir(impl Into<PathBuf>));
 
     pub fn selection_entry(mut self, document: &Entity<SelectionDocument>, entry: u64) -> Self {
         self.selection_entry = Some((document.clone(), entry));
         self
     }
-
-    pub(crate) fn image_host(mut self, host: crate::store::ImageHost) -> Self {
-        self.image_host = Some(host);
-        self
-    }
-
-    pub fn base_dir(mut self, base_dir: impl Into<PathBuf>) -> Self {
-        self.base_dir = Some(base_dir.into());
-        self
-    }
-
-    pub fn menu_extension(mut self, extension: MenuExtension) -> Self {
-        self.menu_extension = Some(extension);
-        self
-    }
 }
 
-impl Styled for MarkdownView {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(MarkdownView => style);
 
 pub struct MarkdownViewPrepaintState {
     hitbox: Hitbox,

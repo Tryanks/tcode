@@ -382,11 +382,8 @@ impl PreviewPanel {
         if let Some(url) = url {
             cx.open_url(&url);
         } else {
-            use crate::overlay::{Notification, OverlayExt as _};
-            window.push_notification(
-                Notification::error(crate::tr!("preview.external_unavailable")),
-                cx,
-            );
+            use crate::overlay::OverlayExt as _;
+            window.notify_error(crate::tr!("preview.external_unavailable"), cx);
         }
     }
 

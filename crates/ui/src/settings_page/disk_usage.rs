@@ -111,8 +111,7 @@ impl SettingsPage {
                     .when(usage.is_some(), |row| {
                         row.child(
                             Button::new("disk-usage-measure-again")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(crate::tr!("settings.disk_usage.measure_again"))
                                 .disabled(measuring)
                                 .on_click(cx.listener(|this, _, _, cx| {

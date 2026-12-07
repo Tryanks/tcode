@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use std::path::PathBuf;
 
 use gpui::{App, ClipboardItem, Context, Entity, Window};
@@ -27,17 +28,16 @@ pub(crate) fn prompt_thread_export<V: 'static>(
     let request = store.update(cx, |store, cx| {
         store.render_thread_export(session_id, format, cx)
     });
-    cx.spawn_in(window, async move |this, cx| {
-        let result = request.await;
-        let _ = this.update_in(cx, |_view, window, cx| match result {
+    cx.spawn_in_then(
+        window,
+        request,
+        move |_view, result, window, cx| match result {
             Ok(artifact) => open_delivery_dialog(store, artifact, start_directory, window, cx),
-            Err(error) => window.push_notification(
-                Notification::error(crate::tr!("errors.export_thread", error = error)),
-                cx,
-            ),
-        });
-    })
-    .detach();
+            Err(error) => {
+                window.notify_error(crate::tr!("errors.export_thread", error = error), cx)
+            }
+        },
+    );
 }
 
 fn open_delivery_dialog(
@@ -112,11 +112,8 @@ fn open_delivery_dialog(
                                             )),
                                             cx,
                                         ),
-                                        Err(error) => window.push_notification(
-                                            Notification::error(crate::tr!(
-                                                "errors.export_thread",
-                                                error = error
-                                            )),
+                                        Err(error) => window.notify_error(
+                                            crate::tr!("errors.export_thread", error = error),
                                             cx,
                                         ),
                                     }
@@ -178,10 +175,9 @@ fn save_to_disk(
                 )),
                 cx,
             ),
-            Err(error) => window.push_notification(
-                Notification::error(crate::tr!("errors.export_thread", error = error)),
-                cx,
-            ),
+            Err(error) => {
+                window.notify_error(crate::tr!("errors.export_thread", error = error), cx)
+            }
         });
     })
     .detach();

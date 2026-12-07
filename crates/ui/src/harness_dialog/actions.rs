@@ -1,4 +1,5 @@
 use super::*;
+use crate::ContextSpawnExt as _;
 
 impl HarnessDialog {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -46,42 +47,37 @@ impl HarnessDialog {
                 self.adding = true;
                 self.add_error = None;
                 cx.notify();
-                cx.spawn_in(window, async move |this, cx| {
-                    let response = create.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        this.adding = false;
-                        match response {
-                            Ok(tcode_protocol::CommandResponse::ProfileId(profile_id)) => {
-                                this.navigate(Page::Profile(profile_id.clone()), window, cx);
-                                crate::provider_login_dialog::show(
-                                    this.store.clone(),
-                                    kind,
-                                    profile_id,
-                                    window,
-                                    cx,
-                                );
-                            }
-                            Ok(other) => {
-                                log::error!("unexpected create-account response: {other:?}");
-                                this.add_error =
-                                    Some(crate::tr_s!("providers.account.create_failed"));
-                            }
-                            Err(error) => {
-                                this.add_error = Some(match error.code.as_str() {
-                                    "profile_exists" => {
-                                        crate::tr_s!("providers.account.profile_exists")
-                                    }
-                                    _ => crate::tr_s!(
-                                        "providers.account.create_failed_reason",
-                                        reason = error.message
-                                    ),
-                                });
-                            }
+                cx.spawn_in_then(window, create, move |this, response, window, cx| {
+                    this.adding = false;
+                    match response {
+                        Ok(tcode_protocol::CommandResponse::ProfileId(profile_id)) => {
+                            this.navigate(Page::Profile(profile_id.clone()), window, cx);
+                            crate::provider_login_dialog::show(
+                                this.store.clone(),
+                                kind,
+                                profile_id,
+                                window,
+                                cx,
+                            );
                         }
-                        cx.notify();
-                    });
-                })
-                .detach();
+                        Ok(other) => {
+                            log::error!("unexpected create-account response: {other:?}");
+                            this.add_error = Some(crate::tr_s!("providers.account.create_failed"));
+                        }
+                        Err(error) => {
+                            this.add_error = Some(match error.code.as_str() {
+                                "profile_exists" => {
+                                    crate::tr_s!("providers.account.profile_exists")
+                                }
+                                _ => crate::tr_s!(
+                                    "providers.account.create_failed_reason",
+                                    reason = error.message
+                                ),
+                            });
+                        }
+                    }
+                    cx.notify();
+                });
             }
             _ => {}
         }

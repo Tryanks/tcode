@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -41,7 +42,6 @@ use crate::{
         checkbox::Checkbox,
         input::{Input, InputState},
         menu::{CopyText, DropdownMenu as _, OpenUrl},
-        tooltip::Tooltip,
     },
 };
 
@@ -378,29 +378,22 @@ impl PullRequestView {
                 )
             });
             let current = (session.clone(), key.clone());
-            cx.spawn_in(window, async move |this, cx| {
-                let result = task.await;
-                let _ = this.update_in(cx, |this, window, cx| {
-                    let Some(page) = this.pages.get_mut(&current) else {
-                        return;
-                    };
-                    if let Err(error) = result {
-                        for path in &paths {
-                            page.viewed_marks.remove(path);
-                        }
-                        window.push_notification(
-                            Notification::error(crate::tr!(
-                                "pull_requests.files.viewed_failed",
-                                reason = reason(&error)
-                            )),
-                            cx,
-                        );
+            cx.spawn_in_then(window, task, move |this, result, window, cx| {
+                let Some(page) = this.pages.get_mut(&current) else {
+                    return;
+                };
+                if let Err(error) = result {
+                    for path in &paths {
+                        page.viewed_marks.remove(path);
                     }
-                    page.viewed.expires_at = 0;
-                    cx.notify();
-                });
-            })
-            .detach();
+                    window.notify_error(
+                        crate::tr!("pull_requests.files.viewed_failed", reason = reason(&error)),
+                        cx,
+                    );
+                }
+                page.viewed.expires_at = 0;
+                cx.notify();
+            });
         }
     }
 
@@ -725,13 +718,11 @@ impl PullRequestView {
                         Icon::new(IconName::CircleQuestionMark)
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .with_tooltip(move |_, _| {
-                        Tooltip::new(crate::tr!(if unreadable {
-                            "pull_requests.files.viewed_unreadable"
-                        } else {
-                            "pull_requests.files.viewed_unknown"
-                        }))
-                    })
+                    .with_text_tooltip(crate::tr!(if unreadable {
+                        "pull_requests.files.viewed_unreadable"
+                    } else {
+                        "pull_requests.files.viewed_unknown"
+                    }))
                     .into_any_element(),
                 cx,
             ));
@@ -772,7 +763,7 @@ impl PullRequestView {
                 .when(compact, |cell| cell.size(px(material::TOUCH_TARGET)))
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(checkbox)
-                .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+                .with_text_tooltip(tooltip)
                 .into_any_element(),
             cx,
         ))
@@ -873,7 +864,7 @@ impl PullRequestView {
                         },
                     )
                 }))
-                .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+                .with_text_tooltip(tooltip)
         });
         let split = self.split(cx);
         let wrap = self.wrap(cx);
@@ -1150,7 +1141,7 @@ impl PullRequestView {
             self.viewed_box(index, false, cx)
                 .filter(|_| !in_popover || compact),
         )
-        .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+        .with_text_tooltip(tooltip)
         .on_click(cx.listener(move |this, _, window, cx| {
             this.scroll_to(index, cx);
             if in_popover {
@@ -1491,8 +1482,7 @@ impl PullRequestView {
             .children(url.map(|url| {
                 let host_name = self.host_name(cx);
                 Button::new(crate::ss!("pr-file-open-{file}"))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::ExternalLink)
                     .label(crate::tr!(
                         "pull_requests.open_on_host",
@@ -1606,13 +1596,11 @@ impl DiffListHost for PullRequestView {
                 .id(id.clone())
                 .flex_none()
                 .child(crate::widgets::Chevron::new(id, !collapsed).text_color(muted))
-                .with_tooltip(move |_, _| {
-                    Tooltip::new(crate::tr!(if collapsed {
-                        "pull_requests.files.expand_file"
-                    } else {
-                        "pull_requests.files.collapse_file"
-                    }))
-                })
+                .with_text_tooltip(crate::tr!(if collapsed {
+                    "pull_requests.files.expand_file"
+                } else {
+                    "pull_requests.files.collapse_file"
+                }))
                 .into_any_element(),
         )
     }

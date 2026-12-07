@@ -4,7 +4,7 @@ use crate::{
     icon::Icon,
     sizing::{Sizable, Size},
     theme::ActiveTheme as _,
-    widgets::{Spinner, Tooltip},
+    widgets::Spinner,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Corners, ElementId, InteractiveElement, Interactivity,
@@ -127,8 +127,16 @@ impl Button {
     }
     crate::builders!(flag => pub outline, pub square, pub compact);
     crate::builders!(val => pub touch(bool), pub loading(bool), pub disabled(bool), pub selected(bool));
-    crate::builders!(into into => pub label(impl Into<SharedString>), pub icon(impl Into<Icon>), pub tooltip(impl Into<SharedString>), pub aria_label(impl Into<SharedString>));
+    crate::builders!(opt_str => pub label, pub tooltip, pub aria_label);
+    crate::builders!(into into => pub icon(impl Into<Icon>));
     crate::builders!(rc => pub on_click(impl Fn(&ClickEvent, &mut Window, &mut App) + 'static), pub on_hover(impl Fn(&bool, &mut Window, &mut App) + 'static));
+    pub fn ghost_xs(self) -> Self {
+        self.ghost().xsmall()
+    }
+    pub fn aria_tooltip(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.aria_label(text.clone()).tooltip(text)
+    }
     pub fn touch_in_row(mut self, touch: bool) -> Self {
         self.touch = touch;
         self.touch_in_row = true;
@@ -454,9 +462,7 @@ impl RenderOnce for Button {
                 }
             })
             .child(content)
-            .when_some(self.tooltip, |this, text| {
-                this.with_tooltip(move |_, _| Tooltip::new(text.clone()))
-            });
+            .when_some(self.tooltip, |this, text| this.with_text_tooltip(text));
         crate::motion::focus_ring::Ringed::new(
             button,
             &focus,

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -188,26 +189,22 @@ impl MoveProjectDialog {
         let task = self.store.update(cx, |store, cx| {
             store.project_move_preview(self.project_id.clone(), machine.clone(), cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = task.await;
-            let _ = this.update_in(cx, |dialog, window, cx| {
-                if dialog.selected.as_deref() != Some(machine.as_str()) {
-                    return;
+        cx.spawn_in_then(window, task, move |dialog, answer, window, cx| {
+            if dialog.selected.as_deref() != Some(machine.as_str()) {
+                return;
+            }
+            dialog.preview = Some(match answer {
+                Ok(preview) => {
+                    dialog.root.update(cx, |input, cx| {
+                        input.set_value(preview.default_root.clone(), window, cx)
+                    });
+                    Preview::Ready(Box::new(preview))
                 }
-                dialog.preview = Some(match answer {
-                    Ok(preview) => {
-                        dialog.root.update(cx, |input, cx| {
-                            input.set_value(preview.default_root.clone(), window, cx)
-                        });
-                        Preview::Ready(Box::new(preview))
-                    }
-                    Err(error) => Preview::Failed(error.message),
-                });
-                cx.notify();
-                window.refresh();
+                Err(error) => Preview::Failed(error.message),
             });
-        })
-        .detach();
+            cx.notify();
+            window.refresh();
+        });
     }
 
     fn ready(&self) -> Option<&ProjectMovePreview> {
@@ -276,34 +273,30 @@ impl MoveProjectDialog {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |dialog, window, cx| {
-                dialog.busy = false;
-                match result {
-                    Ok(_) => {
-                        window.close_dialog(cx);
-                        open_progress(dialog.store.clone(), dialog.project_id.clone(), window, cx);
-                    }
-                    Err(error) => {
-                        let machine_title = crate::machines::machine_in_groups(
-                            std::slice::from_ref(&dialog.store),
-                            &machine,
-                            cx,
-                        )
-                        .name;
-                        if error.code == "move_blocked" {
-                            dialog.preview = Some(Preview::Loading);
-                            dialog.ask_preview(machine.clone(), window, cx);
-                        }
-                        dialog.error = Some(refusal_sentence(&error, &machine_title));
-                        cx.notify();
-                        window.refresh();
-                    }
+        cx.spawn_in_then(window, task, move |dialog, result, window, cx| {
+            dialog.busy = false;
+            match result {
+                Ok(_) => {
+                    window.close_dialog(cx);
+                    open_progress(dialog.store.clone(), dialog.project_id.clone(), window, cx);
                 }
-            });
-        })
-        .detach();
+                Err(error) => {
+                    let machine_title = crate::machines::machine_in_groups(
+                        std::slice::from_ref(&dialog.store),
+                        &machine,
+                        cx,
+                    )
+                    .name;
+                    if error.code == "move_blocked" {
+                        dialog.preview = Some(Preview::Loading);
+                        dialog.ask_preview(machine.clone(), window, cx);
+                    }
+                    dialog.error = Some(refusal_sentence(&error, &machine_title));
+                    cx.notify();
+                    window.refresh();
+                }
+            }
+        });
     }
 
     fn render_machines(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

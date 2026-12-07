@@ -860,8 +860,7 @@ impl HarnessDialog {
         let back = |label: String, cx: &mut Context<Self>| {
             Button::new("harness-back")
                 .debug_selector(|| "harness-back".into())
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .icon(IconName::ChevronLeft)
                 .label(label)
                 .on_click(
@@ -978,8 +977,7 @@ impl HarnessDialog {
             )
             .child(
                 Button::new("harness-recheck")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .tooltip(crate::tr!("providers.harness.recheck"))

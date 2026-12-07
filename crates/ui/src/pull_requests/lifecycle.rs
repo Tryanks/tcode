@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -618,10 +619,7 @@ impl Target {
                                 let reopen = match read {
                                     Ok((state, _)) => Some(state.capabilities.reopen),
                                     Err(error) => {
-                                        window.push_notification(
-                                            Notification::error(super::detail::reason(&error)),
-                                            cx,
-                                        );
+                                        window.notify_error(super::detail::reason(&error), cx);
                                         None
                                     }
                                 };
@@ -1037,24 +1035,20 @@ impl MergeDialog {
                 cx,
             )
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.state = Some(match result {
-                    Ok((state, _)) => {
-                        this.method = merge_method(
-                            &state.merge_methods,
-                            this.target.offer.method,
-                            this.target.project_default,
-                        );
-                        Ok(state)
-                    }
-                    Err(error) => Err(super::detail::reason(&error)),
-                });
-                cx.notify();
+        cx.spawn_then(task, move |this, result, cx| {
+            this.state = Some(match result {
+                Ok((state, _)) => {
+                    this.method = merge_method(
+                        &state.merge_methods,
+                        this.target.offer.method,
+                        this.target.project_default,
+                    );
+                    Ok(state)
+                }
+                Err(error) => Err(super::detail::reason(&error)),
             });
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1090,15 +1084,11 @@ impl MergeDialog {
             Lifecycle::Merge
         };
         let task = target.command(action, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.sending = false;
-                window.close_dialog(cx);
-                target.answered(kind, &result, window, cx);
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            this.sending = false;
+            window.close_dialog(cx);
+            target.answered(kind, &result, window, cx);
+        });
     }
 
     fn credits_shown(&self) -> bool {
@@ -1137,8 +1127,7 @@ impl MergeDialog {
 
 pub(super) fn open_on_host_button(id: &'static str, host_name: &str, url: String) -> Button {
     Button::new(id)
-        .ghost()
-        .xsmall()
+        .ghost_xs()
         .label(crate::tr!(
             "pull_requests.open_on_host",
             host_name = host_name
@@ -1677,9 +1666,7 @@ pub(super) fn primary_element(
             .child(Icon::new(icon))
             .child(crate::widgets::fade_text(label));
         match tooltip {
-            Some(tooltip) => chip
-                .with_tooltip(move |_, _| crate::widgets::tooltip::Tooltip::new(tooltip.clone()))
-                .into_any_element(),
+            Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
             None => chip.into_any_element(),
         }
     };

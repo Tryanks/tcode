@@ -1,14 +1,11 @@
 use std::collections::HashSet;
 
+use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Textarea, TextareaState};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
     Task, Window, div, prelude::FluentBuilder as _, px,
@@ -16,7 +13,7 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 use tcode_core::git::{GitAction, GitFileEntry, feature_branch_name, included_paths};
 
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::store::WorkspaceStore;
 
 pub struct CommitDialog {
@@ -104,7 +101,7 @@ impl CommitDialog {
                     Ok(text) => {
                         message.update(cx, |state, cx| state.set_value(text, window, cx));
                     }
-                    Err(error) => window.push_notification(Notification::error(error), cx),
+                    Err(error) => window.notify_error(error, cx),
                 }
                 cx.notify();
             });
@@ -335,8 +332,7 @@ impl Render for CommitDialog {
             ))
             .child(
                 Button::new("commit-regenerate")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Undo)
                     .label(if self.generating {
                         crate::tr!("git.commit.generating")

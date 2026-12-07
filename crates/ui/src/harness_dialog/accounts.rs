@@ -78,8 +78,7 @@ impl HarnessDialog {
                 actions = actions.child(
                     Button::new("harness-add-account")
                         .debug_selector(|| "harness-add-account".into())
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.harness.add_account"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -91,8 +90,7 @@ impl HarnessDialog {
                 actions = actions.child(
                     Button::new("harness-add-endpoint")
                         .debug_selector(|| "harness-add-endpoint".into())
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.harness.add_endpoint"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -341,8 +339,7 @@ impl HarnessDialog {
                 .when(manages, |row| {
                     row.child(
                         Button::new("harness-sign-out")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!("providers.login.sign_out"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm_sign_out(sign_out_id.clone(), window, cx)

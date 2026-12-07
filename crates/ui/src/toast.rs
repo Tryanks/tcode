@@ -1,12 +1,12 @@
 use crate::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
+use crate::icon::IconName;
 use crate::overlay::{Notification, NotificationType};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::spinner::Spinner;
-use crate::{icon::IconName, sizing::Sizable as _};
 use gpui::{
     App, ClipboardItem, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
     Styled as _, Window, div, prelude::FluentBuilder as _,
@@ -99,8 +99,7 @@ pub fn notification(
                 };
                 content = content.child(
                     Button::new(("toast-detail-toggle", id as usize))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(toggle_label)
                         .on_click(window.listener_for(&expanded, |expanded, _, _, cx| {
                             *expanded = !*expanded;
@@ -133,8 +132,7 @@ pub fn notification(
                         h_flex().justify_end().child(
                             Button::new(("toast-copy", id as usize))
                                 .debug_selector(|| "toast-copy".into())
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .icon(IconName::Copy)
                                 .label(crate::tr!("toast.copy_error"))
                                 .on_click(move |_, _, cx| {

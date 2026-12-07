@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
@@ -108,8 +109,7 @@ pub(super) fn icon_action(
     tooltip: impl Into<SharedString>,
 ) -> Button {
     Button::new(id)
-        .ghost()
-        .xsmall()
+        .ghost_xs()
         .compact()
         .icon(icon)
         .tooltip(tooltip)
@@ -396,18 +396,14 @@ impl PullRequestView {
         let task = self.store.update(cx, |store, cx| {
             store.read_pull_request(session.clone(), key.clone(), read, answer, cx)
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                let at = crate::time::now_secs(cx);
-                let result = result.map(|(data, fresh_for)| (data, at.saturating_add(fresh_for)));
-                if let Some(page) = this.pages.get_mut(&(session, key)) {
-                    land(page, result, at);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_then(task, move |this, result, cx| {
+            let at = crate::time::now_secs(cx);
+            let result = result.map(|(data, fresh_for)| (data, at.saturating_add(fresh_for)));
+            if let Some(page) = this.pages.get_mut(&(session, key)) {
+                land(page, result, at);
+            }
+            cx.notify();
+        });
     }
 
     pub(super) fn read_files(&mut self, cx: &mut Context<Self>) {
@@ -741,42 +737,38 @@ impl PullRequestView {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(_) => {
-                    match tab {
-                        Tab::Files => {
-                            this.read_files(cx);
-                            this.read_viewed(cx);
-                            this.read_conversation(cx);
-                        }
-                        Tab::Conversation => this.read_conversation(cx),
+        cx.spawn_in_then(window, task, move |this, result, window, cx| match result {
+            Ok(_) => {
+                match tab {
+                    Tab::Files => {
+                        this.read_files(cx);
+                        this.read_viewed(cx);
+                        this.read_conversation(cx);
                     }
-                    cx.notify();
+                    Tab::Conversation => this.read_conversation(cx),
                 }
-                Err(error) => {
-                    if let Some(page) = this.page_mut() {
-                        page.refreshing = false;
+                cx.notify();
+            }
+            Err(error) => {
+                if let Some(page) = this.page_mut() {
+                    page.refreshing = false;
+                }
+                let failed = match this.loaded_at() {
+                    Some(loaded) => {
+                        crate::tr!(
+                            "pull_requests.detail.refresh_failed",
+                            ago = ago(loaded, crate::time::now_secs(cx))
+                        )
                     }
-                    let failed = match this.loaded_at() {
-                        Some(loaded) => {
-                            crate::tr!(
-                                "pull_requests.detail.refresh_failed",
-                                ago = ago(loaded, crate::time::now_secs(cx))
-                            )
-                        }
-                        None => crate::tr!("pull_requests.detail.refresh_failed_unloaded"),
-                    };
-                    window.push_notification(
-                        Notification::warning(failed.into_owned() + " " + &reason(&error)),
-                        cx,
-                    );
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+                    None => crate::tr!("pull_requests.detail.refresh_failed_unloaded"),
+                };
+                window.push_notification(
+                    Notification::warning(failed.into_owned() + " " + &reason(&error)),
+                    cx,
+                );
+                cx.notify();
+            }
+        });
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
@@ -890,13 +882,11 @@ impl PullRequestView {
                             .overflow_hidden()
                             .font_family(cx.theme().mono_font_family.clone())
                             .child(crate::widgets::fade_text(format!("{base} ← {head}")))
-                            .with_tooltip(move |_, _| {
-                                Tooltip::new(crate::tr!(
-                                    "pull_requests.detail.merging_into",
-                                    head = head.clone(),
-                                    base = base.clone()
-                                ))
-                            }),
+                            .with_text_tooltip(crate::tr!(
+                                "pull_requests.detail.merging_into",
+                                head = head.clone(),
+                                base = base.clone()
+                            )),
                     ),
                 )
                 .children(
@@ -1046,13 +1036,11 @@ impl PullRequestView {
                     div()
                         .id("pr-detail-watch")
                         .child(Icon::new(IconName::Eye).text_color(muted))
-                        .with_tooltip(move |_, _| {
-                            Tooltip::new(crate::tr!(if paused {
-                                "pull_requests.watching_paused_tooltip"
-                            } else {
-                                "pull_requests.watching_tooltip"
-                            }))
-                        }),
+                        .with_text_tooltip(crate::tr!(if paused {
+                            "pull_requests.watching_paused_tooltip"
+                        } else {
+                            "pull_requests.watching_tooltip"
+                        })),
                 ),
             );
         }
@@ -1279,8 +1267,7 @@ impl PullRequestView {
                 )
                 .child(
                     Button::new("pr-title-cancel")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .disabled(saving)
                         .label(crate::tr!("pull_requests.compose.cancel"))
                         .on_click(cx.listener(|this, _, _, cx| this.cancel_title(cx))),
@@ -1557,11 +1544,7 @@ impl PullRequestView {
                     .small()
                     .compact()
                     .icon(IconName::Ellipsis)
-                    .aria_label(crate::tr!(
-                        "pull_requests.actions_for",
-                        number = key.number.to_string()
-                    ))
-                    .tooltip(crate::tr!(
+                    .aria_tooltip(crate::tr!(
                         "pull_requests.actions_for",
                         number = key.number.to_string()
                     ))
@@ -1928,8 +1911,7 @@ impl PullRequestView {
                 &credential,
                 Some(
                     Button::new("pr-detail-settings")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.open_settings"))
                         .on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(super::OpenSourceControl), cx)
@@ -1984,8 +1966,7 @@ impl PullRequestView {
                 &unlinked,
                 relink.map(|(url, key)| {
                     Button::new("pr-detail-relink")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.relink"))
                         .on_click(move |_, window, cx| {
                             window.dispatch_action(
@@ -2030,8 +2011,7 @@ impl PullRequestView {
                 &stale,
                 Some(
                     Button::new("pr-detail-retry")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.detail.retry"))
                         .on_click(cx.listener(|this, _, _, cx| this.retry(cx)))
                         .into_any_element(),

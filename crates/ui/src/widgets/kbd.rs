@@ -102,11 +102,7 @@ impl Kbd {
     }
 }
 
-impl Styled for Kbd {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Kbd => style);
 
 impl RenderOnce for Kbd {
     fn render(self, _: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {

@@ -932,12 +932,8 @@ impl AppShell {
         let open = match Attachment::open(target, local, self.client.clone(), cx) {
             Ok(open) => open?,
             Err(error) => {
-                window.push_notification(
-                    Notification::error(crate::tr!(
-                        "errors.outbox_unreadable",
-                        host = name,
-                        error = error
-                    )),
+                window.notify_error(
+                    crate::tr!("errors.outbox_unreadable", host = name, error = error),
                     cx,
                 );
                 return None;

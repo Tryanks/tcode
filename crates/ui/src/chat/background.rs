@@ -21,7 +21,7 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
+use crate::widgets::tooltip::TooltipTrigger as _;
 
 #[derive(Clone, PartialEq)]
 pub(in crate::chat) struct Background {
@@ -346,12 +346,10 @@ pub(in crate::chat) fn controls(
             .whitespace_nowrap()
             .child(clock)
             .when(first_seen, |clock| {
-                clock.with_tooltip(move |_, _| {
-                    Tooltip::new(crate::tr!(
-                        "background.first_seen",
-                        harness = harness.as_str()
-                    ))
-                })
+                clock.with_text_tooltip(crate::tr!(
+                    "background.first_seen",
+                    harness = harness.as_str()
+                ))
             })
     });
     let state = crate::motion::cross_fade_part(
@@ -388,8 +386,7 @@ pub(in crate::chat) fn controls(
             let selector = format!("background-stop-{id}");
             let button = Button::new(crate::ss!("{key}-stop"))
                 .debug_selector(move || selector.clone())
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .touch(place.touch)
                 .tooltip(crate::tr!("background.stop_task"));
             let button = if place.touch {

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -40,7 +41,6 @@ use crate::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         spinner::Spinner,
-        tooltip::Tooltip,
     },
 };
 
@@ -383,9 +383,7 @@ pub(super) fn operation_chip(
             .on_click(move |_, window, cx| open_progress(target.clone(), window, cx))
             .child(chip())
             .into_any_element(),
-            None => chip()
-                .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
-                .into_any_element(),
+            None => chip().with_text_tooltip(tooltip).into_any_element(),
         };
     };
     let id = id.clone();
@@ -457,8 +455,7 @@ pub(super) fn operation_chip(
                         )
                         .child(
                             Button::new("pr-stack-copy-id")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .compact()
                                 .icon(IconName::Copy)
                                 .tooltip(tr("copy_id"))
@@ -579,8 +576,7 @@ pub(super) fn map_selector(
         .ghost()
         .outline()
         .compact()
-        .aria_label(accessible.clone())
-        .tooltip(accessible)
+        .aria_tooltip(accessible)
         .child(
             h_flex()
                 .gap_1p5()
@@ -660,8 +656,7 @@ fn map_content(
         )))
         .child(
             Button::new("pr-stack-about")
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .compact()
                 .icon(IconName::CircleQuestionMark)
                 .aria_label(tr("about"))
@@ -680,8 +675,7 @@ fn map_content(
             .child(tr("note"))
             .child(
                 Button::new("pr-stack-docs")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::ExternalLink)
                     .label(tr("docs_link"))
                     .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL)),
@@ -962,7 +956,7 @@ pub(super) fn caption(
                 .id(crate::ss!("pr-stack-{}", stack.id))
                 .gap_2()
                 .items_center()
-                .with_tooltip(|_, _| Tooltip::new(crate::tr!("pull_requests.stack_tooltip")))
+                .with_text_tooltip(crate::tr!("pull_requests.stack_tooltip"))
                 .child(Icon::new(IconName::Layers))
                 .child(crate::widgets::fade_flex(crate::tr!(
                     "pull_requests.stack_caption",
@@ -995,8 +989,7 @@ pub(super) fn caption(
                 .child(tr("note_short"))
                 .child(
                     Button::new(crate::ss!("pr-stack-docs-{}", stack.id))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .compact()
                         .icon(IconName::ExternalLink)
                         .label(tr("about"))
@@ -1533,9 +1526,7 @@ fn layer_row(
                     .child(crate::widgets::fade_text(
                         head.as_deref().map(short).unwrap_or_else(|| "—".into()),
                     ))
-                    .when_some(head, |cell, head| {
-                        cell.with_tooltip(move |_, _| Tooltip::new(head.clone()))
-                    }),
+                    .when_some(head, |cell, head| cell.with_text_tooltip(head)),
             )
         })
         .child(div().flex_none().text_secondary(false, cx).child(tag))
@@ -1584,24 +1575,20 @@ impl MergeStackDialog {
                 cx,
             )
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.state = Some(match result {
-                    Ok((state, _)) => {
-                        this.method = super::lifecycle::merge_method(
-                            &state.merge_methods,
-                            this.target.offer.method,
-                            this.project_default,
-                        );
-                        Ok(state)
-                    }
-                    Err(error) => Err(super::detail::reason(&error)),
-                });
-                cx.notify();
+        cx.spawn_then(task, move |this, result, cx| {
+            this.state = Some(match result {
+                Ok((state, _)) => {
+                    this.method = super::lifecycle::merge_method(
+                        &state.merge_methods,
+                        this.target.offer.method,
+                        this.project_default,
+                    );
+                    Ok(state)
+                }
+                Err(error) => Err(super::detail::reason(&error)),
             });
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn scope(
@@ -1687,24 +1674,16 @@ impl MergeStackDialog {
             cx,
         );
         let target = self.target.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.sending = false;
-                if let Some(notice) = finish_stack_answer(
-                    &target,
-                    (stack, &layers, &base, false),
-                    &result,
-                    window,
-                    cx,
-                ) {
-                    this.notice = Some(notice);
-                }
-                (target.done)(&result, window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            this.sending = false;
+            if let Some(notice) =
+                finish_stack_answer(&target, (stack, &layers, &base, false), &result, window, cx)
+            {
+                this.notice = Some(notice);
+            }
+            (target.done)(&result, window, cx);
+            cx.notify();
+        });
     }
 }
 
@@ -2166,17 +2145,13 @@ impl RebaseStackDialog {
                 cx,
             )
         });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.state = Some(match result {
-                    Ok((state, _)) => Ok(state),
-                    Err(error) => Err(super::detail::reason(&error)),
-                });
-                cx.notify();
+        cx.spawn_then(task, move |this, result, cx| {
+            this.state = Some(match result {
+                Ok((state, _)) => Ok(state),
+                Err(error) => Err(super::detail::reason(&error)),
             });
-        })
-        .detach();
+            cx.notify();
+        });
     }
 
     fn unmerged(
@@ -2242,22 +2217,18 @@ impl RebaseStackDialog {
             cx,
         );
         let target = self.target.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.sending = false;
-                if result == PullRequestActionResult::RebaseStarted {
-                    this.started = true;
-                } else if let Some(notice) =
-                    finish_stack_answer(&target, (stack, &layers, &base, true), &result, window, cx)
-                {
-                    this.notice = Some(notice);
-                }
-                (target.done)(&result, window, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, task, move |this, result, window, cx| {
+            this.sending = false;
+            if result == PullRequestActionResult::RebaseStarted {
+                this.started = true;
+            } else if let Some(notice) =
+                finish_stack_answer(&target, (stack, &layers, &base, true), &result, window, cx)
+            {
+                this.notice = Some(notice);
+            }
+            (target.done)(&result, window, cx);
+            cx.notify();
+        });
     }
 
     fn confirm_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2730,8 +2701,7 @@ fn progress_view(
                     .children(ask)
                     .children(url.map(|url| {
                         Button::new("pr-stack-open-failed")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::ExternalLink)
                             .label(stack_tr!("open_layer", number = failed))
                             .on_click(move |_, _, cx| cx.open_url(&url))

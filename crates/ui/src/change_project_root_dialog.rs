@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
@@ -199,18 +200,14 @@ impl ChangeProjectRootDialog {
         let change = self.store.update(cx, |store, cx| {
             store.set_project_root(project_id, PathBuf::from(typed), move_files, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let response = change.await;
-            let _ = this.update_in(cx, |dialog, window, cx| {
-                dialog.busy = false;
-                match response {
-                    Ok(CommandResponse::Unit) => window.close_dialog(cx),
-                    Ok(other) => dialog.fail(format!("unexpected response: {other:?}"), cx),
-                    Err(error) => dialog.fail(error.message, cx),
-                }
-            });
-        })
-        .detach();
+        cx.spawn_in_then(window, change, move |dialog, response, window, cx| {
+            dialog.busy = false;
+            match response {
+                Ok(CommandResponse::Unit) => window.close_dialog(cx),
+                Ok(other) => dialog.fail(format!("unexpected response: {other:?}"), cx),
+                Err(error) => dialog.fail(error.message, cx),
+            }
+        });
     }
 
     fn fail(&mut self, reason: String, cx: &mut Context<Self>) {

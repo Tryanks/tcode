@@ -16,11 +16,10 @@ use crate::icon::IconName;
 use crate::material::CHAT_SIDE_GRIP;
 use crate::motion::Colour;
 use crate::motion::owned::Owned;
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 
 pub(crate) fn agent_host(
     chat: &WeakEntity<ChatView>,
@@ -1118,8 +1117,7 @@ impl ChatView {
                         Button::new("side-back")
                             .motion(&self.motion)
                             .debug_selector(|| "side-back".into())
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .icon(IconName::ArrowLeft)
                             .max_w(px(BACK_WIDEST))
                             .children(label)
@@ -1153,11 +1151,9 @@ impl ChatView {
                     Button::new("side-close")
                         .motion(&self.motion)
                         .debug_selector(|| "side-close".into())
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(IconName::Close)
-                        .aria_label(name.clone())
-                        .tooltip(name)
+                        .aria_tooltip(name)
                         .on_click(close),
                 )
             });

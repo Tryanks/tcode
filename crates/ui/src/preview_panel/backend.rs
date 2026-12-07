@@ -375,22 +375,24 @@ impl PreviewPanel {
                     .fade(crate::widgets::Spinner::new().color(cx.theme().muted_foreground))
                     .into_any_element()
             });
-        crate::any_vec![
+        vec![
             toolbar_icon_button(
                 "preview-back",
                 IconName::ArrowLeft,
                 crate::tr!("preview.back"),
                 compact,
             )
-            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx))),
+            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+            .into_any_element(),
             toolbar_icon_button(
                 "preview-forward",
                 IconName::ArrowRight,
                 crate::tr!("preview.forward"),
                 compact,
             )
-            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx))),
-            reload
+            .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
+            .into_any_element(),
+            reload.into_any_element(),
         ]
         .into_iter()
         .chain(spinner)

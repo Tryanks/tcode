@@ -22,7 +22,7 @@ use crate::material::CARD_INSET;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
+use crate::widgets::tooltip::TooltipTrigger as _;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
@@ -490,7 +490,7 @@ fn mark(
                         .id(crate::ss!("{id}-background"))
                         .flex_none()
                         .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
-                        .with_tooltip(|_, _| Tooltip::new(crate::tr!("tools.status.background")))
+                        .with_text_tooltip(crate::tr!("tools.status.background"))
                         .into_any_element();
                 }
                 Glyph::Settled => {}

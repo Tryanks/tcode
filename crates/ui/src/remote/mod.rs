@@ -62,13 +62,10 @@ struct MoveHost {
     earlier: bool,
 }
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_hosts, no_json)]
-struct ForgetHost(String);
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_hosts, no_json)]
-struct SetHostLabel(String);
+crate::actions!(tcode_hosts =>
+    struct ForgetHost(String);
+    struct SetHostLabel(String);
+);
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_hosts, no_json)]
@@ -182,11 +179,11 @@ pub(crate) fn open_host_path_in_zed(
         return;
     };
     let Some((machine, tunnels)) = store.read(cx).machine_tunnels() else {
-        window.push_notification(
-            Notification::error(crate::tr!(
+        window.notify_error(
+            crate::tr!(
                 "editor.zed.pipe_not_connected",
                 machine = store.read(cx).host_title()
-            )),
+            ),
             cx,
         );
         return;
@@ -218,17 +215,16 @@ pub(crate) fn open_host_path_in_zed(
                     };
                     confirm_and_open(editor, target, machine.title().to_owned(), window, cx);
                 }
-                Ok(None) => window.push_notification(
-                    Notification::error(crate::tr!(
+                Ok(None) => window.notify_error(
+                    crate::tr!(
                         "editor.zed.open_failed",
                         error = crate::tr!("editor.zed.windows_outside_home")
-                    )),
+                    ),
                     cx,
                 ),
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!("editor.zed.open_failed", error = error)),
-                    cx,
-                ),
+                Err(error) => {
+                    window.notify_error(crate::tr!("editor.zed.open_failed", error = error), cx)
+                }
             });
         })
         .detach();
@@ -352,18 +348,11 @@ fn report<T: 'static>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window
-        .spawn(cx, async move |cx| {
-            if let Err(error) = task.await {
-                let _ = cx.update(|window, cx| {
-                    window.push_notification(
-                        Notification::error(crate::tr!(failed, error = error)),
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
+    window.report_err(
+        task,
+        move |error| crate::tr!(failed, error = error).into(),
+        cx,
+    );
 }
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -700,12 +689,12 @@ impl RemotePanel {
             }
             let attachment = cx.global::<ClientAttachment>();
             if let Err(error) = attachment.save_host(host.clone()) {
-                window.push_notification(
-                    Notification::error(crate::tr!(
+                window.notify_error(
+                    crate::tr!(
                         "hosts.pair.unsaved",
                         name = host.title(),
                         error = error.to_string()
-                    )),
+                    ),
                     cx,
                 );
             }
@@ -1803,12 +1792,12 @@ impl RemotePanel {
             crate::tr_s!("hosts.forget"),
             move |window, cx| {
                 if let Err(error) = cx.global::<ClientAttachment>().remove_host(&id) {
-                    window.push_notification(
-                        Notification::error(crate::tr!(
+                    window.notify_error(
+                        crate::tr!(
                             "hosts.forget_failed",
                             name = name.as_str(),
                             error = error.to_string()
-                        )),
+                        ),
                         cx,
                     );
                 }

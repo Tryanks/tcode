@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
@@ -20,7 +21,7 @@ use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceI
 
 use super::{open_input_dialog, report};
 use crate::icon::Icon;
-use crate::overlay::{DialogActions, Notification, OverlayExt as _};
+use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::store::{HostKey, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -279,18 +280,14 @@ impl Spaces {
                 };
                 self.refreshing = true;
                 let generation = self.generation;
-                cx.spawn(async move |this, cx| {
-                    let result = task.await;
-                    let _ = this.update(cx, |spaces, cx| {
-                        spaces.refreshing = false;
-                        if let Ok(state) = result
-                            && spaces.generation == generation
-                        {
-                            spaces.set_state(Some(state), cx);
-                        }
-                    });
-                })
-                .detach();
+                cx.spawn_then(task, move |spaces, result, cx| {
+                    spaces.refreshing = false;
+                    if let Ok(state) = result
+                        && spaces.generation == generation
+                    {
+                        spaces.set_state(Some(state), cx);
+                    }
+                });
             }
         }
     }
@@ -690,7 +687,7 @@ pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> impl
                 .path("icons/users.svg")
                 .text_color(cx.theme().muted_foreground),
         )
-        .with_tooltip(move |_, _| crate::widgets::Tooltip::new(tooltip.clone()))
+        .with_text_tooltip(tooltip)
 }
 
 type Created = Rc<dyn Fn(&SpaceInfo, &mut Window, &mut App)>;
@@ -739,10 +736,9 @@ pub(crate) fn open_create(
                     let result = task.await;
                     let _ = cx.update(|window, cx| match result {
                         Ok(space) => on_created(&space, window, cx),
-                        Err(error) => window.push_notification(
-                            Notification::error(crate::tr!("spaces.failed", error = error)),
-                            cx,
-                        ),
+                        Err(error) => {
+                            window.notify_error(crate::tr!("spaces.failed", error = error), cx)
+                        }
                     });
                 })
                 .detach();
@@ -823,7 +819,7 @@ fn open_shared(
 
 fn copy_link(link: String, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(link));
-    window.push_notification(Notification::info(crate::tr!("spaces.link.copied")), cx);
+    window.notify_info(crate::tr!("spaces.link.copied"), cx);
 }
 
 fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedString> {
@@ -1004,7 +1000,6 @@ mod section {
     use crate::material::{group_caption, group_row};
     use crate::scroll::ScrollableElement as _;
     use crate::settings_rows::{ToggleRow, row_frame, settings_group};
-    use crate::sizing::Sizable as _;
     use crate::widgets::checkbox::Checkbox;
     use crate::widgets::menu::DropdownMenu as _;
     use gpui::StatefulInteractiveElement as _;
@@ -1453,8 +1448,7 @@ mod section {
                                     (label, items)
                                 };
                             Button::new(crate::ss!("space-models-{space_id}-{}", choice.profile_id))
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(label)
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for (label, checked, action) in &items {
@@ -1715,8 +1709,7 @@ mod section {
                         .when(removed, |chip| chip.italic())
                         .child(
                             Button::new(crate::ss!("space-unshare-{space_id}-{project_id}"))
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .icon(IconName::Close)
                                 .aria_label(crate::tr!("spaces.projects.remove", name = label))
                                 .on_click(cx.listener(move |dialog, _, window, cx| {
@@ -2282,8 +2275,7 @@ mod machines {
                                 .outline()
                                 .compact()
                                 .icon(IconName::Copy)
-                                .aria_label(crate::tr!("spaces.link.copy"))
-                                .tooltip(crate::tr!("spaces.link.copy"))
+                                .aria_tooltip(crate::tr!("spaces.link.copy"))
                                 .on_click(move |_, window, cx| copy_link(link.clone(), window, cx))
                         }
                         Control::Fix(dead) => {

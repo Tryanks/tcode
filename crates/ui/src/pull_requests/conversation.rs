@@ -717,8 +717,7 @@ impl PullRequestView {
             .child({
                 let host_name = self.host_name(cx);
                 Button::new(crate::ss!("pr-comment-menu-{}", comment.id))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .compact()
                     .icon(IconName::Ellipsis)
                     .dropdown_menu(move |mut menu, _, _| {
@@ -1020,8 +1019,7 @@ impl PullRequestView {
                     body.child(
                         div().pt_1().child(
                             Button::new(crate::ss!("pr-comment-more-{id}"))
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(if expanded {
                                     crate::tr!("pull_requests.conversation.show_less")
                                 } else {
@@ -1286,8 +1284,7 @@ impl PullRequestView {
                 let id = id.clone();
                 head.child(
                     Button::new(crate::ss!("pr-thread-show-{}", thread.id))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.files.show_in_conversation"))
                         .on_click(cx.listener(move |this, _, _, cx| this.show_thread(&id, cx))),
                 )
@@ -1295,8 +1292,7 @@ impl PullRequestView {
             .when(!inline && current, |head| {
                 head.child(
                     Button::new(crate::ss!("pr-thread-files-{}", thread.id))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.conversation.view_in_files"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.show_in_files(&thread_for_files, cx)
@@ -1425,8 +1421,7 @@ impl PullRequestView {
             card = card.child(
                 div().px(px(material::CARD_INSET)).child(
                     Button::new(crate::ss!("pr-thread-more-{}", thread.id))
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .disabled(loading)
                         .label(if loading {
                             crate::tr!("pull_requests.conversation.loading")
@@ -1610,8 +1605,7 @@ impl PullRequestView {
         let id = thread.id.clone();
         let busy = self.busy(&format!("resolve {id}"));
         Button::new(crate::ss!("pr-thread-resolve-{id}"))
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .loading(busy)
             .icon(if resolved {
                 IconName::RotateCcw
@@ -1759,8 +1753,7 @@ impl PullRequestView {
                     )))
                     .children(url.map(|url| {
                         Button::new("pr-capped-open")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!(
                                 "pull_requests.open_on_host",
                                 host_name = &host_name
@@ -2002,8 +1995,7 @@ fn media_stand_in(
     let muted = cx.theme().muted_foreground;
     let open = |label: SharedString, url: String| {
         Button::new(crate::ss!("pr-media-open-{url}"))
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(IconName::ExternalLink)
             .label(label)
             .on_click(move |_, _, cx| cx.open_url(&url))

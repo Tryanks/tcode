@@ -13,7 +13,7 @@ use super::qr::beside_qr;
 use super::report;
 use super::spaces::{Resolve, Spaces, SpacesObserver};
 use crate::material::{empty_row, group_row};
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::settings_rows::{ToggleRow, row_frame, row_labels, settings_group};
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
@@ -71,10 +71,7 @@ pub(super) fn invitation_card(
                         .label(crate::tr!("remote.invite.copy"))
                         .on_click(move |_, window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            window.push_notification(
-                                Notification::info(crate::tr!("remote.invite.copied")),
-                                cx,
-                            );
+                            window.notify_info(crate::tr!("remote.invite.copied"), cx);
                         }),
                 )
                 .child(new_invitation_button(on_new).ghost().outline()),

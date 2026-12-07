@@ -64,47 +64,17 @@ impl Popover {
             on_open_change: None,
         }
     }
+    crate::builders!(into => pub anchor(impl Into<Anchor>));
     pub fn bottom_sheet(mut self, title: impl Into<SharedString>) -> Self {
         self.sheet_title = Some(title.into());
         self
     }
-    pub fn anchor(mut self, anchor: impl Into<Anchor>) -> Self {
-        self.anchor = anchor.into();
-        self
-    }
-    pub fn mouse_button(mut self, button: MouseButton) -> Self {
-        self.mouse_button = button;
-        self
-    }
-    pub fn default_open(mut self, open: bool) -> Self {
-        self.default_open = open;
-        self
-    }
-    pub fn open(mut self, open: bool) -> Self {
-        self.open = Some(open);
-        self
-    }
-    pub fn overlay_closable(mut self, value: bool) -> Self {
-        self.overlay_closable = value;
-        self
-    }
-    pub fn appearance(mut self, value: bool) -> Self {
-        self.appearance = value;
-        self
-    }
-    pub fn open_on_hover(mut self) -> Self {
-        self.hover = true;
-        self
-    }
+    crate::builders!(val => pub mouse_button(MouseButton), pub default_open(bool), pub overlay_closable(bool), pub appearance(bool));
+    crate::builders!(some => pub open(bool));
+    crate::builders!(set => pub open_on_hover: hover = true);
+    crate::builders!(rc => pub on_open_change(impl Fn(&bool, &mut Window, &mut App) + 'static));
     pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
         self.tracked_focus = Some(focus.clone());
-        self
-    }
-    pub fn on_open_change(
-        mut self,
-        callback: impl Fn(&bool, &mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.on_open_change = Some(Rc::new(callback));
         self
     }
     pub fn trigger(mut self, trigger: super::Button) -> Self {
@@ -142,11 +112,7 @@ impl ParentElement for Popover {
         self.children.extend(elements);
     }
 }
-impl Styled for Popover {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Popover => style);
 
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {

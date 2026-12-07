@@ -1,4 +1,5 @@
 use super::*;
+use crate::ContextSpawnExt as _;
 use crate::panes::MovedAway;
 use crate::store::{HostKey, ThreadKey};
 use crate::toast::{ToastAction, ToastKind};
@@ -196,9 +197,10 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let answer = store.update(cx, |store, cx| store.moved_thread(thread_id.clone(), cx));
-        cx.spawn_in(window, async move |this, cx| {
-            let answer = answer.await;
-            let _ = this.update_in(cx, |shell, window, cx| match answer {
+        cx.spawn_in_then(
+            window,
+            answer,
+            move |shell, answer, window, cx| match answer {
                 Ok(Some(machine)) => shell.follow_machine_thread(
                     MachineThread {
                         machine,
@@ -212,9 +214,8 @@ impl AppShell {
                 ),
                 Ok(None) => unplaced(None, window, cx),
                 Err(error) => unplaced(Some(error), window, cx),
-            });
-        })
-        .detach();
+            },
+        );
     }
 
     pub(super) fn follow_machine_thread(

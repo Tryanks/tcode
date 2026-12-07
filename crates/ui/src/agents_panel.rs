@@ -24,27 +24,18 @@ use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::Tooltip;
 use gpui_base::PopoverState;
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentOpen(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentStop(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentSettle(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentCancel(String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentStopBackground(String);
+crate::actions!(tcode_agents =>
+    struct AgentOpen(String);
+    struct AgentStop(String);
+    struct AgentSettle(String);
+    struct AgentCancel(String);
+    struct AgentStopBackground(String);
+);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_agents, no_json)]
 struct AgentRemoteOp {
@@ -1419,8 +1410,7 @@ impl Entries {
                                 |(index, (icon, label, action))| {
                                     let action = action.boxed_clone();
                                     Button::new(crate::ss!("agent-action-{}-{index}", row.key))
-                                        .ghost()
-                                        .xsmall()
+                                        .ghost_xs()
                                         .icon(Icon::new(icon.clone()).text_color(muted))
                                         .aria_label(label.clone())
                                         .tooltip(label.clone())
@@ -1595,11 +1585,9 @@ impl Entries {
                 })
             })
             .when_some(row.closed.clone(), |row_el, closed| {
-                row_el.with_tooltip(move |_, _| Tooltip::new(closed.to_string()))
+                row_el.with_text_tooltip(closed.to_string())
             })
-            .when_some(readonly, |row_el, text| {
-                row_el.with_tooltip(move |_, _| Tooltip::new(text.clone()))
-            })
+            .when_some(readonly, |row_el, text| row_el.with_text_tooltip(text))
             .into_any_element();
         match (origins, origin) {
             (Some(origins), Some(origin)) => origins

@@ -417,8 +417,7 @@ impl PullRequestView {
                         let view = view.clone();
                         let restore = restore.clone();
                         Button::new("pr-pending-undo")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!("pull_requests.review.undo"))
                             .on_click(move |_, window, cx| {
                                 view.update(cx, |view, cx| {
@@ -615,8 +614,7 @@ impl PullRequestView {
         .when(!compact && !kept.leaving(), |bar| {
             bar.child(
                 Button::new("pr-review-discard")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .label(crate::tr!("pull_requests.review.discard"))
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_discard(window, cx))),
             )
@@ -1018,8 +1016,7 @@ impl PullRequestView {
                 crate::tr_s!("pull_requests.review.uncertain_notice"),
                 vec![
                     Button::new("pr-review-refresh")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.review.refresh"))
                         .on_click(move |_, window, cx| {
                             refresh_view.update(cx, |view, cx| view.refresh(window, cx))
@@ -1066,8 +1063,7 @@ impl PullRequestView {
                         }))
                         .child(
                             Button::new("pr-review-show")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(crate::tr!("pull_requests.review.show"))
                                 .on_click(move |_, _, cx| {
                                     show_view.update(cx, |view, cx| {
@@ -1117,8 +1113,7 @@ impl PullRequestView {
                     .when(compact && draft.is_some(), |footer| {
                         footer.child(
                             Button::new("pr-review-sheet-discard")
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .label(crate::tr!("pull_requests.review.discard"))
                                 .on_click(move |_, window, cx| {
                                     discard_view
@@ -1160,8 +1155,7 @@ impl PullRequestView {
                 )))
                 .child(
                     Button::new("pr-review-line-finish")
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("pull_requests.review.finish"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(page) = this.page_mut() {

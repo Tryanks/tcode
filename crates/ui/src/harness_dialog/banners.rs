@@ -56,8 +56,7 @@ impl HarnessDialog {
                     )
                     .child(
                         Button::new("harness-copy-diagnostic")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!("providers.harness.copy_diagnostic"))
                             .on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(diagnostic.clone()))

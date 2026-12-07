@@ -1,4 +1,5 @@
 use super::{Platform, Standing, mark, noun};
+use crate::ContextSpawnExt as _;
 use crate::{
     icon::{Icon, IconName},
     overlay::{DialogActions, OverlayExt as _},
@@ -7,7 +8,7 @@ use crate::{
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{
-        Tooltip, TooltipTrigger as _,
+        TooltipTrigger as _,
         button::{Button, ButtonVariants as _},
         choice::{Choice, ChoiceGroup},
         input::{Input, InputEvent, InputState},
@@ -175,25 +176,21 @@ impl HostEditor {
         let asked = self.store.update(cx, |store, cx| {
             store.verify_host_token(host, token, email, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let response = asked.await;
-            let _ = this.update_in(cx, |editor, window, cx| {
-                editor.verifying = false;
-                editor.answer = Some(match response {
-                    Ok(CommandResponse::TokenCheck(check)) => Answer::Checked(check),
-                    Ok(other) => Answer::Failed(format!("{other:?}")),
-                    Err(error) => Answer::Failed(error.message),
-                });
-                if editor.accepted().is_some() {
-                    editor
-                        .token
-                        .update(cx, |input, cx| input.set_value("", window, cx));
-                    editor.replacing = false;
-                }
-                cx.notify();
+        cx.spawn_in_then(window, asked, move |editor, response, window, cx| {
+            editor.verifying = false;
+            editor.answer = Some(match response {
+                Ok(CommandResponse::TokenCheck(check)) => Answer::Checked(check),
+                Ok(other) => Answer::Failed(format!("{other:?}")),
+                Err(error) => Answer::Failed(error.message),
             });
-        })
-        .detach();
+            if editor.accepted().is_some() {
+                editor
+                    .token
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+                editor.replacing = false;
+            }
+            cx.notify();
+        });
     }
 
     fn save_anyway(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1053,7 +1050,7 @@ impl HostEditor {
                 div()
                     .id("source-control-source")
                     .child(crate::widgets::fade_text(super::source_label(source)))
-                    .with_tooltip(move |_, _| Tooltip::new(tooltip.clone())),
+                    .with_text_tooltip(tooltip),
                 compact,
                 cx,
             ));

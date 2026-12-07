@@ -551,28 +551,11 @@ impl CrossFade {
         self
     }
 
-    pub(crate) fn fill(mut self) -> Self {
-        self.fill = true;
-        self
-    }
-
-    pub(crate) fn span(mut self) -> Self {
-        self.span = true;
-        self
-    }
-
-    pub(crate) fn column(mut self) -> Self {
-        self.column = true;
-        self
-    }
+    crate::builders!(flag => pub(crate) fill, pub(crate) span, pub(crate) column);
+    crate::builders!(some => pub(crate) keyboard(gpui::FocusHandle));
 
     pub(crate) fn stage(mut self, layer: usize) -> Self {
         self.staged = Some(layer);
-        self
-    }
-
-    pub(crate) fn keyboard(mut self, focus: gpui::FocusHandle) -> Self {
-        self.keyboard = Some(focus);
         self
     }
 

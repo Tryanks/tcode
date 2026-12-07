@@ -13,7 +13,7 @@ use gpui::{
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use serde::Deserialize;
 
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::OverlayExt as _;
 use crate::typography::TextRole as _;
 use crate::{
     icon::{Icon, IconName},
@@ -23,15 +23,11 @@ use crate::{
 
 const CONTEXT: &str = "TcodePopupMenu";
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct CopyText(pub String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenUrl(pub String);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenPath(pub String);
+crate::actions!(tcode_menu =>
+    pub struct CopyText(pub String);
+    pub struct OpenUrl(pub String);
+    pub struct OpenPath(pub String);
+);
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_menu, no_json)]
 pub struct OpenPathInZed {
@@ -44,10 +40,7 @@ pub struct RevealPath(pub String);
 
 pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
     if !matches!(crate::remote::open_in_editor(path, cx), Some(Ok(()))) {
-        window.push_notification(
-            Notification::error(crate::tr!("errors.zed_cli_missing")),
-            cx,
-        );
+        window.notify_error(crate::tr!("errors.zed_cli_missing"), cx);
     }
 }
 

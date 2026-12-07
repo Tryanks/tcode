@@ -8,7 +8,6 @@ use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
-use crate::widgets::tooltip::Tooltip;
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Div,
     ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
@@ -231,7 +230,7 @@ pub(crate) fn turn_working_indicator(
                             .text_color(warning)
                             .child(crate::icon::Icon::new(crate::icon::IconName::TriangleAlert))
                             .child(crate::widgets::fade_text(served.value.clone()))
-                            .with_tooltip(move |_, _| Tooltip::new(tooltip.clone())),
+                            .with_text_tooltip(tooltip),
                     )
                 }
                 None => div().into_any_element(),
@@ -361,7 +360,7 @@ fn turn_time_footer(
                         .debug_selector(move || selector.into())
                         .child(crate::widgets::fade_text(line).with_highlights(highlights))
                         .when_some(clause.tooltip, |text, tooltip| {
-                            text.with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
+                            text.with_text_tooltip(tooltip)
                         })
                 })),
         )

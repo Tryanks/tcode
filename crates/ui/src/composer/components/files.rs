@@ -160,12 +160,8 @@ impl Composer {
                     let name = file_name_of(&path);
                     match metadata {
                         Ok(metadata) => composer.admit_file(path, name, metadata, window, cx),
-                        Err(error) => window.push_notification(
-                            Notification::error(crate::tr!(
-                                "attach.read_failed",
-                                name = name,
-                                error = error
-                            )),
+                        Err(error) => window.notify_error(
+                            crate::tr!("attach.read_failed", name = name, error = error),
                             cx,
                         ),
                     }
@@ -202,10 +198,7 @@ impl Composer {
                 cx.notify();
             }
         } else if metadata.is_dir() {
-            window.push_notification(
-                Notification::error(crate::tr!("attach.directory_remote", name = name)),
-                cx,
-            );
+            window.notify_error(crate::tr!("attach.directory_remote", name = name), cx);
         } else {
             self.admit_upload(name, FileSource::Path(path), metadata.len(), window, cx);
         }
@@ -232,12 +225,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if size > MAX_UPLOAD_BYTES {
-            window.push_notification(
-                Notification::error(crate::tr!(
+            window.notify_error(
+                crate::tr!(
                     "attach.file_too_large",
                     name = name,
                     limit = format_size(MAX_UPLOAD_BYTES)
-                )),
+                ),
                 cx,
             );
             return;
@@ -247,13 +240,13 @@ impl Composer {
         let limit = crate::device::DevicePreferences::remote_attachment_limit_bytes(cx);
         match transfer_verdict(link, size, limit) {
             TransferVerdict::Send => self.start_new_upload(name, source, size, cx),
-            TransferVerdict::Reject => window.push_notification(
-                Notification::error(crate::tr!(
+            TransferVerdict::Reject => window.notify_error(
+                crate::tr!(
                     "attach.relay_rejected",
                     name = name,
                     size = format_size(size),
                     limit = format_size(limit)
-                )),
+                ),
                 cx,
             ),
             TransferVerdict::Confirm => {
@@ -488,28 +481,21 @@ impl Composer {
                     self.add_picked_file(file, window, cx);
                 }
                 tcode_client::host::DroppedEntry::Directory { name } => {
-                    window.push_notification(
-                        Notification::error(crate::tr!("attach.directory_remote", name = name)),
-                        cx,
-                    );
+                    window.notify_error(crate::tr!("attach.directory_remote", name = name), cx);
                 }
                 tcode_client::host::DroppedEntry::TooLarge { name } => {
-                    window.push_notification(
-                        Notification::error(crate::tr!(
+                    window.notify_error(
+                        crate::tr!(
                             "attach.file_too_large",
                             name = name,
                             limit = format_size(MAX_UPLOAD_BYTES)
-                        )),
+                        ),
                         cx,
                     );
                 }
                 tcode_client::host::DroppedEntry::Unreadable { name, error } => {
-                    window.push_notification(
-                        Notification::error(crate::tr!(
-                            "attach.read_failed",
-                            name = name,
-                            error = error
-                        )),
+                    window.notify_error(
+                        crate::tr!("attach.read_failed", name = name, error = error),
                         cx,
                     );
                 }
@@ -528,11 +514,11 @@ impl Composer {
                         composer.add_picked_file(file, window, cx);
                     }
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!(
+                Err(error) => window.notify_error(
+                    crate::tr!(
                         "attach.pick_failed",
                         error = crate::i18n::device_failure(&error)
-                    )),
+                    ),
                     cx,
                 ),
             });
@@ -554,11 +540,8 @@ impl Composer {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        window.push_notification(
-                            Notification::error(crate::tr!(
-                                "attach.files_failed",
-                                error = error.to_string()
-                            )),
+                        window.notify_error(
+                            crate::tr!("attach.files_failed", error = error.to_string()),
                             cx,
                         );
                     });
@@ -663,8 +646,7 @@ impl Composer {
         if failed {
             chip = chip.child(
                 Button::new(id("file-retry"))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .debug_selector(move || format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
                     .aria_label(crate::tr!("attach.retry"))
@@ -677,8 +659,7 @@ impl Composer {
         let remove = crate::tr_s!("attach.remove_file");
         chip.child(
             Button::new(id("file-x"))
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .debug_selector(move || format!("attached-file-remove-{index}"))
                 .icon(IconName::Close)
                 .aria_label(remove.clone())

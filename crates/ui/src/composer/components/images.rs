@@ -200,7 +200,7 @@ impl Composer {
     ) -> bool {
         self.sync_images_session(cx);
         if let Err(err) = validate_attachment(&name, &mime, 0) {
-            window.push_notification(Notification::error(attach_error_message(&err)), cx);
+            window.notify_error(attach_error_message(&err), cx);
             return false;
         }
         let store = self.workspace_store.read(cx);
@@ -280,13 +280,13 @@ impl Composer {
                         composer.pending_image_loads =
                             composer.pending_image_loads.saturating_sub(1);
                         cx.notify();
-                        window.push_notification(
-                            Notification::error(crate::tr!(
+                        window.notify_error(
+                            crate::tr!(
                                 "attach.relay_rejected",
                                 name = result_name,
                                 size = format_size(size as u64),
                                 limit = format_size(remote_limit)
-                            )),
+                            ),
                             cx,
                         );
                     }
@@ -358,7 +358,7 @@ impl Composer {
                 crate::tr_s!("errors.persist_event", error = err)
             }
         };
-        window.push_notification(Notification::error(message), cx);
+        window.notify_error(message, cx);
     }
 
     fn persist_image(
@@ -380,28 +380,24 @@ impl Composer {
         let task = self.workspace_store.update(cx, |store, cx| {
             store.save_attachment_to_dir(dir, bytes, ext, cx)
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |composer, window, cx| {
-                if !composer.owns_image_load(generation, &session_id) {
-                    return;
+        cx.spawn_in_then(window, task, move |composer, result, window, cx| {
+            if !composer.owns_image_load(generation, &session_id) {
+                return;
+            }
+            composer.pending_image_loads = composer.pending_image_loads.saturating_sub(1);
+            cx.notify();
+            match result {
+                Ok(path) => composer.insert_pending_image(PendingImage {
+                    path,
+                    name,
+                    scaled,
+                    order,
+                }),
+                Err(err) => {
+                    composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
                 }
-                composer.pending_image_loads = composer.pending_image_loads.saturating_sub(1);
-                cx.notify();
-                match result {
-                    Ok(path) => composer.insert_pending_image(PendingImage {
-                        path,
-                        name,
-                        scaled,
-                        order,
-                    }),
-                    Err(err) => {
-                        composer.notify_add_image_error(AddImageError::Persist(err), window, cx)
-                    }
-                }
-            });
-        })
-        .detach();
+            }
+        });
     }
 
     pub(in super::super) fn pick_images_from_library(
@@ -419,11 +415,11 @@ impl Composer {
                         composer.add_image_bytes(image.name, image.mime, image.bytes, window, cx);
                     }
                 }
-                Err(error) => window.push_notification(
-                    Notification::error(crate::tr!(
+                Err(error) => window.notify_error(
+                    crate::tr!(
                         "attach.pick_failed",
                         error = crate::i18n::device_failure(&error)
-                    )),
+                    ),
                     cx,
                 ),
             });
@@ -678,8 +674,7 @@ impl Composer {
             }))
             .child(
                 Button::new(id("thumb-x"))
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Close)
                     .aria_label(crate::tr!("composer.remove_image"))
                     .on_click(cx.listener(move |this, _, _, cx| {

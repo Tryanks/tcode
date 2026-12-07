@@ -572,7 +572,7 @@ fn thread_link(
     let link = match closed {
         Some(closed) => link
             .text_color(theme.muted_foreground)
-            .with_tooltip(move |_, _| crate::widgets::tooltip::Tooltip::new(closed.to_string())),
+            .with_text_tooltip(closed.to_string()),
         None => link
             .cursor_pointer()
             .hover(move |link| link.bg(accent))

@@ -53,11 +53,7 @@ impl Sizable for Checkbox {
         self
     }
 }
-impl Styled for Checkbox {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Checkbox => style);
 impl ParentElement for Checkbox {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);

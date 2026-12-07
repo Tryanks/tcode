@@ -49,11 +49,7 @@ impl Sizable for Progress {
         self
     }
 }
-impl Styled for Progress {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Progress => style);
 impl RenderOnce for Progress {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = crate::motion::step(

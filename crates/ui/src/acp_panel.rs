@@ -390,8 +390,7 @@ impl AcpPanel {
             .gap_3()
             .child(
                 Button::new("acp-custom-back")
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::ArrowLeft)
                     .label(crate::tr!("settings.back"))
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -423,8 +422,7 @@ impl AcpPanel {
                     .w_full()
                     .child(
                         Button::new("acp-custom-cancel")
-                            .ghost()
-                            .xsmall()
+                            .ghost_xs()
                             .label(crate::tr!("settings.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )

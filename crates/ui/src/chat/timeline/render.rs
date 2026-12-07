@@ -2363,8 +2363,7 @@ impl TimelineView {
         Button::new(crate::ss!("move-to-background-{item_id}"))
             .motion(&self.motion)
             .debug_selector(move || format!("move-to-background-{selector}"))
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .focusable(false)
             .label(crate::tr!("background.move"))
             .on_click(move |_, _, cx| {

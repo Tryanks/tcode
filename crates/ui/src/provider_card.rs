@@ -225,9 +225,7 @@ pub(crate) fn harness_row(
                         .path("icons/download.svg")
                         .text_color(cx.theme().info),
                 )
-                .with_tooltip(|_, _| {
-                    crate::widgets::tooltip::Tooltip::new(crate::tr!("providers.update_title"))
-                }),
+                .with_text_tooltip(crate::tr!("providers.update_title")),
         )
     })
     .on_click(on_open);

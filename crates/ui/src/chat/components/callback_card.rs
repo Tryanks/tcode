@@ -6,7 +6,6 @@ use std::rc::Rc;
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
 use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -347,8 +346,7 @@ fn question_form(
         let act = act.clone();
         Button::new(crate::ss!("{id}-{key}"))
             .motion(motion)
-            .ghost()
-            .xsmall()
+            .ghost_xs()
             .icon(icon)
             .disabled(disabled)
             .tooltip(tooltip)
@@ -498,8 +496,7 @@ fn question_form(
             let act = act.clone();
             Button::new(crate::ss!("callback-question-send-{key}"))
                 .motion(motion)
-                .ghost()
-                .xsmall()
+                .ghost_xs()
                 .icon(IconName::ArrowUp)
                 .disabled(!enabled || (!typed && !skips))
                 .tooltip(if skips {

@@ -1,3 +1,4 @@
+use crate::ContextSpawnExt as _;
 use crate::motion::STEP;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -253,21 +254,17 @@ impl AddProjectDialog {
         let listing = self
             .store
             .update(cx, |store, cx| store.browse_directories(path, cx));
-        cx.spawn(async move |this, cx| {
-            let listing = listing.await;
-            let _ = this.update(cx, |dialog, cx| {
-                if dialog.folders.generation != generation {
-                    return;
-                }
-                if listing.is_err() && fall_back_home {
-                    dialog.list_folders(directory, "~".to_owned(), false, cx);
-                    return;
-                }
-                dialog.folders.answer = Some((directory, listing));
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_then(listing, move |dialog, listing, cx| {
+            if dialog.folders.generation != generation {
+                return;
+            }
+            if listing.is_err() && fall_back_home {
+                dialog.list_folders(directory, "~".to_owned(), false, cx);
+                return;
+            }
+            dialog.folders.answer = Some((directory, listing));
+            cx.notify();
+        });
     }
 
     fn enter_folder(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -285,17 +282,13 @@ impl AddProjectDialog {
     fn scan(&mut self, cx: &mut Context<Self>) {
         let store = self.store.clone();
         let recent = store.update(cx, |store, cx| store.scan_external_history(cx));
-        cx.spawn(async move |this, cx| {
-            let recent = recent.await;
-            let _ = this.update(cx, |dialog, cx| {
-                dialog.recent = match recent {
-                    Ok(recent) => RecentState::Ready(recent),
-                    Err(error) => RecentState::Failed(error),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_then(recent, move |dialog, recent, cx| {
+            dialog.recent = match recent {
+                Ok(recent) => RecentState::Ready(recent),
+                Err(error) => RecentState::Failed(error),
+            };
+            cx.notify();
+        });
     }
 
     fn rows(&self, cx: &App) -> Rows {
@@ -560,18 +553,18 @@ impl AddProjectDialog {
         cx: &mut Context<Self>,
     ) {
         self.error = None;
-        cx.spawn_in(window, async move |this, cx| {
-            let response = create.await;
-            let _ = this.update_in(cx, |dialog, window, cx| match response {
+        cx.spawn_in_then(
+            window,
+            create,
+            move |dialog, response, window, cx| match response {
                 Ok(CommandResponse::ProjectId(Some(id))) => {
                     dialog.pending_created_project = Some(id);
                     dialog.open_created_project(window, cx);
                 }
                 Ok(_) => dialog.fail(crate::tr_s!("sidebar.create_project_no_response"), cx),
                 Err(error) => dialog.fail(error.message, cx),
-            });
-        })
-        .detach();
+            },
+        );
         cx.notify();
     }
 

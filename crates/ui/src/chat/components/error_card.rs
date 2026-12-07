@@ -1,7 +1,7 @@
 use crate::material::event_card::{self, CardTone};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::clock::Clock;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::{icon::IconName, sizing::Sizable as _};
@@ -43,8 +43,7 @@ pub(crate) fn error_card(
 ) -> AnyElement {
     let copy = Button::new(crate::ss!("copy-error:{id}"))
         .motion(motion)
-        .ghost()
-        .xsmall()
+        .ghost_xs()
         .icon(if copied {
             IconName::Check
         } else {
@@ -87,8 +86,7 @@ pub(crate) fn error_card(
                 row.child(
                     Button::new(crate::ss!("cancel-retry:{id}"))
                         .motion(motion)
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .label(crate::tr!("chat.limit_resume.cancel"))
                         .on_click(on_cancel),
                 )
@@ -134,8 +132,7 @@ pub(crate) fn error_card(
             .child(
                 Button::new(crate::ss!("cancel-limit-resume:{id}"))
                     .motion(motion)
-                    .ghost()
-                    .xsmall()
+                    .ghost_xs()
                     .icon(IconName::Close)
                     .label(crate::tr!("chat.limit_resume.cancel"))
                     .on_click(on_cancel),

@@ -54,15 +54,11 @@ impl Composer {
         self.workspace_loading = true;
         let store = self.workspace_store.clone();
         let walked = store.update(cx, |store, cx| store.list_workspace_for(&session_id, cx));
-        cx.spawn(async move |this, cx| {
-            let walked = walked.await;
-            let _ = this.update(cx, |this, cx| {
-                this.workspace = Some((cwd, walked));
-                this.workspace_loading = false;
-                cx.notify();
-            });
-        })
-        .detach();
+        cx.spawn_then(walked, move |this, walked, cx| {
+            this.workspace = Some((cwd, walked));
+            this.workspace_loading = false;
+            cx.notify();
+        });
     }
 
     pub(in super::super) fn menu_rows(&self, cx: &App) -> (Vec<MenuRow>, String, bool) {

@@ -703,10 +703,7 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
             if !tcode_client::pairing::parse_pair_url(&typed)
                 .is_some_and(|invite| invite.group.is_some())
             {
-                window.push_notification(
-                    Notification::error(crate::tr!("group.join.not_a_group_link")),
-                    cx,
-                );
+                window.notify_error(crate::tr!("group.join.not_a_group_link"), cx);
                 return false;
             }
             let address = address.read(cx).value().trim().to_owned();

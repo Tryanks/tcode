@@ -974,11 +974,7 @@ pub fn toolbar_icon_button(
     compact: bool,
 ) -> Button {
     let tooltip = tooltip.into();
-    let button = Button::new(id)
-        .ghost()
-        .aria_label(tooltip.clone())
-        .tooltip(tooltip)
-        .icon(icon);
+    let button = Button::new(id).ghost().aria_tooltip(tooltip).icon(icon);
     if compact {
         button.with_size(px(TOUCH_TARGET)).touch(true)
     } else {

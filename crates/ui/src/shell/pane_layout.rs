@@ -969,12 +969,12 @@ impl AppShell {
                 agents.len().saturating_sub(crate::panes::MAX_PANES - 1)
             });
             if left_out > 0 {
-                window.push_notification(
-                    Notification::info(if left_out == 1 {
+                window.notify_info(
+                    if left_out == 1 {
                         crate::tr_s!("panes.spread_agents_left_out_one")
                     } else {
                         crate::tr_s!("panes.spread_agents_left_out", count = left_out)
-                    }),
+                    },
                     cx,
                 );
             }

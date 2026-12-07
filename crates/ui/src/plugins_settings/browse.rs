@@ -113,8 +113,7 @@ impl PluginsSettingsPanel {
                         .flex_none()
                         .child(
                             Button::new(crate::ss!("plugin-marketplace-menu-{}", marketplace.name))
-                                .ghost()
-                                .xsmall()
+                                .ghost_xs()
                                 .icon(IconName::Ellipsis)
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for (label, action) in &removals {

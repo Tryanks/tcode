@@ -178,13 +178,11 @@ impl SessionsSidebar {
             None => row,
         };
         row.when(state.waiting_for_approval, |row| {
-            row.with_tooltip(|_, _| Tooltip::new(crate::tr!("sidebar.waiting_approval_tooltip")))
+            row.with_text_tooltip(crate::tr!("sidebar.waiting_approval_tooltip"))
         })
         .when(
             state.waiting_for_input && !state.waiting_for_approval,
-            |row| {
-                row.with_tooltip(|_, _| Tooltip::new(crate::tr!("sidebar.waiting_input_tooltip")))
-            },
+            |row| row.with_text_tooltip(crate::tr!("sidebar.waiting_input_tooltip")),
         )
     }
 
@@ -265,7 +263,7 @@ impl SessionsSidebar {
                     .id(crate::ss!("follow-up-{name}"))
                     .flex_none()
                     .child(Icon::new(IconName::Bell).text_color(cx.theme().muted_foreground))
-                    .with_tooltip(|_, _| Tooltip::new(crate::tr!("control.follow_up.marker"))),
+                    .with_text_tooltip(crate::tr!("control.follow_up.marker")),
             ),
         )
     }
@@ -323,11 +321,9 @@ impl SessionsSidebar {
                 .child(
                     Button::new(button_id)
                         .track_focus(&focus)
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(Icon::new(IconName::PinOff).text_color(cx.theme().muted_foreground))
-                        .aria_label(label.clone())
-                        .tooltip(label)
+                        .aria_tooltip(label)
                         .cursor_default()
                         .absolute()
                         .top_0()
@@ -387,11 +383,9 @@ impl SessionsSidebar {
         Some(
             div()
                 .id(crate::ss!("thread-status-{name}"))
-                .when_some(keeps, |word, keeps| {
-                    word.with_tooltip(move |_, _| Tooltip::new(keeps.clone()))
-                })
+                .when_some(keeps, |word, keeps| word.with_text_tooltip(keeps))
                 .when(state.failed && !state.waiting(), |word| {
-                    word.with_tooltip(|_, _| Tooltip::new(crate::tr!("sidebar.failed_tooltip")))
+                    word.with_text_tooltip(crate::tr!("sidebar.failed_tooltip"))
                 })
                 .child(word),
         )
@@ -793,8 +787,7 @@ impl SessionsSidebar {
                 slot.child(
                     Button::new(button_id)
                         .track_focus(&focus)
-                        .ghost()
-                        .xsmall()
+                        .ghost_xs()
                         .icon(
                             Icon::new(if discards {
                                 IconName::Trash

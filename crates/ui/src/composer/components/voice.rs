@@ -1,5 +1,6 @@
 use super::super::*;
 use crate::motion::STEP;
+use crate::overlay::Notification;
 use client::{DictationEvent as SpeechEvent, SpeechState, SpeechStatus};
 use gpui::SharedString;
 use gpui_base::input::InputEditsEvent;
@@ -155,8 +156,7 @@ impl Composer {
                 .square()
                 .debug_selector(|| "voice-mic".into())
                 .disabled(!available)
-                .aria_label(tooltip.clone())
-                .tooltip(tooltip)
+                .aria_tooltip(tooltip)
                 .child(mark)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.voice.state.update(cx, |state, cx| state.toggle(cx));
