@@ -309,70 +309,82 @@ impl ParentModelTailer {
 }
 
 #[cfg(test)]
+pub(super) fn write_steps_db(path: &Path, rows: &[(i64, i64, i64)]) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    let _ = std::fs::remove_file(path);
+    smol::future::block_on(async {
+        let database = turso::Builder::new_local(&path.to_string_lossy())
+            .build()
+            .await
+            .unwrap();
+        let conn = database.connect().unwrap();
+        conn.execute(
+            "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, \
+             status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
+            (),
+        )
+        .await
+        .unwrap();
+        for &(idx, kind, status) in rows {
+            conn.execute(
+                "INSERT INTO steps (idx, step_type, status) VALUES (?, ?, ?)",
+                (idx, kind, status),
+            )
+            .await
+            .unwrap();
+        }
+    });
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
-    fn record(kinds: &[i64]) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("tcode-agy-record-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("session.db");
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&path.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, \
-                     status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-            for (index, kind) in kinds.iter().enumerate() {
-                connection
-                    .execute(
-                        "INSERT INTO steps (idx, step_type) VALUES (?, ?)",
-                        (index as i64, *kind),
-                    )
-                    .await
-                    .unwrap();
-            }
-        });
-        path
+    fn temp_steps_db(kinds: &[i64]) -> (TempDir, PathBuf) {
+        let dir = TempDir::new("agy-record-test");
+        let path = dir.path().join("session.db");
+        let rows: Vec<_> = kinds
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| (i as i64, k, 3_i64))
+            .collect();
+        write_steps_db(&path, &rows);
+        (dir, path)
     }
 
     #[test]
     fn the_last_step_says_whether_the_turn_closed_on_an_error() {
-        let failed = record(&[14, ERROR_STEP]);
-        assert_eq!(
-            last_step(&failed),
-            Some(LastStep {
-                index: 1,
-                error: true
-            })
-        );
-        let answered = record(&[14, ERROR_STEP, 14, 15]);
-        assert_eq!(
-            last_step(&answered),
-            Some(LastStep {
-                index: 3,
-                error: false
-            })
-        );
-        let empty = record(&[]);
-        assert_eq!(last_step(&empty), None);
-        assert_eq!(last_step(&empty.with_file_name("missing.db")), None);
-        for path in [failed, answered, empty] {
-            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        for (kinds, expected) in [
+            (
+                &[14, ERROR_STEP][..],
+                Some(LastStep {
+                    index: 1,
+                    error: true,
+                }),
+            ),
+            (
+                &[14, ERROR_STEP, 14, 15][..],
+                Some(LastStep {
+                    index: 3,
+                    error: false,
+                }),
+            ),
+            (&[][..], None),
+        ] {
+            let (_dir, db) = temp_steps_db(kinds);
+            assert_eq!(last_step(&db), expected);
+            if kinds.is_empty() {
+                assert_eq!(last_step(&db.with_file_name("missing.db")), None);
+            }
         }
     }
 
     #[test]
     fn proactive_turn_ends_only_on_terminal_planner_step_or_error() {
-        let db = record(&[14, 15, 101, 15]);
+        let (_dir, db) = temp_steps_db(&[14, 15, 101, 15]);
         let transcript = db.with_file_name("transcript.jsonl");
         let context = Some(TokenUsage {
             freshness: ContextFreshness::Current,
@@ -381,106 +393,68 @@ mod tests {
             ..TokenUsage::default()
         });
 
-        std::fs::write(
-            &transcript,
-            concat!(
-                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":50,"output_tokens":10}"#,
-                "\n",
-                r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":100,"cache_read_tokens":20,"output_tokens":15,"tool_calls":[{"name":"read_file","args":{}}]}"#,
-                "\n",
-            ),
-        )
-        .unwrap();
+        let s1 = r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":50,"output_tokens":10}"#;
+        let s3 = r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":100,"cache_read_tokens":20,"output_tokens":15,"tool_calls":[{"name":"read_file","args":{}}]}"#;
+        let s4 = r#"{"step_index":4,"type":"GENERIC","status":"DONE","content":"ok"}"#;
+        let s5 = r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":40,"cache_read_tokens":80,"output_tokens":25,"content":"Done"}"#;
+
+        std::fs::write(&transcript, format!("{s1}\n{s3}\n")).unwrap();
         assert_eq!(proactive_turn_end(&db, &transcript, Some(1), context), None);
 
-        let db_done = record(&[14, 15, 101, 15, 132, 15]);
-        std::fs::write(
-            &transcript,
-            concat!(
-                r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":50,"output_tokens":10}"#,
-                "\n",
-                r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":100,"cache_read_tokens":20,"output_tokens":15,"tool_calls":[{"name":"read_file","args":{}}]}"#,
-                "\n",
-                r#"{"step_index":4,"type":"GENERIC","status":"DONE","content":"ok"}"#,
-                "\n",
-                r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","input_tokens":40,"cache_read_tokens":80,"output_tokens":25,"content":"Done"}"#,
-                "\n",
-            ),
-        )
-        .unwrap();
+        let (_dir_done, db_done) = temp_steps_db(&[14, 15, 101, 15, 132, 15]);
+        std::fs::write(&transcript, format!("{s1}\n{s3}\n{s4}\n{s5}\n")).unwrap();
         let end = proactive_turn_end(&db_done, &transcript, Some(1), context).unwrap();
-        assert_eq!(end.step_index, 5);
-        assert_eq!(end.status, TurnStatus::Completed);
-        let usage = end.usage.unwrap();
-        assert_eq!(usage.turn_processed_tokens, Some(280));
-        assert_eq!(usage.total_processed_tokens, None);
-        assert_eq!(usage.input_tokens, Some(140));
-        assert_eq!(usage.cached_input_tokens, Some(100));
-        assert_eq!(usage.output_tokens, Some(40));
+        assert_eq!((end.step_index, end.status), (5, TurnStatus::Completed));
+        let u = end.usage.unwrap();
+        assert_eq!(
+            (
+                u.turn_processed_tokens,
+                u.total_processed_tokens,
+                u.input_tokens,
+                u.cached_input_tokens,
+                u.output_tokens
+            ),
+            (Some(280), None, Some(140), Some(100), Some(40))
+        );
+        assert_eq!(
+            proactive_turn_end(&db_done, &transcript, None, context)
+                .unwrap()
+                .usage,
+            context
+        );
 
-        let end_unknown = proactive_turn_end(&db_done, &transcript, None, context).unwrap();
-        assert_eq!(end_unknown.usage, context);
-
-        let db_err = record(&[14, 15, 101, ERROR_STEP]);
+        let (_dir_err, db_err) = temp_steps_db(&[14, 15, 101, ERROR_STEP]);
         let end = proactive_turn_end(&db_err, &transcript, Some(1), context).unwrap();
-        assert_eq!(end.step_index, 3);
-        assert_eq!(end.status, TurnStatus::Failed);
+        assert_eq!((end.step_index, end.status), (3, TurnStatus::Failed));
 
-        let dir_gen =
-            std::env::temp_dir().join(format!("tcode-agy-record-gen-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir_gen).unwrap();
-        let db_gen = dir_gen.join("session.db");
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&db_gen.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-            for (idx, kind, status) in [
-                (1_i64, 15_i64, 3_i64),
+        let dir_gen = TempDir::new("agy-record-gen");
+        let db_gen = dir_gen.path().join("session.db");
+        write_steps_db(
+            &db_gen,
+            &[
+                (1, 15, 3),
                 (2, 132, STEP_STATUS_RUNNING),
                 (3, ERROR_STEP, 3),
                 (4, 15, STEP_STATUS_GENERATING),
-            ] {
-                connection
-                    .execute(
-                        "INSERT INTO steps (idx, step_type, status) VALUES (?, ?, ?)",
-                        (idx, kind, status),
-                    )
-                    .await
-                    .unwrap();
-            }
-        });
+            ],
+        );
         let state = record_state(&db_gen).unwrap();
-        assert!(state.has_generating_step);
-        assert!(state.running_steps.contains(&2));
-        assert!(state.has_active_step());
+        assert!(
+            state.has_generating_step
+                && state.running_steps.contains(&2)
+                && state.has_active_step()
+        );
         assert_eq!(
             proactive_turn_end(&db_gen, &transcript, Some(1), context),
             None
         );
-
-        for path in [db, db_done, db_err, db_gen] {
-            std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-        }
     }
 
     #[test]
     fn parent_model_tailer_tracks_orchestrator_switches_and_ignores_thought_suffixes() {
-        let dir =
-            std::env::temp_dir().join(format!("tcode-agy-model-tail-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let transcript = dir.join("transcript.jsonl");
-
-        let mut plain =
-            ParentModelTailer::open(transcript.clone(), Some("gemini-4-neon".to_owned()));
+        let dir = TempDir::new("agy-model-tail");
+        let transcript = dir.path().join("transcript.jsonl");
+        let mut plain = ParentModelTailer::open(transcript.clone(), Some("gemini-4-neon".into()));
         std::fs::write(
             &transcript,
             concat!(
@@ -493,60 +467,47 @@ mod tests {
         .unwrap();
         assert!(plain.poll().is_empty());
 
-        let orch_transcript = dir.join("orch.jsonl");
-        std::fs::write(
-            &orch_transcript,
-            concat!(
-                r#"{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-pro-orchestrator-neon"}"#,
-                "\n",
-            ),
-        )
-        .unwrap();
+        let orch_transcript = dir.path().join("orch.jsonl");
+        let write_line = |step: u64, model: &str| {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&orch_transcript)
+                .unwrap();
+            writeln!(
+                f,
+                r#"{{"step_index":{step},"type":"PLANNER_RESPONSE","model":"{model}"}}"#
+            )
+            .unwrap();
+        };
+        write_line(1, "gemini-pro-orchestrator-neon");
         let mut orch = ParentModelTailer::open(
             orch_transcript.clone(),
-            Some("gemini-pro-orchestrator-neon".to_owned()),
+            Some("gemini-pro-orchestrator-neon".into()),
         );
         assert!(orch.poll().is_empty());
 
-        let mut file = std::fs::OpenOptions::new()
-            .append(true)
-            .open(&orch_transcript)
-            .unwrap();
-        use std::io::Write as _;
-        writeln!(
-            file,
-            r#"{{"step_index":64,"type":"PLANNER_RESPONSE","model":"gemini-flash-worker-agy"}}"#
-        )
-        .unwrap();
+        write_line(64, "gemini-flash-worker-agy");
         assert_eq!(
             orch.poll(),
             vec![AgentEvent::ServedModel {
-                model: "gemini-flash-worker-agy".to_owned(),
-                from: Some("gemini-pro-orchestrator-neon".to_owned()),
+                model: "gemini-flash-worker-agy".into(),
+                from: Some("gemini-pro-orchestrator-neon".into()),
                 reason: None,
             }]
         );
-        writeln!(
-            file,
-            r#"{{"step_index":66,"type":"PLANNER_RESPONSE","model":"gemini-flash-worker-agy"}}"#
-        )
-        .unwrap();
+        write_line(66, "gemini-flash-worker-agy");
         assert!(orch.poll().is_empty());
 
-        writeln!(
-            file,
-            r#"{{"step_index":121,"type":"PLANNER_RESPONSE","model":"gemini-pro-orchestrator-neon"}}"#
-        )
-        .unwrap();
+        write_line(121, "gemini-pro-orchestrator-neon");
         assert_eq!(
             orch.poll(),
             vec![AgentEvent::ServedModel {
-                model: "gemini-pro-orchestrator-neon".to_owned(),
-                from: Some("gemini-flash-worker-agy".to_owned()),
+                model: "gemini-pro-orchestrator-neon".into(),
+                from: Some("gemini-flash-worker-agy".into()),
                 reason: None,
             }]
         );
-
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

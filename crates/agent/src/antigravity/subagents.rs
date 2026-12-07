@@ -1499,16 +1499,19 @@ pub(super) async fn run_watcher(ctx: WatcherContext) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+    use crate::{assert_any_ev, assert_ev};
     use serde_json::json;
 
-    struct Scratch(PathBuf);
+    struct Scratch(TempDir);
 
     impl Scratch {
         fn new() -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("tcode-agy-subagent-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
+            Self(TempDir::new("agy-subagent"))
+        }
+
+        fn root(&self) -> &Path {
+            self.0.path()
         }
 
         fn write_subagent(
@@ -1521,7 +1524,7 @@ mod tests {
             step: u64,
         ) {
             let dir = self
-                .0
+                .root()
                 .join("brain")
                 .join(parent)
                 .join(".system_generated")
@@ -1529,19 +1532,15 @@ mod tests {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(
                 dir.join(format!("{child}.json")),
-                json!({
-                    "conversationId": child,
-                    "subagentDescriptor": { "typeName": type_name, "role": role },
-                    "state": state,
-                    "spawnStepIndex": step,
-                })
-                .to_string(),
+                format!(
+                    r#"{{"conversationId":"{child}","subagentDescriptor":{{"typeName":"{type_name}","role":"{role}"}},"state":"{state}","spawnStepIndex":{step}}}"#
+                ),
             )
             .unwrap();
         }
 
-        fn append_transcript(&self, child: &str, line: &Value) {
-            let path = record::transcript_path(&self.0, child);
+        fn append_raw(&self, child: &str, lines: &[&str]) {
+            let path = record::transcript_path(self.root(), child);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             use std::io::Write as _;
             let mut file = std::fs::OpenOptions::new()
@@ -1549,7 +1548,9 @@ mod tests {
                 .append(true)
                 .open(path)
                 .unwrap();
-            writeln!(file, "{line}").unwrap();
+            for line in lines {
+                writeln!(file, "{line}").unwrap();
+            }
         }
     }
 
@@ -1563,59 +1564,30 @@ mod tests {
         }
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn parses_invoke_subagent_and_streams_child_transcript_to_completion() {
         let scratch = Scratch::new();
-        let call: acp::ToolCall = serde_json::from_value(json!({
-            "toolCallId": "call_sub_1",
-            "title": "Run invoke_subagent",
-            "kind": "other",
-            "status": "in_progress",
-            "rawInput": {
-                "TypeName": "research",
-                "Role": "Code Reader",
-                "Prompt": "Read hello.txt and report back.",
-                "Model": "inherit"
-            }
-        }))
+        let call: acp::ToolCall = serde_json::from_str(
+            r#"{"toolCallId":"call_sub_1","title":"Run invoke_subagent","kind":"other","status":"in_progress","rawInput":{"TypeName":"research","Role":"Code Reader","Prompt":"Read hello.txt and report back.","Model":"inherit"}}"#,
+        )
         .unwrap();
 
         let spawn = parse_spawn(&call).expect("invoke_subagent should parse");
-        assert_eq!(spawn.tool_call_id, "call_sub_1");
-        assert_eq!(spawn.agent_type, "research");
-        assert_eq!(spawn.description, "Code Reader");
-        assert_eq!(spawn.model, None);
+        assert_eq!(
+            (
+                &*spawn.tool_call_id,
+                &*spawn.agent_type,
+                &*spawn.description,
+                &spawn.model
+            ),
+            ("call_sub_1", "research", "Code Reader", &None)
+        );
 
         let initial = spawn_events(&spawn);
-        assert!(matches!(
-            &initial[0],
-            AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    agent_type,
-                    description,
-                    status: ItemStatus::InProgress,
-                    ..
-                }
-            }) if id == "call_sub_1" && agent_type == "research" && description == "Code Reader"
-        ));
-        assert!(matches!(
-            &initial[1],
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::UserMessage { text, .. },
-                ..
-            }) if parent == "call_sub_1" && text == "Read hello.txt and report back."
-        ));
+        assert_ev!(&initial[0], AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { agent_type, description, status: ItemStatus::InProgress, .. } }) if id == "call_sub_1" && agent_type == "research" && description == "Code Reader");
+        assert_ev!(&initial[1], AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::UserMessage { text, .. }, .. }) if parent == "call_sub_1" && text == "Read hello.txt and report back.");
 
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-1".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-1".into());
         watcher.on_spawn(spawn);
         scratch.write_subagent(
             "parent-1",
@@ -1625,139 +1597,34 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             3,
         );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 0,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "internal preamble"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "thinking": "Inspecting the file",
-                "tool_calls": [{
-                    "name": "read_file",
-                    "args": { "Path": "\"/repo/hello.txt\"" }
-                }]
-            }),
-        );
+        scratch.append_raw("child-1", &[
+            r#"{"step_index":0,"type":"SYSTEM_MESSAGE","status":"DONE","content":"internal preamble"}"#,
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","thinking":"Inspecting the file","tool_calls":[{"name":"read_file","args":{"Path":"\"/repo/hello.txt\""}}]}"#,
+        ]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::Reasoning { text },
-                ..
-            }) if parent == "call_sub_1" && text == "Inspecting the file"
-        )));
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemStarted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    name,
-                    input,
-                    family: Some(family),
-                    ..
-                },
-                ..
-            }) if parent == "call_sub_1"
-                && name == "read_file"
-                && input == &json!({ "Path": "/repo/hello.txt" })
-                && matches!(family.as_ref(), ToolFamily::Read { path, .. } if path == "/repo/hello.txt")
-        )));
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemUpdated(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::InProgress,
-                    model: Some(model),
-                    ..
-                },
-            }) if id == "call_sub_1" && model == "gemini-3.5-flash-lite"
-        )));
+        assert_any_ev!(first, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::Reasoning { text }, .. }) if parent == "call_sub_1" && text == "Inspecting the file");
+        assert_any_ev!(first, AgentEvent::ItemStarted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::ToolCall { name, input, family: Some(family), .. }, .. }) if parent == "call_sub_1" && name == "read_file" && *input == json!({ "Path": "/repo/hello.txt" }) && matches!(family.as_ref(), ToolFamily::Read { path, .. } if path == "/repo/hello.txt"));
+        assert_any_ev!(first, AgentEvent::ItemUpdated(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::InProgress, model: Some(model), .. } }) if id == "call_sub_1" && model == "gemini-3.5-flash-lite");
 
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "hello world"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "tool_calls": [{
-                    "name": "send_message",
-                    "args": {
-                        "Recipient": "\"parent-1\"",
-                        "Message": "\"The file says hello world\""
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 4,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Message sent"
-            }),
-        );
-        scratch.append_transcript(
-            "child-1",
-            &json!({
-                "step_index": 5,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "model": "gemini-3.5-flash-lite",
-                "content": "Reported to parent."
-            }),
-        );
+        scratch.append_raw("child-1", &[
+            r#"{"step_index":2,"type":"GENERIC","status":"DONE","content":"hello world"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","tool_calls":[{"name":"send_message","args":{"Recipient":"\"parent-1\"","Message":"\"The file says hello world\""}}]}"#,
+            r#"{"step_index":4,"type":"GENERIC","status":"DONE","content":"Message sent"}"#,
+            r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-3.5-flash-lite","content":"Reported to parent."}"#,
+        ]);
 
         let second = watcher.poll();
-        assert!(matches!(
-            second.last(),
-            Some(AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    model: Some(model),
-                    ..
-                },
-            })) if id == "call_sub_1"
-                && summary == "The file says hello world"
-                && model == "gemini-3.5-flash-lite"
-        ));
+        assert_ev!(second.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), model: Some(model), .. } })) if id == "call_sub_1" && summary == "The file says hello world" && model == "gemini-3.5-flash-lite");
         assert!(!watcher.has_active_subagents());
     }
 
     #[test]
     fn killed_subagent_reports_interrupted_and_preserves_parallel_correlation() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-2".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-2".into());
         watcher.on_spawn(spawn_arg("call_a", "research", "Reader A"));
         watcher.on_spawn(spawn_arg("call_b", "research", "Reader B"));
-
         scratch.write_subagent(
             "parent-2",
             "child-b",
@@ -1776,40 +1643,18 @@ mod tests {
         );
 
         let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Interrupted,
-                    description,
-                    ..
-                },
-            }) if id == "call_b" && description == "Reader B"
-        )));
+        assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Interrupted, description, .. } }) if id == "call_b" && description == "Reader B");
         assert!(watcher.has_active_subagents());
 
         let closing = watcher.finish_all_interrupted();
-        assert!(matches!(
-            closing.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Interrupted,
-                    description,
-                    ..
-                },
-            })] if id == "call_a" && description == "Reader A"
-        ));
+        assert_ev!(closing.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Interrupted, description, .. } })] if id == "call_a" && description == "Reader A");
         assert!(!watcher.has_active_subagents());
     }
 
     #[test]
     fn failed_spawn_and_mismatched_type_do_not_cross_wire_or_wedge_watcher() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-3".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-3".into());
         watcher.on_spawn(spawn_arg("call_explore", "explore", "Task A"));
         scratch.write_subagent(
             "parent-3",
@@ -1825,37 +1670,11 @@ mod tests {
         assert!(!watcher.has_active_subagents());
 
         watcher.on_spawn(spawn_arg("call_res", "research", "Task A"));
-        scratch.append_transcript(
-            "child-other",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{ "name": "read_file", "args": {} }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-other",
-            &json!({
-                "step_index": 2,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Finished"
-            }),
-        );
-        let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            }) if id == "call_res" && summary == "Finished"
-        )));
+        scratch.append_raw("child-other", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{}}]}"#,
+            r#"{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","content":"Finished"}"#,
+        ]);
+        assert_any_ev!(watcher.poll(), AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } }) if id == "call_res" && summary == "Finished");
     }
 
     #[test]
@@ -1864,7 +1683,7 @@ mod tests {
 
         const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==";
         let scratch = Scratch::new();
-        let media_dir = scratch.0.join("media files");
+        let media_dir = scratch.root().join("media files");
         std::fs::create_dir_all(&media_dir).unwrap();
         let png_path = media_dir.join("step_1.png");
         let pdf_path = media_dir.join("step_1.pdf");
@@ -1888,7 +1707,7 @@ mod tests {
             }
         };
 
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-img".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-img".into());
         watcher.on_spawn(spawn_arg("call_img_sub", "research", "Inspect screenshot"));
         scratch.write_subagent(
             "parent-img",
@@ -1898,55 +1717,18 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        scratch.append_transcript(
-            "child-img",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "read_file",
-                    "args": { "Path": serde_json::to_string(&png_path).unwrap() }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-img",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Showing binary file of type image/png",
-                "media": [
-                    { "mime_type": "image/png", "uri": file_uri(&png_path) },
-                    { "mime_type": "application/pdf", "uri": file_uri(&pdf_path) }
-                ]
-            }),
-        );
+        let step1 = json!({"step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "tool_calls": [{"name": "read_file", "args": {"Path": serde_json::to_string(&png_path).unwrap()}}]}).to_string();
+        let step2 = json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": "Showing binary file of type image/png", "media": [{"mime_type": "image/png", "uri": file_uri(&png_path)}, {"mime_type": "application/pdf", "uri": file_uri(&pdf_path)}]}).to_string();
+        scratch.append_raw("child-img", &[&step1, &step2]);
 
         let events = watcher.poll();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    name,
-                    image_reads,
-                    ..
-                },
-                ..
-            }) if parent == "call_img_sub"
-                && name == "read_file"
-                && image_reads.len() == 1
-                && image_reads[0].media_type == "image/png"
-                && image_reads[0].data_base64 == PNG_B64
-        )));
+        assert_any_ev!(events, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::ToolCall { name, image_reads, .. }, .. }) if parent == "call_img_sub" && name == "read_file" && image_reads.len() == 1 && image_reads[0].media_type == "image/png" && image_reads[0].data_base64 == PNG_B64);
     }
 
     #[test]
     fn background_task_keeps_subagent_in_progress_until_wakeup_finishes() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-bg".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-bg".into());
         watcher.on_spawn(spawn_arg("call_bg_sub", "worker", "Run test suite"));
         scratch.write_subagent(
             "parent-bg",
@@ -1956,271 +1738,77 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "run_command",
-                    "args": { "CommandLine": "\"cargo test\"" }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "RUNNING",
-                "content": "Created At: 2026-12-05T20:57:59+08:00\nTool is running as a background task with task id: child-bg/task-2\nTask Description: cargo test"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Waiting for cargo test to finish."
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"run_command","args":{"CommandLine":"\"cargo test\""}}]}"#,
+            r#"{"step_index":2,"type":"GENERIC","status":"RUNNING","content":"Created At: 2026-12-05T20:57:59+08:00\nTool is running as a background task with task id: child-bg/task-2\nTask Description: cargo test"}"#,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","content":"Waiting for cargo test to finish."}"#,
+        ]);
 
         let first = watcher.poll();
         assert!(watcher.has_active_subagents());
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemBackgrounded {
-                item_id,
-                parent_item_id: Some(parent),
-            } if item_id == "child-bg:s1:t0" && parent == "call_bg_sub"
-        )));
-        assert!(
-            !first.iter().any(|event| matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_bg_sub"
-            )),
-            "yielding while a background command runs must not complete the subagent"
-        );
+        assert_any_ev!(first, AgentEvent::ItemBackgrounded { item_id, parent_item_id: Some(parent) } if item_id == "child-bg:s1:t0" && parent == "call_bg_sub");
+        assert!(!first.iter().any(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_bg_sub")
+        ));
 
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 4,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:00:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 300s: cargo test\n</SYSTEM_MESSAGE>"
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":4,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:00:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Background command is still running after 300s: cargo test\n</SYSTEM_MESSAGE>"}"#,
+        ]);
         let progress = watcher.poll();
         assert!(watcher.has_active_subagents());
-        assert!(!progress.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem { id, .. })
-                if id == "child-bg:s1:t0" || id == "call_bg_sub"
-        )));
+        assert!(!progress.iter().any(|e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "child-bg:s1:t0" || id == "call_bg_sub")));
 
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 5,
-                "type": "SYSTEM_MESSAGE",
-                "status": "DONE",
-                "content": "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:01:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"child-bg/task-2\" finished with result:\nDuration: 61s\nCommand exited with code 0.\n\nCommand output:\nall tests passed\n</SYSTEM_MESSAGE>"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 6,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "send_message",
-                    "args": {
-                        "Recipient": "\"parent-bg\"",
-                        "Message": "\"All tests passed.\\nDetails: ok\n<truncated 120 bytes>"
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 7,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": "Message sent"
-            }),
-        );
-        scratch.append_transcript(
-            "child-bg",
-            &json!({
-                "step_index": 8,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Reported to parent."
-            }),
-        );
+        scratch.append_raw("child-bg", &[
+            r#"{"step_index":5,"type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-05T13:01:00Z sender=child-bg/task-2 priority=MESSAGE_PRIORITY_HIGH content=Task id \"child-bg/task-2\" finished with result:\nDuration: 61s\nCommand exited with code 0.\n\nCommand output:\nall tests passed\n</SYSTEM_MESSAGE>"}"#,
+            r#"{"step_index":6,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"send_message","args":{"Recipient":"\"parent-bg\"","Message":"\"All tests passed.\\nDetails: ok\n<truncated 120 bytes>"}}]}"#,
+            r#"{"step_index":7,"type":"GENERIC","status":"DONE","content":"Message sent"}"#,
+            r#"{"step_index":8,"type":"PLANNER_RESPONSE","status":"DONE","content":"Reported to parent."}"#,
+        ]);
 
         let second = watcher.poll();
-        assert!(second.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::CommandExecution {
-                    exit_code: Some(0),
-                    status: ItemStatus::Completed,
-                    output,
-                    ..
-                },
-            }) if id == "child-bg:s1:t0" && parent == "call_bg_sub" && output.contains("all tests passed")
-        )));
-        assert!(matches!(
-            second.last(),
-            Some(AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            })) if id == "call_bg_sub"
-                && summary == "All tests passed.\nDetails: ok\n<truncated 120 bytes>"
-        ));
+        assert_any_ev!(second, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::CommandExecution { exit_code: Some(0), status: ItemStatus::Completed, output, .. } }) if id == "child-bg:s1:t0" && parent == "call_bg_sub" && output.contains("all tests passed"));
+        assert_ev!(second.last(), Some(AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } })) if id == "call_bg_sub" && summary == "All tests passed.\nDetails: ok\n<truncated 120 bytes>");
         assert!(!watcher.has_active_subagents());
     }
 
     #[test]
     fn spawn_bound_binds_exact_child_id_announces_worktree_and_tracks_nested_subagent() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-nest".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-nest".into());
         watcher.on_spawn(spawn_arg("call_1", "worker", "Same Role"));
         watcher.on_spawn(spawn_arg("call_2", "worker", "Same Role"));
 
-        let worktree = scratch.0.join("wt-two");
-        let worktree_uri = url::Url::from_file_path(&worktree).unwrap().to_string();
-        let ack_text = format!(
-            "Created the following subagent:\n{}\nThe subagent will send you a message.",
-            json!({"conversationId": "child-two", "workspaceUris": [worktree_uri]})
-        );
-        let ack = parse_spawn_ack(None, Some(&Value::String(ack_text))).unwrap();
+        let worktree = scratch.root().join("wt-two");
+        let uri = url::Url::from_file_path(&worktree).unwrap().to_string();
+        let child_meta = format!(r#"{{"conversationId":"child-two","workspaceUris":["{uri}"]}}"#);
+        let ack = parse_spawn_ack(None, Some(&Value::String(format!("Created the following subagent:\n{child_meta}\nThe subagent will send you a message.")))).unwrap();
         let bound = watcher.on_spawn_bound("call_2", ack);
-        assert!(matches!(
-            bound.as_slice(),
-            [AgentEvent::SessionMoved {
-                from,
-                to,
-                parent_item_id: Some(parent),
-            }] if from == Path::new("/repo") && *to == worktree && parent == "call_2"
-        ));
+        assert_ev!(bound.as_slice(), [AgentEvent::SessionMoved { from, to, parent_item_id: Some(parent) }] if from == Path::new("/repo") && *to == worktree && parent == "call_2");
 
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{
-                    "name": "invoke_subagent",
-                    "args": {
-                        "TypeName": "\"research\"",
-                        "Role": "\"Deep Check\"",
-                        "Prompt": "\"Inspect schema\""
-                    }
-                }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "DONE",
-                "content": format!(
-                    "Created the following subagent:\n{}",
-                    json!({"conversationId": "grandchild-1", "workspaceUris": [worktree_uri]})
-                )
-            }),
-        );
-        scratch.append_transcript(
-            "child-two",
-            &json!({
-                "step_index": 3,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Waiting on Deep Check."
-            }),
-        );
+        let step2 = json!({"step_index": 2, "type": "GENERIC", "status": "DONE", "content": format!("Created the following subagent:\n{}", json!({"conversationId": "grandchild-1", "workspaceUris": [uri]}))}).to_string();
+        scratch.append_raw("child-two", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"invoke_subagent","args":{"TypeName":"\"research\"","Role":"\"Deep Check\"","Prompt":"\"Inspect schema\""}}]}"#,
+            &step2,
+            r#"{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","content":"Waiting on Deep Check."}"#,
+        ]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::Subagent {
-                    agent_type,
-                    description,
-                    status: ItemStatus::InProgress,
-                    ..
-                },
-            }) if id == "child-two:s1:t0"
-                && parent == "call_2"
-                && agent_type == "research"
-                && description == "Deep Check"
-        )));
-        assert!(
-            !first.iter().any(|event| matches!(
-                event,
-                AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_2"
-            )),
-            "child must stay InProgress while its grandchild runs"
-        );
+        assert_any_ev!(first, AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::Subagent { agent_type, description, status: ItemStatus::InProgress, .. } }) if id == "child-two:s1:t0" && parent == "call_2" && agent_type == "research" && description == "Deep Check");
+        assert!(!first.iter().any(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if id == "call_2")
+        ));
 
-        scratch.append_transcript(
-            "grandchild-1",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Schema looks good."
-            }),
-        );
+        scratch.append_raw("grandchild-1", &[r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","content":"Schema looks good."}"#]);
         let second = watcher.poll();
-        assert!(second.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    summary: Some(summary),
-                    ..
-                },
-            }) if id == "child-two:s1:t0" && parent == "call_2" && summary == "Schema looks good."
-        )));
+        assert_any_ev!(second, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(summary), .. } }) if id == "child-two:s1:t0" && parent == "call_2" && summary == "Schema looks good.");
         let third = watcher.poll();
-        assert!(third.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Completed,
-                    ..
-                },
-            }) if id == "call_2"
-        )));
+        assert_any_ev!(third, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, .. } }) if id == "call_2");
     }
 
     #[test]
     fn tool_error_transient_retry_and_reactivation_update_subagent_state() {
         let scratch = Scratch::new();
-        let mut watcher = WatcherState::new(scratch.0.clone(), "parent-err".into());
+        let mut watcher = WatcherState::new(scratch.root().to_path_buf(), "parent-err".into());
         watcher.on_spawn(spawn_arg("call_err", "worker", "Resilient Worker"));
         scratch.write_subagent(
             "parent-err",
@@ -2230,162 +1818,40 @@ mod tests {
             "SUBAGENT_STATE_ALIVE",
             1,
         );
-        let write_db = |rows: &[(i64, i64, i64)]| {
-            let db = record::path(&scratch.0, "child-err");
-            std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-            let _ = std::fs::remove_file(&db);
-            smol::future::block_on(async {
-                let database = turso::Builder::new_local(&db.to_string_lossy())
-                    .build()
-                    .await
-                    .unwrap();
-                let conn = database.connect().unwrap();
-                conn.execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-                for &(idx, step_type, status) in rows {
-                    conn.execute(
-                        "INSERT INTO steps (idx, step_type, status) VALUES (?, ?, ?)",
-                        (idx, step_type, status),
-                    )
-                    .await
-                    .unwrap();
-                }
-            });
-        };
+        let db = record::path(scratch.root(), "child-err");
 
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 1,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "tool_calls": [{ "name": "read_file", "args": { "Path": "\"/missing\"" } }]
-            }),
-        );
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 2,
-                "type": "GENERIC",
-                "status": "ERROR",
-                "content": "file does not exist"
-            }),
-        );
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 3,
-                "type": "ERROR_MESSAGE",
-                "status": "DONE",
-                "error": "A response attempt was discarded because it contained an improperly formatted function call"
-            }),
-        );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3)]);
+        scratch.append_raw("child-err", &[
+            r#"{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","tool_calls":[{"name":"read_file","args":{"Path":"\"/missing\""}}]}"#,
+            r#"{"step_index":2,"type":"GENERIC","status":"ERROR","content":"file does not exist"}"#,
+            r#"{"step_index":3,"type":"ERROR_MESSAGE","status":"DONE","error":"A response attempt was discarded because it contained an improperly formatted function call"}"#,
+        ]);
+        record::write_steps_db(&db, &[(1, 15, 3), (2, 132, 7), (3, 17, 3)]);
 
         let first = watcher.poll();
-        assert!(first.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: Some(parent),
-                content: ItemContent::ToolCall {
-                    status: ItemStatus::Failed,
-                    output: Some(output),
-                    ..
-                },
-            }) if id == "child-err:s1:t0" && parent == "call_err" && output == "file does not exist"
-        )));
-        assert!(
-            watcher.has_active_subagents(),
-            "transient discarded response error must not mark the subagent failed"
-        );
+        assert_any_ev!(first, AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: Some(parent), content: ItemContent::ToolCall { status: ItemStatus::Failed, output: Some(output), .. } }) if id == "child-err:s1:t0" && parent == "call_err" && output == "file does not exist");
+        assert!(watcher.has_active_subagents());
 
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 4,
-                "type": "ERROR_MESSAGE",
-                "status": "DONE",
-                "error": "API error (attempt 1): TLS handshake timeout"
-            }),
-        );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3)]);
-        let failed = watcher.poll();
-        assert!(failed.iter().any(|event| matches!(
-            event,
-            AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::Subagent {
-                    status: ItemStatus::Failed,
-                    summary: Some(summary),
-                    ..
-                },
-                ..
-            }) if id == "call_err" && summary.contains("TLS handshake timeout")
-        )));
+        scratch.append_raw("child-err", &[r#"{"step_index":4,"type":"ERROR_MESSAGE","status":"DONE","error":"API error (attempt 1): TLS handshake timeout"}"#]);
+        record::write_steps_db(&db, &[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3)]);
+        assert_any_ev!(watcher.poll(), AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Failed, summary: Some(summary), .. }, .. }) if id == "call_err" && summary.contains("TLS handshake timeout"));
         assert!(!watcher.has_active_subagents());
 
-        scratch.append_transcript(
-            "child-err",
-            &json!({
-                "step_index": 5,
-                "type": "PLANNER_RESPONSE",
-                "status": "DONE",
-                "content": "Recovered and finished."
-            }),
+        scratch.append_raw("child-err", &[r#"{"step_index":5,"type":"PLANNER_RESPONSE","status":"DONE","content":"Recovered and finished."}"#]);
+        record::write_steps_db(
+            &db,
+            &[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3), (5, 15, 3)],
         );
-        write_db(&[(1, 15, 3), (2, 132, 7), (3, 17, 3), (4, 17, 3), (5, 15, 3)]);
         let recovered = watcher.poll();
-        let reopen_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemUpdated(ThreadItem {
-                        id,
-                        content: ItemContent::Subagent {
-                            status: ItemStatus::InProgress,
-                            ..
-                        },
-                        ..
-                    }) if id == "call_err"
-                )
-            })
-            .expect("subagent should reopen on retry recovery");
-        let msg_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        parent_item_id: Some(parent),
-                        content: ItemContent::AssistantMessage { text, .. },
-                        ..
-                    }) if parent == "call_err" && text == "Recovered and finished."
-                )
-            })
-            .expect("recovered message should be emitted");
-        let done_pos = recovered
-            .iter()
-            .position(|event| {
-                matches!(
-                    event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        id,
-                        content: ItemContent::Subagent {
-                            status: ItemStatus::Completed,
-                            summary: Some(summary),
-                            ..
-                        },
-                        ..
-                    }) if id == "call_err" && summary == "Recovered and finished."
-                )
-            })
-            .expect("subagent should settle completed after recovery");
+        let pos = |f: fn(&AgentEvent) -> bool| recovered.iter().position(f).unwrap();
+        let reopen_pos = pos(
+            |e| matches!(e, AgentEvent::ItemUpdated(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::InProgress, .. }, .. }) if id == "call_err"),
+        );
+        let msg_pos = pos(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { parent_item_id: Some(parent), content: ItemContent::AssistantMessage { text, .. }, .. }) if parent == "call_err" && text == "Recovered and finished."),
+        );
+        let done_pos = pos(
+            |e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(s), .. }, .. }) if id == "call_err" && s == "Recovered and finished."),
+        );
         assert!(reopen_pos < msg_pos && msg_pos < done_pos);
     }
 }

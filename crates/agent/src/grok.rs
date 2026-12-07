@@ -1223,7 +1223,10 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::{ContextFreshness, FileChangeKind, ItemStatus, OptionSelection, ThreadItem};
+    use crate::{
+        ContextFreshness, FileChangeKind, ItemStatus, OptionSelection, ThreadItem, assert_any_ev,
+        assert_ev,
+    };
 
     const RESUMED_TURN: &str = include_str!("../tests/fixtures/grok/resumed_turn.jsonl");
     const AGENT_STARTED_TURN: &str =
@@ -1279,20 +1282,18 @@ mod tests {
     }
 
     fn exchange(fixture: &str, method: &str) -> (Value, Value) {
-        let mut records = records(fixture);
-        let (_, request) = records
-            .find(|(from_client, message)| !from_client && message["method"] == method)
-            .unwrap_or_else(|| panic!("no {method} in the recording"));
-        let (_, answer) = records
-            .find(|(from_client, message)| *from_client && message["id"] == request["id"])
-            .unwrap();
-        (request["params"].clone(), answer["result"].clone())
+        let mut recs = records(fixture);
+        let (_, req) = recs
+            .find(|(from_client, m)| !from_client && m["method"] == method)
+            .unwrap_or_else(|| panic!("no {method} in recording"));
+        let (_, ans) = recs.find(|(fc, m)| *fc && m["id"] == req["id"]).unwrap();
+        (req["params"].clone(), ans["result"].clone())
     }
 
     fn command_outputs<'a>(events: &'a [AgentEvent], id: &str) -> Vec<(&'a str, Option<i32>)> {
         events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::ItemStarted(item)
                 | AgentEvent::ItemUpdated(item)
                 | AgentEvent::ItemCompleted(item)
@@ -1310,35 +1311,25 @@ mod tests {
             .collect()
     }
 
-    fn completed<'a>(events: &'a [AgentEvent], id: &str) -> &'a ItemContent {
-        events
-            .iter()
-            .find_map(|event| match event {
-                AgentEvent::ItemCompleted(ThreadItem {
-                    id: item, content, ..
-                }) if item == id => Some(content),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
-    }
-
-    fn completed_last<'a>(events: &'a [AgentEvent], id: &str) -> &'a ItemContent {
-        events
-            .iter()
-            .rev()
-            .find_map(|event| match event {
-                AgentEvent::ItemCompleted(ThreadItem {
-                    id: item, content, ..
-                }) if item == id => Some(content),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
+    fn completed_ev<'a>(events: &'a [AgentEvent], id: &str, rev: bool) -> &'a ItemContent {
+        let pick = |e: &'a AgentEvent| match e {
+            AgentEvent::ItemCompleted(ThreadItem { id: i, content, .. }) if i == id => {
+                Some(content)
+            }
+            _ => None,
+        };
+        if rev {
+            events.iter().rev().find_map(pick)
+        } else {
+            events.iter().find_map(pick)
+        }
+        .unwrap_or_else(|| panic!("{id} never completed: {events:#?}"))
     }
 
     fn streamed(events: &[AgentEvent], id: &str) -> String {
         events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::Delta { item_id, text, .. } if item_id == id => Some(text.as_str()),
                 _ => None,
             })
@@ -1375,26 +1366,21 @@ mod tests {
     #[test]
     fn recorded_resumed_turn_maps_to_the_canonical_stream() {
         let events = replay(RESUMED_TURN);
-
         let started = events
             .iter()
-            .position(|event| matches!(event, AgentEvent::TurnStarted { .. }))
+            .position(|e| matches!(e, AgentEvent::TurnStarted { .. }))
             .unwrap();
-        assert!(
-            !events[..started].iter().any(|event| matches!(
-                event,
-                AgentEvent::Delta { .. }
-                    | AgentEvent::ItemStarted(_)
-                    | AgentEvent::ItemUpdated(_)
-                    | AgentEvent::ItemCompleted(_)
-            )),
-            "a resumed session replays no history: {:#?}",
-            &events[..started]
-        );
+        assert!(!events[..started].iter().any(|e| matches!(
+            e,
+            AgentEvent::Delta { .. }
+                | AgentEvent::ItemStarted(_)
+                | AgentEvent::ItemUpdated(_)
+                | AgentEvent::ItemCompleted(_)
+        )));
 
         let thought_id = events
             .iter()
-            .find_map(|event| match event {
+            .find_map(|e| match e {
                 AgentEvent::ItemCompleted(ThreadItem {
                     id,
                     content: ItemContent::Reasoning { text },
@@ -1402,40 +1388,28 @@ mod tests {
                 }) if text == "Counting first." => Some(id.as_str()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("reasoning never completed: {events:#?}"));
+            .unwrap();
         assert_eq!(streamed(&events, thought_id), "Counting first.");
 
         let shell = command_outputs(&events, "call_33_1");
-        assert_eq!(
-            shell.last(),
-            Some(&("line1\nline2\nline3\n", Some(0))),
-            "{shell:?}"
-        );
+        assert_eq!(shell.last(), Some(&("line1\nline2\nline3\n", Some(0))));
         assert!(
             shell
                 .windows(2)
-                .all(|pair| pair[1].0.starts_with(pair[0].0) && pair[0].1.is_none()),
-            "{shell:?}"
+                .all(|p| p[1].0.starts_with(p[0].0) && p[0].1.is_none())
         );
-        assert!(shell.iter().any(|(output, _)| *output == "line1\n"));
+        assert!(shell.iter().any(|(o, _)| *o == "line1\n"));
         assert_eq!(
             command_outputs(&events, "call_34_0").last(),
             Some(&("", Some(0)))
         );
 
-        assert!(matches!(completed(&events, "call_35_0"),
-            ItemContent::FileChange { changes, status: ItemStatus::Completed, .. }
-                if changes.len() == 1 && changes[0].kind == FileChangeKind::Modify
-                    && changes[0].path.ends_with("/in.txt")
-                    && changes[0].diff.as_deref() == Some(
-                        "--- a//private/tmp/grok-fixture/cwork/in.txt\n+++ b//private/tmp/grok-fixture/cwork/in.txt\n@@ -1,1 +1,1 @@\n-hello\n+bye\n")));
-        assert!(matches!(completed(&events, "call_37_0"),
-            ItemContent::ToolCall { name, output: Some(output), status: ItemStatus::Completed, .. }
-                if name == "tcode_probe/echo_upper" && output == "HELLO MCP"));
+        assert_ev!(completed_ev(&events, "call_35_0", false), ItemContent::FileChange { changes, status: ItemStatus::Completed, .. } if changes.len() == 1 && changes[0].kind == FileChangeKind::Modify && changes[0].path.ends_with("/in.txt") && changes[0].diff.as_deref() == Some("--- a//private/tmp/grok-fixture/cwork/in.txt\n+++ b//private/tmp/grok-fixture/cwork/in.txt\n@@ -1,1 +1,1 @@\n-hello\n+bye\n"));
+        assert_ev!(completed_ev(&events, "call_37_0", false), ItemContent::ToolCall { name, output: Some(output), status: ItemStatus::Completed, .. } if name == "tcode_probe/echo_upper" && output == "HELLO MCP");
 
         let reply_id = events
             .iter()
-            .find_map(|event| match event {
+            .find_map(|e| match e {
                 AgentEvent::ItemCompleted(ThreadItem {
                     id,
                     content: ItemContent::AssistantMessage { text, .. },
@@ -1443,72 +1417,75 @@ mod tests {
                 }) if text == "Counted, edited, asked and echoed." => Some(id.as_str()),
                 _ => None,
             })
-            .unwrap_or_else(|| panic!("reply never completed: {events:#?}"));
+            .unwrap();
         assert_eq!(
             streamed(&events, reply_id),
             "Counted, edited, asked and echoed."
         );
+        assert_any_ev!(events, AgentEvent::TokenUsage(u) if u.used_tokens == Some(1234));
 
-        assert!(events.iter().any(|event| matches!(event,
-            AgentEvent::TokenUsage(usage) if usage.used_tokens == Some(1234))));
         let completions: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::TurnCompleted { status, usage, .. } => Some((*status, *usage)),
                 _ => None,
             })
             .collect();
-        assert_eq!(completions.len(), 1, "{completions:?}");
-        let (status, usage) = completions[0];
-        assert_eq!(status, TurnStatus::Completed);
-        let usage = usage.expect("the turn reports its usage");
-        assert_eq!(usage.freshness, ContextFreshness::Current);
-        assert_eq!(usage.turn_processed_tokens, Some(7404));
-        assert_eq!(usage.used_tokens, Some(1234));
+        assert_eq!(completions.len(), 1);
+        let usage = completions[0].1.expect("turn usage");
+        assert_eq!(
+            (
+                completions[0].0,
+                usage.freshness,
+                usage.turn_processed_tokens,
+                usage.used_tokens
+            ),
+            (
+                TurnStatus::Completed,
+                ContextFreshness::Current,
+                Some(7404),
+                Some(1234)
+            )
+        );
     }
 
     #[test]
     fn a_recorded_question_is_asked_and_answered_in_grok_s_shape() {
         let (params, answered) = exchange(RESUMED_TURN, ASK_USER_QUESTION);
         let asked = questions(&params).unwrap();
-        let [question] = asked.as_slice() else {
-            panic!("{asked:?}");
-        };
-        assert_eq!(question.id, "Which greeting should I use?");
-        assert_eq!(question.question, "Which greeting should I use?");
+        assert_eq!(asked.len(), 1);
+        let q = &asked[0];
         assert_eq!(
-            question
-                .options
-                .iter()
-                .map(|option| (option.label.as_str(), option.description.as_str()))
-                .collect::<Vec<_>>(),
-            [("Hello", "Friendly"), ("Hi", "Short")]
+            (&*q.id, &*q.question, q.multi_select),
+            (
+                "Which greeting should I use?",
+                "Which greeting should I use?",
+                false
+            )
         );
-        assert!(!question.multi_select);
-        let mut answers = Map::new();
-        answers.insert(question.id.clone(), json!("Hello"));
+        let opts: Vec<_> = q
+            .options
+            .iter()
+            .map(|o| (o.label.as_str(), o.description.as_str()))
+            .collect();
+        assert_eq!(opts, [("Hello", "Friendly"), ("Hi", "Short")]);
+        let answers = Map::from_iter([(q.id.clone(), json!("Hello"))]);
         assert_eq!(Value::Object(answer_lists(answers)), answered["answers"]);
     }
 
     #[test]
     fn a_turn_grok_starts_itself_runs_between_the_sent_turns() {
         let events = replay(AGENT_STARTED_TURN);
-
         let agent = "task-completed-00000000-0000-7000-8000-000000000083";
-        let at = |wanted: &dyn Fn(&AgentEvent) -> bool| {
-            events
-                .iter()
-                .position(wanted)
-                .unwrap_or_else(|| panic!("{events:#?}"))
-        };
+        let at = |f: &dyn Fn(&AgentEvent) -> bool| events.iter().position(f).unwrap();
         let lifecycle: Vec<(&str, &str, Option<u64>)> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::TurnStarted { turn_id } => Some(("started", turn_id.as_str(), None)),
                 AgentEvent::TurnCompleted { turn_id, usage, .. } => Some((
                     "completed",
                     turn_id.as_str(),
-                    usage.and_then(|usage| usage.turn_processed_tokens),
+                    usage.and_then(|u| u.turn_processed_tokens),
                 )),
                 _ => None,
             })
@@ -1525,78 +1502,38 @@ mod tests {
             ]
         );
 
-        let reply = at(&|event| {
-            matches!(event, AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::AssistantMessage { text, .. }, ..
-            }) if text == "The background task printed bgdone.")
-        });
-        let agent_started =
-            at(&|event| matches!(event, AgentEvent::TurnStarted { turn_id } if turn_id == agent));
-        let agent_completed = at(
-            &|event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == agent),
+        let reply = at(
+            &|e| matches!(e, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::AssistantMessage { text, .. }, .. }) if text == "The background task printed bgdone."),
         );
+        let agent_started =
+            at(&|e| matches!(e, AgentEvent::TurnStarted { turn_id } if turn_id == agent));
+        let agent_completed =
+            at(&|e| matches!(e, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == agent));
         assert!(agent_started < reply && reply < agent_completed);
 
-        let sent_completed = at(
-            &|event| matches!(event, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "turn-1"),
-        );
-        let drained = at(&|event| matches!(event, AgentEvent::BackgroundTasksChanged { count: 0 }));
-        assert!(sent_completed < drained, "{events:#?}");
+        let sent_completed =
+            at(&|e| matches!(e, AgentEvent::TurnCompleted { turn_id, .. } if turn_id == "turn-1"));
+        let drained = at(&|e| matches!(e, AgentEvent::BackgroundTasksChanged { count: 0 }));
+        assert!(sent_completed < drained);
 
-        let backgrounded = at(&|event| {
-            matches!(event, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None }
-                if item_id == "call_68_0")
-        });
+        let backgrounded = at(
+            &|e| matches!(e, AgentEvent::ItemBackgrounded { item_id, parent_item_id: None } if item_id == "call_68_0"),
+        );
         let settled =
-            at(&|event| matches!(event, AgentEvent::ItemCompleted(item) if item.id == "call_68_0"));
-        assert!(backgrounded < settled, "{events:#?}");
-        let background = events
-            .iter()
-            .take(settled)
-            .filter(|event| {
-                matches!(event, AgentEvent::ItemUpdated(item) | AgentEvent::ItemCompleted(item)
-                    if item.id == "call_68_0")
-            })
-            .collect::<Vec<_>>();
-        assert!(
-            background.iter().all(|event| matches!(
-                event,
-                AgentEvent::ItemUpdated(ThreadItem {
-                    content: ItemContent::CommandExecution {
-                        status: ItemStatus::InProgress,
-                        ..
-                    },
-                    ..
-                })
-            )),
-            "{background:#?}"
-        );
-        assert!(matches!(completed_last(&events, "call_68_0"),
-            ItemContent::CommandExecution { output, exit_code: Some(0), status: ItemStatus::Completed, .. }
-                if output == "bgdone\n"));
+            at(&|e| matches!(e, AgentEvent::ItemCompleted(item) if item.id == "call_68_0"));
+        assert!(backgrounded < settled);
+        assert!(events[..settled].iter().filter(|e| matches!(e, AgentEvent::ItemUpdated(i) | AgentEvent::ItemCompleted(i) if i.id == "call_68_0")).all(|e| matches!(e, AgentEvent::ItemUpdated(ThreadItem { content: ItemContent::CommandExecution { status: ItemStatus::InProgress, .. }, .. }))));
+        assert_ev!(completed_ev(&events, "call_68_0", true), ItemContent::CommandExecution { output, exit_code: Some(0), status: ItemStatus::Completed, .. } if output == "bgdone\n");
 
-        let lists: Vec<&Vec<crate::BackgroundTask>> = events
+        let lists: Vec<_> = events
             .iter()
-            .filter_map(|event| match event {
+            .filter_map(|e| match e {
                 AgentEvent::BackgroundTaskList { tasks } => Some(tasks),
                 _ => None,
             })
             .collect();
-        assert!(
-            lists
-                .first()
-                .is_some_and(|tasks| matches!(tasks.as_slice(), [task]
-                if task.item_id.as_deref() == Some("call_68_0")
-                    && task.name == "sleep 1; echo bgdone"
-                    && task.kind == crate::BackgroundKind::Command
-                    && task.started_reported
-                    && task.started_at == 1_791_014_090_693)),
-            "{lists:#?}"
-        );
-        assert!(
-            lists.last().is_some_and(|tasks| tasks.is_empty()),
-            "{lists:#?}"
-        );
+        assert!(lists.first().is_some_and(|tasks| matches!(tasks.as_slice(), [task] if task.item_id.as_deref() == Some("call_68_0") && task.name == "sleep 1; echo bgdone" && task.kind == crate::BackgroundKind::Command && task.started_reported && task.started_at == 1_791_014_090_693)));
+        assert!(lists.last().is_some_and(|tasks| tasks.is_empty()));
     }
 
     #[test]
@@ -1607,49 +1544,36 @@ mod tests {
             LaunchEnv::default(),
             Default::default(),
         );
-        let before = |checkpoint_id: &str| ForkPoint::Before {
-            checkpoint_id: checkpoint_id.into(),
+        let before = |id: &str| ForkPoint::Before {
+            checkpoint_id: id.into(),
         };
         assert_eq!(
             fork_params("source-session", &before("3"), &opts).unwrap(),
-            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project",
-                "newCwd": "/home/user/project", "targetPromptIndex": 2})
+            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project", "newCwd": "/home/user/project", "targetPromptIndex": 2})
         );
         assert_eq!(
             fork_params("source-session", &ForkPoint::Tail, &opts).unwrap(),
-            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project",
-                "newCwd": "/home/user/project"})
+            json!({"sourceSessionId": "source-session", "sourceCwd": "/home/user/project", "newCwd": "/home/user/project"})
         );
         assert!(fork_params("source-session", &before("0"), &opts).is_err());
     }
 
     #[test]
     fn a_rewind_reads_grok_s_own_answers() {
-        let preview = dry_run(&json!({"success": false, "target_prompt_index": 1, "mode": "files_only",
-            "reverted_files": [], "clean_files": ["in.txt"],
-            "conflicts": [{"path": "notes.md", "conflict_type": "modified_externally"}],
-            "prompt_text": null, "error": "External modifications detected. Confirm to revert anyway."}))
-        .unwrap();
+        let preview = dry_run(&serde_json::from_str(r#"{"success":false,"target_prompt_index":1,"mode":"files_only","reverted_files":[],"clean_files":["in.txt"],"conflicts":[{"path":"notes.md","conflict_type":"modified_externally"}],"prompt_text":null,"error":"External modifications detected. Confirm to revert anyway."}"#).unwrap()).unwrap();
         assert_eq!(
             serde_json::to_value(preview).unwrap(),
-            json!({
-                "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]},
-                "conflicts": [{"path": "notes.md", "kind": "modified_externally"}],
-            })
+            json!({"files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}, "conflicts": [{"path": "notes.md", "kind": "modified_externally"}]})
         );
         let rewound = rewound(
-            &json!({"success": true, "target_prompt_index": 1, "mode": "all",
-                "reverted_files": ["in.txt", "notes.md"], "clean_files": [], "conflicts": [],
-                "prompt_text": "Count, edit, ask and echo", "error": null}),
+            &serde_json::from_str(r#"{"success":true,"target_prompt_index":1,"mode":"all","reverted_files":["in.txt","notes.md"],"clean_files":[],"conflicts":[],"prompt_text":"Count, edit, ask and echo","error":null}"#).unwrap(),
             "1",
             RewindMode::FilesAndConversation,
         )
         .unwrap();
         assert_eq!(
             serde_json::to_value(rewound).unwrap(),
-            json!({"type": "rewind_completed", "checkpoint_id": "1", "mode": "files_and_conversation",
-                "prefill": "Count, edit, ask and echo", "later_history": "truncated",
-                "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}})
+            json!({"type": "rewind_completed", "checkpoint_id": "1", "mode": "files_and_conversation", "prefill": "Count, edit, ask and echo", "later_history": "truncated", "files": {"files": [{"path": "in.txt"}, {"path": "notes.md"}]}})
         );
     }
 }

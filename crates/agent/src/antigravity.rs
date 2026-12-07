@@ -1159,78 +1159,80 @@ impl Dialect for Antigravity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
+    use crate::{assert_any_ev, assert_ev, extract_ev};
 
-    fn notification(update: Value) -> acp::SessionNotification {
-        serde_json::from_value(json!({
-            "sessionId": "session-1",
-            "update": update,
-        }))
-        .unwrap()
+    fn notif(update: &str) -> acp::SessionNotification {
+        let update: Value = serde_json::from_str(update).unwrap();
+        serde_json::from_value(json!({"sessionId": "session-1", "update": update})).unwrap()
+    }
+
+    fn update(dialect: &Antigravity, state: &mut State, json: &str) -> Vec<AgentEvent> {
+        dialect.session_update(state, notif(json))
+    }
+
+    fn started_state() -> (Antigravity, State) {
+        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
+        let _ = state.begin_agent_turn("turn-1");
+        (Antigravity::default(), state)
     }
 
     #[test]
     fn launch_args_pass_process_per_session_and_full_access_without_duplicates() {
-        assert_eq!(launch_args(false, false, &[]), vec!["acp"]);
-        assert_eq!(
-            launch_args(true, false, &[]),
-            vec!["acp", "--process-per-session"]
-        );
-        assert_eq!(
-            launch_args(false, true, &[]),
-            vec!["acp", "--dangerously-skip-permissions"]
-        );
-        assert_eq!(
-            launch_args(true, true, &["--sandbox".into()]),
-            vec![
-                "acp",
-                "--process-per-session",
-                "--dangerously-skip-permissions",
-                "--sandbox"
-            ]
-        );
-        assert_eq!(
-            launch_args(
+        for (pps, full, extra, expected) in [
+            (false, false, &[][..], &["acp"][..]),
+            (true, false, &[][..], &["acp", "--process-per-session"][..]),
+            (
+                false,
+                true,
+                &[][..],
+                &["acp", "--dangerously-skip-permissions"][..],
+            ),
+            (
+                true,
+                true,
+                &["--sandbox"][..],
+                &[
+                    "acp",
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
+            ),
+            (
                 true,
                 true,
                 &[
-                    "--process-per-session".into(),
-                    "--dangerously-skip-permissions".into(),
-                    "--sandbox".into()
-                ]
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
+                &[
+                    "acp",
+                    "--process-per-session",
+                    "--dangerously-skip-permissions",
+                    "--sandbox",
+                ][..],
             ),
-            vec![
-                "acp",
-                "--process-per-session",
-                "--dangerously-skip-permissions",
-                "--sandbox"
-            ]
-        );
+        ] {
+            let extra: Vec<String> = extra.iter().map(|s| (*s).into()).collect();
+            assert_eq!(launch_args(pps, full, &extra), expected);
+        }
     }
 
     #[test]
     fn session_meta_carries_system_prompt_append_only_when_advertised() {
-        let advertised: acp::InitializeResponse = serde_json::from_value(json!({
-            "protocolVersion": 1,
-            "agentCapabilities": {
-                "_meta": {
-                    "antigravity": {
-                        "tier": true,
-                        "systemPrompt": { "append": true }
-                    }
-                }
-            }
-        }))
+        let advertised: acp::InitializeResponse = serde_json::from_str(
+            r#"{"protocolVersion":1,"agentCapabilities":{"_meta":{"antigravity":{"tier":true,"systemPrompt":{"append":true}}}}}"#,
+        )
         .unwrap();
-        let unadvertised: acp::InitializeResponse = serde_json::from_value(json!({
-            "protocolVersion": 1,
-            "agentCapabilities": {}
-        }))
-        .unwrap();
-
-        let meta = session_meta(&advertised, Some("Use project conventions.")).unwrap();
+        let unadvertised: acp::InitializeResponse =
+            serde_json::from_str(r#"{"protocolVersion":1,"agentCapabilities":{}}"#).unwrap();
         assert_eq!(
-            meta.get("antigravity"),
-            Some(&json!({ "systemPrompt": { "append": "Use project conventions." } }))
+            session_meta(&advertised, Some("Use project conventions."))
+                .unwrap()
+                .get("antigravity"),
+            Some(&json!({"systemPrompt": {"append": "Use project conventions."}}))
         );
         assert!(session_meta(&advertised, Some("   ")).is_none());
         assert!(session_meta(&unadvertised, Some("Use project conventions.")).is_none());
@@ -1238,117 +1240,59 @@ mod tests {
 
     #[test]
     fn turn_end_reports_per_turn_processed_tokens_and_advances_seen() {
-        let dir = std::env::temp_dir().join(format!("tcode-agy-turn-end-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let db = dir.join("session.db");
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&db.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "CREATE TABLE steps (idx integer, step_type integer NOT NULL DEFAULT 0, status integer NOT NULL DEFAULT 3, PRIMARY KEY (idx))",
-                    (),
-                )
-                .await
-                .unwrap();
-            for (idx, kind) in [(0_i64, 14_i64), (1, 15)] {
-                connection
-                    .execute(
-                        "INSERT INTO steps (idx, step_type) VALUES (?, ?)",
-                        (idx, kind),
-                    )
-                    .await
-                    .unwrap();
-            }
-        });
+        let dir = TempDir::new("agy-turn-end");
+        let db = dir.path().join("session.db");
+        record::write_steps_db(&db, &[(0, 14, 3), (1, 15, 3)]);
 
         let dialect = Antigravity::default();
         *dialect.record.lock().unwrap() = Some(SessionRecord { path: db.clone() });
         let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let response: acp::PromptResponse = serde_json::from_value(json!({
-            "stopReason": "end_turn",
-            "usage": {
-                "inputTokens": 2236,
-                "cachedReadTokens": 12568,
-                "outputTokens": 32,
-                "totalTokens": 14836
-            }
-        }))
+        let response: acp::PromptResponse = serde_json::from_str(
+            r#"{"stopReason":"end_turn","usage":{"inputTokens":2236,"cachedReadTokens":12568,"outputTokens":32,"totalTokens":14836}}"#,
+        )
         .unwrap();
-
         let end = dialect.turn_end(&mut state, Ok(response));
         let usage = end.usage.expect("turn usage");
-        assert_eq!(usage.turn_processed_tokens, Some(14836));
-        assert_eq!(usage.total_processed_tokens, None);
+        assert_eq!(
+            (usage.turn_processed_tokens, usage.total_processed_tokens),
+            (Some(14836), None)
+        );
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(1));
 
-        smol::future::block_on(async {
-            let database = turso::Builder::new_local(&db.to_string_lossy())
-                .build()
-                .await
-                .unwrap();
-            let connection = database.connect().unwrap();
-            connection
-                .execute(
-                    "INSERT INTO steps (idx, step_type) VALUES (?, ?)",
-                    (2_i64, 15_i64),
-                )
-                .await
-                .unwrap();
-        });
-        let cancelled: acp::PromptResponse = serde_json::from_value(json!({
-            "stopReason": "cancelled"
-        }))
-        .unwrap();
-        let end = dialect.turn_end(&mut state, Ok(cancelled));
-        assert_eq!(end.status, crate::TurnStatus::Interrupted);
+        record::write_steps_db(&db, &[(0, 14, 3), (1, 15, 3), (2, 15, 3)]);
+        let cancelled: acp::PromptResponse =
+            serde_json::from_str(r#"{"stopReason":"cancelled"}"#).unwrap();
+        assert_eq!(
+            dialect.turn_end(&mut state, Ok(cancelled)).status,
+            crate::TurnStatus::Interrupted
+        );
         assert_eq!(dialect.proactive.lock().unwrap().seen, Some(2));
-
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn launch_option_override_matches_full_access_flag() {
         let dialect = Antigravity::default();
-        let plain = Launch {
+        let launch = |args: &[&str]| Launch {
             program: PathBuf::from("agy"),
-            args: vec!["acp".into()],
+            args: args.iter().map(|s| (*s).into()).collect(),
             env: Vec::new(),
             client_meta: None,
         };
-        assert_eq!(dialect.launch_option_override(&plain), None);
-
-        let full = Launch {
-            program: PathBuf::from("agy"),
-            args: vec!["acp".into(), "--dangerously-skip-permissions".into()],
-            env: Vec::new(),
-            client_meta: None,
-        };
+        assert_eq!(dialect.launch_option_override(&launch(&["acp"])), None);
         assert_eq!(
-            dialect.launch_option_override(&full),
+            dialect.launch_option_override(&launch(&["acp", "--dangerously-skip-permissions"])),
             Some(("mode".into(), json!(crate::ANTIGRAVITY_FULL_ACCESS_MODE)))
         );
     }
 
     #[test]
     fn proactive_reply_opens_and_interrupts_cleanly() {
-        let dialect = Antigravity::default();
+        let (dialect, mut state) = started_state();
         dialect.proactive.lock().unwrap().seen = Some(3);
-
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-        let _ = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_sched",
-                "title": "Run schedule",
-                "kind": "other",
-                "status": "in_progress"
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_sched","title":"Run schedule","kind":"other","status":"in_progress"}"#,
         );
         assert!(dialect.on_interrupt(&mut state).is_empty());
         assert_eq!(state.turn(), Some("turn-1"));
@@ -1363,40 +1307,29 @@ mod tests {
         );
         assert_eq!(state.turn(), None);
 
-        let sched_done = dialect.session_update(
+        let sched_done = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_sched",
-                "status": "completed"
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_sched","status":"completed"}"#,
         );
-        assert!(matches!(
-            sched_done.as_slice(),
-            [AgentEvent::ItemCompleted(_)]
-        ));
+        assert_ev!(sched_done.as_slice(), [AgentEvent::ItemCompleted(_)]);
         assert_eq!(state.turn(), None);
 
-        let opened = dialect.session_update(
+        let opened = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": { "type": "text", "text": "Timer fired!" }
-            })),
+            r#"{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Timer fired!"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             opened.as_slice(),
             [AgentEvent::TurnStarted { .. }, AgentEvent::Delta { .. }]
-        ));
+        );
         assert!(state.turn().is_some());
 
-        let _ = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "usage_update",
-                "used": 162,
-                "size": 1048576
-            })),
+            r#"{"sessionUpdate":"usage_update","used":162,"size":1048576}"#,
         );
         assert!(
             dialect
@@ -1405,43 +1338,28 @@ mod tests {
                 .unwrap()
                 .active
                 .as_ref()
-                .is_some_and(|active| active.usage_seen)
+                .is_some_and(|a| a.usage_seen)
         );
-
-        let interrupted = dialect.on_interrupt(&mut state);
-        assert!(interrupted.iter().any(|event| matches!(
-            event,
+        assert_any_ev!(
+            dialect.on_interrupt(&mut state),
             AgentEvent::TurnCompleted {
                 status: crate::TurnStatus::Interrupted,
                 ..
             }
-        )));
+        );
         assert_eq!(state.turn(), None);
         assert!(dialect.proactive.lock().unwrap().active.is_none());
     }
 
     #[test]
     fn invoke_subagent_maps_to_subagent_item_and_suppresses_spawn_ack() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let started = dialect.session_update(
+        let (dialect, mut state) = started_state();
+        let started = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_sub",
-                "title": "Run invoke_subagent",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": {
-                    "TypeName": "research",
-                    "Role": "Explorer",
-                    "Prompt": "Check README.md"
-                }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_sub","title":"Run invoke_subagent","kind":"other","status":"in_progress","rawInput":{"TypeName":"research","Role":"Explorer","Prompt":"Check README.md"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             started.as_slice(),
             [
                 AgentEvent::ItemStarted(ThreadItem {
@@ -1459,132 +1377,64 @@ mod tests {
                     content: ItemContent::UserMessage { text, .. },
                     ..
                 })
-            ] if id == "call_sub" && agent_type == "research" && description == "Explorer"
-                && parent == "call_sub" && text == "Check README.md"
-        ));
-
-        let ack = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_sub",
-                "status": "completed"
-            })),
+            ] if id == "call_sub" && agent_type == "research" && description == "Explorer" && parent == "call_sub" && text == "Check README.md"
         );
-        assert!(ack.is_empty());
+        assert!(
+            update(
+                &dialect,
+                &mut state,
+                r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_sub","status":"completed"}"#
+            )
+            .is_empty()
+        );
     }
 
     #[test]
     fn model_options_extracts_thought_level_and_excludes_model_and_permission_mode() {
-        let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "model-a",
-                "options": [
-                    { "value": "model-a", "name": "Model A" },
-                    { "value": "model-b", "name": "Model B" }
-                ]
-            },
-            {
-                "id": "thought_level",
-                "name": "Thinking Level",
-                "category": "thought_level",
-                "type": "select",
-                "currentValue": "high",
-                "options": [
-                    { "value": "low", "name": "Low" },
-                    { "value": "high", "name": "High" },
-                    { "value": "xhigh", "name": "Extra" }
-                ]
-            },
-            {
-                "id": "mode",
-                "name": "Mode",
-                "category": "mode",
-                "type": "select",
-                "currentValue": "default",
-                "options": [
-                    { "value": "default", "name": "Default" }
-                ]
-            }
-        ]))
+        let with_effort: Vec<acp::SessionConfigOption> = serde_json::from_str(
+            r#"[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-a","options":[{"value":"model-a","name":"Model A"},{"value":"model-b","name":"Model B"}]},{"id":"thought_level","name":"Thinking Level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]},{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]}]"#,
+        )
         .unwrap();
-
         let extracted = model_options(&with_effort);
         assert_eq!(extracted.len(), 1);
-        match &extracted[0] {
-            OptionDescriptor::Select {
-                id,
-                label,
-                options,
-                default_value,
-                role,
-                ..
-            } => {
-                assert_eq!(id, crate::EFFORT_OPTION_ID);
-                assert_eq!(label, "Thinking Level");
-                assert_eq!(*role, OptionRole::Effort);
-                assert_eq!(default_value.as_deref(), Some("high"));
-                let values: Vec<_> = options.iter().map(|opt| opt.value.as_str()).collect();
-                assert_eq!(values, ["low", "high", "xhigh"]);
-            }
-            other => panic!("expected effort select descriptor, got {other:?}"),
-        }
+        let (id, label, options, default_value, role) = extract_ev!(
+            &extracted[0],
+            OptionDescriptor::Select { id, label, options, default_value, role, .. } => (id, label, options, default_value, role)
+        );
+        assert_eq!(
+            (id.as_str(), label.as_str(), *role, default_value.as_deref()),
+            (
+                crate::EFFORT_OPTION_ID,
+                "Thinking Level",
+                OptionRole::Effort,
+                Some("high")
+            )
+        );
+        let values: Vec<_> = options.iter().map(|o| o.value.as_str()).collect();
+        assert_eq!(values, ["low", "high", "xhigh"]);
 
-        let without_effort: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
-            {
-                "id": "model",
-                "name": "Model",
-                "category": "model",
-                "type": "select",
-                "currentValue": "model-b",
-                "options": [
-                    { "value": "model-b", "name": "Model B" }
-                ]
-            },
-            {
-                "id": "mode",
-                "name": "Mode",
-                "category": "mode",
-                "type": "select",
-                "currentValue": "default",
-                "options": [
-                    { "value": "default", "name": "Default" }
-                ]
-            }
-        ]))
+        let without_effort: Vec<acp::SessionConfigOption> = serde_json::from_str(
+            r#"[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"model-b","options":[{"value":"model-b","name":"Model B"}]},{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]}]"#,
+        )
         .unwrap();
         assert!(model_options(&without_effort).is_empty());
     }
 
     #[test]
     fn open_tools_outliving_a_completed_turn_background_and_settle() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let _ = dialect.session_update(
+        let (dialect, mut state) = started_state();
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_daemon",
-                "title": "sleep 60",
-                "kind": "execute",
-                "status": "in_progress",
-                "rawInput": { "CommandLine": "sleep 60", "IsDaemon": true }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_daemon","title":"sleep 60","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"sleep 60","IsDaemon":true}}"#,
         );
         assert!(
             dialect
                 .before_turn_complete(&state, "turn-1", crate::TurnStatus::Interrupted)
                 .is_empty()
         );
-
         let before = dialect.before_turn_complete(&state, "turn-1", crate::TurnStatus::Completed);
-        assert!(matches!(
+        assert_ev!(
             before.as_slice(),
             [
                 AgentEvent::ItemBackgrounded {
@@ -1593,7 +1443,7 @@ mod tests {
                 },
                 AgentEvent::BackgroundTasksChanged { count: 1 }
             ] if item_id == "call_daemon"
-        ));
+        );
         let _ = state.end_turn(
             "turn-1",
             TurnEnd {
@@ -1602,234 +1452,138 @@ mod tests {
                 usage: None,
             },
         );
-
-        let settled = dialect.session_update(
+        let settled = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_daemon",
-                "status": "completed"
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_daemon","status":"completed"}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             settled.as_slice(),
             [
                 AgentEvent::ItemCompleted(_),
                 AgentEvent::BackgroundTasksChanged { count: 0 }
             ]
-        ));
+        );
     }
 
     #[test]
     fn mcp_tool_titles_normalize_to_slashed_server_and_tool_names() {
-        let dialect = Antigravity::default();
-        *dialect.mcp_servers.lock().unwrap() = vec![
-            "tcode_visualize".into(),
-            "tcode_control".into(),
-            "tcode_pull_requests".into(),
-            "my-docs".into(),
-        ];
+        let (dialect, mut state) = started_state();
+        *dialect.mcp_servers.lock().unwrap() = [
+            "tcode_visualize",
+            "tcode_control",
+            "tcode_pull_requests",
+            "my-docs",
+        ]
+        .map(Into::into)
+        .to_vec();
 
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
-        let started = dialect.session_update(
+        let started = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_vis",
-                "title": "Run mcp_tcode_visualize_visualize",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "title": "Overview", "html": "<div>ok</div>" }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_vis","title":"Run mcp_tcode_visualize_visualize","kind":"other","status":"in_progress","rawInput":{"title":"Overview","html":"<div>ok</div>"}}"#,
         );
-        assert!(matches!(
+        assert_ev!(
             started.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                content: ItemContent::ToolCall { name, .. },
-                ..
-            })] if name == "tcode_visualize/visualize"
-        ));
-
-        let completed = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_vis",
-                "status": "completed",
-                "rawOutput": "{\"rendered\":true}"
-            })),
+            [AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })] if name == "tcode_visualize/visualize"
         );
-        assert!(matches!(
+        let completed = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_vis","status":"completed","rawOutput":"{\"rendered\":true}"}"#,
+        );
+        assert_ev!(
             completed.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { name, .. },
-                ..
-            })] if name == "tcode_visualize/visualize"
-                && crate::ToolName::parse(name) == crate::ToolName {
-                    server: Some("tcode_visualize"),
-                    tool: "visualize",
-                }
-        ));
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, .. }, .. })]
+                if name == "tcode_visualize/visualize"
+                    && crate::ToolName::parse(name) == crate::ToolName { server: Some("tcode_visualize"), tool: "visualize" }
+        );
 
         let servers = dialect.mcp_servers.lock().unwrap().clone();
-        assert_eq!(
-            normalize_mcp_tool_name("Run mcp_tcode_pull_requests_link_pull_request", &servers)
-                .as_deref(),
-            Some("tcode_pull_requests/link_pull_request")
-        );
-        assert_eq!(
-            normalize_mcp_tool_name("mcp_tcode_control_outline", &servers).as_deref(),
-            Some("tcode_control/outline")
-        );
-        assert_eq!(
-            normalize_mcp_tool_name("Run mcp_my_docs_search_pages", &servers).as_deref(),
-            Some("my-docs/search_pages")
-        );
-        assert_eq!(normalize_mcp_tool_name("Run schedule", &servers), None);
-        assert_eq!(normalize_mcp_tool_name("read_file", &servers), None);
+        for (raw, expected) in [
+            (
+                "Run mcp_tcode_pull_requests_link_pull_request",
+                Some("tcode_pull_requests/link_pull_request"),
+            ),
+            ("mcp_tcode_control_outline", Some("tcode_control/outline")),
+            ("Run mcp_my_docs_search_pages", Some("my-docs/search_pages")),
+            ("Run schedule", None),
+            ("read_file", None),
+        ] {
+            assert_eq!(
+                normalize_mcp_tool_name(raw, &servers).as_deref(),
+                expected,
+                "{raw}"
+            );
+        }
     }
 
     #[test]
     fn plan_mode_tools_map_to_plan_and_plan_mode_entered() {
-        let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, PathBuf::from("/repo"));
-        let _ = state.begin_agent_turn("turn-1");
-
+        let (dialect, mut state) = started_state();
         let plan = "# Batch 1\n\n1. Update parser\n2. Run tests";
-        let started_exit = dialect.session_update(
+        let s = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_exit",
-                "title": "Run exit_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "plan": plan }
-            })),
+            r##"{"sessionUpdate":"tool_call","toolCallId":"call_exit","title":"Run exit_plan_mode","kind":"other","status":"in_progress","rawInput":{"plan":"# Batch 1\n\n1. Update parser\n2. Run tests"}}"##,
         );
-        assert!(matches!(
-            started_exit.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Plan { markdown },
-            })] if id == "call_exit" && markdown == plan
-        ));
-
-        let completed_exit = dialect.session_update(
+        assert_ev!(
+            s.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::Plan { markdown } })] if id == "call_exit" && markdown == plan
+        );
+        let c = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_exit",
-                "status": "completed",
-                "rawOutput": "Plan mode is off."
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_exit","status":"completed","rawOutput":"Plan mode is off."}"#,
         );
-        assert!(matches!(
-            completed_exit.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::Plan { markdown },
-            })] if id == "call_exit" && markdown == plan
-        ));
+        assert_ev!(
+            c.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::Plan { markdown } })] if id == "call_exit" && markdown == plan
+        );
 
         let reason = "Tests failed twice.\n1. Foo failed\n2. Bar panicked";
-        let started_enter = dialect.session_update(
+        let s = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_enter",
-                "title": "Run enter_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "reason": reason }
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_enter","title":"Run enter_plan_mode","kind":"other","status":"in_progress","rawInput":{"reason":"Tests failed twice.\n1. Foo failed\n2. Bar panicked"}}"#,
         );
-        assert!(matches!(
-            started_enter.as_slice(),
-            [AgentEvent::ItemStarted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::PlanModeEntered { reason: Some(text) },
-            })] if id == "call_enter" && text == reason
-        ));
+        assert_ev!(
+            s.as_slice(),
+            [AgentEvent::ItemStarted(ThreadItem { id, parent_item_id: None, content: ItemContent::PlanModeEntered { reason: Some(text) } })] if id == "call_enter" && text == reason
+        );
+        let c = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_enter","status":"completed","rawOutput":"Plan mode is on."}"#,
+        );
+        assert_ev!(
+            c.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, parent_item_id: None, content: ItemContent::PlanModeEntered { reason: Some(text) } })] if id == "call_enter" && text == reason
+        );
 
-        let completed_enter = dialect.session_update(
+        let _ = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_enter",
-                "status": "completed",
-                "rawOutput": "Plan mode is on."
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_enter_fail","title":"Run enter_plan_mode","kind":"other","status":"in_progress","rawInput":{"reason":"Re-plan"}}"#,
         );
-        assert!(matches!(
-            completed_enter.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                parent_item_id: None,
-                content: ItemContent::PlanModeEntered { reason: Some(text) },
-            })] if id == "call_enter" && text == reason
-        ));
-
-        let _ = dialect.session_update(
+        let f = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_enter_fail",
-                "title": "Run enter_plan_mode",
-                "kind": "other",
-                "status": "in_progress",
-                "rawInput": { "reason": "Re-plan" }
-            })),
+            r#"{"sessionUpdate":"tool_call_update","toolCallId":"call_enter_fail","status":"failed","rawOutput":"Already in plan mode"}"#,
         );
-        let failed_enter = dialect.session_update(
+        assert_ev!(
+            f.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { name, status: ItemStatus::Failed, output: Some(output), .. }, .. })] if id == "call_enter_fail" && name == "enter_plan_mode" && output == "Already in plan mode"
+        );
+        let e = update(
+            &dialect,
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_enter_fail",
-                "status": "failed",
-                "rawOutput": "Already in plan mode"
-            })),
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_exit_empty","title":"Run exit_plan_mode","kind":"other","status":"completed","rawInput":{"plan":"   "}}"#,
         );
-        assert!(matches!(
-            failed_enter.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall {
-                    name,
-                    status: ItemStatus::Failed,
-                    output: Some(output),
-                    ..
-                },
-                ..
-            })] if id == "call_enter_fail"
-                && name == "enter_plan_mode"
-                && output == "Already in plan mode"
-        ));
-
-        let empty_exit = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_exit_empty",
-                "title": "Run exit_plan_mode",
-                "kind": "other",
-                "status": "completed",
-                "rawInput": { "plan": "   " }
-            })),
+        assert_ev!(
+            e.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { .. }, .. })] if id == "call_exit_empty"
         );
-        assert!(matches!(
-            empty_exit.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall { .. },
-                ..
-            })] if id == "call_exit_empty"
-        ));
     }
 
     #[test]
@@ -1837,10 +1591,9 @@ mod tests {
         use base64::Engine as _;
 
         const PNG_B64: &str = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEElEQVR4nGNgYPiPAw0pCQCpcD/BFMrqcwAAAABJRU5ErkJggg==";
-        let dir = std::env::temp_dir().join(format!("tcode-agy-img-test-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let png_path = dir.join("shot.png");
-        let pdf_path = dir.join("doc.pdf");
+        let dir = TempDir::new("agy-img-test");
+        let png_path = dir.path().join("shot.png");
+        let pdf_path = dir.path().join("doc.pdf");
         std::fs::write(
             &png_path,
             base64::engine::general_purpose::STANDARD
@@ -1851,103 +1604,46 @@ mod tests {
         std::fs::write(&pdf_path, b"%PDF-1.4\n").unwrap();
 
         let dialect = Antigravity::default();
-        let mut state = State::new(ProviderKind::Antigravity, dir.clone());
+        let mut state = State::new(ProviderKind::Antigravity, dir.path().to_path_buf());
         let _ = state.begin_agent_turn("turn-1");
+        let send = |state: &mut State, v: Value| {
+            let n: acp::SessionNotification =
+                serde_json::from_value(json!({"sessionId": "session-1", "update": v})).unwrap();
+            let mut evs = dialect.session_update(state, n);
+            smol::block_on(dialect.enrich_events(dir.path(), &mut evs));
+            evs
+        };
 
-        let _ = dialect.session_update(
+        let _ = send(
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_img",
-                "title": "File shot.png",
-                "kind": "read",
-                "status": "in_progress",
-                "locations": [{ "path": png_path }],
-                "rawInput": { "Path": png_path }
-            })),
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_img","title":"File shot.png","kind":"read","status":"in_progress","locations":[{"path":png_path}],"rawInput":{"Path":png_path}}),
         );
-        let mut completed = dialect.session_update(
+        let completed = send(
             &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call_update",
-                "toolCallId": "call_img",
-                "status": "completed",
-                "rawOutput": "Showing binary file of type image/png",
-                "content": [{
-                    "type": "content",
-                    "content": { "type": "text", "text": "Showing binary file of type image/png" }
-                }]
-            })),
+            json!({"sessionUpdate":"tool_call_update","toolCallId":"call_img","status":"completed","rawOutput":"Showing binary file of type image/png","content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type image/png"}}]}),
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut completed));
-        assert!(matches!(
+        assert_ev!(
             completed.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                id,
-                content: ItemContent::ToolCall {
-                    image_reads,
-                    output: Some(output),
-                    family: Some(family),
-                    ..
-                },
-                ..
-            })] if id == "call_img"
-                && output == "Showing binary file of type image/png"
-                && matches!(family.as_ref(), crate::ToolFamily::Read { .. })
-                && image_reads.len() == 1
-                && image_reads[0].media_type == "image/png"
-                && image_reads[0].data_base64 == PNG_B64
-        ));
-
-        let mut inline = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_inline",
-                "title": "File shot.png",
-                "kind": "read",
-                "status": "completed",
-                "locations": [{ "path": png_path }],
-                "content": [
-                    { "type": "content", "content": { "type": "text", "text": "Showing binary file of type image/png" } },
-                    { "type": "content", "content": { "type": "image", "mimeType": "image/png", "data": PNG_B64 } }
-                ]
-            })),
+            [AgentEvent::ItemCompleted(ThreadItem { id, content: ItemContent::ToolCall { image_reads, output: Some(output), family: Some(family), .. }, .. })]
+                if id == "call_img" && output == "Showing binary file of type image/png" && matches!(family.as_ref(), crate::ToolFamily::Read { .. }) && image_reads.len() == 1 && image_reads[0].media_type == "image/png" && image_reads[0].data_base64 == PNG_B64
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut inline));
-        assert!(matches!(
+
+        let inline = send(
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_inline","title":"File shot.png","kind":"read","status":"completed","locations":[{"path":png_path}],"content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type image/png"}},{"type":"content","content":{"type":"image","mimeType":"image/png","data":PNG_B64}}]}),
+        );
+        assert_ev!(
             inline.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { image_reads, .. },
-                ..
-            })] if image_reads.len() == 1
-        ));
-
-        let mut pdf = dialect.session_update(
-            &mut state,
-            notification(json!({
-                "sessionUpdate": "tool_call",
-                "toolCallId": "call_pdf",
-                "title": "File doc.pdf",
-                "kind": "read",
-                "status": "completed",
-                "locations": [{ "path": pdf_path }],
-                "rawOutput": "Showing binary file of type application/pdf",
-                "content": [{
-                    "type": "content",
-                    "content": { "type": "text", "text": "Showing binary file of type application/pdf" }
-                }]
-            })),
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. })] if image_reads.len() == 1
         );
-        smol::block_on(dialect.enrich_events(&dir, &mut pdf));
-        assert!(matches!(
-            pdf.as_slice(),
-            [AgentEvent::ItemCompleted(ThreadItem {
-                content: ItemContent::ToolCall { image_reads, .. },
-                ..
-            })] if image_reads.is_empty()
-        ));
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let pdf = send(
+            &mut state,
+            json!({"sessionUpdate":"tool_call","toolCallId":"call_pdf","title":"File doc.pdf","kind":"read","status":"completed","locations":[{"path":pdf_path}],"rawOutput":"Showing binary file of type application/pdf","content":[{"type":"content","content":{"type":"text","text":"Showing binary file of type application/pdf"}}]}),
+        );
+        assert_ev!(
+            pdf.as_slice(),
+            [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. })] if image_reads.is_empty()
+        );
     }
 }
