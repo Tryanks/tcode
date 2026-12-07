@@ -31,15 +31,9 @@ fn select(
         label: id.into(),
         options: values
             .iter()
-            .map(|value| agent::SelectOption {
-                value: (*value).into(),
-                label: (*value).into(),
-                description: None,
-                unavailable: None,
-                speed: None,
-                summary: None,
-                approval: agent::approval_class(ProviderKind::Acp, id, value),
-                apply: None,
+            .map(|v| agent::SelectOption {
+                approval: agent::approval_class(ProviderKind::Acp, id, v),
+                ..agent::SelectOption::new(*v, *v)
             })
             .collect(),
         default_value: Some(default.into()),
@@ -51,15 +45,18 @@ fn select(
     }
 }
 
-fn catalog() -> agent::AcpCatalog {
-    let model = |id: &str, is_default| agent::ModelSpec {
+fn model_spec(id: &str, is_default: bool) -> agent::ModelSpec {
+    agent::ModelSpec {
         id: id.into(),
         display_name: id.to_uppercase(),
         is_default,
         options: Vec::new(),
-    };
+    }
+}
+
+fn catalog() -> agent::AcpCatalog {
     agent::AcpCatalog {
-        models: vec![model("model-a", true), model("model-b", false)],
+        models: vec![model_spec("model-a", true), model_spec("model-b", false)],
         options: vec![
             select(
                 agent::ACP_MODE_OPTION_ID,
@@ -86,7 +83,7 @@ fn acp_store(prefix: &str) -> (TestStore, Project) {
     for id in [AGENT, OTHER] {
         settings.acp_agents.insert(id.into(), installed(id));
     }
-    tcode_services::settings::SettingsStore::new(store.root().clone())
+    SettingsStore::new(store.root().clone())
         .save(&settings)
         .unwrap();
     store.save_acp_catalog(AGENT, &catalog()).unwrap();
@@ -94,16 +91,13 @@ fn acp_store(prefix: &str) -> (TestStore, Project) {
 }
 
 fn new_draft(state: &TestEntity, cx: &mut TestAppContext, project: &Project) -> String {
-    let CommandResponse::SessionId(Some(draft)) = state
-        .command(
-            cx,
-            Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd: project.root.clone(),
-            },
-        )
-        .unwrap()
-    else {
+    let CommandResponse::SessionId(Some(draft)) = state.cmd_ok(
+        cx,
+        Command::StartDraft {
+            project_id: project.id.clone(),
+            cwd: project.root.clone(),
+        },
+    ) else {
         panic!("expected a draft");
     };
     state.open(cx, &draft);
@@ -119,21 +113,26 @@ fn choose_agent(id: &str, agent: &str, model: Option<&str>) -> Command {
 }
 
 fn value<'a>(selections: &'a [OptionSelection], id: &str) -> Option<&'a serde_json::Value> {
-    selections
-        .iter()
-        .find(|selection| selection.id == id)
-        .map(|selection| &selection.value)
+    selections.iter().find(|s| s.id == id).map(|s| &s.value)
 }
 
 fn roles(status: &SessionStatus) -> Vec<(&str, agent::OptionRole)> {
     status
         .provider_option_descriptors
         .iter()
-        .map(|descriptor| match descriptor {
+        .map(|d| match d {
             agent::OptionDescriptor::Select { id, role, .. }
             | agent::OptionDescriptor::Boolean { id, role, .. } => (id.as_str(), *role),
         })
         .collect()
+}
+
+fn stored_acp(store: &TestStore, project: &Project, model: &str) {
+    stored_thread(store, "thread", ProviderKind::Acp, &project.root, |m| {
+        m.project_id = Some(project.id.clone());
+        m.acp_agent_id = Some(AGENT.into());
+        m.model = Some(model.into());
+    });
 }
 
 #[test]
@@ -143,9 +142,7 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
     let (state, _providers) = played_host(cx, &store);
     let draft = new_draft(&state, cx, &project);
 
-    state
-        .command(cx, choose_agent(&draft, AGENT, None))
-        .unwrap();
+    state.cmd_ok(cx, choose_agent(&draft, AGENT, None));
     let status = cx.seen().status(&draft);
     assert_eq!(status.acp_agent_id.as_deref(), Some(AGENT));
     assert_eq!(status.requested_model.as_deref(), Some("model-a"));
@@ -153,7 +150,7 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
         roles(status),
         [
             (agent::ACP_MODE_OPTION_ID, agent::OptionRole::Permission),
-            (agent::EFFORT_OPTION_ID, agent::OptionRole::Effort),
+            (agent::EFFORT_OPTION_ID, agent::OptionRole::Effort)
         ]
     );
     assert_eq!(
@@ -165,26 +162,21 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
     );
     assert!(status.provider_option_requested_selections.is_empty());
 
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: draft.clone(),
-                id: agent::ACP_MODE_OPTION_ID.into(),
-                value: Some(serde_json::json!("yolo")),
-            },
-        )
-        .unwrap();
-    state
-        .command(cx, choose_agent(&draft, AGENT, Some("model-b")))
-        .unwrap();
+    set_option(
+        &state,
+        cx,
+        &draft,
+        agent::ACP_MODE_OPTION_ID,
+        serde_json::json!("yolo"),
+    );
+    state.cmd_ok(cx, choose_agent(&draft, AGENT, Some("model-b")));
     let status = cx.seen().status(&draft);
     assert_eq!(status.requested_model.as_deref(), Some("model-b"));
     assert_eq!(
         status.provider_option_requested_selections,
         [OptionSelection {
             id: agent::ACP_MODE_OPTION_ID.into(),
-            value: serde_json::json!("yolo"),
+            value: serde_json::json!("yolo")
         }]
     );
     assert_eq!(roles(status).len(), 2);
@@ -194,11 +186,7 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
 fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
     let cx = &mut TestAppContext::default();
     let (store, project) = acp_store("tcode-acp-live-mode");
-    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |meta| {
-        meta.project_id = Some(project.id.clone());
-        meta.acp_agent_id = Some(AGENT.into());
-        meta.model = Some("model-b".into());
-    });
+    stored_acp(&store, &project, "model-b");
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Providers);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
@@ -212,7 +200,7 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
         },
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("thread").running_turn.is_none());
     assert_eq!(
         value(
             &cx.seen()
@@ -249,38 +237,28 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
 fn the_models_a_session_reports_become_its_agents() {
     let cx = &mut TestAppContext::default();
     let (store, project) = acp_store("tcode-acp-session-models");
-    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |meta| {
-        meta.project_id = Some(project.id.clone());
-        meta.acp_agent_id = Some(AGENT.into());
-        meta.model = Some("model-b".into());
-    });
+    stored_acp(&store, &project, "model-b");
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Providers);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
-    let model = |id: &str, is_default| agent::ModelSpec {
-        id: id.into(),
-        display_name: id.to_uppercase(),
-        is_default,
-        options: Vec::new(),
-    };
     provider.play([AgentEvent::ProviderModels {
         models: vec![
-            model("model-a", false),
-            model("model-b", true),
-            model("model-c", false),
+            model_spec("model-a", false),
+            model_spec("model-b", true),
+            model_spec("model-c", false),
         ],
     }]);
     let offered = vec![
-        model("model-a", true),
-        model("model-b", false),
-        model("model-c", false),
+        model_spec("model-a", true),
+        model_spec("model-b", false),
+        model_spec("model-c", false),
     ];
-    cx.run_until_seen(|view| view.providers().acp_models[AGENT] == offered);
+    cx.run_until_seen(|v| v.providers().acp_models[AGENT] == offered);
     assert_eq!(
         store.load_acp_catalog(AGENT),
         Some(agent::AcpCatalog {
             models: offered,
-            options: catalog().options,
+            options: catalog().options
         })
     );
 }
@@ -289,15 +267,9 @@ fn the_models_a_session_reports_become_its_agents() {
 fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
     let cx = &mut TestAppContext::default();
     let (store, project) = acp_store("tcode-acp-space-model");
-    stored_thread(
-        &store,
-        "thread",
-        ProviderKind::Codex,
-        &project.root,
-        |meta| {
-            meta.project_id = Some(project.id.clone());
-        },
-    );
+    stored_thread(&store, "thread", ProviderKind::Codex, &project.root, |m| {
+        m.project_id = Some(project.id.clone())
+    });
     let (state, _providers) = played_host(cx, &store);
     state.open(cx, "thread");
     let member = tcode_protocol::Principal::Space {
@@ -319,16 +291,11 @@ fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
     state
         .query_as(cx, member.clone(), tcode_protocol::Query::Ping)
         .unwrap();
-
     let refused = state
         .command_as(cx, member.clone(), choose_agent("thread", AGENT, None))
         .unwrap_err();
     assert_eq!(refused.code, "space_policy");
-    assert_eq!(
-        cx.seen().status("thread").provider,
-        ProviderKind::Codex,
-        "a refused choice changes nothing"
-    );
+    assert_eq!(cx.seen().status("thread").provider, ProviderKind::Codex);
     state
         .command_as(cx, member, choose_agent("thread", AGENT, Some("model-b")))
         .unwrap();
@@ -345,41 +312,36 @@ fn another_model_of_the_agent_applies_live_and_another_agent_relays() {
         id: agent::EFFORT_OPTION_ID.into(),
         value: serde_json::json!("high"),
     };
-    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |meta| {
-        meta.project_id = Some(project.id.clone());
-        meta.acp_agent_id = Some(AGENT.into());
-        meta.model = Some("model-a".into());
-        meta.option_selections.push(effort.clone());
+    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |m| {
+        m.project_id = Some(project.id.clone());
+        m.acp_agent_id = Some(AGENT.into());
+        m.model = Some("model-a".into());
+        m.option_selections.push(effort.clone());
     });
     let (state, providers) = played_host(cx, &store);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
     provider.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("thread").running_turn.is_none());
 
-    state
-        .command(cx, choose_agent("thread", AGENT, Some("model-b")))
-        .unwrap();
+    state.cmd_ok(cx, choose_agent("thread", AGENT, Some("model-b")));
     assert!(cx.seen().status("thread").relay_confirmation.is_none());
     state.send(cx, "thread", "next");
-    match provider.next_command(cx) {
-        SessionCommand::ApplySettings {
-            model,
-            option_selections,
-        } => {
-            assert_eq!(model.as_deref(), Some("model-b"));
-            assert_eq!(option_selections, [effort]);
-        }
-        other => panic!("expected the model applied live, got {other:?}"),
-    }
+    let SessionCommand::ApplySettings {
+        model,
+        option_selections,
+    } = provider.next_command(cx)
+    else {
+        panic!("expected ApplySettings");
+    };
+    assert_eq!(model.as_deref(), Some("model-b"));
+    assert_eq!(option_selections, [effort]);
     provider.play([AgentEvent::SettingsApplied { applied: true }]);
     provider.start_turn(cx, "turn-2");
     provider.play([completed_turn("turn-2")]);
-    cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("thread").running_turn.is_none());
     assert_eq!(providers.count(), 1);
 
-    state
-        .command(cx, choose_agent("thread", OTHER, None))
-        .unwrap();
+    state.cmd_ok(cx, choose_agent("thread", OTHER, None));
     let status = cx.seen().status("thread");
     assert_eq!(status.acp_agent_id.as_deref(), Some(OTHER));
     assert!(status.relay_confirmation.is_some());
@@ -393,11 +355,11 @@ fn a_stored_acp_model_selection_is_the_model_the_thread_starts_on() {
         id: agent::EFFORT_OPTION_ID.into(),
         value: serde_json::json!("high"),
     };
-    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |meta| {
-        meta.project_id = Some(project.id.clone());
-        meta.acp_agent_id = Some(AGENT.into());
-        meta.model = Some("model-a".into());
-        meta.option_selections = vec![
+    stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |m| {
+        m.project_id = Some(project.id.clone());
+        m.acp_agent_id = Some(AGENT.into());
+        m.model = Some("model-a".into());
+        m.option_selections = vec![
             OptionSelection {
                 id: agent::ACP_MODEL_OPTION_ID.into(),
                 value: serde_json::json!("model-b"),

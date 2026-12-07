@@ -21,26 +21,21 @@ fn settings_restart_waits_for_background_follow_up() {
     assert_eq!(text, "goes out beside the task");
     actor.play([AgentEvent::TurnAccepted { delivery_id }]);
     actor.fence(cx, "background-restart");
-    let entries = cx.seen().timeline("background-restart").entries;
-    assert!(
-        matches!(entries.last().unwrap().content, EntryContent::SettingsKept),
-        "the message says it kept the old settings: {:?}",
-        entries
-            .iter()
-            .map(|entry| &entry.content)
-            .collect::<Vec<_>>()
-    );
+    assert!(matches!(
+        cx.seen()
+            .timeline("background-restart")
+            .entries
+            .last()
+            .unwrap()
+            .content,
+        EntryContent::SettingsKept
+    ));
     actor.play([
-        AgentEvent::TurnStarted {
-            turn_id: "beside-the-task".into(),
-        },
+        ev::turn_started("beside-the-task"),
         completed_turn("beside-the-task"),
     ]);
     actor.fence(cx, "background-restart");
-    assert!(
-        next_command(&actor.commands).is_err(),
-        "the running task keeps its process"
-    );
+    assert!(next_command(&actor.commands).is_err());
 
     actor.play([AgentEvent::BackgroundTasksChanged { count: 0 }]);
     actor.fence(cx, "background-restart");
@@ -54,7 +49,7 @@ fn settings_restart_waits_for_background_follow_up() {
             .status("background-restart")
             .queued_messages
             .iter()
-            .map(|message| message.text.as_str())
+            .map(|m| m.text.as_str())
             .collect::<Vec<_>>(),
         ["takes the new model"]
     );
@@ -71,31 +66,24 @@ fn a_new_model_is_taken_on_the_running_process() {
         id: "reasoningEffort".into(),
         value: serde_json::json!("low"),
     };
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: "live-settings".into(),
-                id: effort.id.clone(),
-                value: Some(effort.value.clone()),
-            },
-        )
-        .unwrap();
-    state.send(cx, "live-settings", "on the new model");
-    match actor.next_command(cx) {
-        SessionCommand::ApplySettings {
-            model,
-            option_selections,
-        } => {
-            assert_eq!(model.as_deref(), Some("claude-sonnet-4-6"));
-            assert!(option_selections.contains(&effort), "{option_selections:?}");
-        }
-        other => panic!("expected the settings to go first: {other:?}"),
-    }
-    assert!(
-        next_command(&actor.commands).is_err(),
-        "the message waits its answer"
+    set_option(
+        &state,
+        cx,
+        "live-settings",
+        &effort.id,
+        effort.value.clone(),
     );
+    state.send(cx, "live-settings", "on the new model");
+    let SessionCommand::ApplySettings {
+        model,
+        option_selections,
+    } = actor.next_command(cx)
+    else {
+        panic!("expected settings first");
+    };
+    assert_eq!(model.as_deref(), Some("claude-sonnet-4-6"));
+    assert!(option_selections.contains(&effort), "{option_selections:?}");
+    assert!(next_command(&actor.commands).is_err());
     actor.play([AgentEvent::SettingsApplied { applied: true }]);
     let (delivery_id, _) = actor.next_turn(cx);
     actor.play([AgentEvent::TurnAccepted { delivery_id }]);
@@ -105,8 +93,7 @@ fn a_new_model_is_taken_on_the_running_process() {
             .timeline("live-settings")
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::SettingsKept)),
-        "the message ran on the settings it asked for"
+            .any(|e| matches!(e.content, EntryContent::SettingsKept))
     );
     let status = cx.seen().status("live-settings");
     assert!(!status.model_pending_restart && !status.options_pending_restart);
@@ -157,52 +144,33 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
     };
     let listed = |cx: &TestAppContext| cx.seen().status("lists").background_tasks.clone();
     let actor = first_turn(&state, cx, &providers, "lists", 0);
-    let started = |id: &str, content| {
-        AgentEvent::ItemStarted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
-    };
     let backgrounded = |id: &str| AgentEvent::ItemBackgrounded {
         item_id: id.into(),
         parent_item_id: None,
     };
     actor.play([
-        started(
+        ev::started(item::cmd(
             "toolu-sleep",
-            ItemContent::CommandExecution {
-                command: "sleep 300".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::InProgress,
-            },
-        ),
+            "sleep 300",
+            ItemStatus::InProgress,
+        )),
         backgrounded("toolu-sleep"),
-        started(
+        ev::started(item::subagent(
             "toolu-review",
-            ItemContent::Subagent {
-                agent_type: "general".into(),
-                description: "Review the migration".into(),
-                status: ItemStatus::InProgress,
-                summary: None,
-                model: None,
-                effort: None,
-            },
-        ),
+            None,
+            "general",
+            "Review the migration",
+            ItemStatus::InProgress,
+        )),
         backgrounded("toolu-review"),
-        AgentEvent::ItemStarted(ThreadItem {
-            id: "toolu-review-read".into(),
-            parent_item_id: Some("toolu-review".into()),
-            content: ItemContent::CommandExecution {
-                command: "cat migration.sql".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::InProgress,
-            },
-        }),
+        ev::started(item::with_parent(
+            item::cmd(
+                "toolu-review-read",
+                "cat migration.sql",
+                ItemStatus::InProgress,
+            ),
+            "toolu-review",
+        )),
         AgentEvent::BackgroundTaskList {
             tasks: vec![task.clone()],
         },
@@ -218,15 +186,8 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
     let unlisted = |listed: &[BackgroundTaskStatus]| {
         listed
             .iter()
-            .find(|status| status.task.id == "toolu-review")
-            .map(|status| {
-                (
-                    status.listed,
-                    status.ended,
-                    status.task.kind,
-                    status.task.name.clone(),
-                )
-            })
+            .find(|s| s.task.id == "toolu-review")
+            .map(|s| (s.listed, s.ended, s.task.kind, s.task.name.clone()))
     };
     let now = listed(cx);
     assert_eq!(
@@ -271,32 +232,27 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
             },
         );
     }
-    assert!(matches!(
-        actor.next_command(cx),
-        SessionCommand::StopBackgroundTask { task_id: Some(id) } if id == task.id
-    ));
+    assert!(
+        matches!(actor.next_command(cx), SessionCommand::StopBackgroundTask { task_id: Some(id) } if id == task.id)
+    );
     assert!(matches!(
         actor.next_command(cx),
         SessionCommand::StopBackgroundTask { task_id: None }
     ));
-    assert!(matches!(
-        actor.next_command(cx),
-        SessionCommand::MoveToBackground { item_id } if item_id == "toolu-build"
-    ));
-    assert!(next_command(&actor.commands).is_err());
-    assert!(next_command(&pi.commands).is_err(), "Pi is never asked");
     assert!(
-        listed(cx)[0].stopping_since.is_some(),
-        "the stop shows until the harness drops the task"
+        matches!(actor.next_command(cx), SessionCommand::MoveToBackground { item_id } if item_id == "toolu-build")
     );
+    assert!(next_command(&actor.commands).is_err());
+    assert!(next_command(&pi.commands).is_err());
+    assert!(listed(cx)[0].stopping_since.is_some());
 
     actor.play([AgentEvent::BackgroundTaskList { tasks: Vec::new() }]);
     actor.fence(cx, "lists");
     let now = listed(cx);
     let sleep = now
         .iter()
-        .find(|status| status.task.id == "toolu-sleep")
-        .expect("the call is still open");
+        .find(|s| s.task.id == "toolu-sleep")
+        .expect("call still open");
     assert!(
         sleep.ended && !sleep.listed && sleep.stopping_since.is_none(),
         "{sleep:?}"
@@ -317,28 +273,24 @@ fn force_terminate_kills_a_harness_that_does_not_answer_a_stop() {
     );
     let (state, providers) = played_host(cx, &test_store);
     let actor = first_turn(&state, cx, &providers, "unanswering", 0);
-    state
-        .command(
-            cx,
-            Command::Interrupt {
-                session_id: "unanswering".into(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::Interrupt {
+            session_id: "unanswering".into(),
+        },
+    );
     assert!(matches!(actor.next_command(cx), SessionCommand::Interrupt));
     let status = cx.seen().status("unanswering");
     assert!(status.stopping && status.stopping_since.is_some());
 
-    state
-        .command(
-            cx,
-            Command::ForceTerminate {
-                session_id: "unanswering".into(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::ForceTerminate {
+            session_id: "unanswering".into(),
+        },
+    );
     assert!(matches!(actor.next_command(cx), SessionCommand::Shutdown));
-    cx.run_until_seen(|view| has_record(view, "unanswering", is_turn_end));
+    cx.run_until_seen(|v| has_record(v, "unanswering", is_turn_end));
     assert_eq!(
         cx.seen()
             .timeline("unanswering")
@@ -385,18 +337,18 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
         })
     }));
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(launcher);
-        state
+        let mut s = TestClientState::new((*test_store).clone());
+        s.set_provider_launcher(launcher);
+        s
     });
-    let Ok(CommandResponse::SessionId(Some(session_id))) = state.command(
+    let CommandResponse::SessionId(Some(session_id)) = state.cmd_ok(
         cx,
         Command::StartDraft {
-            project_id: project.id.clone(),
+            project_id: project.id,
             cwd,
         },
     ) else {
-        panic!("the host starts a draft")
+        panic!("host starts draft");
     };
     state.open(cx, &session_id);
     state.dispatch_command(
@@ -408,7 +360,7 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
             attachment_paths: Vec::new(),
         },
     );
-    cx.run_until_seen(|view| view.status(&session_id).preparing_turn);
+    cx.run_until_seen(|v| v.status(&session_id).preparing_turn);
 
     let stopped = through_pipe(
         &state,
@@ -418,15 +370,14 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
             session_id: session_id.clone(),
         }),
     );
-    assert!(stopped.iter().any(|message| matches!(
-        message,
+    assert!(stopped.iter().any(|m| matches!(
+        m,
         HostMessage::Ack { id: 3, result: Ok(CommandResponse::Unsent(unsent)) }
             if unsent.len() == 1 && unsent[0].text == "start"
     )));
-    assert!(ended.try_recv().is_err(), "the start goes on");
+    assert!(ended.try_recv().is_err());
     let status = cx.seen().status(&session_id);
-    assert!(status.stopping);
-    assert!(status.queued_messages.is_empty());
+    assert!(status.stopping && status.queued_messages.is_empty());
 
     state.dispatch_command(
         cx,
@@ -436,9 +387,9 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
         },
     );
     assert_eq!(ended.recv_blocking(), Ok(true));
-    cx.run_until_seen(|view| {
-        let status = view.status(&session_id);
-        !status.preparing_turn && !status.stopping && !status.activity.working
+    cx.run_until_seen(|v| {
+        let s = v.status(&session_id);
+        !s.preparing_turn && !s.stopping && !s.activity.working
     });
 }
 
@@ -459,7 +410,7 @@ fn an_interrupt_leaves_a_thread_with_only_background_work_alone() {
         AgentEvent::BackgroundTasksChanged { count: 1 },
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| view.status("only-background").running_turn.is_none());
+    cx.run_until_seen(|v| v.status("only-background").running_turn.is_none());
     let _ = state.command(
         cx,
         Command::Interrupt {
@@ -474,32 +425,23 @@ fn an_interrupt_leaves_a_thread_with_only_background_work_alone() {
 fn a_report_reaches_a_lead_whose_restart_waits_for_background_work() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-background-report-test");
-    let fleet = Fleet::new(
-        cx,
-        &test_store,
-        ProviderKind::ClaudeCode,
-        &["child"],
-        |meta| {
-            meta.model = Some("claude-opus-4-8".into());
-        },
-    );
+    let fleet = Fleet::new(cx, &test_store, ProviderKind::ClaudeCode, &["child"], |m| {
+        m.model = Some("claude-opus-4-8".into())
+    });
     fleet.lead.play([
         AgentEvent::BackgroundTasksChanged { count: 1 },
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| view.status("parent").running_turn.is_none());
-    fleet
-        .state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: "parent".into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some("claude-sonnet-4-6".into()),
-                profile_id: None,
-            },
-        )
-        .unwrap();
+    cx.run_until_seen(|v| v.status("parent").running_turn.is_none());
+    fleet.state.cmd_ok(
+        cx,
+        Command::SetActiveModel {
+            session_id: "parent".into(),
+            provider: ProviderKind::ClaudeCode,
+            model: Some("claude-sonnet-4-6".into()),
+            profile_id: None,
+        },
+    );
     fleet.child("child").play([
         report_result_event("rep-1", "the report"),
         completed_turn("turn-1"),
@@ -522,17 +464,14 @@ fn a_report_queued_when_the_host_stops_reaches_the_lead_once_after_it_starts() {
     fleet.child("child").play([AgentEvent::SessionClosed {
         reason: Some("the provider closed".into()),
     }]);
-    cx.run_until_seen(|view| {
-        view.status("parent")
+    cx.run_until_seen(|v| {
+        v.status("parent")
             .queued_messages
             .iter()
-            .any(|message| message.text.contains("the provider closed"))
+            .any(|m| m.text.contains("the provider closed"))
     });
     assert!(next_command(&fleet.lead.commands).is_err());
-    fleet
-        .state
-        .command(cx, Command::ShutdownAllAndFlush)
-        .unwrap();
+    fleet.state.cmd_ok(cx, Command::ShutdownAllAndFlush);
 
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
@@ -542,50 +481,39 @@ fn a_report_queued_when_the_host_stops_reaches_the_lead_once_after_it_starts() {
     lead.play([AgentEvent::TurnAccepted { delivery_id }]);
     state.open(cx, "parent");
     lead.fence(cx, "parent");
-    state.command(cx, Command::ShutdownAllAndFlush).unwrap();
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
 
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
     state.open(cx, "parent");
     let status = cx.seen().status("parent");
-    assert!(
-        status.queued_messages.is_empty() && !status.preparing_turn,
-        "taken once, sent once"
-    );
+    assert!(status.queued_messages.is_empty() && !status.preparing_turn);
     assert_eq!(providers.count(), 0);
 }
 
 #[test]
 fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
-    fn backgrounded(parent: Option<&str>) -> Vec<AgentEvent> {
-        vec![
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "serve".into(),
-                parent_item_id: parent.map(Into::into),
-                content: ItemContent::CommandExecution {
-                    command: "serve".into(),
-                    input: Vec::new(),
-                    output: String::new(),
-                    exit_code: None,
-                    status: ItemStatus::InProgress,
-                },
-            }),
+    let backgrounded = |parent: Option<&str>| {
+        let mut cmd = item::cmd("serve", "serve", ItemStatus::InProgress);
+        cmd.parent_item_id = parent.map(Into::into);
+        [
+            ev::started(cmd),
             AgentEvent::ItemBackgrounded {
                 item_id: "serve".into(),
                 parent_item_id: parent.map(Into::into),
             },
         ]
-    }
-    fn status(view: &ClientView, id: &str) -> ItemStatus {
+    };
+    let status = |view: &ClientView, id: &str| {
         view.timeline(id)
             .entries
             .iter()
-            .find_map(|entry| match &entry.content {
+            .find_map(|e| match &e.content {
                 EntryContent::Item(ItemContent::CommandExecution { status, .. }) => Some(*status),
                 _ => None,
             })
             .unwrap()
-    }
+    };
     let test_store = TestStore::new("tcode-unowned-background-test");
     for id in ["cold", "live"] {
         stored_thread(
@@ -602,14 +530,14 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
         let cold = first_turn(&state, cx, &providers, "cold", 0);
         cold.play(backgrounded(None));
         cold.play([completed_turn("turn")]);
-        cx.run_until_seen(|view| has_record(view, "cold", is_turn_end));
+        cx.run_until_seen(|v| has_record(v, "cold", is_turn_end));
     }
 
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
     let live = first_turn(&state, cx, &providers, "live", 0);
-    live.play([AgentEvent::ItemStarted(subagent_item(
+    live.play([ev::started(item::subagent(
         "task",
         None,
         "general",
@@ -619,12 +547,12 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
     live.play(backgrounded(Some("task")));
     live.play(backgrounded(None));
     live.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| has_record(view, "live", is_turn_end));
+    cx.run_until_seen(|v| has_record(v, "live", is_turn_end));
     let mirror = cx.seen().mirror("task").unwrap().id.clone();
     state.leave(cx, "live");
 
     state.open(cx, "cold");
-    cx.run_until_seen(|view| status(view, "cold") == ItemStatus::Interrupted);
+    cx.run_until_seen(|v| status(v, "cold") == ItemStatus::Interrupted);
     assert!(matches!(
         &cx.seen().records("cold").last().unwrap().event,
         AgentEvent::ItemCompleted(ThreadItem {
@@ -655,7 +583,7 @@ fn a_rejected_steer_of_a_report_goes_out_as_a_turn() {
         request_id, text, ..
     } = fleet.lead.next_command(cx)
     else {
-        panic!("a running turn takes the report as a steer");
+        panic!("running turn takes report as steer");
     };
     fleet.lead.play([
         completed_turn("turn"),
@@ -683,16 +611,17 @@ fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
     fleet.lead.play([AgentEvent::SessionClosed {
         reason: Some("claude exited".into()),
     }]);
-    cx.run_until_seen(|view| {
-        has_record(view, "parent", |event| {
-            matches!(event, AgentEvent::SessionClosed { .. })
+    cx.run_until_seen(|v| {
+        has_record(v, "parent", |e| {
+            matches!(e, AgentEvent::SessionClosed { .. })
         })
     });
-    let queued = &cx.seen().status("parent").queued_messages;
     assert_eq!(
-        queued
+        cx.seen()
+            .status("parent")
+            .queued_messages
             .iter()
-            .map(|message| &message.text)
+            .map(|m| &m.text)
             .collect::<Vec<_>>(),
         [&report]
     );
@@ -702,16 +631,10 @@ fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
     let (delivery_id, text) = resumed.next_turn(cx);
     assert_eq!(text, report);
     resumed.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|view| {
-        view.records("parent").iter().any(|record| {
-            record.origin == Some(MessageOrigin::Agent)
-                && matches!(
-                    &record.event,
-                    AgentEvent::ItemCompleted(ThreadItem {
-                        content: ItemContent::UserMessage { text, .. },
-                        ..
-                    }) if *text == report
-                )
+    cx.run_until_seen(|v| {
+        v.records("parent").iter().any(|r| {
+            r.origin == Some(MessageOrigin::Agent)
+                && matches!(&r.event, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if *text == report)
         })
     });
 }
@@ -745,10 +668,10 @@ fn settings_restart_waits_for_the_running_turn() {
             "thread",
             ProviderKind::Grok,
             &store.root().join("thread"),
-            |meta| {
-                meta.model = Some("grok-4".into());
+            |m| {
+                m.model = Some("grok-4".into());
                 if launch_environment {
-                    meta.profile_id = Some("endpoint".into());
+                    m.profile_id = Some("endpoint".into());
                 }
             },
         );
@@ -762,28 +685,26 @@ fn settings_restart_waits_for_the_running_turn() {
                     .contains(&("BASE_URL".into(), "https://old.invalid".into()))
             );
         }
-        state
-            .command(
-                cx,
-                if launch_environment {
-                    Command::UpdateProfileSettings {
-                        profile_id: "endpoint".into(),
-                        patch: ProfileSettingsPatch::SetEnv(vec![EnvVar {
-                            name: "BASE_URL".into(),
-                            value: "https://new.invalid".into(),
-                            sensitive: false,
-                        }]),
-                    }
-                } else {
-                    Command::SetActiveModel {
-                        session_id: "thread".into(),
-                        provider: ProviderKind::Grok,
-                        model: Some("grok-5".into()),
-                        profile_id: None,
-                    }
-                },
-            )
-            .unwrap();
+        state.cmd_ok(
+            cx,
+            if launch_environment {
+                Command::UpdateProfileSettings {
+                    profile_id: "endpoint".into(),
+                    patch: ProfileSettingsPatch::SetEnv(vec![EnvVar {
+                        name: "BASE_URL".into(),
+                        value: "https://new.invalid".into(),
+                        sensitive: false,
+                    }]),
+                }
+            } else {
+                Command::SetActiveModel {
+                    session_id: "thread".into(),
+                    provider: ProviderKind::Grok,
+                    model: Some("grok-5".into()),
+                    profile_id: None,
+                }
+            },
+        );
         state.send(cx, "thread", "continue after configuration change");
         assert!(next_command(&old.commands).is_err());
         providers.hold();
@@ -830,59 +751,33 @@ fn commands_holding_back_a_steer_are_moved_to_the_background() {
         |_| {},
     );
     let (state, providers) = played_host(cx, &test_store);
-    state
-        .command(
-            cx,
-            Command::PatchSettings {
-                patch: SettingsPatch::BackgroundCommandsOnSteer(true),
-            },
-        )
-        .unwrap();
+    state.patch(cx, SettingsPatch::BackgroundCommandsOnSteer(true));
     let actor = first_turn(&state, cx, &providers, "steered", 0);
-    let command = |id: &str| {
-        AgentEvent::ItemStarted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
-                command: "cargo build".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::InProgress,
-            },
-        })
-    };
-    let moved = |cx: &mut TestAppContext, id: &str| {
-        matches!(
-            actor.next_command(cx),
-            SessionCommand::MoveToBackground { item_id } if item_id == id
-        )
-    };
+    let moved = |cx: &mut TestAppContext, id: &str| matches!(actor.next_command(cx), SessionCommand::MoveToBackground { item_id } if item_id == id);
+    let build = |id: &str| ev::started(item::cmd(id, "cargo build", ItemStatus::InProgress));
 
-    actor.play([command("toolu-build")]);
+    actor.play([build("toolu-build")]);
     actor.fence(cx, "steered");
-    state
-        .command(
-            cx,
-            Command::Steer {
-                session_id: "steered".into(),
-                text: "build release instead".into(),
-                attachment_paths: Vec::new(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::Steer {
+            session_id: "steered".into(),
+            text: "build release instead".into(),
+            attachment_paths: Vec::new(),
+        },
+    );
     let SessionCommand::Steer { request_id, .. } = actor.next_command(cx) else {
-        panic!("the steer goes out first");
+        panic!("steer goes out first");
     };
     assert!(moved(cx, "toolu-build"));
 
-    actor.play([command("toolu-test")]);
+    actor.play([build("toolu-test")]);
     actor.fence(cx, "steered");
     assert!(moved(cx, "toolu-test"));
 
     actor.play([
         AgentEvent::SteerAccepted { request_id },
-        command("toolu-lint"),
+        build("toolu-lint"),
     ]);
     actor.fence(cx, "steered");
     assert!(next_command(&actor.commands).is_err());

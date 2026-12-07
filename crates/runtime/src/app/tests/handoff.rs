@@ -9,42 +9,28 @@ fn profile_switch_within_one_provider_requires_a_relay() {
         "profile-relay",
         ProviderKind::ClaudeCode,
         &test_store.root().join("thread"),
-        |meta| {
-            meta.model = Some("claude-opus-5".into());
-        },
+        |m| m.model = Some("claude-opus-5".into()),
     );
-    for (ts, event) in [
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "user-1".into(),
-            parent_item_id: None,
-            content: ItemContent::UserMessage {
-                text: "hello".into(),
-                attachments: Vec::new(),
-            },
-        }),
-        completed_turn("turn-1"),
-    ]
-    .iter()
-    .enumerate()
+    for (ts, ev) in [ev::user("user-1", "hello"), completed_turn("turn-1")]
+        .iter()
+        .enumerate()
     {
         test_store
-            .append_event("profile-relay", ts as u64, event)
+            .append_event("profile-relay", ts as u64, ev)
             .unwrap();
     }
     let (state, _providers) = played_host(cx, &test_store);
     state.open(cx, "profile-relay");
     let choose = |cx: &mut TestAppContext, model: &str, profile_id: Option<&str>| {
-        state
-            .command(
-                cx,
-                Command::SetActiveModel {
-                    session_id: "profile-relay".into(),
-                    provider: ProviderKind::ClaudeCode,
-                    model: Some(model.into()),
-                    profile_id: profile_id.map(Into::into),
-                },
-            )
-            .unwrap();
+        state.cmd_ok(
+            cx,
+            Command::SetActiveModel {
+                session_id: "profile-relay".into(),
+                provider: ProviderKind::ClaudeCode,
+                model: Some(model.into()),
+                profile_id: profile_id.map(Into::into),
+            },
+        );
     };
     choose(cx, "kimi-k3", Some("kimi"));
     let status = cx.seen().status("profile-relay");
@@ -77,43 +63,35 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     state.send(cx, "mid-turn-relay", "compare them");
     let codex = providers.started(cx, 0);
     codex.start_turn(cx, "codex-turn");
-    codex.play([AgentEvent::ItemStarted(ThreadItem {
-        id: "assistant-1".into(),
-        parent_item_id: None,
-        content: ItemContent::AssistantMessage {
-            text: "They differ in".into(),
-            summarized: false,
-        },
-    })]);
+    codex.play([ev::started(item::assistant(
+        "assistant-1",
+        "They differ in",
+    ))]);
     codex.fence(cx, "mid-turn-relay");
-    state
-        .command(
-            cx,
-            Command::ScheduleTurn {
-                session_id: "mid-turn-relay".into(),
-                text: "check the logs".into(),
-                attachment_paths: Vec::new(),
-                due: tcode_protocol::TurnDue::AfterSecs(0),
-            },
-        )
-        .unwrap();
-    state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: "mid-turn-relay".into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some("claude-opus-5-5".into()),
-                profile_id: None,
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::ScheduleTurn {
+            session_id: "mid-turn-relay".into(),
+            text: "check the logs".into(),
+            attachment_paths: Vec::new(),
+            due: tcode_protocol::TurnDue::AfterSecs(0),
+        },
+    );
+    state.cmd_ok(
+        cx,
+        Command::SetActiveModel {
+            session_id: "mid-turn-relay".into(),
+            provider: ProviderKind::ClaudeCode,
+            model: Some("claude-opus-5-5".into()),
+            profile_id: None,
+        },
+    );
     let queued = |cx: &TestAppContext| {
         cx.seen()
             .status("mid-turn-relay")
             .queued_messages
             .iter()
-            .map(|message| message.text.clone())
+            .map(|m| m.text.clone())
             .collect::<Vec<_>>()
     };
     assert_eq!(
@@ -123,21 +101,19 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     assert_eq!(queued(cx), ["check the logs"]);
 
     providers.hold();
-    state
-        .command(
-            cx,
-            Command::ConfirmRelayAndSend {
-                session_id: "mid-turn-relay".into(),
-                text: "now review it".into(),
-                attachment_paths: Vec::new(),
-            },
-        )
-        .unwrap();
-    cx.run_until_seen(|view| {
-        view.timeline("mid-turn-relay")
+    state.cmd_ok(
+        cx,
+        Command::ConfirmRelayAndSend {
+            session_id: "mid-turn-relay".into(),
+            text: "now review it".into(),
+            attachment_paths: Vec::new(),
+        },
+    );
+    cx.run_until_seen(|v| {
+        v.timeline("mid-turn-relay")
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::ProviderRelay { .. }))
+            .any(|e| matches!(e.content, EntryContent::ProviderRelay { .. }))
     });
     assert_eq!(queued(cx), ["now review it", "check the logs"]);
     let timeline = cx.seen().timeline("mid-turn-relay");
@@ -145,15 +121,17 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     let relay = timeline
         .entries
         .iter()
-        .find(|entry| matches!(entry.content, EntryContent::ProviderRelay { .. }))
+        .find(|e| matches!(e.content, EntryContent::ProviderRelay { .. }))
         .unwrap();
     assert_eq!(relay.turn, 1);
     let EntryContent::ProviderRelay { prompt, .. } = &relay.content else {
-        unreachable!();
+        unreachable!()
     };
     let prompt = prompt.clone().unwrap();
-    assert!(prompt.contains("They differ in"));
-    assert!(prompt.contains("still running when the conversation was handed over"));
+    assert!(
+        prompt.contains("They differ in")
+            && prompt.contains("still running when the conversation was handed over")
+    );
     providers.let_go();
     let claude = providers.started(cx, 1);
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
@@ -161,9 +139,7 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
     assert_eq!(handoff, prompt);
     claude.play([
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "claude-turn".into(),
-        },
+        ev::turn_started("claude-turn"),
         completed_turn("claude-turn"),
     ]);
     assert_eq!(claude.next_turn(cx).1, "check the logs");
@@ -187,16 +163,16 @@ fn a_fork_through_a_turn_before_a_handoff_is_of_the_session_that_ran_it() {
     .into_iter()
     .enumerate()
     {
-        let command = serde_json::from_value(serde_json::json!({
+        let cmd = serde_json::from_value(serde_json::json!({
             "type": "fork_thread",
             "content": { "id": HANDED, "at": { "turn": turn, "checkpoint_id": checkpoint } },
         }))
         .unwrap();
-        let Ok(CommandResponse::SessionId(Some(fork))) = state.command(cx, command) else {
+        let CommandResponse::SessionId(Some(fork)) = state.cmd_ok(cx, cmd) else {
             panic!("turn {turn} forks");
         };
         state.open(cx, &fork);
-        cx.run_until_seen(|view| view.timeline(&fork).turns.len() == turn + 1);
+        cx.run_until_seen(|v| v.timeline(&fork).turns.len() == turn + 1);
         assert!(cx.seen().status(&fork).relay_confirmation.is_none());
         state.send(cx, &fork, "go on");
         let codex = providers.started(cx, 2 + n);
@@ -222,22 +198,21 @@ fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
     assert_eq!(codex.options.fork, None);
     assert!(matches!(
         codex.next_command(cx),
-        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation }
-            if checkpoint_id == "codex-2"
+        SessionCommand::Rewind { checkpoint_id, mode: RewindMode::Conversation } if checkpoint_id == "codex-2"
     ));
     codex.play([AgentEvent::RewindFailed {
         checkpoint_id: "codex-2".into(),
         mode: RewindMode::Conversation,
         failure: agent::RewindFailure::new(agent::RewindFailureReason::TargetNotFound, None),
     }]);
-    cx.run_until_seen(|view| {
-        view.timeline(HANDED)
+    cx.run_until_seen(|v| {
+        v.timeline(HANDED)
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::RewindFailed { .. }))
+            .any(|e| matches!(e.content, EntryContent::RewindFailed { .. }))
     });
     assert!(has_relay(cx));
-    cx.run_until_seen(|view| view.status(HANDED).provider == ProviderKind::ClaudeCode);
+    cx.run_until_seen(|v| v.status(HANDED).provider == ProviderKind::ClaudeCode);
     assert_eq!(
         backend(cx),
         (ProviderKind::ClaudeCode, Some("claude-opus-5-5".into()))
@@ -265,14 +240,14 @@ fn a_rewind_to_a_message_before_a_handoff_is_made_by_the_harness_that_ran_it() {
         incomplete: None,
         undo_token: None,
     }]);
-    cx.run_until_seen(|view| {
-        view.timeline(HANDED)
+    cx.run_until_seen(|v| {
+        v.timeline(HANDED)
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::Rewound(_)))
+            .any(|e| matches!(e.content, EntryContent::Rewound(_)))
     });
     assert!(!has_relay(cx));
-    cx.run_until_seen(|view| view.status(HANDED).provider == ProviderKind::Codex);
+    cx.run_until_seen(|v| v.status(HANDED).provider == ProviderKind::Codex);
     assert_eq!(backend(cx), (ProviderKind::Codex, Some("gpt-5".into())));
     assert!(cx.seen().status(HANDED).relay_confirmation.is_none());
 }
@@ -284,25 +259,25 @@ fn a_rewind_to_the_message_a_handoff_carried_returns_to_the_session_it_left() {
     let (state, providers) = handed_over(cx, &test_store);
 
     rewind_handed(&state, cx, 2);
-    cx.run_until_seen(|view| {
-        view.timeline(HANDED)
+    cx.run_until_seen(|v| {
+        v.timeline(HANDED)
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::Rewound(_)))
+            .any(|e| matches!(e.content, EntryContent::Rewound(_)))
     });
     assert!(!has_relay(cx));
-    cx.run_until_seen(|view| view.status(HANDED).provider == ProviderKind::Codex);
+    cx.run_until_seen(|v| v.status(HANDED).provider == ProviderKind::Codex);
     assert_eq!(backend(cx), (ProviderKind::Codex, Some("gpt-5".into())));
     let records = cx.seen().records(HANDED);
     assert!(
         records
             .iter()
-            .any(|record| matches!(record.event, AgentEvent::RelayUndone { .. }))
+            .any(|r| matches!(r.event, AgentEvent::RelayUndone { .. }))
     );
     assert!(
         !records
             .iter()
-            .any(|record| matches!(record.event, AgentEvent::RewindCompleted { .. }))
+            .any(|r| matches!(r.event, AgentEvent::RewindCompleted { .. }))
     );
 
     state.send(cx, HANDED, "third again");
@@ -329,9 +304,9 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         "worktree-thread",
         ProviderKind::ClaudeCode,
         &quick,
-        |worktree| {
-            worktree.project_id = Some(quick_project.id.clone());
-            worktree.worktree = Some(WorktreeInfo {
+        |w| {
+            w.project_id = Some(quick_project.id.clone());
+            w.worktree = Some(WorktreeInfo {
                 root_project_path: quick.clone(),
                 base: "main".into(),
                 branch: "tcode/worktree-thread".into(),
@@ -340,9 +315,9 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     );
     let (launcher, launches) = recording_launcher();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(launcher.clone());
-        state
+        let mut s = TestClientState::new((*test_store).clone());
+        s.set_provider_launcher(launcher.clone());
+        s
     });
 
     let Ok(CommandResponse::SessionId(Some(session_id))) = acked(
@@ -350,7 +325,7 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         cx,
         1,
         Command::StartDraft {
-            project_id: quick_project.id.clone(),
+            project_id: quick_project.id,
             cwd: quick.clone(),
         },
     ) else {
@@ -377,21 +352,12 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
             model: None,
         },
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "assistant-1".into(),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: "The demo will be a static site.".into(),
-                summarized: false,
-            },
-        }),
+        ev::turn_started("turn-1"),
+        ev::assistant("assistant-1", "The demo will be a static site."),
     ] {
         events.try_send(event).unwrap();
     }
-    cx.run_until_seen(|view| view.status(&session_id).running_turn.is_some());
+    cx.run_until_seen(|v| v.status(&session_id).running_turn.is_some());
 
     let Ok(CommandResponse::ProjectId(Some(demo_id))) =
         acked(&state, cx, 3, Command::CreateProject { root: demo.clone() })
@@ -407,40 +373,30 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         acked(&state, cx, 4, move_to_demo()).unwrap_err().code,
         "thread_busy"
     );
-    events
-        .try_send(AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        })
-        .unwrap();
-    cx.run_until_seen(|view| view.status(&session_id).running_turn.is_none());
-    let refusal = acked(
-        &state,
-        cx,
-        5,
-        Command::MoveSession {
-            session_id: "worktree-thread".into(),
-            project_id: demo_id.clone(),
-            cwd: None,
-        },
-    )
-    .unwrap_err();
-    assert_eq!(refusal.code, "worktree_session");
+    events.try_send(completed_turn("turn-1")).unwrap();
+    cx.run_until_seen(|v| v.status(&session_id).running_turn.is_none());
+    let worktree_move = Command::MoveSession {
+        session_id: "worktree-thread".into(),
+        project_id: demo_id.clone(),
+        cwd: None,
+    };
+    assert_eq!(
+        acked(&state, cx, 5, worktree_move).unwrap_err().code,
+        "worktree_session"
+    );
 
     acked(&state, cx, 6, move_to_demo()).unwrap();
     let meta = cx.seen().session(&session_id).unwrap();
     assert_eq!(meta.project_id.as_deref(), Some(demo_id.as_str()));
-    assert_eq!(meta.cwd, demo.join("app"));
-    assert_eq!(meta.resume_cursor, None);
+    assert_eq!((&meta.cwd, &meta.resume_cursor), (&demo.join("app"), &None));
     cx.run_until_parked();
     drop(state);
 
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(launcher);
-        state
+        let mut s = TestClientState::new((*test_store).clone());
+        s.set_provider_launcher(launcher);
+        s
     });
     state.subscribe(cx, Topic::Index);
     let meta = cx.seen().session(&session_id).unwrap();
@@ -462,14 +418,16 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     {
         let launches = launches.lock().unwrap();
         assert_eq!(launches[1].0.cwd, demo.join("app"));
-        assert_eq!(launches[1].0.resume, None, "a fresh provider session");
+        assert_eq!(launches[1].0.resume, None);
     }
     assert!(
         text.starts_with(tcode_core::relay::RELAY_PREAMBLE),
         "{text}"
     );
-    assert!(text.contains("let's start the demo"), "{text}");
-    assert!(text.contains("The demo will be a static site."), "{text}");
+    assert!(
+        text.contains("let's start the demo") && text.contains("The demo will be a static site."),
+        "{text}"
+    );
     assert!(
         text.contains(&format!(
             "moved from `{}` to `{}`",
@@ -482,20 +440,20 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         text.ends_with("what did we decide?\n</new-user-message>"),
         "{text}"
     );
-    cx.run_until_seen(|view| view.session(&session_id).unwrap().moved_from.is_none());
+    cx.run_until_seen(|v| v.session(&session_id).unwrap().moved_from.is_none());
     let relay = cx
         .seen()
         .timeline(&session_id)
         .entries
         .iter()
-        .find_map(|entry| match &entry.content {
+        .find_map(|e| match &e.content {
             EntryContent::ProviderRelay {
                 prompt, moved_from, ..
             } => Some((prompt.clone(), moved_from.clone())),
             _ => None,
         })
-        .expect("the handoff is shown in the thread");
-    assert_eq!(relay, (Some(text.clone()), Some(quick.clone())));
+        .expect("handoff shown");
+    assert_eq!(relay, (Some(text), Some(quick)));
 }
 
 #[test]
@@ -509,28 +467,17 @@ fn a_moved_threads_handoff_waits_for_its_log() {
         "thread",
         ProviderKind::ClaudeCode,
         &demo,
-        |meta| {
-            meta.moved_from = Some(quick.clone());
-        },
+        |m| m.moved_from = Some(quick.clone()),
     );
-    for (ts, event) in [
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "assistant-1".into(),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: "The demo will be a static site.".into(),
-                summarized: false,
-            },
-        }),
+    for (ts, ev) in [
+        ev::turn_started("turn-1"),
+        ev::assistant("assistant-1", "The demo will be a static site."),
         completed_turn("turn-1"),
     ]
     .iter()
     .enumerate()
     {
-        test_store.append_event("thread", ts as u64, event).unwrap();
+        test_store.append_event("thread", ts as u64, ev).unwrap();
     }
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &test_store);
@@ -573,59 +520,49 @@ fn a_moved_threads_handoff_waits_for_its_log() {
         text.ends_with("what did we decide?\n</new-user-message>"),
         "{text}"
     );
-    cx.run_until_seen(|view| view.session("thread").unwrap().moved_from.is_none());
+    cx.run_until_seen(|v| v.session("thread").unwrap().moved_from.is_none());
 }
 
 #[test]
 fn a_moved_thread_keeps_a_native_session_that_can_move() {
     let test_store = TestStore::new("tcode-native-move");
-    let quick = test_store.root().join("quick");
-    let demo = test_store.root().join("demo");
+    let (quick, demo) = (
+        test_store.root().join("quick"),
+        test_store.root().join("demo"),
+    );
     std::fs::create_dir_all(&quick).unwrap();
     std::fs::create_dir_all(&demo).unwrap();
-    let quick_project = Project::from_root(quick.clone());
-    let demo_project = Project::from_root(demo.clone());
+    let (quick_project, demo_project) = (
+        Project::from_root(quick.clone()),
+        Project::from_root(demo.clone()),
+    );
     test_store.upsert_project(&quick_project).unwrap();
     test_store.upsert_project(&demo_project).unwrap();
     let native = agent::ResumeCursor(serde_json::json!({"session_id": "native-1"}));
-    let mut meta = SessionMeta::new(ProviderKind::OpenCode, quick.clone(), None);
-    meta.id = "thread".into();
-    meta.project_id = Some(quick_project.id.clone());
-    meta.resume_cursor = Some(native.clone());
-    test_store.upsert_meta(&meta).unwrap();
-    for (ts, event) in [
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "assistant-1".into(),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: "The demo will be a static site.".into(),
-                summarized: false,
-            },
-        }),
-        AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+    stored_thread(&test_store, "thread", ProviderKind::OpenCode, &quick, |m| {
+        m.project_id = Some(quick_project.id.clone());
+        m.resume_cursor = Some(native.clone());
+    });
+    for (ts, ev) in [
+        ev::turn_started("turn-1"),
+        ev::assistant("assistant-1", "The demo will be a static site."),
+        completed_turn("turn-1"),
     ]
     .iter()
     .enumerate()
     {
-        test_store.append_event("thread", ts as u64, event).unwrap();
+        test_store.append_event("thread", ts as u64, ev).unwrap();
     }
     let cx = &mut TestAppContext::default();
     let (launcher, launches) = recording_launcher();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(launcher);
-        state
+        let mut s = TestClientState::new((*test_store).clone());
+        s.set_provider_launcher(launcher);
+        s
     });
-    let move_to = |project: &Project| Command::MoveSession {
+    let move_to = |p: &Project| Command::MoveSession {
         session_id: "thread".into(),
-        project_id: project.id.clone(),
+        project_id: p.id.clone(),
         cwd: None,
     };
     let send = |text: &str| Command::SendTurn {
@@ -652,26 +589,20 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
     for event in [
         AgentEvent::SessionStarted {
             provider_session_id: "native-1".into(),
-            resume: native.clone(),
+            resume: native,
             model: None,
         },
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn-2".into(),
-        },
-        AgentEvent::TurnCompleted {
-            turn_id: "turn-2".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+        ev::turn_started("turn-2"),
+        completed_turn("turn-2"),
     ] {
         events.try_send(event).unwrap();
     }
-    cx.run_until_seen(|view| {
-        let status = view.status("thread");
-        view.timeline("thread").turns.len() == 2
-            && status.running_turn.is_none()
-            && status.delivery_in_flight.is_none()
+    cx.run_until_seen(|v| {
+        let s = v.status("thread");
+        v.timeline("thread").turns.len() == 2
+            && s.running_turn.is_none()
+            && s.delivery_in_flight.is_none()
     });
 
     acked(&state, cx, 3, move_to(&quick_project)).unwrap();
@@ -694,60 +625,46 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
             parent_item_id: None,
         },
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn-3".into(),
-        },
+        ev::turn_started("turn-3"),
         AgentEvent::SessionMoved {
             from: quick.clone(),
             to: elsewhere.clone(),
             parent_item_id: None,
         },
-        AgentEvent::TurnCompleted {
-            turn_id: "turn-3".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        },
+        completed_turn("turn-3"),
     ] {
         events.try_send(event).unwrap();
     }
-    cx.run_until_seen(|view| {
-        let status = view.status("thread");
-        view.timeline("thread").turns.len() == 3
-            && status.running_turn.is_none()
-            && status.delivery_in_flight.is_none()
+    cx.run_until_seen(|v| {
+        let s = v.status("thread");
+        v.timeline("thread").turns.len() == 3
+            && s.running_turn.is_none()
+            && s.delivery_in_flight.is_none()
     });
     acked(&state, cx, 5, send("go on")).unwrap();
-    let (_, text, _) = next_turn(cx, &launches, 0);
-    assert_eq!(text, "go on");
+    assert_eq!(next_turn(cx, &launches, 0).1, "go on");
+    assert_eq!(launches.lock().unwrap().len(), 1);
+    let meta = cx.seen().session("thread").unwrap();
+    assert_eq!((&meta.cwd, &meta.moved_from), (&elsewhere, &None));
+    let moves: Vec<_> = cx
+        .seen()
+        .timeline("thread")
+        .entries
+        .iter()
+        .filter_map(|e| match &e.content {
+            EntryContent::SessionMoved { from, to } => Some((from.clone(), to.clone())),
+            EntryContent::ProviderRelay { .. } => panic!("native move is no handoff"),
+            _ => None,
+        })
+        .collect();
     assert_eq!(
-        launches.lock().unwrap().len(),
-        1,
-        "the same provider process"
+        moves,
+        [
+            (quick.clone(), demo.clone()),
+            (demo, quick.clone()),
+            (quick, elsewhere)
+        ]
     );
-    {
-        let meta = cx.seen().session("thread").unwrap();
-        assert_eq!(meta.cwd, elsewhere);
-        assert_eq!(meta.moved_from, None);
-        let moves: Vec<_> = cx
-            .seen()
-            .timeline("thread")
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.content {
-                EntryContent::SessionMoved { from, to } => Some((from.clone(), to.clone())),
-                EntryContent::ProviderRelay { .. } => panic!("a native move is no handoff"),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            moves,
-            [
-                (quick.clone(), demo.clone()),
-                (demo.clone(), quick.clone()),
-                (quick.clone(), elsewhere.clone())
-            ]
-        );
-    }
 }
 
 #[test]
@@ -758,16 +675,19 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
     init_git_repo(&repo);
     let project = Project::from_root(repo.clone());
     test_store.upsert_project(&project).unwrap();
-    let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, repo.clone(), None);
-    meta.id = "thread".into();
-    meta.project_id = Some(project.id.clone());
-    test_store.upsert_meta(&meta).unwrap();
+    stored_thread(
+        &test_store,
+        "thread",
+        ProviderKind::ClaudeCode,
+        &repo,
+        |m| m.project_id = Some(project.id),
+    );
     let cx = &mut TestAppContext::default();
     let (launcher, launches) = recording_launcher();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(launcher);
-        state
+        let mut s = TestClientState::new((*test_store).clone());
+        s.set_provider_launcher(launcher);
+        s
     });
     state.subscribe(cx, Topic::Index);
     state.open(cx, "thread");
@@ -785,21 +705,14 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
     let (delivery_id, _, events) = next_turn(cx, &launches, 0);
     for event in [
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemStarted(ThreadItem {
-            id: "toolu_agent".into(),
-            parent_item_id: None,
-            content: ItemContent::Subagent {
-                agent_type: "general-purpose".into(),
-                description: "Print working directory".into(),
-                status: ItemStatus::InProgress,
-                summary: None,
-                model: None,
-                effort: None,
-            },
-        }),
+        ev::turn_started("turn-1"),
+        ev::started(item::subagent(
+            "toolu_agent",
+            None,
+            "general-purpose",
+            "Print working directory",
+            ItemStatus::InProgress,
+        )),
         AgentEvent::WorktreeRequested {
             request_id: "hook-1".into(),
             request: WorktreeRequest::Create {
@@ -810,9 +723,9 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
     ] {
         events.try_send(event).unwrap();
     }
-    let (_, answer) = next_worktree_answer(cx, &launches, 0);
-    let WorktreeAnswer::Ready { path: worktree, .. } = answer else {
-        panic!("{answer:?}")
+    let WorktreeAnswer::Ready { path: worktree, .. } = next_worktree_answer(cx, &launches, 0).1
+    else {
+        panic!("expected Ready");
     };
     events
         .try_send(AgentEvent::SessionMoved {
@@ -821,13 +734,12 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
             parent_item_id: Some("toolu_agent".into()),
         })
         .unwrap();
-    cx.run_until_seen(|view| {
-        view.sessions()
-            .any(|meta| meta.native_subagent.is_some() && meta.cwd == worktree)
+    cx.run_until_seen(|v| {
+        v.sessions()
+            .any(|m| m.native_subagent.is_some() && m.cwd == worktree)
     });
     let thread = cx.seen().session("thread").unwrap();
-    assert_eq!(thread.cwd, repo, "the session stays where it was");
-    assert_eq!(thread.other_worktrees.len(), 1);
+    assert_eq!((&thread.cwd, thread.other_worktrees.len()), (&repo, 1));
 
     state.dispatch_command(
         cx,
@@ -911,8 +823,7 @@ fn switching_accounts_carries_the_native_session() {
 
     switch.select(cx, 15, None).unwrap();
     switch.send(cx, 16, "and the changelog").unwrap();
-    let (_, text, _) = next_turn(cx, &switch.launches, 2);
-    assert_eq!(text, "and the changelog");
+    assert_eq!(next_turn(cx, &switch.launches, 2).1, "and the changelog");
     assert_eq!(
         switch.launched(2),
         (Some(switch.default_home.clone()), native_session())
@@ -928,17 +839,16 @@ fn switching_accounts_carries_the_native_session() {
 fn an_account_switch_relays_when_the_session_cannot_be_copied() {
     let cx = &mut TestAppContext::default();
     let switch = AccountSwitch::new(cx, "tcode-account-transfer-missing", false);
-
     switch.select(cx, 10, Some("work")).unwrap();
     switch.send(cx, 11, "ship it").unwrap();
-    let (_, text, _) = next_turn(cx, &switch.launches, 1);
+    let text = next_turn(cx, &switch.launches, 1).1;
     assert_eq!(switch.launched(1), (Some(switch.work_home.clone()), None));
     assert!(
-        text.starts_with(tcode_core::relay::RELAY_PREAMBLE),
+        text.starts_with(tcode_core::relay::RELAY_PREAMBLE)
+            && text.contains("Tag v1 on Friday.")
+            && text.ends_with("ship it\n</new-user-message>"),
         "{text}"
     );
-    assert!(text.contains("Tag v1 on Friday."), "{text}");
-    assert!(text.ends_with("ship it\n</new-user-message>"), "{text}");
     assert_eq!(switch.relays(), [Some(text)]);
 }
 
@@ -946,7 +856,6 @@ fn an_account_switch_relays_when_the_session_cannot_be_copied() {
 fn an_account_switch_relays_when_the_copy_does_not_resume() {
     let cx = &mut TestAppContext::default();
     let switch = AccountSwitch::new(cx, "tcode-account-transfer-unresumed", true);
-
     switch.select(cx, 10, Some("work")).unwrap();
     switch.send(cx, 11, "ship it").unwrap();
     let (delivery_id, _, events) = next_turn(cx, &switch.launches, 1);
@@ -963,20 +872,19 @@ fn an_account_switch_relays_when_the_copy_does_not_resume() {
         events.try_send(event).unwrap();
     }
     let session_id = switch.session_id.clone();
-    cx.run_until(|state| {
-        state
-            .resident(&session_id)
-            .is_some_and(|session| matches!(session.runtime, Runtime::Idle))
+    cx.run_until(|s| {
+        s.resident(&session_id)
+            .is_some_and(|r| matches!(r.runtime, Runtime::Idle))
     });
 
     switch.send(cx, 12, "try again").unwrap();
-    let (_, text, _) = next_turn(cx, &switch.launches, 2);
+    let text = next_turn(cx, &switch.launches, 2).1;
     assert_eq!(switch.launched(2), (Some(switch.work_home.clone()), None));
     assert!(
-        text.starts_with(tcode_core::relay::RELAY_PREAMBLE),
+        text.starts_with(tcode_core::relay::RELAY_PREAMBLE)
+            && text.contains("ship it")
+            && text.ends_with("try again\n</new-user-message>"),
         "{text}"
     );
-    assert!(text.contains("ship it"), "{text}");
-    assert!(text.ends_with("try again\n</new-user-message>"), "{text}");
     assert_eq!(switch.relays(), [Some(text)]);
 }

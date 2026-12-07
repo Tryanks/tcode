@@ -11,73 +11,47 @@ fn archive_and_unarchive_apply_exact_timestamp_cascades() {
         ("child", Some("parent")),
         ("grandchild", Some("child")),
     ] {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, root.clone(), None);
-        meta.id = id.into();
-        meta.parent_session_id = parent.map(str::to_string);
-        store.upsert_meta(&meta).unwrap();
+        stored_thread(&test_store, id, ProviderKind::Codex, &root, |m| {
+            m.parent_session_id = parent.map(str::to_string);
+        });
     }
     let state = cx.new_entity(TestClientState::new(store.clone()));
 
-    state.update(cx, |state, cx| {
-        state.archive_session("parent", cx);
-        let archived_at = state
+    state.update(cx, |s, cx| {
+        s.archive_session("parent", cx);
+        let archived_at = s
             .sessions
             .iter()
-            .find(|meta| meta.id == "parent")
+            .find(|m| m.id == "parent")
             .unwrap()
             .archived_at
             .unwrap();
         assert!(
-            state
-                .sessions
+            s.sessions
                 .iter()
-                .all(|meta| meta.archived_at == Some(archived_at))
+                .all(|m| m.archived_at == Some(archived_at))
         );
-
-        let grandchild = state
+        let gc = s
             .sessions
             .iter_mut()
-            .find(|meta| meta.id == "grandchild")
+            .find(|m| m.id == "grandchild")
             .unwrap();
-        grandchild.archived_at = Some(archived_at + 1);
-        let grandchild = grandchild.clone();
-        state.persist_meta(&grandchild, cx);
+        gc.archived_at = Some(archived_at + 1);
+        let gc = gc.clone();
+        s.persist_meta(&gc, cx);
 
-        state.unarchive_session("parent", cx);
-        assert_eq!(
-            state
-                .sessions
-                .iter()
-                .find(|meta| meta.id == "parent")
-                .unwrap()
-                .archived_at,
-            None
-        );
-        assert_eq!(
-            state
-                .sessions
-                .iter()
-                .find(|meta| meta.id == "child")
-                .unwrap()
-                .archived_at,
-            None
-        );
-        assert_eq!(
-            state
-                .sessions
-                .iter()
-                .find(|meta| meta.id == "grandchild")
-                .unwrap()
-                .archived_at,
-            Some(archived_at + 1)
-        );
+        s.unarchive_session("parent", cx);
+        let at = |id: &str| s.sessions.iter().find(|m| m.id == id).unwrap().archived_at;
+        assert_eq!(at("parent"), None);
+        assert_eq!(at("child"), None);
+        assert_eq!(at("grandchild"), Some(archived_at + 1));
     });
     cx.run_until_parked();
     let persisted = store.load_index().unwrap();
     assert!(
         persisted
             .iter()
-            .find(|meta| meta.id == "grandchild")
+            .find(|m| m.id == "grandchild")
             .unwrap()
             .archived_at
             .is_some()
@@ -85,8 +59,8 @@ fn archive_and_unarchive_apply_exact_timestamp_cascades() {
     assert!(
         persisted
             .iter()
-            .filter(|meta| meta.id != "grandchild")
-            .all(|meta| meta.archived_at.is_none())
+            .filter(|m| m.id != "grandchild")
+            .all(|m| m.archived_at.is_none())
     );
 }
 
@@ -106,10 +80,10 @@ fn deleting_a_thread_deletes_every_descendant_in_one_command() {
             id,
             ProviderKind::Codex,
             &root.join("project"),
-            |meta| {
-                meta.parent_session_id = parent.map(str::to_string);
+            |m| {
+                m.parent_session_id = parent.map(str::to_string);
                 if id == "child" {
-                    meta.archived_at = Some(1);
+                    m.archived_at = Some(1);
                 }
             },
         );
@@ -119,24 +93,22 @@ fn deleting_a_thread_deletes_every_descendant_in_one_command() {
     }
     let (state, providers) = played_host(cx, &test_store);
     let grandchild = first_turn(&state, cx, &providers, "grandchild", 0);
-    grandchild.play([turn_completed("turn", TurnStatus::Completed)]);
-    cx.run_until_seen(|view| has_record(view, "grandchild", is_turn_end));
+    grandchild.play([completed_turn("turn")]);
+    cx.run_until_seen(|v| has_record(v, "grandchild", is_turn_end));
     state.leave(cx, "grandchild");
 
-    state
-        .command(
-            cx,
-            Command::DeleteSession {
-                session_id: "parent".into(),
-                remove_worktree: false,
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::DeleteSession {
+            session_id: "parent".into(),
+            remove_worktree: false,
+        },
+    );
     assert!(matches!(
         grandchild.next_command(cx),
         SessionCommand::Shutdown
     ));
-    state.update(cx, |state, _| state.close_store().unwrap());
+    state.update(cx, |s, _| s.close_store().unwrap());
 
     let cx = &mut TestAppContext::default();
     let reopened = SessionStore::open_at(root).unwrap();
@@ -145,14 +117,15 @@ fn deleting_a_thread_deletes_every_descendant_in_one_command() {
     assert_eq!(
         cx.seen()
             .sessions()
-            .map(|meta| meta.id.as_str())
+            .map(|m| m.id.as_str())
             .collect::<Vec<_>>(),
         ["other"]
     );
-    let Ok(QueryResponse::ArchivedSessions(archived)) =
-        state.query(cx, tcode_protocol::Query::ArchivedSessions)
+    let QueryResponse::ArchivedSessions(archived) = state
+        .query(cx, tcode_protocol::Query::ArchivedSessions)
+        .unwrap()
     else {
-        panic!("the host lists its archived threads")
+        panic!("host lists archived threads");
     };
     assert!(archived.sessions.is_empty());
     for id in ["parent", "child", "grandchild"] {
@@ -264,7 +237,7 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             },
         },
     );
-    tcode_services::settings::SettingsStore::new(store.root().clone())
+    SettingsStore::new(store.root().clone())
         .save(&settings)
         .unwrap();
     let image = store.root().join("qr.png");
@@ -274,43 +247,28 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
         meta.title = "Old title".into();
         meta.updated_at = 123;
         store.upsert_meta(&meta).unwrap();
-        for (item_id, content) in [
-            (
-                "user",
-                ItemContent::UserMessage {
-                    text: "Improve QR sharing".into(),
-                    attachments: vec![image.to_string_lossy().into_owned()],
-                },
-            ),
-            (
-                "assistant",
-                ItemContent::AssistantMessage {
-                    text: "The QR link expires too soon".into(),
-                    summarized: false,
-                },
-            ),
+        let user = ev::completed(ThreadItem::new(
+            "user",
+            ItemContent::UserMessage {
+                text: "Improve QR sharing".into(),
+                attachments: vec![image.to_string_lossy().into_owned()],
+            },
+        ));
+        for ev in [
+            user,
+            ev::assistant("assistant", "The QR link expires too soon"),
         ] {
-            store
-                .append_event(
-                    &meta.id,
-                    1,
-                    &AgentEvent::ItemCompleted(ThreadItem {
-                        id: item_id.into(),
-                        parent_item_id: None,
-                        content,
-                    }),
-                )
-                .unwrap();
+            store.append_event(&meta.id, 1, &ev).unwrap();
         }
         meta.id
     });
     let cx = &mut TestAppContext::default();
     let providers = Providers::default();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*store).clone());
-        state.ai_title_generation_enabled = true;
-        state.set_provider_launcher(providers.launcher());
-        state
+        let mut s = TestClientState::new((*store).clone());
+        s.ai_title_generation_enabled = true;
+        s.set_provider_launcher(providers.launcher());
+        s
     });
     state.subscribe(cx, Topic::Index);
     cx.drain_outgoing();
@@ -322,14 +280,14 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             state.send(cx, &id, "Include link expiration");
             providers.started(cx, launches).start_turn(cx, "turn");
             launches += 1;
-            cx.run_until_seen(|view| view.status(&id).running_turn.is_some());
+            cx.run_until_seen(|v| v.status(&id).running_turn.is_some());
             cx.drain_outgoing();
         }
         let updated_at = cx.seen().session(&id).unwrap().updated_at;
-        for request_id in [1, 2] {
+        for req in [1, 2] {
             state.dispatch_command(
                 cx,
-                request_id,
+                req,
                 Command::RegenerateSessionTitle {
                     session_id: id.clone(),
                 },
@@ -343,23 +301,25 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
                     .options
                     .launch_env
                     .env
-                    .contains(&("BASE_URL".into(), "https://titles.invalid".into(),))
+                    .contains(&("BASE_URL".into(), "https://titles.invalid".into()))
             );
         }
-        let prompt = match cx.run_until_recv(&scripted.commands) {
-            SessionCommand::SendTurn {
-                text, attachments, ..
-            } => {
-                assert_eq!(attachments.len(), 1);
-                assert_eq!(attachments[0].data_base64, "AQID");
-                text
-            }
-            other => panic!("expected a title request, got {other:?}"),
+        let SessionCommand::SendTurn {
+            text: prompt,
+            attachments,
+            ..
+        } = cx.run_until_recv(&scripted.commands)
+        else {
+            panic!("expected title request");
         };
+        assert_eq!(
+            (attachments.len(), attachments[0].data_base64.as_str()),
+            (1, "AQID")
+        );
         cx.run_until_parked();
         assert!(
             scripted.commands.try_recv().is_err() && providers.count() == launches,
-            "duplicate requests must coalesce"
+            "duplicate requests coalesce"
         );
         assert!(prompt.contains("Old title"));
         let context: String =
@@ -369,11 +329,11 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             expected_context.push_str("\n\nUSER:\nInclude link expiration");
         }
         assert_eq!(context, expected_context);
-        assert!(cx.drain_outgoing().iter().any(|message| matches!(
-            message,
-            HostMessage::Event(EventEnvelope { event: ServerEvent::IndexSummaryReplaced(summary), .. })
-                if summary.title_generating.contains(&id)
-        )), "pending state must reach other clients");
+        assert!(cx.drain_outgoing().iter().any(|m| matches!(
+            m,
+            HostMessage::Event(EventEnvelope { event: ServerEvent::IndexSummaryReplaced(s), .. })
+                if s.title_generating.contains(&id)
+        )));
 
         match outcome {
             "renamed" => state.dispatch_command(
@@ -405,14 +365,7 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
         } else {
             scripted
                 .events
-                .try_send(AgentEvent::ItemCompleted(ThreadItem {
-                    id: "title".into(),
-                    parent_item_id: None,
-                    content: ItemContent::AssistantMessage {
-                        text: raw_title.into(),
-                        summarized: false,
-                    },
-                }))
+                .try_send(ev::assistant("title", raw_title))
                 .unwrap();
             scripted
                 .events
@@ -430,23 +383,19 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             .events
             .try_send(AgentEvent::SessionClosed { reason: None })
             .unwrap();
-        cx.run_until_seen(|view| !view.title_generating(&id));
+        cx.run_until_seen(|v| !v.title_generating(&id));
         let shown = cx.seen().session(&id);
-        assert_eq!(shown.map(|meta| meta.title.as_str()), expected, "{outcome}");
-        let persisted = store
-            .load_index()
-            .unwrap()
-            .into_iter()
-            .find(|meta| meta.id == id);
-        assert_eq!(persisted.as_ref().map(|meta| meta.title.as_str()), expected);
+        assert_eq!(shown.map(|m| m.title.as_str()), expected, "{outcome}");
+        let persisted = store.load_index().unwrap().into_iter().find(|m| m.id == id);
+        assert_eq!(persisted.as_ref().map(|m| m.title.as_str()), expected);
         if !matches!(outcome, "renamed" | "deleted") {
             assert_eq!(shown.unwrap().updated_at, updated_at, "{outcome}");
             assert_eq!(persisted.unwrap().updated_at, updated_at, "{outcome}");
         }
         let sent = cx.drain_outgoing();
         if outcome == "failed" {
-            assert!(sent.iter().any(|message| matches!(
-                message,
+            assert!(sent.iter().any(|m| matches!(
+                m,
                 HostMessage::Event(EventEnvelope {
                     event: ServerEvent::Runtime(RuntimeEvent::Error(
                         RuntimeError::TitleGenerationFailed
@@ -463,29 +412,27 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
     }
     for deleted in [false, true] {
         providers.hold();
-        let regenerate = || Command::RegenerateSessionTitle {
+        let regen = || Command::RegenerateSessionTitle {
             session_id: account_thread.clone(),
         };
-        state.command(cx, regenerate()).unwrap();
+        state.cmd_ok(cx, regen());
         let starting = providers.started(cx, launches);
         launches += 1;
-        state
-            .command(
-                cx,
-                if deleted {
-                    Command::DeleteProfile {
-                        profile_id: "titles".into(),
-                    }
-                } else {
-                    Command::UpdateProfileSettings {
-                        profile_id: "titles".into(),
-                        patch: ProfileSettingsPatch::SetEnabled { enabled: false },
-                    }
-                },
-            )
-            .unwrap();
+        state.cmd_ok(
+            cx,
+            if deleted {
+                Command::DeleteProfile {
+                    profile_id: "titles".into(),
+                }
+            } else {
+                Command::UpdateProfileSettings {
+                    profile_id: "titles".into(),
+                    patch: ProfileSettingsPatch::SetEnabled { enabled: false },
+                }
+            },
+        );
         assert_eq!(
-            state.command(cx, regenerate()).unwrap_err().code,
+            state.cmd_err_code(cx, regen()),
             if deleted {
                 "unknown_profile"
             } else {
@@ -497,29 +444,27 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             starting.next_command(cx),
             SessionCommand::Shutdown
         ));
-        cx.run_until_seen(|view| !view.title_generating(&account_thread));
+        cx.run_until_seen(|v| !v.title_generating(&account_thread));
         assert!(starting.commands.try_recv().is_err());
         assert_eq!(
             cx.seen().session(&account_thread).unwrap().title,
             "Improve QR Sharing"
         );
-        assert!(cx.drain_outgoing().iter().any(|message| matches!(
-            message,
+        assert!(cx.drain_outgoing().iter().any(|m| matches!(
+            m,
             HostMessage::Event(EventEnvelope {
                 event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::External(_))),
                 ..
             })
         )));
         if !deleted {
-            state
-                .command(
-                    cx,
-                    Command::UpdateProfileSettings {
-                        profile_id: "titles".into(),
-                        patch: ProfileSettingsPatch::SetEnabled { enabled: true },
-                    },
-                )
-                .unwrap();
+            state.cmd_ok(
+                cx,
+                Command::UpdateProfileSettings {
+                    profile_id: "titles".into(),
+                    patch: ProfileSettingsPatch::SetEnabled { enabled: true },
+                },
+            );
         }
     }
 }
@@ -531,7 +476,7 @@ fn a_thread_with_no_title_model_chosen_is_named_on_its_own_account() {
     settings
         .provider_mut(ProviderKind::ClaudeCode)
         .custom_models = vec!["claude-haiku-5-5".into()];
-    tcode_services::settings::SettingsStore::new(store.root().clone())
+    SettingsStore::new(store.root().clone())
         .save(&settings)
         .unwrap();
     let threads = [
@@ -550,28 +495,17 @@ fn a_thread_with_no_title_model_chosen_is_named_on_its_own_account() {
         let meta = SessionMeta::new(provider, store.root().clone(), Some(model.into()));
         store.upsert_meta(&meta).unwrap();
         store
-            .append_event(
-                &meta.id,
-                1,
-                &AgentEvent::ItemCompleted(ThreadItem {
-                    id: "user".into(),
-                    parent_item_id: None,
-                    content: ItemContent::UserMessage {
-                        text: "Improve QR sharing".into(),
-                        attachments: Vec::new(),
-                    },
-                }),
-            )
+            .append_event(&meta.id, 1, &ev::user("user", "Improve QR sharing"))
             .unwrap();
         (meta.id, provider, names)
     });
     let cx = &mut TestAppContext::default();
     let providers = Providers::default();
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*store).clone());
-        state.ai_title_generation_enabled = true;
-        state.set_provider_launcher(providers.launcher());
-        state
+        let mut s = TestClientState::new((*store).clone());
+        s.ai_title_generation_enabled = true;
+        s.set_provider_launcher(providers.launcher());
+        s
     });
     for (launch, (id, provider, names)) in threads.into_iter().enumerate() {
         state.dispatch_command(
@@ -596,10 +530,10 @@ fn title_regeneration_rejects_empty_history_without_calling_the_provider() {
     store.upsert_meta(&meta).unwrap();
     let scripted = scripted_provider(ProviderKind::Codex);
     let state = cx.new_entity({
-        let mut state = TestClientState::new((*store).clone());
-        state.ai_title_generation_enabled = true;
-        state.set_provider_launcher(scripted.launcher);
-        state
+        let mut s = TestClientState::new((*store).clone());
+        s.ai_title_generation_enabled = true;
+        s.set_provider_launcher(scripted.launcher);
+        s
     });
     state.dispatch_command(
         cx,
@@ -608,26 +542,14 @@ fn title_regeneration_rejects_empty_history_without_calling_the_provider() {
             session_id: id.clone(),
         },
     );
-    cx.run_until(|state| {
-        !state
-            .index_snapshot()
-            .summary
-            .title_generating
-            .contains(&id)
-    });
+    cx.run_until(|s| !s.index_snapshot().summary.title_generating.contains(&id));
     assert!(scripted.commands.try_recv().is_err());
-    state.read(|state| {
-        assert!(
-            !state
-                .index_snapshot()
-                .summary
-                .title_generating
-                .contains(&id)
-        );
-        assert_eq!(state.sessions[0].title, meta.title);
+    state.read(|s| {
+        assert!(!s.index_snapshot().summary.title_generating.contains(&id));
+        assert_eq!(s.sessions[0].title, meta.title);
     });
-    assert!(cx.drain_outgoing().iter().any(|message| matches!(
-        message,
+    assert!(cx.drain_outgoing().iter().any(|m| matches!(
+        m,
         HostMessage::Event(EventEnvelope {
             event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::TitleGenerationEmpty)),
             ..
@@ -637,66 +559,37 @@ fn title_regeneration_rejects_empty_history_without_calling_the_provider() {
 
 #[test]
 fn title_regeneration_context_keeps_the_original_goal_and_recent_messages() {
-    let item = |id: &str, content| {
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: id.into(),
-            parent_item_id: None,
-            content,
-        })
-    };
     let first = format!("Original QR sharing goal {}", "界".repeat(3_000));
     let timeline = Timeline::fold_events([
-        item(
+        ev::completed(ThreadItem::new(
             "first",
             ItemContent::UserMessage {
                 text: first,
                 attachments: vec!["/images/first.png".into()],
             },
-        ),
-        item(
-            "reasoning",
-            ItemContent::Reasoning {
-                text: "private reasoning".into(),
-            },
-        ),
-        item(
+        )),
+        ev::completed(item::reasoning("reasoning", "private reasoning")),
+        ev::completed(item::cmd_done(
             "command",
-            ItemContent::CommandExecution {
-                command: "cargo test".into(),
-                input: Vec::new(),
-                output: "tool output".into(),
-                exit_code: Some(0),
-                status: ItemStatus::Completed,
-            },
-        ),
-        item(
-            "middle",
-            ItemContent::AssistantMessage {
-                text: "intermediate details ".repeat(1_000),
-                summarized: false,
-            },
-        ),
-        item(
+            "cargo test",
+            "tool output",
+            Some(0),
+        )),
+        ev::assistant("middle", &"intermediate details ".repeat(1_000)),
+        ev::completed(ThreadItem::new(
             "latest",
             ItemContent::UserMessage {
                 text: "Focus on QR expiration".into(),
                 attachments: (1..=4).map(|i| format!("/images/recent-{i}.png")).collect(),
             },
-        ),
-        item(
-            "answer",
-            ItemContent::AssistantMessage {
-                text: "Make shared QR links last longer".into(),
-                summarized: false,
-            },
-        ),
+        )),
+        ev::assistant("answer", "Make shared QR links last longer"),
     ]);
     let (context, images) = title_regeneration_context(&timeline);
     assert!(context.starts_with("USER:\nOriginal QR sharing goal"));
     assert!(context.contains("USER:\nFocus on QR expiration"));
     assert!(context.ends_with("ASSISTANT:\nMake shared QR links last longer"));
-    assert!(!context.contains("private reasoning"));
-    assert!(!context.contains("tool output"));
+    assert!(!context.contains("private reasoning") && !context.contains("tool output"));
     assert_eq!(
         images,
         [
@@ -714,24 +607,23 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-fork-test");
     let root = test_store.root().clone();
+    let cursor = |s: &str| Some(agent::ResumeCursor(serde_json::json!({"thread_id": s})));
     let source = stored_thread(
         &test_store,
         "source",
         ProviderKind::Codex,
         &root.join("source-worktree"),
-        |source| {
-            source.model = Some("gpt-5.4".into());
-            source.title = "Investigate parser".into();
-            source.resume_cursor = Some(agent::ResumeCursor(
-                serde_json::json!({"thread_id": "native-source"}),
-            ));
-            source.worktree = Some(WorktreeInfo {
+        |s| {
+            s.model = Some("gpt-5.4".into());
+            s.title = "Investigate parser".into();
+            s.resume_cursor = cursor("native-source");
+            s.worktree = Some(WorktreeInfo {
                 root_project_path: root.join("project"),
                 base: "main".into(),
                 branch: "tcode/source".into(),
             });
             tcode_core::pull_request::link_pull_request(
-                &mut source.pull_requests,
+                &mut s.pull_requests,
                 tcode_core::pull_request::PullRequestKey::new("github.com", "sample/project", 1),
                 "https://github.com/sample/project/pull/1".into(),
                 tcode_core::pull_request::PullRequestSource::Manual,
@@ -741,25 +633,17 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         },
     );
     test_store
-        .append_event(
-            "source",
-            1,
-            &AgentEvent::TurnStarted {
-                turn_id: "turn-1".into(),
-            },
-        )
+        .append_event("source", 1, &ev::turn_started("turn-1"))
         .unwrap();
     let empty_source = stored_thread(
         &test_store,
         "empty-source",
         ProviderKind::Codex,
         &root.join("empty-source"),
-        |meta| {
-            meta.model = Some("gpt-5.4".into());
-            meta.title = "Native conversation without local events".into();
-            meta.resume_cursor = Some(agent::ResumeCursor(
-                serde_json::json!({"thread_id": "native-empty-source"}),
-            ));
+        |m| {
+            m.model = Some("gpt-5.4".into());
+            m.title = "Native conversation without local events".into();
+            m.resume_cursor = cursor("native-empty-source");
         },
     );
     stored_thread(
@@ -767,15 +651,11 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         "busy",
         ProviderKind::Codex,
         &root.join("busy"),
-        |meta| {
-            meta.resume_cursor = Some(agent::ResumeCursor(
-                serde_json::json!({"thread_id": "native-busy"}),
-            ));
-        },
+        |m| m.resume_cursor = cursor("native-busy"),
     );
     let (state, providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
-    let fork_of = |state: &TestEntity, cx: &mut TestAppContext, id: &str| {
+    let fork_of = |cx: &mut TestAppContext, id: &str| {
         state.command(
             cx,
             Command::ForkThread {
@@ -784,23 +664,25 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
             },
         )
     };
-    let availability = |cx: &TestAppContext, id: &str| cx.seen().activity(id).unwrap().fork;
-    assert_eq!(availability(cx, "source"), ForkAvailability::Available);
+    assert_eq!(
+        cx.seen().activity("source").unwrap().fork,
+        ForkAvailability::Available
+    );
 
     let busy = first_turn(&state, cx, &providers, "busy", 0);
-    cx.run_until_seen(|view| view.activity("busy").unwrap().fork == ForkAvailability::Running);
-    assert!(fork_of(&state, cx, "busy").is_err());
+    cx.run_until_seen(|v| v.activity("busy").unwrap().fork == ForkAvailability::Running);
+    assert!(fork_of(cx, "busy").is_err());
     busy.play([
         AgentEvent::BackgroundTasksChanged { count: 1 },
         completed_turn("turn"),
     ]);
-    cx.run_until_seen(|view| view.activity("busy").unwrap().fork == ForkAvailability::Available);
+    cx.run_until_seen(|v| v.activity("busy").unwrap().fork == ForkAvailability::Available);
 
-    let Ok(CommandResponse::SessionId(Some(fork_id))) = fork_of(&state, cx, "source") else {
-        panic!("the source forks")
+    let CommandResponse::SessionId(Some(fork_id)) = fork_of(cx, "source").unwrap() else {
+        panic!("source forks");
     };
     state.open(cx, &fork_id);
-    cx.run_until_seen(|view| view.records(&fork_id).len() == 3);
+    cx.run_until_seen(|v| v.records(&fork_id).len() == 3);
     let fork = cx.seen().session(&fork_id).unwrap().clone();
     assert_eq!(fork.pending_fork, Some(agent::ForkPoint::Tail));
     assert!(fork.pull_requests.is_empty());
@@ -808,8 +690,7 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         fork.resume_cursor.as_ref().unwrap().0["thread_id"],
         "native-source"
     );
-    assert_eq!(fork.cwd, source.cwd);
-    assert_eq!(fork.worktree, None);
+    assert_eq!((&fork.cwd, &fork.worktree), (&source.cwd, &None));
     assert!(cx.seen().worktree_shared("source"));
     assert!(!cx.seen().timeline(&fork_id).turn_running);
     let records = cx.seen().records(&fork_id).to_vec();
@@ -823,8 +704,8 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         }
     ));
 
-    let Ok(CommandResponse::SessionId(Some(fork_id))) = fork_of(&state, cx, "empty-source") else {
-        panic!("a source with nothing logged forks")
+    let CommandResponse::SessionId(Some(fork_id)) = fork_of(cx, "empty-source").unwrap() else {
+        panic!("empty source forks");
     };
     state.open(cx, &fork_id);
     let fork = cx.seen().session(&fork_id).unwrap().clone();
@@ -833,14 +714,18 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         fork.title,
         "Native conversation without local events (fork)"
     );
-    assert_eq!(fork.cwd, empty_source.cwd);
-    assert_eq!(fork.model, empty_source.model);
-    assert_eq!(fork.resume_cursor, empty_source.resume_cursor);
+    assert_eq!(
+        (fork.cwd, fork.model, fork.resume_cursor),
+        (
+            empty_source.cwd,
+            empty_source.model,
+            empty_source.resume_cursor
+        )
+    );
     assert!(cx.seen().timeline(&fork_id).turns.is_empty());
-    assert!(matches!(
-        cx.seen().records(&fork_id),
-        [record] if matches!(record.event, AgentEvent::CheckpointsCleared)
-    ));
+    assert!(
+        matches!(cx.seen().records(&fork_id), [r] if matches!(r.event, AgentEvent::CheckpointsCleared))
+    );
     assert!(
         test_store
             .read_event_log("empty-source")
@@ -862,33 +747,29 @@ fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening
     );
     let (state, providers) = played_host(cx, &test_store);
     let provider = first_turn(&state, cx, &providers, "thread", 0);
-    state
-        .command(
-            cx,
-            Command::RenameSession {
-                session_id: "thread".into(),
-                title: "persisted by writer".into(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::RenameSession {
+            session_id: "thread".into(),
+            title: "persisted by writer".into(),
+        },
+    );
     provider.play([persisted_assistant_event("first")]);
     provider.fence(cx, "thread");
-    state
-        .command(
-            cx,
-            Command::SetProfileSecret {
-                profile_id: Settings::builtin_profile_id(ProviderKind::ClaudeCode).into(),
-                name: "ANTHROPIC_API_KEY".into(),
-                value: Some("writer-secret".into()),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::SetProfileSecret {
+            profile_id: Settings::builtin_profile_id(ProviderKind::ClaudeCode).into(),
+            name: "ANTHROPIC_API_KEY".into(),
+            value: Some("writer-secret".into()),
+        },
+    );
     provider.play(
         std::iter::once(persisted_assistant_event("second"))
-            .chain((0..600).map(|index| persisted_assistant_event(&format!("bulk {index}")))),
+            .chain((0..600).map(|i| persisted_assistant_event(&format!("bulk {i}")))),
     );
     provider.fence(cx, "thread");
-    state.command(cx, Command::ShutdownAllAndFlush).unwrap();
+    state.cmd_ok(cx, Command::ShutdownAllAndFlush);
 
     let fresh = SessionStore::open_at(test_store.root().clone()).unwrap();
     assert_eq!(
@@ -896,7 +777,7 @@ fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening
             .load_index()
             .unwrap()
             .iter()
-            .find(|meta| meta.id == "thread")
+            .find(|m| m.id == "thread")
             .unwrap()
             .title,
         "persisted by writer"
@@ -905,7 +786,7 @@ fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening
         .read_events("thread")
         .unwrap()
         .into_iter()
-        .filter_map(|stored| match stored.event {
+        .filter_map(|s| match s.event {
             AgentEvent::ItemCompleted(ThreadItem {
                 content: ItemContent::AssistantMessage { text, .. },
                 ..
@@ -913,7 +794,7 @@ fn store_writer_flush_persists_ordered_events_metadata_and_secrets_for_reopening
             _ => None,
         })
         .collect();
-    let bulk: Vec<_> = (0..600).map(|index| format!("bulk {index}")).collect();
+    let bulk: Vec<_> = (0..600).map(|i| format!("bulk {i}")).collect();
     assert_eq!(texts[..2], ["first", "second"]);
     assert_eq!(texts[2..], bulk);
     assert_eq!(

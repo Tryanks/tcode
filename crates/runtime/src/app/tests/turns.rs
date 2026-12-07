@@ -24,28 +24,26 @@ fn compaction_waits_for_the_running_turn() {
     assert!(next_command(&provider.commands).is_err());
 
     provider.play([completed_turn("turn")]);
-    cx.run_until_seen(|view| view.status("thread").running_turn.is_none());
-    state.command(cx, compact()).unwrap();
+    cx.run_until_seen(|v| v.status("thread").running_turn.is_none());
+    state.cmd_ok(cx, compact());
     assert!(matches!(provider.next_command(cx), SessionCommand::Compact));
-    state.command(cx, clear()).unwrap();
+    state.cmd_ok(cx, clear());
     assert!(matches!(
         provider.next_command(cx),
         SessionCommand::ClearGoal
     ));
-    state
-        .command(
-            cx,
-            Command::UpdateProfileSettings {
-                profile_id: "claude".into(),
-                patch: ProfileSettingsPatch::SetEnv(vec![tcode_core::settings::EnvVar {
-                    name: "BASE_URL".into(),
-                    value: "https://compaction.invalid".into(),
-                    sensitive: false,
-                }]),
-            },
-        )
-        .unwrap();
-    state.command(cx, compact()).unwrap();
+    state.cmd_ok(
+        cx,
+        Command::UpdateProfileSettings {
+            profile_id: "claude".into(),
+            patch: ProfileSettingsPatch::SetEnv(vec![tcode_core::settings::EnvVar {
+                name: "BASE_URL".into(),
+                value: "https://compaction.invalid".into(),
+                sensitive: false,
+            }]),
+        },
+    );
+    state.cmd_ok(cx, compact());
     assert!(matches!(
         provider.next_command(cx),
         SessionCommand::Shutdown
@@ -82,34 +80,20 @@ fn stale_timeline_completion_cannot_land_on_another_session() {
             .unwrap();
     }
     let (state, _providers) = played_host(cx, &test_store);
-    let events = |id: &str| {
-        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::SessionEvents {
-            session_id: id.into(),
-        }))
-    };
-    state.deliver(cx, 1, events("a"));
-    state.deliver(
-        cx,
-        2,
-        tcode_protocol::ClientPayload::Unsubscribe(Subscription::new(Topic::SessionEvents {
-            session_id: "a".into(),
-        })),
-    );
+    send_to_host(&state, cx, 1, subscribe_events("a", None));
+    send_to_host(&state, cx, 2, unsubscribe_events("a"));
     state.open(cx, "b");
-    let texts = |cx: &TestAppContext, id: &str| {
-        cx.seen()
-            .timeline(id)
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.content {
-                EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => {
-                    Some(text.clone())
-                }
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(texts(cx, "b"), ["only session B"]);
+    let texts: Vec<_> = cx
+        .seen()
+        .timeline("b")
+        .entries
+        .iter()
+        .filter_map(|e| match &e.content {
+            EntryContent::Item(ItemContent::AssistantMessage { text, .. }) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts, ["only session B"]);
 }
 
 #[test]
@@ -119,19 +103,17 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     let cwd = test_store.root().join("project");
     let project = tcode_core::project::Project::from_root(cwd.clone());
     test_store.upsert_project(&project).unwrap();
-    stored_thread(&test_store, "a", ProviderKind::ClaudeCode, &cwd, |meta| {
-        meta.project_id = Some(project.id.clone());
+    stored_thread(&test_store, "a", ProviderKind::ClaudeCode, &cwd, |m| {
+        m.project_id = Some(project.id.clone())
     });
     let (state, providers) = played_host(cx, &test_store);
     let a = first_turn(&state, cx, &providers, "a", 0);
-    state
-        .command(
-            cx,
-            Command::Interrupt {
-                session_id: "a".into(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::Interrupt {
+            session_id: "a".into(),
+        },
+    );
     assert!(matches!(a.next_command(cx), SessionCommand::Interrupt));
     a.play([
         AgentEvent::Error {
@@ -140,16 +122,16 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
         },
         turn_completed("turn", TurnStatus::Interrupted),
     ]);
-    cx.run_until_seen(|view| has_record(view, "a", is_turn_end));
+    cx.run_until_seen(|v| has_record(v, "a", is_turn_end));
 
-    let Ok(CommandResponse::SessionId(Some(b))) = state.command(
+    let CommandResponse::SessionId(Some(b)) = state.cmd_ok(
         cx,
         Command::StartDraft {
-            project_id: project.id.clone(),
-            cwd: cwd.clone(),
+            project_id: project.id,
+            cwd,
         },
     ) else {
-        panic!("a new thread")
+        panic!("a new thread");
     };
     assert_ne!(b, "a");
     state.open(cx, &b);
@@ -157,33 +139,27 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     let second = providers.started(cx, 1);
     let (delivery_id, _) = second.next_turn(cx);
     second.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|view| !view.timeline(&b).entries.is_empty());
+    cx.run_until_seen(|v| !v.timeline(&b).entries.is_empty());
     let timeline = cx.seen().timeline(&b);
     let users: Vec<&str> = timeline
         .entries
         .iter()
-        .filter_map(|entry| match &entry.content {
+        .filter_map(|e| match &e.content {
             EntryContent::Item(ItemContent::UserMessage { text, .. }) => Some(text.as_str()),
             _ => None,
         })
         .collect();
     assert_eq!(users, ["second message"]);
-    let entry_turn = timeline.entries[0].turn;
-    assert!(
-        entry_turn < timeline.turns.len(),
-        "user entry must belong to a rendered turn (turn {entry_turn} of {})",
-        timeline.turns.len()
-    );
+    assert!(timeline.entries[0].turn < timeline.turns.len());
     assert!(
         !timeline
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::Error { .. })),
-        "session A's interrupt error leaked into the new thread"
+            .any(|e| matches!(e.content, EntryContent::Error { .. }))
     );
     let replayed = Timeline::fold_events(test_store.read_events(&b).unwrap());
-    assert!(replayed.entries.iter().any(|entry| matches!(
-        &entry.content,
+    assert!(replayed.entries.iter().any(|e| matches!(
+        &e.content,
         EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "second message"
     )));
 }
@@ -197,9 +173,9 @@ fn an_accepted_user_message_moves_the_thread_updated_time() {
         "thread",
         ProviderKind::ClaudeCode,
         &test_store.root().join("thread"),
-        |meta| {
-            meta.title = "Tidy the parser".into();
-            meta.updated_at = 100;
+        |m| {
+            m.title = "Tidy the parser".into();
+            m.updated_at = 100;
         },
     );
     let (state, providers) = played_host(cx, &test_store);
@@ -211,7 +187,7 @@ fn an_accepted_user_message_moves_the_thread_updated_time() {
     assert_eq!(cx.seen().session("thread").unwrap().updated_at, 100);
     provider.play([AgentEvent::TurnAccepted { delivery_id }]);
     let now = cx.now_secs();
-    cx.run_until_seen(|view| view.session("thread").unwrap().updated_at == now);
+    cx.run_until_seen(|v| v.session("thread").unwrap().updated_at == now);
     assert_eq!(test_store.load_index().unwrap()[0].updated_at, now);
 }
 
@@ -241,12 +217,10 @@ fn submitted_queue_head_cannot_leak_delivery_after_turn_completion() {
     );
     provider.play([
         AgentEvent::TurnAccepted { delivery_id },
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
+        ev::turn_started("turn-1"),
         completed_turn("turn-1"),
     ]);
-    cx.run_until_seen(|view| has_record(view, "thread", is_turn_end));
+    cx.run_until_seen(|v| has_record(v, "thread", is_turn_end));
     let running = |cx: &TestAppContext| cx.seen().activity("thread").unwrap().turn_running;
     assert!(!running(cx));
     state.leave(cx, "thread");
@@ -255,7 +229,7 @@ fn submitted_queue_head_cannot_leak_delivery_after_turn_completion() {
     state.leave(cx, "thread");
     assert!(
         !running(cx),
-        "the completed delivery became Working again after reparking"
+        "completed delivery became Working after reparking"
     );
 }
 
@@ -271,8 +245,8 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
             &id,
             ProviderKind::ClaudeCode,
             &store.root().join(&id),
-            |meta| {
-                meta.model = Some("claude-opus-4-8".into());
+            |m| {
+                m.model = Some("claude-opus-4-8".into());
             },
         );
     }
@@ -287,17 +261,15 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
         let ending = if current {
             provider.clone()
         } else {
-            state
-                .command(
-                    cx,
-                    Command::SetActiveModel {
-                        session_id: id.into(),
-                        provider: ProviderKind::ClaudeCode,
-                        model: Some("claude-sonnet-4-6".into()),
-                        profile_id: None,
-                    },
-                )
-                .unwrap();
+            state.cmd_ok(
+                cx,
+                Command::SetActiveModel {
+                    session_id: id.into(),
+                    provider: ProviderKind::ClaudeCode,
+                    model: Some("claude-sonnet-4-6".into()),
+                    profile_id: None,
+                },
+            );
             state.send(cx, id, "on the new model");
             provider.play([completed_turn("turn")]);
             assert!(matches!(
@@ -313,7 +285,7 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
             provider = providers.started(cx, launches);
             launches += 1;
             provider.start_turn(cx, "new");
-            cx.run_until_seen(|view| view.status(id).running_turn.is_some());
+            cx.run_until_seen(|v| v.status(id).running_turn.is_some());
             old
         };
         provider.play([AgentEvent::BackgroundTasksChanged { count: 2 }]);
@@ -323,7 +295,7 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
         }
         ending.end_stream();
         if current {
-            cx.run_until_seen(|view| !view.activity(id).unwrap().turn_running);
+            cx.run_until_seen(|v| !v.activity(id).unwrap().turn_running);
         } else {
             state.open(cx, id);
             provider.fence(cx, id);
@@ -333,13 +305,9 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
             .read_events(id)
             .unwrap()
             .iter()
-            .filter(|stored| matches!(stored.event, AgentEvent::SessionClosed { .. }))
+            .filter(|s| matches!(s.event, AgentEvent::SessionClosed { .. }))
             .count();
-        assert_eq!(
-            closes,
-            usize::from(current),
-            "only the owning stream may persist a close: parked={parked}"
-        );
+        assert_eq!(closes, usize::from(current), "parked={parked}");
     }
 }
 
@@ -347,15 +315,14 @@ fn event_stream_end_closes_only_its_own_live_provider_in_any_residency() {
 fn a_threads_activity_reads_the_same_viewed_or_parked() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-working-location-test");
-    let ids = [
+    for id in [
         "idle",
         "turn",
         "delivery",
         "queued",
         "background",
         "stale-timeline",
-    ];
-    for id in ids {
+    ] {
         stored_thread(
             &test_store,
             id,
@@ -365,13 +332,7 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
         );
     }
     test_store
-        .append_event(
-            "stale-timeline",
-            1,
-            &AgentEvent::TurnStarted {
-                turn_id: "stale".into(),
-            },
-        )
+        .append_event("stale-timeline", 1, &ev::turn_started("stale"))
         .unwrap();
     let (state, providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
@@ -403,7 +364,7 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
                             AgentEvent::BackgroundTasksChanged { count: 1 },
                             completed_turn("turn"),
                         ]);
-                        cx.run_until_seen(|view| view.status(id).running_turn.is_none());
+                        cx.run_until_seen(|v| v.status(id).running_turn.is_none());
                         state.send(cx, id, "being taken");
                         provider.next_turn(cx);
                     }
@@ -417,8 +378,8 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
             }
         }
         let read = |cx: &TestAppContext| {
-            let activity = cx.seen().activity(id).unwrap();
-            (activity.working, activity.background.tasks > 0)
+            let a = cx.seen().activity(id).unwrap();
+            (a.working, a.background.tasks > 0)
         };
         assert_eq!(read(cx), (working, background), "{id}");
         assert_eq!(cx.seen().status(id).activity.working, working, "{id}");
@@ -442,8 +403,8 @@ fn a_running_grandchild_keeps_every_ancestor_running_an_agent() {
             id,
             ProviderKind::ClaudeCode,
             &test_store.root().join(id),
-            |meta| {
-                meta.parent_session_id = parent.map(Into::into);
+            |m| {
+                m.parent_session_id = parent.map(Into::into);
             },
         );
     }
@@ -452,10 +413,10 @@ fn a_running_grandchild_keeps_every_ancestor_running_an_agent() {
     first_turn(&state, cx, &providers, "grandchild", 0);
     state.leave(cx, "grandchild");
     state.open(cx, "parent");
-    let activity = |id: &str| cx.seen().activity(id).unwrap().clone();
-    assert!(activity("parent").background.agents == 1 && !activity("parent").working);
-    assert!(activity("child").background.agents == 1 && !activity("child").working);
-    assert!(activity("grandchild").background.is_idle() && activity("grandchild").working);
+    let act = |id: &str| cx.seen().activity(id).unwrap().clone();
+    assert!(act("parent").background.agents == 1 && !act("parent").working);
+    assert!(act("child").background.agents == 1 && !act("child").working);
+    assert!(act("grandchild").background.is_idle() && act("grandchild").working);
 }
 
 #[test]
@@ -477,41 +438,31 @@ fn switching_threads_parks_a_working_session_instead_of_killing_it() {
     state.leave(cx, "a");
     assert!(
         next_command(&a.commands).is_err(),
-        "switching threads must not send Shutdown to a working session"
+        "switching threads must not shut down working session"
     );
-    assert!(
-        cx.seen().activity("a").unwrap().turn_running,
-        "a parked working session keeps its sidebar Working status"
-    );
+    assert!(cx.seen().activity("a").unwrap().turn_running);
 
     a.play([
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "bg-1".into(),
-            parent_item_id: None,
-            content: ItemContent::AssistantMessage {
-                text: "Migration step 1 done.".into(),
-                summarized: false,
-            },
-        }),
+        ev::assistant("bg-1", "Migration step 1 done."),
         completed_turn("turn"),
     ]);
     let (delivery_id, text) = a.next_turn(cx);
     assert_eq!(text, "queued follow-up");
     a.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|view| view.activity("a").unwrap().turn_running);
+    cx.run_until_seen(|v| v.activity("a").unwrap().turn_running);
 
     state.open(cx, "a");
     let timeline = cx.seen().timeline("a");
-    assert!(timeline.entries.iter().any(|entry| matches!(
-        &entry.content,
+    assert!(timeline.entries.iter().any(|e| matches!(
+        &e.content,
         EntryContent::Item(ItemContent::AssistantMessage { text, .. }) if text == "Migration step 1 done."
     )));
-    assert!(timeline.entries.iter().any(|entry| matches!(
-        &entry.content,
+    assert!(timeline.entries.iter().any(|e| matches!(
+        &e.content,
         EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "queued follow-up"
     )));
     a.play([completed_turn("turn-2")]);
-    cx.run_until_seen(|view| !view.activity("a").unwrap().turn_running);
+    cx.run_until_seen(|v| !v.activity("a").unwrap().turn_running);
 }
 
 #[test]
@@ -535,28 +486,24 @@ fn failed_provider_start_keeps_the_queued_message() {
     providers.refuse_in(&cwd, "the harness would not start".into());
     state.open(cx, "thread");
     state.send(cx, "thread", "do not lose me");
-    cx.run_until_seen(|view| {
-        view.timeline("thread")
+    cx.run_until_seen(|v| {
+        v.timeline("thread")
             .entries
             .iter()
-            .any(|entry| matches!(entry.content, EntryContent::ProviderStartError { .. }))
+            .any(|e| matches!(e.content, EntryContent::ProviderStartError { .. }))
     });
     assert_eq!(
         cx.seen()
             .status("thread")
             .queued_messages
             .first()
-            .map(|message| message.text.as_str()),
-        Some("do not lose me"),
-        "the user's text must survive a failed provider start"
+            .map(|m| m.text.as_str()),
+        Some("do not lose me")
     );
-    assert!(
-        cx.seen().notifications().iter().any(|notification| matches!(
-            notification,
-            RuntimeEvent::Error(RuntimeError::ProviderStart { harness, .. }) if harness == "Claude Code (work)"
-        )),
-        "the failure names the Harness and its account"
-    );
+    assert!(cx.seen().notifications().iter().any(|n| matches!(
+        n,
+        RuntimeEvent::Error(RuntimeError::ProviderStart { harness, .. }) if harness == "Claude Code (work)"
+    )));
 }
 
 #[test]
