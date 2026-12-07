@@ -1,15 +1,11 @@
+use crate::motion::Instant;
+use gpui::{AnyElement, App, ElementId, SharedString, Window};
+use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
-use gpui::{AnyElement, App, ElementId, SharedString, Window};
-use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use super::{CrossFade, Curve, Measure, Shown, child_id};
 

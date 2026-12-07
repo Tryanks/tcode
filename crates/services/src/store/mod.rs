@@ -34,14 +34,12 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use agent::{AgentEvent, ModelSpec, ProviderCommand, ProviderKind};
-use serde::{Deserialize, Serialize};
-
-use tcode_core::project::{IndexFile, Project, SessionMeta};
-use tcode_core::session::{Author, StoredEvent, SupersededStream};
-
 use codec::{Decoder, Encoder, Mode};
 use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
 use rows::{Storage, Stored};
+use serde::{Deserialize, Serialize};
+use tcode_core::project::{IndexFile, Project, SessionMeta};
+use tcode_core::session::{Author, StoredEvent, SupersededStream};
 
 const DATA_DIR_ENV: &str = "TCODE_DATA_DIR";
 const DB_FILE: &str = "tcode.db";

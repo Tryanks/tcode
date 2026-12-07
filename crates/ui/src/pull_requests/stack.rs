@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -43,16 +44,6 @@ use crate::{
         tooltip::Tooltip,
     },
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Avail {
@@ -352,7 +343,7 @@ pub(super) fn operation_chip(
                 let color = gpui_base::motion::transition(
                     (gpui::ElementId::from(id.clone()), "color"),
                     color,
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -367,7 +358,7 @@ pub(super) fn operation_chip(
                     .child(crate::motion::cross_fade(
                         (gpui::ElementId::from(id.clone()), "glyph"),
                         glyph,
-                        CHANGE,
+                        STEP,
                         window,
                         cx,
                         |glyph, _, _| match glyph {
@@ -378,7 +369,7 @@ pub(super) fn operation_chip(
                     .child(crate::motion::cross_fade(
                         (gpui::ElementId::from(id), "label"),
                         label,
-                        CHANGE,
+                        STEP,
                         window,
                         cx,
                         |label, _, _| {
@@ -651,7 +642,7 @@ pub(super) fn map_selector(
                     let status =
                         status.map(|(icon, color, _)| (crate::icon::IconNamed::path(icon), color));
                     crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown("pr-layer-status", status, SHOW, window, cx) {
+                        match crate::motion::shown("pr-layer-status", status, STEP, window, cx) {
                             Some(shown) => {
                                 let (path, color) = shown.value.clone();
                                 shown.fade(Icon::empty().path(path).text_color(color))
@@ -753,7 +744,7 @@ fn map_content(
     let operation = crate::motion::shown(
         "pr-map-operation",
         offer.operation.clone(),
-        SHOW,
+        STEP,
         window,
         cx,
     )
@@ -1055,7 +1046,7 @@ pub(super) fn caption(
                     let (operation, links) = (operation.cloned(), links.to_vec());
                     let id = SharedString::from(format!("pr-stack-caption-operation-{}", stack.id));
                     crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown(id, operation, SHOW, window, cx) {
+                        match crate::motion::shown(id, operation, STEP, window, cx) {
                             Some(shown) => shown.fade(operation_chip(
                                 None,
                                 &shown.value,
@@ -1762,7 +1753,10 @@ impl MergeStackDialog {
             && let Some((project, _)) = self.project.clone()
         {
             self.target.store.update(cx, |store, _| {
-                store.set_project_merge_method(project, method)
+                store.patch_settings(tcode_protocol::SettingsPatch::ProjectMergeMethod {
+                    project_id: project,
+                    method,
+                })
             });
         }
         self.sending = true;
@@ -1827,7 +1821,7 @@ impl Render for MergeStackDialog {
         let read = crate::motion::appear(
             SharedString::from(format!("pr-stack-merge-phase-{phase}")),
             true,
-            APPEAR,
+            STEP,
             window,
             cx,
         )
@@ -1901,7 +1895,7 @@ impl Render for MergeStackDialog {
             .map(|(method, (_, project))| (method, project));
         let make_default = self.make_default;
         let default_box =
-            crate::motion::shown("pr-stack-merge-default", default_box, SHOW, window, cx).map(
+            crate::motion::shown("pr-stack-merge-default", default_box, STEP, window, cx).map(
                 |shown| {
                     let (method, project) = shown.value.clone();
                     let view = view.clone();
@@ -2182,7 +2176,7 @@ impl Render for MergeStackDialog {
                 let notes = crate::motion::keyed(
                     "pr-stack-merge-notes",
                     notes,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, (icon, color, text), _, _| {
@@ -2198,7 +2192,7 @@ impl Render for MergeStackDialog {
                 if let Some(shown) = crate::motion::shown(
                     "pr-stack-merge-changed",
                     changed.clone(),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 ) {
@@ -2472,7 +2466,7 @@ impl RebaseStackDialog {
         let read = crate::motion::appear(
             SharedString::from(format!("pr-stack-rebase-phase-{phase}")),
             true,
-            APPEAR,
+            STEP,
             window,
             cx,
         )
@@ -2621,7 +2615,7 @@ impl RebaseStackDialog {
                 if let Some(shown) = crate::motion::shown(
                     "pr-stack-rebase-changed",
                     changed.clone(),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 ) {
@@ -2691,7 +2685,7 @@ impl Render for RebaseStackDialog {
         let shown = crate::motion::appear(
             SharedString::from(format!("pr-stack-rebase-view-{}", self.started)),
             true,
-            APPEAR,
+            STEP,
             window,
             cx,
         )
@@ -2829,7 +2823,7 @@ fn progress_view(
             let icon = crate::motion::cross_fade(
                 (row_id.clone(), "icon"),
                 step.clone(),
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |(step, below), _, cx| step_parts(step, *below, &base, cx).0,
@@ -2837,7 +2831,7 @@ fn progress_view(
             let text = crate::motion::cross_fade(
                 (row_id, "text"),
                 step,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |(step, below), _, cx| {
@@ -2890,7 +2884,7 @@ fn progress_view(
     let shown = crate::motion::shown(
         "pr-stack-recovery",
         (stopped.is_some() && ended).then_some(()),
-        SHOW,
+        STEP,
         window,
         cx,
     );

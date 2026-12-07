@@ -251,11 +251,9 @@ impl WorkspaceStore {
             if ids.contains(id) {
                 return true;
             }
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: Topic::Terminal { terminal_id: *id },
-                after: None,
-            });
+            let _ = self
+                .host
+                .unsubscribe(Subscription::new(Topic::Terminal { terminal_id: *id }));
             false
         });
         for (id, title) in entries {
@@ -266,11 +264,9 @@ impl WorkspaceStore {
         for id in ids {
             if let std::collections::hash_map::Entry::Vacant(entry) = self.terminals.entry(id) {
                 entry.insert(Rc::new(ClientTerminal::new(id, self.host.clone(), cx)));
-                let _ = self.host.subscribe(Subscription {
-                    known_index: None,
-                    topic: Topic::Terminal { terminal_id: id },
-                    after: None,
-                });
+                let _ = self
+                    .host
+                    .subscribe(Subscription::new(Topic::Terminal { terminal_id: id }));
             }
         }
     }

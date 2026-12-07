@@ -1,10 +1,10 @@
+use crate::motion::STEP;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, ListState, Pixels, Point, Window, px};
+use gpui::{AnyElement, IntoElement, ListState, Pixels, Point, Window, px};
 
 use super::keyed::{flip_offset, prepaint_gliding};
-
-const FLIP: std::time::Duration = std::time::Duration::from_millis(200);
+use super::wrap_prepaint;
 
 #[derive(Clone, Default)]
 pub(crate) struct ListFlip(Rc<RefCell<HashMap<usize, Point<Pixels>>>>);
@@ -39,86 +39,27 @@ impl ListFlip {
     pub(crate) fn row(
         &self,
         index: usize,
-        id: impl Into<ElementId>,
+        id: impl Into<gpui::ElementId>,
         child: impl IntoElement,
     ) -> AnyElement {
-        FlipRow {
-            id: id.into(),
-            index,
-            from: self.clone(),
-            child: child.into_any_element(),
-        }
-        .into_any_element()
-    }
-}
-
-struct FlipRow {
-    id: ElementId,
-    index: usize,
-    from: ListFlip,
-    child: AnyElement,
-}
-
-impl gpui::Element for FlipRow {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let jump = self
-            .from
-            .0
-            .borrow_mut()
-            .remove(&self.index)
-            .map(|was| was - bounds.origin)
-            .filter(|jump| jump.x.abs() >= px(1.) || jump.y.abs() >= px(1.))
-            .unwrap_or_default();
-        let offset = flip_offset(
-            super::Clock::Element,
-            self.id.clone(),
-            jump,
-            FLIP,
-            window,
-            cx,
-        );
-        prepaint_gliding(offset, window, |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
+        let id = id.into();
+        let from = self.clone();
+        wrap_prepaint(
+            Some(id.clone()),
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                let jump = from
+                    .0
+                    .borrow_mut()
+                    .remove(&index)
+                    .map(|was| was - bounds.origin)
+                    .filter(|jump| jump.x.abs() >= px(1.) || jump.y.abs() >= px(1.))
+                    .unwrap_or_default();
+                let offset = flip_offset(super::Clock::Element, id.clone(), jump, STEP, window, cx);
+                prepaint_gliding(offset, window, |window| {
+                    child.as_mut().expect("child").prepaint(window, cx)
+                });
+            },
+        )
     }
 }

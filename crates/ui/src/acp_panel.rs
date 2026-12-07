@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -20,10 +21,6 @@ use tcode_protocol::AcpMarketplaceItem;
 
 use crate::material;
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PanelView {
@@ -106,7 +103,7 @@ impl AcpPanel {
                 2
             },
             3,
-            CHANGE,
+            STEP,
             window,
             cx,
         );
@@ -274,14 +271,14 @@ impl AcpPanel {
                 2
             },
             3,
-            CHANGE,
+            STEP,
             window,
             cx,
         )
         .fill();
-        let notice = crate::motion::shown("acp-market-error", notice, SHOW, window, cx)
+        let notice = crate::motion::shown("acp-market-error", notice, STEP, window, cx)
             .map(|notice| notice.value);
-        let stale = crate::motion::shown("acp-market-stale", stale, SHOW, window, cx);
+        let stale = crate::motion::shown("acp-market-stale", stale, STEP, window, cx);
         let mut layers = Vec::new();
         if let Some((notice, failed)) = notice.filter(|_| state.shows(0)) {
             layers.push((
@@ -478,7 +475,7 @@ impl Render for AcpPanel {
             "acp-panel-page",
             current.unwrap_or_default(),
             PAGES.len(),
-            CHANGE,
+            STEP,
             window,
             cx,
         )

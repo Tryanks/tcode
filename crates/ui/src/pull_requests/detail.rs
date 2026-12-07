@@ -1,7 +1,6 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
-
-const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -38,12 +37,6 @@ use crate::{
     },
     window_state::WindowState,
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, PartialEq)]
 struct Behind {
@@ -144,7 +137,7 @@ impl Default for ConversationView {
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             rows: Vec::new(),
             keys: Vec::new(),
-            arrivals: crate::motion::list_rows::ListRows::over(ROWS_IN),
+            arrivals: crate::motion::list_rows::ListRows::over(STEP),
             drawn: None,
             drawn_pending: 0,
             shared: Default::default(),
@@ -823,15 +816,15 @@ impl PullRequestView {
                 key.repository, key.number
             )))
         };
-        let glyph = crate::motion::status_icon(id("state"), glyph, color, CHANGE, window, cx);
+        let glyph = crate::motion::status_icon(id("state"), glyph, color, STEP, window, cx);
         let color = gpui_base::motion::transition(
             id("state-chip"),
             color,
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
-        let synced = crate::motion::shown(id("synced"), snapshot.clone(), SHOW, window, cx);
+        let synced = crate::motion::shown(id("synced"), snapshot.clone(), STEP, window, cx);
         let title = snapshot
             .as_ref()
             .map(|s| s.title.clone())
@@ -949,14 +942,14 @@ impl PullRequestView {
                     id(&format!("{part}-icon")),
                     icon,
                     color,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                 ))
                 .child(crate::motion::cross_fade(
                     id(&format!("{part}-label")),
                     label,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     |label, _, _| {
@@ -970,7 +963,7 @@ impl PullRequestView {
         if let Some(checks) = crate::motion::shown(
             id("checks"),
             open.and_then(|s| s.checks_state),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -1005,7 +998,7 @@ impl PullRequestView {
         if let Some(review) = crate::motion::shown(
             id("review"),
             open.and_then(|s| s.review_decision),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -1038,7 +1031,7 @@ impl PullRequestView {
             )));
         }
         let behind = open.and_then(|snapshot| self.behind(&key, snapshot, cx));
-        if let Some(behind) = crate::motion::shown(id("behind"), behind, SHOW, window, cx) {
+        if let Some(behind) = crate::motion::shown(id("behind"), behind, STEP, window, cx) {
             has_chip |= !behind.leaving();
             drawn = true;
             chips =
@@ -1048,7 +1041,7 @@ impl PullRequestView {
             id("conflict"),
             open.filter(|s| s.mergeability == Mergeability::Conflicting)
                 .map(|s| s.base_branch.clone()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -1073,7 +1066,7 @@ impl PullRequestView {
         if let Some(shown) = crate::motion::shown(
             id("stack-map"),
             selector.is_some().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -1096,7 +1089,7 @@ impl PullRequestView {
                 .thread_meta(&session)
                 .is_some_and(|meta| meta.pull_request_watches_paused)
         });
-        if let Some(watching) = crate::motion::shown(id("watching"), watching, SHOW, window, cx) {
+        if let Some(watching) = crate::motion::shown(id("watching"), watching, STEP, window, cx) {
             has_chip |= !watching.leaving();
             drawn = true;
             let paused = watching.value;
@@ -1118,13 +1111,13 @@ impl PullRequestView {
                 ),
             );
         }
-        let chip_row = crate::motion::shown(id("chips"), has_chip.then_some(()), SHOW, window, cx);
+        let chip_row = crate::motion::shown(id("chips"), has_chip.then_some(()), STEP, window, cx);
         let condition = match link.as_ref().map(|link| link.source) {
             Some(PullRequestSource::Dismissed) => Some("pull_requests.source_dismissed"),
             None => Some("pull_requests.source_not_linked"),
             _ => None,
         };
-        let condition = crate::motion::shown(id("condition"), condition, SHOW, window, cx);
+        let condition = crate::motion::shown(id("condition"), condition, STEP, window, cx);
         v_flex()
             .flex_none()
             .px(if compact {
@@ -1301,7 +1294,7 @@ impl PullRequestView {
             } else {
                 0.
             },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -1369,7 +1362,7 @@ impl PullRequestView {
             .child(crate::motion::cross_fade(
                 id("title"),
                 (title.clone(), known),
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |(title, known), _, cx| {
@@ -1391,7 +1384,7 @@ impl PullRequestView {
             let shown = gpui_base::motion::transition(
                 id("title-edit-shown"),
                 if *hovered.read(cx) { 1. } else { 0. },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -1664,7 +1657,7 @@ impl PullRequestView {
         let kept = crate::motion::shown(
             id("shown"),
             current.map(|(_, primary)| primary),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -1672,7 +1665,7 @@ impl PullRequestView {
             Some(target) => crate::motion::cross_fade(
                 id("kind"),
                 kept.value,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 move |primary, _, cx| {
@@ -1732,7 +1725,7 @@ impl PullRequestView {
             let spin = gpui_base::motion::transition(
                 "pr-detail-refreshing",
                 if refreshing { 1. } else { 0. },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -1885,7 +1878,7 @@ impl PullRequestView {
         let stats = crate::motion::shown(
             SharedString::from(format!("pr-detail-{number}-stats")),
             stats,
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1961,7 +1954,7 @@ impl PullRequestView {
             crate::motion::shown(
                 SharedString::from(format!("pr-detail-{number}-notice-{part}")),
                 text,
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -2136,7 +2129,7 @@ impl PullRequestView {
             SharedString::from(format!("pr-detail-{number}-{part}-loading")),
             usize::from(!loading),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -2275,7 +2268,7 @@ impl Render for PullRequestView {
             SharedString::from(format!("pr-detail-{number}-tab")),
             usize::from(tab == Tab::Conversation),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -2293,7 +2286,7 @@ impl Render for PullRequestView {
         }
         let page = self
             .motion
-            .entered("page", key_id(self.current.as_ref()), CHANGE, window, cx);
+            .entered("page", key_id(self.current.as_ref()), STEP, window, cx);
         v_flex()
             .size_full()
             .opacity(page)

@@ -9,11 +9,11 @@ use tcode_core::session::TimelineEntry;
 use tcode_core::settlement::AgentExecution;
 
 use super::super::TimelineView;
-use super::CHANGE;
 use crate::chat::model::one_line;
 use crate::chat::tools::{self, subagent::Started};
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
+use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
@@ -422,7 +422,7 @@ impl TimelineView {
         let status = self.motion.cross_fade_part(
             format!("thread-card-status-{id}"),
             card.standing,
-            CHANGE,
+            STEP,
             window,
             cx,
             |standing, _, cx| standing.status(cx),

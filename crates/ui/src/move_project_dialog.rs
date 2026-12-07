@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::overlay::{DialogActions, DialogButtons, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -19,10 +20,6 @@ use tcode_protocol::{
 
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 use crate::thread_export::format_size;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const IGNORED_SHOWN: usize = 6;
 
@@ -341,7 +338,7 @@ impl MoveProjectDialog {
                 } else {
                     cx.theme().list_active.opacity(0.)
                 },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -603,7 +600,7 @@ impl Render for MoveProjectDialog {
                 crate::motion::shown(
                     "move-project-working",
                     self.busy.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )
@@ -616,7 +613,7 @@ impl Render for MoveProjectDialog {
                 }),
             )
             .children(
-                crate::motion::shown("move-project-error", self.error.clone(), SHOW, window, cx)
+                crate::motion::shown("move-project-error", self.error.clone(), STEP, window, cx)
                     .map(|error| {
                         error.fold(
                             div()
@@ -957,7 +954,7 @@ impl Render for MoveProgress {
                 )))
             })
             .children(
-                crate::motion::shown("move-progress-error", self.error.clone(), SHOW, window, cx)
+                crate::motion::shown("move-progress-error", self.error.clone(), STEP, window, cx)
                     .map(|error| {
                         error.fold(
                             div()

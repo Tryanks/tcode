@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
@@ -19,8 +20,6 @@ use crate::material::{group_row, group_row_stacked};
 use crate::settings_rows::{ToggleRow, row_labels, settings_group};
 use crate::store::WorkspaceStore;
 use crate::widgets::input::{Input, InputEvent, InputState};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub struct RemoteController {
     mux: HostMux,
@@ -446,7 +445,7 @@ impl HostingPanel {
             .into_any_element(),
         ];
         if let Some(shown) =
-            crate::motion::shown("remote-pairing", hosting.then_some(()), SHOW, window, cx)
+            crate::motion::shown("remote-pairing", hosting.then_some(()), STEP, window, cx)
         {
             rows.push(shown.fold(ToggleRow::new(
                 "remote-pairing",
@@ -495,7 +494,7 @@ impl Render for HostingPanel {
         let hosting = spaces.is_some();
         let gap = crate::material::section_gap(cx);
         let access =
-            crate::motion::shown("remote-access-gap", hosting.then_some(()), SHOW, window, cx)
+            crate::motion::shown("remote-access-gap", hosting.then_some(()), STEP, window, cx)
                 .map(|shown| shown.fold(div().h(gap)));
         v_flex()
             .w_full()

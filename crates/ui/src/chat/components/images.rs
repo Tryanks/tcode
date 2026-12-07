@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::{Path, PathBuf};
 
 use agent::ItemContent;
@@ -12,10 +13,6 @@ use tcode_core::session::{EntryContent, TimelineEntry};
 use crate::store::ImageHost;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) fn image_tiles(
     host: ImageHost,
@@ -120,7 +117,7 @@ pub(crate) fn tile_row(
         id,
         crate::motion::keyed::Fold::Across(px(0.)),
         tiles,
-        ROWS,
+        STEP,
         window,
         cx,
         |_, tile, _, cx| item_tile(host, tile.clone(), &session_id, motion, cx),
@@ -188,7 +185,7 @@ pub(crate) fn item_tile(
                         crate::motion::Clock::from(&motion),
                         id,
                         &source,
-                        ARRIVE,
+                        STEP,
                         window,
                         cx,
                     );

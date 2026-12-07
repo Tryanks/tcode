@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl TerminalDrawer {
     pub(super) fn render_tab_strip(
@@ -42,7 +43,7 @@ impl TerminalDrawer {
                                     crate::motion::shown(
                                         ("terminal-bell", id),
                                         bell.then_some(()),
-                                        SHOW,
+                                        STEP,
                                         window,
                                         cx,
                                     )
@@ -200,7 +201,7 @@ impl TerminalDrawer {
             let restart = crate::motion::shown(
                 "terminal-restart-shown",
                 active_exited.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             );

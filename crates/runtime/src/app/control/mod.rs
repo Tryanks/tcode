@@ -17,7 +17,6 @@ mod tests;
 mod watches;
 
 const CONTROL_ACTIVITY_LIMIT: usize = 200;
-
 const RESPONSE_CAP: usize = 32 * 1024;
 
 fn json_len<T: serde::Serialize>(value: &T) -> usize {

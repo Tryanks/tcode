@@ -1,13 +1,9 @@
-use std::collections::HashMap;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
 use gpui::{App, AppContext as _, Entity, Task};
+use std::collections::HashMap;
 use tcode_core::{session::Timeline, ui::ConversationDestination};
 use tcode_protocol::{GitStatusStatus, SessionPlan, SessionStatus};
 
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use super::{command_output::CommandOutputReplica, history::HeldHistory};
 

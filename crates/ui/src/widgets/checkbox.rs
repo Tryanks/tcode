@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::{
     icon::{Icon, IconName},
     sizing::{Sizable, Size},
@@ -12,8 +13,6 @@ use gpui_base::CheckboxIndicator;
 use gpui_base::StyledExt as _;
 use gpui_base::motion::{Transition, transition};
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Checkbox {
@@ -100,7 +99,7 @@ impl RenderOnce for Checkbox {
             Size::Medium => px(16.),
         };
         let label = self.label.clone();
-        let settle = || Transition::new(GLIDE);
+        let settle = || Transition::new(STEP);
         let (rest_bg, rest_border, primary) =
             (cx.theme().background, cx.theme().input, cx.theme().primary);
         let bg = transition(

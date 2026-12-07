@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
     icon::{Icon, IconName},
@@ -20,12 +21,6 @@ use gpui_base::{ElementExt as _, h_flex, v_flex};
 use std::{path::PathBuf, rc::Rc};
 use tcode_core::project::Project;
 use tcode_protocol::{IconImageEntry, QueryResponse};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TILE_WIDTH: f32 = 96.;
 const TILE_GAP: f32 = 8.;
@@ -76,7 +71,7 @@ impl RenderOnce for Artwork {
             crate::motion::Clock::Element,
             self.id,
             &self.source,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );
@@ -260,7 +255,7 @@ impl Picker {
                 crate::motion::Clock::Element,
                 SharedString::from(format!("icon-thumbnail-{}", entry.name)),
                 &source,
-                ARRIVE,
+                STEP,
                 window,
                 cx,
             );
@@ -284,14 +279,14 @@ impl Picker {
         let border = gpui_base::motion::transition(
             (id.clone(), "border"),
             border,
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let bg = gpui_base::motion::transition(
             (id.clone(), "bg"),
             bg,
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -387,14 +382,14 @@ impl Render for Picker {
         let leaving = crate::motion::shown(
             "icon-file-loading",
             self.loading.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
         let arriving = gpui_base::motion::transition(
             ("icon-file-grid", "opacity"),
             if self.loading { 0. } else { 1. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -545,7 +540,7 @@ impl Render for Picker {
                     }),
             )
             .when_some(
-                crate::motion::shown("icon-error", self.error.clone(), SHOW, window, cx),
+                crate::motion::shown("icon-error", self.error.clone(), STEP, window, cx),
                 |el, error| {
                     el.child(
                         error.fold(

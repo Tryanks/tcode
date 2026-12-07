@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity, GlobalElementId,
     ImageSource, InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
@@ -6,8 +7,6 @@ use gpui::{
 
 use super::state::MarkdownState;
 use crate::motion::GlideState;
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) const MAX_HEIGHT: Pixels = px(720.);
 const MIN_SIDE: Pixels = px(15.);
@@ -99,7 +98,7 @@ impl<E: IntoElement + Styled + 'static> Element for FittedImage<E> {
             crate::motion::Clock::from(&self.motion),
             format!("markdown-image-{}", self.path),
             &self.source,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );

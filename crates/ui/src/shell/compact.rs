@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 const NAV_CONTROL_WIDTH: f32 = 104.;
 
@@ -1035,7 +1036,7 @@ impl AppShell {
             3
         };
         let fade =
-            crate::motion::CrossFade::new("compact-panel-body", current, 4, CHANGE, window, cx);
+            crate::motion::CrossFade::new("compact-panel-body", current, 4, STEP, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..4)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -1057,7 +1058,7 @@ impl AppShell {
             })
             .collect();
         let body = fade.fill().render(layers).size_full();
-        let checkout = crate::motion::shown("compact-panel-checkout", checkout, SHOW, window, cx)
+        let checkout = crate::motion::shown("compact-panel-checkout", checkout, STEP, window, cx)
             .map(|shown| {
                 let row = crate::composer::checkout_row(
                     &workspace_store,
@@ -1464,7 +1465,7 @@ impl AppShell {
             NavStack::new(&self.nav)
                 .size_full()
                 .overflow_hidden()
-                .transition(Transition::new(NAV_TRANSITION))
+                .transition(Transition::new(STEP))
                 .item(move |page, _, _| {
                     if page.phase() == PresencePhase::Exiting {
                         pages_changing.set(true);

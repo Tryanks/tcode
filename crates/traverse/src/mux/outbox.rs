@@ -3,9 +3,8 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
-use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, TerminalFrame, encode_line};
-
 use tcode_client::attachment::QueuePolicy;
+use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, TerminalFrame, encode_line};
 
 struct Line {
     text: String,

@@ -5,7 +5,6 @@ use std::rc::Rc;
 use super::dom::{Document, ElementData, NodeId, NodeKind};
 
 pub(crate) const MAX_NESTING: usize = 16;
-
 pub(crate) const MAX_VALUE_BYTES: usize = 4096;
 
 pub(crate) fn number(raw: &str) -> Option<f32> {

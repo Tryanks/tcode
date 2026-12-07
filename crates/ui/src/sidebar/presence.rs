@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
@@ -6,8 +7,6 @@ use std::{
 use gpui::{App, ListState, Window, px};
 
 use crate::motion::list_rows::{Around, ListRows};
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) fn row_key(name: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -24,7 +23,7 @@ pub(super) struct RowPresence<V> {
 impl<V> Default for RowPresence<V> {
     fn default() -> Self {
         Self {
-            rows: ListRows::over(ROWS),
+            rows: ListRows::over(STEP),
             factors: HashMap::new(),
             keys: Vec::new(),
         }

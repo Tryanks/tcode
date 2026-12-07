@@ -3,7 +3,6 @@ use std::path::Path;
 pub const MAX_BYTES: u64 = 10 * 1024 * 1024;
 pub const MAX_EDGE_PX: u32 = 2048;
 pub const DEFAULT_REMOTE_BYTES: u64 = 2 * 1024 * 1024;
-
 pub const MAX_UPLOAD_BYTES: u64 = 256 * 1024 * 1024;
 pub const UPLOAD_CHUNK_BYTES: usize = 512 * 1024;
 

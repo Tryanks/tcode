@@ -18,10 +18,7 @@ use std::panic::Location;
 use std::rc::Rc;
 use std::time::Duration;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     Anchor, App, Bounds, ContentMask, CursorStyle, Element, ElementId, EntityId, GlobalElementId,

@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::motion::STEP;
 use crate::{
     scroll::ScrollableElement as _,
     widgets::{
@@ -7,12 +8,6 @@ use crate::{
     },
 };
 use gpui_base::slider::{SliderEvent, SliderState};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone)]
 struct ModelRow {
@@ -253,7 +248,7 @@ impl Composer {
                             motion.cross_fade_part(
                                 key,
                                 profile,
-                                CHANGE,
+                                STEP,
                                 window,
                                 cx,
                                 move |(provider, profile_id), _, cx| {
@@ -273,7 +268,7 @@ impl Composer {
                                 motion.cross_fade_part(
                                     key,
                                     display,
-                                    CHANGE,
+                                    STEP,
                                     window,
                                     cx,
                                     |display, _, _| {
@@ -472,7 +467,7 @@ impl Composer {
             .child(div().size(px(16.)).child({
                 let motion = self.motion.scope(self.motion_key("context-ring"));
                 crate::motion::Sampled::new(move |window, cx| {
-                    let curve = crate::motion::Curve::new(GLIDE);
+                    let curve = crate::motion::Curve::new(STEP);
                     let pct = motion.transition("pct", pct.unwrap_or(0.0), &curve, window, cx);
                     let color = motion.transition("color", ring_color, &curve, window, cx);
                     crate::widgets::ring::ring_canvas(pct, color, track).into_any_element()
@@ -864,9 +859,7 @@ fn traits_spec(composer: &crate::store::ComposerState) -> ModelSpec {
 }
 
 fn descriptor_role(descriptor: &OptionDescriptor) -> agent::OptionRole {
-    match descriptor {
-        OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => *role,
-    }
+    descriptor.role()
 }
 
 fn effort_descriptor(descriptors: &[OptionDescriptor]) -> Option<&OptionDescriptor> {
@@ -1067,8 +1060,7 @@ fn render_model_pane(
             last.update(cx, |last, _| *last = shown_rows.clone());
         }
         let last = last.read(cx).clone();
-        let fade =
-            crate::motion::CrossFade::new("model-picker-states", state, 3, CHANGE, window, cx);
+        let fade = crate::motion::CrossFade::new("model-picker-states", state, 3, STEP, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..3)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -1894,14 +1886,14 @@ fn render_effort_slider(
         } else {
             cx.theme().primary
         },
-        gpui_base::motion::Transition::new(GLIDE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
     let level_label = crate::motion::cross_fade_part(
         gpui::SharedString::from(format!("effort-label-{key}")),
         levels[shown].label.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         move |label, _, _| {
@@ -2017,11 +2009,9 @@ fn render_traits_pane(
 
     let fast = FastMode::of(spec);
     for descriptor in &spec.options {
-        let fast_owned = fast.as_ref().is_some_and(|fast| {
-            let (OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. }) =
-                descriptor;
-            *id == fast.option_id
-        });
+        let fast_owned = fast
+            .as_ref()
+            .is_some_and(|fast| descriptor.id() == fast.option_id);
         match descriptor {
             OptionDescriptor::Select {
                 id,
@@ -2356,7 +2346,7 @@ fn render_context_meter_pane(
         } else {
             cx.theme().primary
         },
-        gpui_base::motion::Transition::new(GLIDE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -2432,11 +2422,11 @@ fn render_context_meter_pane(
     let fraction = gpui_base::motion::transition(
         glide("bar-fraction"),
         pct.map_or(0., |pct| pct.clamp(0.0, 100.0) / 100.0),
-        gpui_base::motion::Transition::new(GLIDE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
-    if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), SHOW, window, cx) {
+    if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), STEP, window, cx) {
         pane = pane.child(
             shown.fold(
                 div()
@@ -2470,7 +2460,7 @@ fn render_context_meter_pane(
     if let Some(shown) = crate::motion::shown(
         glide("total"),
         usage.and_then(|u| u.total_processed_tokens),
-        SHOW,
+        STEP,
         window,
         cx,
     ) {
@@ -2501,7 +2491,7 @@ fn render_context_meter_pane(
     if let Some(shown) = crate::motion::shown(
         glide("account"),
         account_usage.filter(|a| a.error.is_some() || !a.windows.is_empty()),
-        SHOW,
+        STEP,
         window,
         cx,
     ) {
@@ -2529,7 +2519,7 @@ fn render_context_meter_pane(
         if let Some(unavailable) = crate::motion::shown(
             glide("unavailable"),
             account.error.is_some().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -2547,14 +2537,14 @@ fn render_context_meter_pane(
             let fill = gpui_base::motion::transition(
                 limit_id("fill"),
                 crate::usage::bar_color(limit.used_percent, cx),
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
             let used = gpui_base::motion::transition(
                 limit_id("used"),
                 limit.used_percent.clamp(0.0, 100.0) / 100.0,
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -2613,7 +2603,7 @@ fn folding_note(
 ) -> crate::motion::Sampled {
     let id = id.into();
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(id, present.then_some(()), SHOW, window, cx) {
+        match crate::motion::shown(id, present.then_some(()), STEP, window, cx) {
             Some(shown) => shown.fold(build(cx)),
             None => gpui::Empty.into_any_element(),
         }
@@ -2642,7 +2632,7 @@ fn folding_suffix(
 ) -> crate::motion::Sampled {
     let id = id.into();
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(id, present.then_some(()), SHOW, window, cx) {
+        match crate::motion::shown(id, present.then_some(()), STEP, window, cx) {
             Some(shown) => shown.fold_across_gap(gap, build(cx)),
             None => gpui::Empty.into_any_element(),
         }
@@ -2661,7 +2651,7 @@ fn glided_label(
             hasher.finish()
         };
         let glide = motion.glide_state("glide");
-        let text = motion.cross_fade_part("text", label, CHANGE, window, cx, |label, _, _| {
+        let text = motion.cross_fade_part("text", label, STEP, window, cx, |label, _, _| {
             crate::widgets::fade_text(label.clone()).into_any_element()
         });
         crate::motion::SizeGlide::new(&glide, text)

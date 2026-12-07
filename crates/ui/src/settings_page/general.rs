@@ -1,4 +1,6 @@
 use super::*;
+use crate::motion::STEP;
+use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
     pub(super) fn render_general(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -51,7 +53,9 @@ impl SettingsPage {
             throttle_disabled,
             cx.listener(|this, _, _, cx| {
                 this.dispatch_settings(
-                    |store| store.set_inactive_frame_throttle_disabled(false),
+                    |store| {
+                        store.patch_settings(SettingsPatch::InactiveFrameThrottleDisabled(false))
+                    },
                     cx,
                 )
             }),
@@ -63,10 +67,10 @@ impl SettingsPage {
             !throttle_disabled,
             frame_throttle_reset,
             cx,
-            |store, checked| store.set_inactive_frame_throttle_disabled(!checked),
+            |checked| SettingsPatch::InactiveFrameThrottleDisabled(!checked),
         )];
         let migration = self.store.read(cx).storage_migration().cloned();
-        let migration = crate::motion::shown("storage-migration", migration, SHOW, window, cx)
+        let migration = crate::motion::shown("storage-migration", migration, STEP, window, cx)
             .map(|shown| shown.fold(self.storage_migration_group(&shown.value, cx)));
         v_flex()
             .gap(crate::material::section_gap(cx))
@@ -161,7 +165,10 @@ impl SettingsPage {
             "reset-title-generation",
             chosen,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_title_generation(None), cx);
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::TitleGeneration(None)),
+                    cx,
+                );
             }),
         );
         let row = self.flip_row("title-generation", cx);

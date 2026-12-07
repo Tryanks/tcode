@@ -1,23 +1,14 @@
+use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
-const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const LIST_WIDTH_STEP: f32 = 256.;
 
@@ -61,7 +52,6 @@ use gpui::{
 };
 use gpui_base::{ElementExt as _, StyledExt as _, h_flex, v_flex};
 use serde::Deserialize;
-
 use tcode_core::git::GitAction;
 use tcode_core::notice::{HostNotice, OrchestrateCallback};
 use tcode_core::session::{EntryContent, SteeringStatus, Timeline, TimelineEntry, TurnMeta};
@@ -639,7 +629,7 @@ impl Render for ChatView {
             };
             self.scene.restart();
             self.motion
-                .layers("chat-surface", unseen, 4, GLIDE, window, cx);
+                .layers("chat-surface", unseen, 4, STEP, window, cx);
             self.timeline.update(cx, |timeline, cx| {
                 timeline.settle_reveals(cx);
                 cx.notify();
@@ -678,7 +668,7 @@ impl Render for ChatView {
         };
         let fade = self
             .motion
-            .layers("chat-surface", surface, 4, GLIDE, window, cx)
+            .layers("chat-surface", surface, 4, STEP, window, cx)
             .fill()
             .stage(SURFACE_THREAD)
             .keyboard(self.focus_handle.clone());
@@ -732,7 +722,6 @@ const SURFACE_SKELETON: usize = 0;
 const SURFACE_EMPTY: usize = 1;
 const SURFACE_THREAD: usize = 2;
 const SURFACE_NOTHING: usize = 3;
-
 const SCENE_PATIENCE: Duration = Duration::from_millis(300);
 
 impl ChatView {
@@ -817,14 +806,14 @@ impl ChatView {
         let presence = self.motion.transition(
             "chat-rail",
             if layout.rail() { 1f32 } else { 0. },
-            SHOW,
+            STEP,
             window,
             cx,
         );
         let side_presence = self.motion.transition(
             "chat-side",
             if layout.side() { 1f32 } else { 0. },
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -901,7 +890,7 @@ impl ChatView {
                 } else {
                     cx.theme().muted_foreground
                 },
-                GLIDE,
+                STEP,
                 window,
                 cx,
             );
@@ -917,13 +906,13 @@ impl ChatView {
                 (line, failure.is_some())
             });
             let status = motion
-                .shown("status", status, SHOW, window, cx)
+                .shown("status", status, STEP, window, cx)
                 .map(|status| {
                     let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
                     let line = motion.cross_fade(
                         "status-line",
                         status.value.clone(),
-                        CHANGE,
+                        STEP,
                         window,
                         cx,
                         move |(line, failed), _, cx| {
@@ -937,7 +926,7 @@ impl ChatView {
                     status.fold(h_flex().pt_1().justify_end().child(line))
                 });
             let actions = motion
-                .shown("actions", failure.is_some().then_some(()), SHOW, window, cx)
+                .shown("actions", failure.is_some().then_some(()), STEP, window, cx)
                 .map(|actions| {
                     actions.fold(
                         h_flex()

@@ -1,8 +1,5 @@
 use super::*;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
+use crate::motion::STEP;
 
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
 
@@ -234,7 +231,7 @@ impl TimelineView {
                     } else {
                         highlight.opacity(0.)
                     },
-                    GLIDE,
+                    STEP,
                     window,
                     cx,
                 );
@@ -247,7 +244,7 @@ impl TimelineView {
                         this.motion.shown(
                             "history-activity",
                             loading.then_some(()),
-                            SHOW,
+                            STEP,
                             window,
                             cx,
                         )
@@ -406,7 +403,7 @@ impl TimelineView {
     ) -> Option<AnyElement> {
         let shown =
             self.motion
-                .shown("scroll-to-end-pill", shown.then_some(()), SHOW, window, cx)?;
+                .shown("scroll-to-end-pill", shown.then_some(()), STEP, window, cx)?;
         let pill = floating_backing(crate::material::radius_button(cx), cx).child(
             Button::new("scroll-to-end")
                 .motion(&self.motion)

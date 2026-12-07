@@ -1,6 +1,6 @@
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, IntoElement, ParentElement as _, Role, SharedString,
@@ -18,10 +18,6 @@ use crate::material::CARD_INSET;
 use crate::scroll::{LeftRows, VirtualList, row_key};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-
-const ROWS: Duration = Duration::from_millis(200);
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     let lead = rail.session_id.as_deref()?;
@@ -70,7 +66,7 @@ pub(super) fn body(
         .keep::<Rc<RefCell<Option<LeftRows<AgentLine>>>>>("rail-agents-left");
     let keys: Rc<[u64]> = lines.iter().map(|line| row_key(&line.key)).collect();
     left.borrow_mut()
-        .get_or_insert_with(|| LeftRows::over(ROWS))
+        .get_or_insert_with(|| LeftRows::over(STEP))
         .update(keys.iter().copied().zip(lines.iter().cloned()), cx);
     let store = rail.workspace_store.clone();
     let host = rail.agent_host(cx);
@@ -107,7 +103,7 @@ pub(super) fn body(
         VirtualList::measured("rail-agents", lines.len(), move |index, window, cx| {
             draw(&lines[index], window, cx)
         })
-        .keyed_live(keys, ROWS, leaving)
+        .keyed_live(keys, STEP, leaving)
         .measure_all()
         .reveal(reveal)
         .scrollbar()
@@ -197,7 +193,7 @@ fn row(
     let about = crate::motion::shown(
         SharedString::from(format!("rail-agent-about-{}", line.key)),
         about,
-        ROWS,
+        STEP,
         window,
         cx,
     )
@@ -208,7 +204,7 @@ fn row(
             crate::motion::cross_fade_part(
                 SharedString::from(format!("rail-agent-state-{}", line.key)),
                 state,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |state: &AgentState, _, cx| {
@@ -253,7 +249,7 @@ fn row(
     let result = crate::motion::shown(
         SharedString::from(format!("rail-agent-result-{}", line.key)),
         line.preview.clone(),
-        ROWS,
+        STEP,
         window,
         cx,
     )

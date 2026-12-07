@@ -9,7 +9,9 @@ mod providers;
 pub(crate) mod thread_behavior;
 mod usage;
 
+use crate::motion::STEP;
 use std::rc::Rc;
+use tcode_protocol::SettingsPatch;
 
 use crate::overlay::{DialogButtons, OverlayExt as _};
 use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
@@ -45,12 +47,6 @@ use tcode_core::project::SessionMeta;
 use tcode_core::settings::TitleGenerationSettings;
 
 use crate::settings_rows::{SelectRowOption, ToggleRow};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const NAV_WIDTH: f32 = 255.;
 const ARCHIVED_PER_PAGE: usize = 50;
@@ -629,11 +625,13 @@ impl SettingsPage {
                 let selected = event.0.clone();
                 this.dispatch_settings(
                     move |store| {
-                        store.set_title_generation(Some(TitleGenerationSettings {
-                            provider: selected.provider,
-                            model: selected.id,
-                            profile_id: selected.profile_id,
-                        }));
+                        store.patch_settings(SettingsPatch::TitleGeneration(Some(
+                            TitleGenerationSettings {
+                                provider: selected.provider,
+                                model: selected.id,
+                                profile_id: selected.profile_id,
+                            },
+                        )));
                     },
                     cx,
                 );
@@ -767,7 +765,10 @@ impl SettingsPage {
                     let value = input.read(cx).value().to_string();
                     if this.new_project_dir_input.is_user_edit(&value) {
                         let dir = Some(value.trim().to_owned()).filter(|dir| !dir.is_empty());
-                        this.dispatch_settings(move |store| store.set_new_project_dir(dir), cx);
+                        this.dispatch_settings(
+                            move |store| store.patch_settings(SettingsPatch::NewProjectDir(dir)),
+                            cx,
+                        );
                     }
                 }
             }),
@@ -780,7 +781,9 @@ impl SettingsPage {
                     if this.project_start_custom_input.is_user_edit(&value) {
                         let dir = Some(value.trim().to_owned()).filter(|dir| !dir.is_empty());
                         this.dispatch_settings(
-                            move |store| store.set_project_start_custom(dir),
+                            move |store| {
+                                store.patch_settings(SettingsPatch::ProjectStartCustom(dir))
+                            },
                             cx,
                         );
                     }
@@ -907,7 +910,10 @@ impl SettingsPage {
             .trim()
             .to_string();
         let home_url = (!value.is_empty()).then_some(value);
-        self.dispatch_settings(move |store| store.set_browser_home_url(home_url), cx);
+        self.dispatch_settings(
+            move |store| store.patch_settings(SettingsPatch::BrowserHomeUrl(home_url)),
+            cx,
+        );
     }
 
     fn commit_device_name(&self, cx: &mut Context<Self>) {
@@ -991,6 +997,10 @@ impl SettingsPage {
                         .child(div().size_full().child(panel.clone()))
                 })
         });
+    }
+
+    fn patch(&self, patch: SettingsPatch, cx: &mut Context<Self>) {
+        self.dispatch_settings(|store| store.patch_settings(patch), cx);
     }
 
     fn dispatch_settings(&self, intent: impl FnOnce(&mut WorkspaceStore), cx: &mut Context<Self>) {
@@ -1177,7 +1187,7 @@ impl SettingsPage {
         };
         let entering = self
             .motion
-            .entered("section", self.section, CHANGE, window, cx);
+            .entered("section", self.section, STEP, window, cx);
         let column = if self.window_state.read(cx).compact {
             column
         } else {
@@ -1285,7 +1295,10 @@ impl SettingsPage {
             "reset-remove-agent-credits",
             remove_credits,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_remove_agent_credits_on_merge(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::RemoveAgentCreditsOnMerge(false)),
+                    cx,
+                )
             }),
         );
         let row = self.toggle_row(
@@ -1295,7 +1308,7 @@ impl SettingsPage {
             remove_credits,
             reset,
             cx,
-            WorkspaceStore::set_remove_agent_credits_on_merge,
+            SettingsPatch::RemoveAgentCreditsOnMerge,
         );
         v_flex()
             .gap(crate::material::section_gap(cx))
@@ -1319,7 +1332,7 @@ impl SettingsPage {
         checked: bool,
         reset: impl Into<Option<AnyElement>>,
         cx: &mut Context<Self>,
-        intent: fn(&mut WorkspaceStore, bool),
+        patch: fn(bool) -> SettingsPatch,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
@@ -1328,7 +1341,7 @@ impl SettingsPage {
             checked,
             compact,
             cx.listener(move |this, checked: &bool, _, cx| {
-                this.dispatch_settings(|store| intent(store, *checked), cx);
+                this.patch(patch(*checked), cx);
             }),
         )
         .description(desc)

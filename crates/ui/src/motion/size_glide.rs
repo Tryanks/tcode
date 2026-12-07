@@ -1,16 +1,12 @@
+use crate::motion::STEP;
 use std::{cell::RefCell, rc::Rc};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, Pixels, Size, Style, Window, relative, size,
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum GlideAxes {
@@ -53,7 +49,7 @@ impl GlideState {
         self.0
             .borrow()
             .run
-            .is_some_and(|(_, at)| now.saturating_duration_since(at) <= GLIDE * 2)
+            .is_some_and(|(_, at)| now.saturating_duration_since(at) <= STEP * 2)
     }
 
     pub(crate) fn toward(&self, key: u64, target: Size<Pixels>, cx: &App) -> Size<Pixels> {
@@ -63,7 +59,7 @@ impl GlideState {
         match glide.run {
             Some((from, at)) => {
                 let progress =
-                    crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
                 if progress >= 1. {
                     glide.run = None;
                 }
@@ -164,7 +160,7 @@ impl SizeGlide {
             None => {
                 let (from, at) = glide.run?;
                 let progress =
-                    crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
                 if progress >= 1. && glide.content.is_some() {
                     glide.run = None;
                     return None;

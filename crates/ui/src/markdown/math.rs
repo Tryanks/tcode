@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{cell::RefCell, sync::Arc};
 
 use super::{
@@ -21,8 +22,6 @@ use gpui::{
 };
 use gpui_base::h_flex;
 use latex_rust::{MathBox, MathFont, MathStyle, layout, parse};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 type Formula = Result<Arc<MathBox>, SharedString>;
 
@@ -226,7 +225,7 @@ pub(super) fn actions_pinned(
     view.read(cx).motion().transition(
         format!("{path}/actions/compact"),
         if compact { 1f32 } else { 0. },
-        GLIDE,
+        STEP,
         window,
         cx,
     )

@@ -4,7 +4,7 @@
 //! way a control learns that the keyboard focused it unless it holds its own
 //! focus handle: gpui-base's controls keep theirs, and a raw clickable's
 //! `tab_index` makes one GPUI keeps. [`paint`] draws the ring of a control
-//! whose handle Tcode holds, fading over [`GLIDE`] as the keyboard brings focus
+//! whose handle Tcode holds, fading over [`STEP`] as the keyboard brings focus
 //! to it and takes it away. The fades are kept by focus handle for the whole
 //! app: at rest it holds the one focused control, whatever the windows draw.
 //! Gap: gpui-base's `transition` keeps its clock by element path, and a
@@ -16,21 +16,17 @@
 //! hand each its focus handle ([`handle`]) and draw the ring over it with
 //! [`Ringed`]. Remove both once gpui-base's controls fade their own ring.
 
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     AbsoluteLength, AnyElement, App, Bounds, BoxShadow, Corners, CornersRefinement, ElementId,
     Entity, EntityId, FocusHandle, Global, GlobalElementId, InspectorElementId, IntoElement,
     LayoutId, Pixels, WeakEntity, WeakFocusHandle, Window,
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 type Fade = (f32, f32, Instant);
 
@@ -52,13 +48,13 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
     rings.retain(|(weak, _)| weak.upgrade().is_some());
     let index = rings.iter().position(|(weak, _)| handle == weak);
     let value = |(from, to, at): Fade| {
-        let span = GLIDE.mul_f32((to - from).abs().max(0.01));
+        let span = STEP.mul_f32((to - from).abs().max(0.01));
         let elapsed = now.saturating_duration_since(at);
         if elapsed >= span {
             return to;
         }
-        let progress = crate::motion::Curve::new(GLIDE)
-            .progress(GLIDE.mul_f32(elapsed.as_secs_f32() / span.as_secs_f32()));
+        let progress = crate::motion::Curve::new(STEP)
+            .progress(STEP.mul_f32(elapsed.as_secs_f32() / span.as_secs_f32()));
         from + (to - from) * progress
     };
     let fade = match index.map(|index| rings[index].1) {
@@ -145,7 +141,7 @@ pub(crate) fn focus_reveal(
         gpui_base::motion::transition(
             super::child_id(id, "focus-reveal"),
             if handle.is_focused(window) { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         )

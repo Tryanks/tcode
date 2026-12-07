@@ -1,7 +1,12 @@
-use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
+use crate::icon::IconName;
+use crate::motion::Instant;
+use crate::motion::STEP;
+use crate::overlay::OverlayExt as _;
+use crate::sizing::Sizable as _;
+use crate::store::{ImageHost, images::HostImages};
+use crate::theme::ActiveTheme as _;
+use crate::typography::TextRole as _;
+use crate::widgets::button::{Button, ButtonVariants as _};
 use gpui::{
     App, AppContext as _, Bounds, ClickEvent, Context, FocusHandle, ImageSource,
     InteractiveElement as _, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -10,27 +15,11 @@ use gpui::{
     point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_base::motion::{Interpolate, Transition, transition};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
-
-use crate::icon::IconName;
-use crate::overlay::OverlayExt as _;
-use crate::sizing::Sizable as _;
-use crate::store::{ImageHost, images::HostImages};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
+use std::time::Duration;
 
 actions!(image_viewer, [ZoomIn, ZoomOut, ZoomToFit, ActualSize]);
 
 const CONTEXT: &str = "ImageViewer";
-
 const ZOOM_STEP: f32 = 1.25;
 const WHEEL_NOTCH: Pixels = px(100.);
 const PINCH_PIXELS: Pixels = px(100.);
@@ -567,7 +556,7 @@ impl Render for ImageViewer {
         self.decode(window, cx);
         self.placement = self.clamped(self.placement);
         let policy = if self.animate {
-            gpui_base::motion::Transition::new(GLIDE)
+            gpui_base::motion::Transition::new(STEP)
         } else {
             Transition::new(Duration::ZERO)
         };
@@ -583,14 +572,14 @@ impl Render for ImageViewer {
         let arrived = transition(
             "image-viewer-arrived",
             if image.is_some() { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let now = cx.background_executor().now();
         let swapped = match &self.replaced {
             Some((_, at)) if !cx.reduce_motion() => {
-                crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(*at))
+                crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(*at))
             }
             _ => 1.,
         };
@@ -622,7 +611,7 @@ impl Render for ImageViewer {
             }
         });
         let placeholder =
-            crate::motion::shown("image-viewer-placeholder", placeholder, SHOW, window, cx);
+            crate::motion::shown("image-viewer-placeholder", placeholder, STEP, window, cx);
         let stage = div()
             .id("image-viewer-stage")
             .absolute()
@@ -670,7 +659,7 @@ impl Render for ImageViewer {
                 placeholder.fade(crate::motion::cross_fade(
                     "image-viewer-placeholder-state",
                     state,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     move |state, _, cx| match state {
@@ -721,7 +710,7 @@ impl Render for ImageViewer {
         let transfer = crate::motion::shown(
             "image-viewer-transfer",
             show_transfer.then(|| self.original_state.clone()).flatten(),
-            SHOW,
+            STEP,
             window,
             cx,
         );

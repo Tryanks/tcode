@@ -9,11 +9,8 @@ use term::Projector;
 pub(crate) const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
 const HISTORY_STREAM_BUDGET: usize = 256;
-
 const HISTORY_QUIET_INTERVAL: Duration = Duration::from_millis(100);
-
 const STYLE_TABLE_LIMIT: usize = 4096;
-
 const CWD_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) enum TerminalUpdate {

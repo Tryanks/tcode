@@ -1,12 +1,9 @@
 use super::super::*;
+use crate::motion::STEP;
 use client::{DictationEvent as SpeechEvent, SpeechState, SpeechStatus};
 use gpui::SharedString;
 use gpui_base::input::InputEditsEvent;
 use tcode_client::speech::Revision;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 mod client;
 
@@ -117,21 +114,21 @@ impl Composer {
                 } else {
                     theme.muted_foreground
                 },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
             let halo = gpui_base::motion::spring(
                 "voice-mic-halo",
                 if recording { 0.08 + level * 0.42 } else { 0. },
-                gpui_base::motion::Spring::new(GLIDE).with_epsilon(0.25),
+                gpui_base::motion::Spring::new(STEP).with_epsilon(0.25),
                 window,
                 cx,
             );
             crate::motion::cross_fade_part(
                 "voice-mic-mark",
                 preparing,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 move |preparing, _, cx| {

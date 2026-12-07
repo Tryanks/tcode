@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn render_app_row(
@@ -115,7 +116,7 @@ impl SessionsSidebar {
             transition(
                 ("sidebar-hosts", "connection"),
                 cx.theme().connection_color(&connection_state),
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             )
@@ -344,7 +345,7 @@ impl SessionsSidebar {
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -520,7 +521,7 @@ impl SessionsSidebar {
         let unread_dot = crate::motion::shown(
             SharedString::from(format!("project-unread-{name_id}")),
             has_unread.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -777,13 +778,13 @@ impl SessionsSidebar {
         let dot = transition(
             (part("dot"), "connection"),
             cx.theme().connection_color(&state),
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let status_id = part("status");
         let status =
-            crate::motion::shown(status_id.clone(), status, SHOW, window, cx).map(|shown| {
+            crate::motion::shown(status_id.clone(), status, STEP, window, cx).map(|shown| {
                 shown.fold(
                     div()
                         .debug_selector(move || status_id.to_string())
@@ -792,7 +793,7 @@ impl SessionsSidebar {
                         .child(crate::widgets::fade_text(shown.value.clone())),
                 )
             });
-        let pair = crate::motion::shown(part("pair"), refused.then_some(()), SHOW, window, cx).map(
+        let pair = crate::motion::shown(part("pair"), refused.then_some(()), STEP, window, cx).map(
             |shown| {
                 let pair_id = part("pair-again");
                 shown.fade(
@@ -829,7 +830,7 @@ impl SessionsSidebar {
             .dropdown_menu(move |popup, _, _| menu.build(popup))
             .touch(compact);
         let mark_id = part("view-only");
-        let mark = crate::motion::shown(mark_id.clone(), view_only.then_some(()), SHOW, window, cx)
+        let mark = crate::motion::shown(mark_id.clone(), view_only.then_some(()), STEP, window, cx)
             .map(|shown| shown.fade(view_only_mark(mark_id, compact, cx)));
         Some(HostHeadingParts {
             title,

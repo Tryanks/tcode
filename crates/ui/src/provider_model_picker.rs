@@ -1,6 +1,5 @@
+use crate::motion::STEP;
 use std::rc::Rc;
-
-const OPTIONS: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::icon::{Icon, IconName};
 use crate::sizing::Sizable as _;
@@ -8,22 +7,19 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::tabs::{TabBar, TabItem};
+use agent::ProviderKind;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{PopoverState, h_flex, v_flex};
-
-use agent::ProviderKind;
 use tcode_core::control::AgentScope;
 use tcode_core::settings::Settings;
 
 use crate::provider_card::profile_glyph;
 use crate::provider_status::{ProviderSnapshot, redact_email, signed_in_account};
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ModelOption {
@@ -288,7 +284,7 @@ impl Render for ProviderModelPicker {
                     "settings-model-option-tabs",
                     current_tab,
                     profiles.len().max(1),
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                 );
@@ -443,7 +439,7 @@ fn option_list(
         available.len(),
         move |index, _, cx| row(index, &available[index], cx),
     )
-    .keyed(keys, OPTIONS, leaving)
+    .keyed(keys, STEP, leaving)
     .scrollbar()
     .size_full()
     .pt_1()

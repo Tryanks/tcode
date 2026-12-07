@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -21,10 +22,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputState};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct GroupSection {
     store: Entity<WorkspaceStore>,
@@ -345,7 +342,7 @@ impl GroupSection {
             crate::motion::keyed(
                 "group-machines",
                 machines,
-                ROWS,
+                STEP,
                 window,
                 cx,
                 |_, machine, _, cx| {
@@ -446,7 +443,7 @@ impl GroupSection {
         let shown = crate::motion::shown(
             "group-declined",
             (!group.declined.is_empty()).then(|| group.declined.clone()),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -457,7 +454,7 @@ impl GroupSection {
         let rows = crate::motion::keyed(
             "group-declined-rows",
             devices,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, device, _, cx| {
@@ -605,7 +602,7 @@ impl gpui::Render for GroupSection {
             spaces.loaded().then(|| spaces.group().cloned())
         });
         let off =
-            crate::motion::shown("group-off", state.is_none().then_some(()), SHOW, window, cx).map(
+            crate::motion::shown("group-off", state.is_none().then_some(()), STEP, window, cx).map(
                 |shown| {
                     shown.fold(settings_group(
                         crate::tr!("group.section"),
@@ -617,7 +614,7 @@ impl gpui::Render for GroupSection {
         let detail = crate::motion::shown(
             "group-detail",
             state.clone().flatten().flatten(),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -625,7 +622,7 @@ impl gpui::Render for GroupSection {
         let intro = crate::motion::shown(
             "group-intro",
             matches!(state, Some(Some(None))).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )

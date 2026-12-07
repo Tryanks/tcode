@@ -1,17 +1,12 @@
 use super::compact::back_button;
 use super::*;
+use crate::motion::STEP;
 
 impl AppShell {
     pub(super) fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pairing = self.destination(cx) == Destination::Pair;
-        let fade = crate::motion::CrossFade::new(
-            "hosts-body",
-            usize::from(pairing),
-            2,
-            CHANGE,
-            window,
-            cx,
-        );
+        let fade =
+            crate::motion::CrossFade::new("hosts-body", usize::from(pairing), 2, STEP, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..2)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -72,7 +67,7 @@ impl AppShell {
         };
         let gap = cx.theme().tokens.spacing.xs;
         let back =
-            crate::motion::shown("hosts-back-shown", pairing.then_some(()), SHOW, window, cx).map(
+            crate::motion::shown("hosts-back-shown", pairing.then_some(()), STEP, window, cx).map(
                 |shown| {
                     shown.fold_across_gap(
                         gap,
@@ -88,7 +83,7 @@ impl AppShell {
         let title = div().flex_1().min_w_0().child(crate::motion::cross_fade(
             "hosts-title",
             title,
-            CHANGE,
+            STEP,
             window,
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
@@ -334,7 +329,7 @@ impl AppShell {
         let shown_width = gpui_base::motion::transition(
             "hosts-route-sidebar",
             if collapsed { px(0.) } else { sidebar_width },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -468,7 +463,7 @@ impl AppShell {
         let overlay_in = gpui_base::motion::transition(
             "sidebar-hover-overlay-in",
             if overlay_visible { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -24,8 +25,6 @@ use crate::{
         input::{InputEvent, InputState, Textarea, TextareaState},
     },
 };
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Slot {
@@ -978,7 +977,7 @@ fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElem
         .text_secondary(compact, cx)
         .text_color(cx.theme().warning);
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(SharedString::from(id), text, SHOW, window, cx) {
+        match crate::motion::shown(SharedString::from(id), text, STEP, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),
             None => div().absolute().into_any_element(),
         }

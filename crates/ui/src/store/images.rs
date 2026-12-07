@@ -1,9 +1,8 @@
+use crate::motion::Instant;
 use gpui::{
     App, AsyncApp, BorrowAppContext as _, ElementId, EntityId, Global, ImageCacheError,
     ImageSource, RenderImage, SharedString, SharedUri, Task, Window, WindowId,
 };
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -17,8 +16,6 @@ use std::{
 };
 use tcode_client::HostLink;
 use tcode_protocol::{Query, QueryResponse};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct ImageHost(u64);
@@ -1254,10 +1251,7 @@ mod tests {
                             .unwrap();
                         Ok(QueryResponse::FileBytes(png.into_inner()))
                     }
-                    Err(code) => Err(ProtocolError {
-                        code: code.into(),
-                        message: "no icon".into(),
-                    }),
+                    Err(code) => Err(ProtocolError::new(code, "no icon")),
                 };
                 replies
                     .send_blocking(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
@@ -1358,10 +1352,10 @@ mod tests {
                 let result = if has_preview {
                     Ok(QueryResponse::FileBytes(bmp(4)))
                 } else {
-                    Err(tcode_protocol::ProtocolError {
-                        code: "preview_unavailable".into(),
-                        message: "no preview".into(),
-                    })
+                    Err(tcode_protocol::ProtocolError::new(
+                        "preview_unavailable",
+                        "no preview",
+                    ))
                 };
                 replies
                     .send_blocking(

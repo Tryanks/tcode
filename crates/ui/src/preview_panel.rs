@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
@@ -16,8 +17,6 @@ use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::window_caption;
 use crate::window_state::{Route, WindowState};
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(preview_backend)]
 mod capture;
@@ -608,7 +607,7 @@ impl PreviewPanel {
             .child({
                 let swap = self
                     .motion
-                    .swap("actions", usize::from(compact), 2, CHANGE, window, cx)
+                    .swap("actions", usize::from(compact), 2, STEP, window, cx)
                     .across();
                 let mut layers = Vec::new();
                 if swap.shows(0) {
@@ -682,7 +681,7 @@ impl Render for PreviewPanel {
             PreviewPlace::Elsewhere(_) => 1,
             PreviewPlace::Settling => 2,
         };
-        let fade = crate::motion::CrossFade::new("preview-place", state, 3, CHANGE, window, cx);
+        let fade = crate::motion::CrossFade::new("preview-place", state, 3, STEP, window, cx);
         let mut layers = Vec::new();
         for layer in (0..3).filter(|layer| fade.shows(*layer)) {
             let content = match layer {

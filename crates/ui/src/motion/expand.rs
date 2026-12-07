@@ -70,70 +70,17 @@ impl Origins {
         key: impl Into<SharedString>,
         radius: Pixels,
         child: impl IntoElement,
-    ) -> Origin {
-        Origin {
-            key: key.into(),
-            radius,
-            origins: self.clone(),
-            child: child.into_any_element(),
-        }
-    }
-}
-
-pub(crate) struct Origin {
-    key: SharedString,
-    radius: Pixels,
-    origins: Origins,
-    child: AnyElement,
-}
-
-impl Element for Origin {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.origins
-            .record(self.key.clone(), bounds, self.radius, window);
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
+    ) -> AnyElement {
+        let key = key.into();
+        let origins = self.clone();
+        super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                origins.record(key.clone(), bounds, radius, window);
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        )
     }
 }
 

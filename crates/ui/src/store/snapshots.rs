@@ -57,7 +57,6 @@ pub struct ComposerState {
     pub running_model: Option<String>,
     pub model_unconfirmed: bool,
     pub options_pending_restart: bool,
-
     pub token_usage: Option<agent::TokenUsage>,
     pub goal: Option<agent::Goal>,
     pub goal_control: Option<agent::GoalControl>,

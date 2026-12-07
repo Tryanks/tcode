@@ -1,8 +1,6 @@
+use crate::motion::Instant;
+use crate::motion::STEP;
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, EntityId,
@@ -57,40 +55,21 @@ gpui::actions!(tcode_chat, [CloseSide]);
 pub(crate) const SIDE_CONTEXT: &str = "ChatSide";
 
 const SIDE_SHARE: f32 = 1. / 3.;
-
 const SLIDE: Duration = Duration::from_millis(250);
-
-const SWAP: Duration = Duration::from_millis(200);
-
-const SHOW: Duration = Duration::from_millis(200);
-
 const EXPAND: Duration = Duration::from_millis(400);
-
 const EXPAND_BACK: Duration = Duration::from_millis(300);
-
 const EXPAND_REST: f32 = 0.001;
-
 const OPEN_SURFACE: f32 = 0.4;
-
 const OPEN_CONTENT: (f32, f32) = (0.3, 0.8);
-
 const BACK_FADE: f32 = 0.45;
-
 const LEAVE_FADE: Duration = Duration::from_millis(120);
-
 const CROSS_SWAP: f32 = 0.5;
 const CROSS_LOW: f32 = 0.25;
-
 const SURFACE: &str = "chat-side-surface";
-
 const HELD: &str = "chat-side-held";
-
 const SHEET_INSET: f32 = 8.;
-
 const SHEET_SCRIM: f32 = 0.15;
-
 const BACK_WIDEST: f32 = 160.;
-
 const GRIP_LENGTH: f32 = 36.;
 const GRIP_WIDTH: f32 = 4.;
 
@@ -638,7 +617,7 @@ impl ChatView {
         );
         let swap = self.side.host.as_ref().map_or(1., |host| {
             self.motion
-                .entered("side-swap", host.session_id.clone(), SWAP, window, cx)
+                .entered("side-swap", host.session_id.clone(), STEP, window, cx)
         });
         let settled = match self.side.host {
             Some(_) => swap >= 1.,
@@ -816,7 +795,7 @@ impl ChatView {
             ),
             ExpandPhase::Leaving { at, .. } => {
                 let gone =
-                    crate::motion::Curve::new(SHOW).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
                 (
                     ExpandFrame {
                         morph: Some(moving(None, 1., expand.held)),
@@ -849,7 +828,7 @@ impl ChatView {
             ),
             ExpandPhase::Swapping { at, leaves } => {
                 let shown =
-                    crate::motion::Curve::new(SWAP).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
                 (
                     ExpandFrame {
                         presence: Some(shown),
@@ -1117,7 +1096,7 @@ impl ChatView {
             .shown(
                 "side-back",
                 (on_sheet || nested).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1153,7 +1132,7 @@ impl ChatView {
             });
         let badge = self
             .motion
-            .shown("side-badge", on_sheet.then_some(()), SHOW, window, cx)
+            .shown("side-badge", on_sheet.then_some(()), STEP, window, cx)
             .map(|shown| {
                 shown.fold_across(
                     crate::material::chip(crate::tr!("agents.side_badge").into_owned(), cx)
@@ -1165,7 +1144,7 @@ impl ChatView {
             .shown(
                 "side-close",
                 (!on_sheet || nested).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

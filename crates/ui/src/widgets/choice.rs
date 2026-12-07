@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName},
@@ -15,8 +16,6 @@ use gpui::{
 };
 use gpui_base::{Radio, RadioGroup, StyledExt as _};
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 type SelectHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -164,7 +163,7 @@ fn render_choice(
     let opacity = gpui_base::motion::transition(
         (id.clone(), "dim"),
         if disabled { 0.5 } else { 1. },
-        gpui_base::motion::Transition::new(GLIDE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );

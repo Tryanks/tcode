@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use super::{Clock, Curve, Shown};
+use super::{Clock, Curve, Shown, wrap_prepaint};
 use gpui::{
     AnyElement, App, Bounds, ElementId, IntoElement, ParentElement, Pixels, Point, SharedString,
     Window, px,
@@ -287,27 +287,43 @@ fn keyed_along<T: Clone + 'static, C: BorrowMut<App>>(
                 leaving: !here,
                 measure,
             };
-            Some(
-                FlipRow {
-                    id,
-                    motion: match clock {
-                        Clock::Element => None,
-                        Clock::Owned(motion) => Some(motion.scope(&key)),
-                    },
-                    response: curve.duration(),
-                    key,
-                    jumped,
-                    wraps: matches!(fold, Fold::Across(_)),
-                    bounds: bounds.clone(),
-                    origin: origin.clone(),
-                    child: match fold {
-                        Fold::Down => shown.fold(content),
-                        Fold::Across(gap) => shown.fold_across_gap(gap, content),
-                        Fold::Share(gap) => shown.fold_share(gap, content),
-                    },
-                }
-                .into_any_element(),
-            )
+            let key = key.clone();
+            let wraps = matches!(fold, Fold::Across(_));
+            let response = curve.duration();
+            let motion = match clock {
+                Clock::Element => None,
+                Clock::Owned(motion) => Some(motion.scope(&key)),
+            };
+            let bounds = bounds.clone();
+            let origin = origin.clone();
+            let child = match fold {
+                Fold::Down => shown.fold(content),
+                Fold::Across(gap) => shown.fold_across_gap(gap, content),
+                Fold::Share(gap) => shown.fold_share(gap, content),
+            };
+            Some(wrap_prepaint(
+                Some(id.clone()),
+                child,
+                move |_, rect, child, window, cx| {
+                    let moved = bounds.measure(&key, origin.get(), rect);
+                    let jump = if jumped || (wraps && moved.y != Pixels::ZERO) {
+                        moved
+                    } else {
+                        Point::default()
+                    };
+                    let offset = flip_offset(
+                        Clock::from(motion.as_ref()),
+                        id.clone(),
+                        jump,
+                        response,
+                        window,
+                        cx,
+                    );
+                    prepaint_gliding(offset, window, |window| {
+                        child.as_mut().expect("child").prepaint(window, cx)
+                    });
+                },
+            ))
         })
         .collect();
     Keyed { origin, rows }
@@ -325,138 +341,14 @@ impl Keyed {
     }
 
     pub(crate) fn render(self, container: impl ParentElement + IntoElement) -> AnyElement {
-        Scope {
-            origin: self.origin,
-            child: container.children(self.rows).into_any_element(),
-        }
-        .into_any_element()
-    }
-}
-
-struct Scope {
-    origin: Rc<Cell<Point<Pixels>>>,
-    child: AnyElement,
-}
-
-impl gpui::Element for Scope {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.origin.set(bounds.origin);
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-struct FlipRow {
-    id: ElementId,
-    response: std::time::Duration,
-    motion: Option<super::owned::Owned>,
-    key: SharedString,
-    jumped: bool,
-    wraps: bool,
-    bounds: FlipBounds,
-    origin: Rc<Cell<Point<Pixels>>>,
-    child: AnyElement,
-}
-
-impl gpui::Element for FlipRow {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let moved = self.bounds.measure(&self.key, self.origin.get(), bounds);
-        let jump = if self.jumped || (self.wraps && moved.y != Pixels::ZERO) {
-            moved
-        } else {
-            Point::default()
-        };
-        let offset = flip_offset(
-            Clock::from(self.motion.as_ref()),
-            self.id.clone(),
-            jump,
-            self.response,
-            window,
-            cx,
-        );
-        prepaint_gliding(offset, window, |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
+        let origin = self.origin;
+        wrap_prepaint(
+            None,
+            container.children(self.rows).into_any_element(),
+            move |_, bounds, child, window, cx| {
+                origin.set(bounds.origin);
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        )
     }
 }

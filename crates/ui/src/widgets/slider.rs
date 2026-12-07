@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use gpui::{
     App, BoxShadow, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
@@ -7,8 +8,6 @@ use gpui::{
 use gpui_base::motion::{Transition, transition};
 use gpui_base::slider::SliderState;
 use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, StyledExt as _};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TRACK_HEIGHT: f32 = 24.;
 const THUMB_SIZE: f32 = 28.;
@@ -74,7 +73,7 @@ impl RenderOnce for Slider {
             0
         };
         let entity_id = self.state.entity_id();
-        let settle = || Transition::new(GLIDE);
+        let settle = || Transition::new(STEP);
         let motion_id = |name: &'static str| ElementId::from((name, entity_id));
         let filled = transition(motion_id("slider-fill"), target, settle(), window, cx);
         let raised = window.use_keyed_state(("slider-thumb-raised", entity_id), cx, |_, _| false);

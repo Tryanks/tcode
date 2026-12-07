@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
     open_settings_pane, relaunch_app, request,
@@ -16,10 +17,6 @@ use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const KINDS: [PermissionKind; 2] = [
     PermissionKind::Accessibility,
@@ -167,7 +164,7 @@ impl LocalPermissions {
         let chip = crate::motion::cross_fade(
             (gpui::ElementId::from(grant_id), "chip"),
             granted,
-            CHANGE,
+            STEP,
             window,
             cx,
             |&granted, _, cx| {
@@ -190,7 +187,7 @@ impl LocalPermissions {
         let asking = crate::motion::shown(
             (gpui::ElementId::from(grant_id), "asking"),
             (!granted).then_some(grant_label),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -267,7 +264,7 @@ impl Render for LocalPermissions {
         let banner = crate::motion::shown(
             "perm-restart",
             self.restart_hint.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );

@@ -8,11 +8,11 @@ pub(super) mod screen;
 mod stack;
 mod thread;
 
+use crate::motion::STEP;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
@@ -34,8 +34,6 @@ use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::window_state::WindowState;
-
-const SHOW: Duration = Duration::from_millis(200);
 
 const SLIDE: f32 = 16.;
 
@@ -574,7 +572,7 @@ impl RailView {
                 let shown = self.motion.shown(
                     format!("rail-card-{}", card.key()),
                     cards.contains(&card).then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )?;
@@ -631,7 +629,7 @@ impl RailView {
                     .child(self.motion.cross_fade_part(
                         format!("rail-card-summary-{key}"),
                         summary.unwrap_or_default(),
-                        SHOW,
+                        STEP,
                         window,
                         cx,
                         |summary, _, _| {

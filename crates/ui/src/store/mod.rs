@@ -1,10 +1,8 @@
+use crate::motion::Instant;
+use gpui::{App, Context, Entity, EventEmitter, Subscription as GpuiSubscription, Task};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
-use gpui::{App, Context, Entity, EventEmitter, Subscription as GpuiSubscription, Task};
 use tcode_client::{
     ConnectionState, HostLink,
     host::{ClientHost, LiveHost},
@@ -28,8 +26,6 @@ use tcode_protocol::{
     Scope, ScopedProviderChoice, ServerEvent, SessionContentHits, SessionPlan, SessionStatus,
     StorageMigration, Subscription, Topic,
 };
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 pub(crate) mod terminal;
 pub(crate) use terminal::ClientTerminal;
 use terminal::TerminalWorkspace;
@@ -472,11 +468,7 @@ impl WorkspaceStore {
                 }
             }
         }));
-        let _ = host.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Scope,
-            after: None,
-        });
+        let _ = host.subscribe(Subscription::new(Topic::Scope));
         {
             let event_messages = host.events();
             store.attachment_tasks.push(cx.spawn(async move |this, cx| {
@@ -2042,25 +2034,22 @@ impl WorkspaceStore {
         if !self.may_operate() || !self.baseline_topics.contains(&Topic::Scope) {
             return;
         }
-        if let Err(error) = self.host.subscribe(Subscription {
-            known_index: None,
-            after: None,
-            topic: Topic::ExternalImport {
+        if let Err(error) = self
+            .host
+            .subscribe(Subscription::new(Topic::ExternalImport {
                 project_id: project_id.to_string(),
-            },
-        }) {
+            }))
+        {
             log::error!("failed to watch import status: {}", error.message);
         }
     }
 
     pub fn unwatch_external_import(&mut self, project_id: &str) {
-        let _ = self.host.unsubscribe(Subscription {
-            known_index: None,
-            after: None,
-            topic: Topic::ExternalImport {
+        let _ = self
+            .host
+            .unsubscribe(Subscription::new(Topic::ExternalImport {
                 project_id: project_id.to_string(),
-            },
-        });
+            }));
         self.import_statuses.remove(project_id);
     }
 
@@ -2192,11 +2181,7 @@ impl WorkspaceStore {
     }
 
     pub(crate) fn follow_hosting(&self, follow: bool) {
-        let subscription = Subscription {
-            known_index: None,
-            topic: Topic::Hosting,
-            after: None,
-        };
+        let subscription = Subscription::new(Topic::Hosting);
         let _ = if follow {
             self.host.subscribe(subscription)
         } else {
@@ -2207,22 +2192,18 @@ impl WorkspaceStore {
     pub(crate) fn hold_storage_migration(&mut self) {
         self.storage_migration_holds += 1;
         if self.storage_migration_holds == 1 {
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: Topic::StorageMigration,
-                after: None,
-            });
+            let _ = self
+                .host
+                .subscribe(Subscription::new(Topic::StorageMigration));
         }
     }
 
     pub(crate) fn release_storage_migration(&mut self) {
         self.storage_migration_holds = self.storage_migration_holds.saturating_sub(1);
         if self.storage_migration_holds == 0 {
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: Topic::StorageMigration,
-                after: None,
-            });
+            let _ = self
+                .host
+                .unsubscribe(Subscription::new(Topic::StorageMigration));
             self.storage_migration = None;
         }
     }
@@ -2234,22 +2215,14 @@ impl WorkspaceStore {
     pub(crate) fn hold_disk_usage(&mut self) {
         self.disk_usage_holds += 1;
         if self.disk_usage_holds == 1 {
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: Topic::DiskUsage,
-                after: None,
-            });
+            let _ = self.host.subscribe(Subscription::new(Topic::DiskUsage));
         }
     }
 
     pub(crate) fn release_disk_usage(&mut self) {
         self.disk_usage_holds = self.disk_usage_holds.saturating_sub(1);
         if self.disk_usage_holds == 0 {
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: Topic::DiskUsage,
-                after: None,
-            });
+            let _ = self.host.unsubscribe(Subscription::new(Topic::DiskUsage));
             self.disk_usage = DiskUsageState::default();
         }
     }
@@ -2366,10 +2339,10 @@ impl WorkspaceStore {
                 match host.query(Query::ReadIconImage { path }).await? {
                     QueryResponse::FileBytes(bytes) => Some(bytes),
                     _ => {
-                        return Err(ProtocolError {
-                            code: "invalid_image_response".into(),
-                            message: "Unexpected image response".into(),
-                        });
+                        return Err(ProtocolError::new(
+                            "invalid_image_response",
+                            "Unexpected image response",
+                        ));
                     }
                 }
             } else {
@@ -2512,10 +2485,10 @@ impl Drop for WorkspaceStore {
 
 impl EventEmitter<RuntimeEvent> for WorkspaceStore {}
 pub(crate) fn unexpected_pull_request_response() -> ProtocolError {
-    ProtocolError {
-        code: "invalid_pull_request_response".into(),
-        message: "Unexpected pull request response".into(),
-    }
+    ProtocolError::new(
+        "invalid_pull_request_response",
+        "Unexpected pull request response",
+    )
 }
 
 impl EventEmitter<StoreChange> for WorkspaceStore {}

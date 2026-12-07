@@ -1,16 +1,9 @@
 use super::super::*;
 use crate::material::event_card::{self, CardTone};
+use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 use tcode_core::session::PendingUserInput;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
     pub(in super::super) fn pending_user_input(&self, cx: &App) -> Option<PendingUserInput> {
@@ -60,7 +53,7 @@ impl Composer {
                 gpui::SharedString::from(if hidden { "pill" } else { "card" }),
                 hidden,
             )],
-            ROWS,
+            STEP,
             window,
             cx,
             |_, hidden, window, cx| {
@@ -125,7 +118,7 @@ impl Composer {
                 let turn = self.motion.transition(
                     self.motion_key(format_args!("ui-toggle-{request_id}")),
                     if expanded { 1f32 } else { 0. },
-                    GLIDE,
+                    STEP,
                     window,
                     cx,
                 );
@@ -176,7 +169,7 @@ impl Composer {
             let preview = self.motion.transition(
                 self.motion_key(format_args!("ui-preview-{request_id}")),
                 if expanded { 0f32 } else { 1. },
-                GLIDE,
+                STEP,
                 window,
                 cx,
             );
@@ -268,7 +261,7 @@ impl Composer {
         let body = self.motion.cross_fade(
             self.motion_key(format_args!("ui-question-{request_id}")),
             index,
-            CHANGE,
+            STEP,
             window,
             cx,
             |index, window, cx| {
@@ -283,7 +276,7 @@ impl Composer {
             .shown(
                 self.motion_key(format_args!("ui-confirm-{request_id}")),
                 confirm,
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -455,7 +448,7 @@ impl Composer {
                     question.id
                 )),
                 if is_selected { 1f32 } else { 0. },
-                GLIDE,
+                STEP,
                 window,
                 cx,
             );
@@ -476,7 +469,7 @@ impl Composer {
                         question.id
                     )),
                     if is_selected { primary } else { muted },
-                    GLIDE,
+                    STEP,
                     window,
                     cx,
                 ))

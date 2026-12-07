@@ -1,15 +1,5 @@
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-use std::{
-    cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
-    ops::Range,
-    rc::Rc,
-    time::Duration,
-};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
-
+use crate::motion::Instant;
+use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -28,6 +18,13 @@ use gpui::{
     canvas, div, fill, font, point, prelude::FluentBuilder as _, px, rgb, size,
 };
 use gpui_base::{ElementExt as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
+use std::{
+    cell::{Cell, RefCell},
+    collections::{HashMap, HashSet},
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 use tcode_protocol::terminal::{
     CellFlags, CellWidth, CursorShape, TerminalColor, TerminalMode as Mode,
     mappings::{self, GridPoint, Modifiers as TermModifiers, MouseButton as TermMouseButton},
@@ -44,10 +41,6 @@ use crate::{
     },
 };
 use tcode_core::ui::{MAX_TERMINALS_PER_SESSION, TerminalSplitDirection};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.;
 pub(crate) const TERMINAL_CELL_WIDTH: f32 = 7.83;
@@ -1135,7 +1128,7 @@ impl TerminalDrawer {
             move |window, cx| match crate::motion::shown(
                 ("terminal-exited", terminal_id),
                 status,
-                SHOW,
+                STEP,
                 window,
                 cx,
             ) {
@@ -1237,7 +1230,7 @@ impl TerminalDrawer {
                     match crate::motion::shown(
                         ("terminal-add-context-shown", terminal_id),
                         has_selection.then_some(()),
-                        SHOW,
+                        STEP,
                         window,
                         cx,
                     ) {
@@ -1407,7 +1400,7 @@ impl Render for TerminalDrawer {
                 crate::motion::shown(
                     "terminal-key-bar-shown",
                     should_show_terminal_key_bar(self.terminal_focused, cx).then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -12,12 +13,6 @@ use gpui_base::v_flex;
 use tcode_protocol::Command;
 
 use crate::store::WorkspaceStore;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct MoveThreadDialog {
     store: Entity<WorkspaceStore>,
@@ -112,7 +107,7 @@ impl Render for MoveThreadDialog {
         let rows = crate::motion::keyed(
             "move-thread-project-rows",
             projects,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, project, window, cx| {
@@ -135,7 +130,7 @@ impl Render for MoveThreadDialog {
                     } else {
                         cx.theme().list_active.opacity(0.)
                     },
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -211,7 +206,7 @@ impl Render for MoveThreadDialog {
                 provider = provider
             )))
             .children(
-                crate::motion::shown("move-thread-error", self.error.clone(), SHOW, window, cx)
+                crate::motion::shown("move-thread-error", self.error.clone(), STEP, window, cx)
                     .map(|error| {
                         error.fold(
                             div()

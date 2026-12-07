@@ -8,9 +8,7 @@ use crate::git::run_git;
 use crate::store::SessionStore;
 
 const REPOSITORY_NAME_CHARS: usize = 24;
-
 const BRANCH_PREFIX: &str = "tcode/";
-
 const ORPHAN_MIN_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

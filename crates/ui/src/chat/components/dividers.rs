@@ -1,4 +1,5 @@
 use crate::icon::{Icon, IconName};
+use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use gpui::{
@@ -6,8 +7,6 @@ use gpui::{
     SharedString, Styled, div, prelude::FluentBuilder as _,
 };
 use gpui_base::h_flex;
-
-const LABEL: std::time::Duration = std::time::Duration::from_millis(200);
 
 fn divider(id: SharedString, label: String, tint: Hsla, cx: &App) -> AnyElement {
     divider_in(id, label, tint, None, None, cx)
@@ -30,7 +29,7 @@ fn divider_in(
         crate::motion::Clock::from(motion.as_ref()).cross_fade(
             label_id,
             label,
-            &crate::motion::Curve::new(LABEL),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
             build,

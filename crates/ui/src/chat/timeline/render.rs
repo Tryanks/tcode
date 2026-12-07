@@ -1,13 +1,8 @@
 use super::*;
 use crate::chat::tools;
+use crate::motion::STEP;
 use crate::widgets::input::{InputEvent, TextareaState};
 use tcode_core::notice::CallbackEvent;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in crate::chat) enum FullOutput {
     Loading { _request: Task<()> },
@@ -480,7 +475,7 @@ impl TimelineView {
             .shown(
                 "changed-files-fold",
                 (!turn.running && !changes.is_empty()).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -619,7 +614,7 @@ impl TimelineView {
                 motion.cross_fade(
                     "turn-status",
                     turn.running,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     move |running, window, cx| {
@@ -683,7 +678,7 @@ impl TimelineView {
             "pending-steers",
             crate::motion::keyed::Fold::Down,
             pending,
-            ROWS,
+            STEP,
             window,
             cx,
             |key, id, window, cx| {
@@ -1951,7 +1946,7 @@ impl TimelineView {
             format!("live-window-{index}-{segment_id}"),
             crate::motion::keyed::Fold::Down,
             items,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, (ids, newer), window, cx| {
@@ -2302,7 +2297,7 @@ impl TimelineView {
             .shown(
                 format!("located-{item_id}"),
                 (self.located.as_deref() == Some(item_id)).then_some(()),
-                CHANGE,
+                STEP,
                 window,
                 cx,
             )

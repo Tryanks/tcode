@@ -1,5 +1,3 @@
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -10,8 +8,8 @@ use gpui::{
     IntoElement, LayoutId, Pixels, Window, point, px,
 };
 use gpui_base::ScrollBounceMotion;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+
+use super::Instant;
 
 #[derive(Clone, Default)]
 pub(crate) struct BounceState(Rc<RefCell<State>>);
@@ -83,73 +81,24 @@ impl BounceState {
         &self,
         id: impl Into<ElementId>,
         child: impl IntoElement,
-        bounce: impl FnOnce(Probe) -> E,
+        bounce: impl FnOnce(AnyElement) -> E,
     ) -> Bounce {
         let probe = Rc::new(Cell::new(None));
+        let at = probe.clone();
+        let probed = super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                at.set(Some(bounds.top()));
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        );
         Bounce {
             id: super::child_id(&id.into(), "kept"),
             state: self.clone(),
-            probe: probe.clone(),
-            bounce: bounce(Probe {
-                at: probe,
-                child: child.into_any_element(),
-            })
-            .into_any_element(),
+            probe,
+            bounce: bounce(probed).into_any_element(),
         }
-    }
-}
-
-pub(crate) struct Probe {
-    at: Rc<Cell<Option<Pixels>>>,
-    child: AnyElement,
-}
-
-impl Element for Probe {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.at.set(Some(bounds.top()));
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
     }
 }
 

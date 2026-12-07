@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Styled as _, Window, div, point, px,
@@ -6,8 +7,6 @@ use gpui_base::FocusTrapElement as _;
 use gpui_base::motion::Interpolate as _;
 
 use super::ThreadPanel;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct Zoom {
@@ -79,7 +78,7 @@ impl Zoom {
         let sample = crate::motion::appear(
             ElementId::NamedInteger("pane-zoom".into(), zoomed.generation),
             zoomed.zoomed,
-            APPEAR,
+            STEP,
             window,
             cx,
         );

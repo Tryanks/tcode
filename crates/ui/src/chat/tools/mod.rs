@@ -18,6 +18,7 @@ pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
 
+use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
 
@@ -36,7 +37,6 @@ use super::timeline::TimelineView;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 pub(in crate::chat) use window::{ClickHandler, Header};
 
 pub(in crate::chat) struct Call<'a> {
@@ -719,7 +719,7 @@ fn elided_control(
             motion.cross_fade(
                 format!("load-output-state-{id}"),
                 current.clone(),
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 move |state, _, cx| {

@@ -271,10 +271,9 @@ impl OptionStates {
         descriptors
             .iter()
             .filter_map(|descriptor| {
-                let (OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. }) =
-                    descriptor;
+                let id = descriptor.id();
                 Some(agent::OptionSelection {
-                    id: id.clone(),
+                    id: id.to_owned(),
                     value: self.shown(id)?.clone(),
                 })
             })
@@ -282,11 +281,9 @@ impl OptionStates {
     }
 
     pub(crate) fn any_pending(&self, descriptors: &[OptionDescriptor]) -> bool {
-        descriptors.iter().any(|descriptor| {
-            let (OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. }) =
-                descriptor;
-            self.pending(id).is_some()
-        })
+        descriptors
+            .iter()
+            .any(|descriptor| self.pending(descriptor.id()).is_some())
     }
 
     pub(crate) fn unconfirmed_note(&self, id: &str) -> Option<std::borrow::Cow<'static, str>> {

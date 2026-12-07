@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::Path;
 
 use crate::icon::{Icon, IconName};
@@ -18,8 +19,6 @@ use gpui_base::{StyledExt as _, h_flex, v_flex};
 use tcode_core::session::SteeringStatus;
 
 use super::changed_files::ClickHandler;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BODY_MAX_HEIGHT: f32 = 320.;
 
@@ -404,7 +403,7 @@ pub(crate) fn relay_handoff(
                 .shown(
                     format!("relay-fold-{key}"),
                     expanded.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )
@@ -561,7 +560,7 @@ pub(crate) fn said_line(
         let label = crate::motion::Clock::from(&motion).cross_fade(
             SharedString::from(format!("{key}-label")),
             message.clone(),
-            &crate::motion::Curve::new(SHOW),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
             |message: &String, _, _| {
@@ -616,7 +615,7 @@ pub(crate) fn said_line(
             .shown(
                 format!("{key}-fold"),
                 expanded.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -726,7 +725,7 @@ pub(crate) fn expandable_alert(
             .shown(
                 format!("{key}-fold"),
                 expanded.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

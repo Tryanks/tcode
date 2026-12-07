@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
@@ -21,8 +22,6 @@ use tcode_core::session::TimelineEntry;
 
 use super::super::ForkThroughTurn;
 use super::super::model::{MdSync, md_sync};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct MdState {
     pub(crate) state: Entity<MarkdownState>,
@@ -224,7 +223,7 @@ fn fork_action(
         .shown(
             SharedString::from(format!("fork-fold-{id}")),
             fork,
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -282,7 +281,6 @@ fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
 }
 
 const MESSAGE_GAP: f32 = 2.;
-
 const ACTION_GAP: gpui::Pixels = px(2.);
 
 pub(crate) fn assistant(
@@ -360,7 +358,7 @@ pub(crate) fn assistant(
         .when(reveals, |message| message.on_hover(on_hover))
         .child(message)
         .child(crate::motion::Sampled::new(
-            move |window, cx| match motion.shown(fold_id, below.then_some(()), SHOW, window, cx) {
+            move |window, cx| match motion.shown(fold_id, below.then_some(()), STEP, window, cx) {
                 Some(fold) => {
                     let reveal = hover.reveal(&hover_key, window, cx);
                     let actions = h_flex()

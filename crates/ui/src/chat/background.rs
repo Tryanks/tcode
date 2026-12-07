@@ -1,9 +1,5 @@
-use std::collections::HashMap;
-use std::rc::Rc;
-use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
+use crate::motion::Instant;
+use crate::motion::STEP;
 use agent::{BackgroundKind, BackgroundStop};
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -11,9 +7,10 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
 use tcode_protocol::BackgroundTaskStatus;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use super::ChatView;
 use crate::icon::{Icon, IconName};
@@ -25,10 +22,6 @@ use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
-
-const ROWS: Duration = Duration::from_millis(200);
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, PartialEq)]
 pub(in crate::chat) struct Background {
@@ -161,7 +154,7 @@ pub(in crate::chat) fn stop_all(
     let shown = motion.shown(
         "background-stop-all",
         (!names.is_empty()).then_some(()),
-        ROWS,
+        STEP,
         window,
         cx,
     )?;
@@ -236,7 +229,7 @@ pub(in crate::chat) fn body(
     let rows = crate::motion::keyed(
         SharedString::from(format!("{}-background-rows", place.key)),
         rows,
-        ROWS,
+        STEP,
         window,
         cx,
         |_, row, window, cx| self::row(background, row, place, window, cx),
@@ -325,7 +318,7 @@ pub(in crate::chat) fn wash(
     crate::motion::shown(
         SharedString::from(format!("{key}-wash")),
         highlighted.then_some(()),
-        CHANGE,
+        STEP,
         window,
         cx,
     )
@@ -377,7 +370,7 @@ pub(in crate::chat) fn controls(
     let state = crate::motion::cross_fade_part(
         SharedString::from(format!("{key}-state")),
         standing,
-        CHANGE,
+        STEP,
         window,
         cx,
         |standing, _, cx| {

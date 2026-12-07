@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::PathBuf;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
@@ -14,8 +15,6 @@ use gpui_base::{h_flex, v_flex};
 
 use crate::store::WorkspaceStore;
 use tcode_protocol::CommandResponse;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const NATIVE_DIRECTORY_PICKER: bool = cfg!(feature = "native-dialogs");
 
@@ -302,7 +301,7 @@ impl Render for ChangeProjectRootDialog {
                 crate::motion::shown(
                     "change-project-root-working",
                     self.busy.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )
@@ -318,7 +317,7 @@ impl Render for ChangeProjectRootDialog {
                 crate::motion::shown(
                     "change-project-root-error",
                     self.error.clone(),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )

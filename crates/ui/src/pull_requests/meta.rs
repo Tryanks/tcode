@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::BTreeMap;
@@ -31,12 +32,6 @@ use crate::{
         tooltip::Tooltip,
     },
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickerKind {
@@ -135,7 +130,7 @@ impl MetaChip {
                     })
                     .child(crate::widgets::fade_text(name.clone()))
                     .child(crate::motion::Sampled::new(move |window, cx| {
-                        crate::motion::status_icon(verdict, icon, color, CHANGE, window, cx)
+                        crate::motion::status_icon(verdict, icon, color, STEP, window, cx)
                     }))
                     .with_tooltip(move |_, _| Tooltip::new(tooltip.clone()))
                     .into_any_element()
@@ -433,7 +428,7 @@ impl PullRequestView {
                 let parts = crate::motion::keyed_across(
                     selector,
                     parts,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, part, _, cx| {
@@ -538,7 +533,7 @@ impl PullRequestView {
         let spinning = gpui_base::motion::transition(
             "pr-picker-loading",
             if loading { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

@@ -1,15 +1,10 @@
 use super::test_support::*;
-
 use super::*;
-
 use super::{active_session::*, events::*, orchestrate::*, providers::*};
 
 use tcode_core::notice::CHILD_REPORT_REMINDER;
-
 use tcode_core::project::ChildExpectation;
-
 use tcode_core::settings::{SettingsPatch, ThemeMode};
-
 use tcode_protocol::{BackgroundTaskStatus, Command, CommandResponse, HostMessage, Subscription};
 
 fn published_activity(

@@ -1,10 +1,7 @@
 use super::super::*;
+use crate::motion::STEP;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use agent::{Goal, GoalStatus};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) fn status_label(status: GoalStatus) -> String {
     match status {
@@ -90,7 +87,7 @@ impl Composer {
                 goal.last_check
                     .clone()
                     .filter(|_| goal.status != GoalStatus::Complete),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -112,13 +109,13 @@ impl Composer {
             self.motion_id("goal-status"),
             icon,
             color,
-            CHANGE,
+            STEP,
             window,
             cx,
         );
         let pause = self
             .motion
-            .shown(self.motion_key("goal-pause"), pause, SHOW, window, cx)
+            .shown(self.motion_key("goal-pause"), pause, STEP, window, cx)
             .map(|shown| {
                 let (status, label) = shown.value;
                 let icon = if status == GoalStatus::Paused {

@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
     pub(super) fn render_browser(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -7,14 +8,20 @@ impl SettingsPage {
             "reset-browser-enabled",
             !settings.browser.enabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_browser_enabled(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::BrowserEnabled(true)),
+                    cx,
+                )
             }),
         );
         let allow_eval_reset = crate::settings_rows::reset_action(
             "reset-browser-allow-eval",
             !settings.browser.allow_evaluate,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_browser_allow_evaluate(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::BrowserAllowEvaluate(true)),
+                    cx,
+                )
             }),
         );
         let rows = vec![
@@ -25,7 +32,7 @@ impl SettingsPage {
                 settings.browser.enabled,
                 enabled_reset,
                 cx,
-                WorkspaceStore::set_browser_enabled,
+                SettingsPatch::BrowserEnabled,
             ),
             self.home_url_row(cx),
             self.toggle_row(
@@ -35,7 +42,7 @@ impl SettingsPage {
                 settings.browser.allow_evaluate,
                 allow_eval_reset,
                 cx,
-                WorkspaceStore::set_browser_allow_evaluate,
+                SettingsPatch::BrowserAllowEvaluate,
             ),
         ];
         v_flex().gap(crate::material::section_gap(cx)).child(
@@ -55,7 +62,10 @@ impl SettingsPage {
             "reset-browser-home-url",
             overridden,
             cx.listener(|this, _, window, cx| {
-                this.dispatch_settings(|store| store.set_browser_home_url(None), cx);
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::BrowserHomeUrl(None)),
+                    cx,
+                );
                 this.home_url_input.push(String::new(), window, cx);
             }),
         );
@@ -84,7 +94,9 @@ impl SettingsPage {
             mode != ImageMode::Auto,
             cx.listener(|this, _, _, cx| {
                 this.dispatch_settings(
-                    |store| store.set_computer_use_image_mode(ImageMode::Auto),
+                    |store| {
+                        store.patch_settings(SettingsPatch::ComputerUseImageMode(ImageMode::Auto))
+                    },
                     cx,
                 );
             }),
@@ -138,7 +150,10 @@ impl SettingsPage {
                 let page = cx.entity();
                 move |mode, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.dispatch_settings(|store| store.set_computer_use_image_mode(mode), cx)
+                        page.dispatch_settings(
+                            |store| store.patch_settings(SettingsPatch::ComputerUseImageMode(mode)),
+                            cx,
+                        )
                     })
                 }
             },

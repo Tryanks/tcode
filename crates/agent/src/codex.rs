@@ -41,9 +41,7 @@ pub(crate) mod plugins;
 pub use developer_instructions::PREVIEW_BROWSER_INSTRUCTIONS;
 
 const INSTRUCTIONS_CONTEXT_KEY: &str = "tcode";
-
 const PERMISSIONS_OPTION_ID: &str = "permissions";
-
 const ELICITATION_URL_ACK_LABEL: &str = "I've opened the link";
 const ELICITATION_URL_CANCEL_LABEL: &str = "Cancel";
 
@@ -653,7 +651,6 @@ fn thread_config(selections: &[OptionSelection]) -> Option<Value> {
 }
 
 const BACKGROUND_TERMINAL_TURN_END_READ: std::time::Duration = std::time::Duration::from_secs(1);
-
 const BACKGROUND_TERMINAL_READ_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 
 enum PendingRequest {

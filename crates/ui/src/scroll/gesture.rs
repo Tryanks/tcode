@@ -22,10 +22,7 @@
 //! A mouse wheel's notches are not a gesture: each goes to the area under
 //! the pointer, as before.
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use std::hash::{Hash, Hasher};
 use std::time::Duration;

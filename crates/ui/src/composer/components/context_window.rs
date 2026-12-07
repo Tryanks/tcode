@@ -1,10 +1,9 @@
 use super::super::*;
+use crate::motion::STEP;
 use crate::overlay::DialogActions;
 use crate::store::ComposerState;
 
 use agent::context_window;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in super::super) struct ContextWindowDialog {
     store: Entity<WorkspaceStore>,
@@ -106,7 +105,7 @@ impl Render for ContextWindowDialog {
         let invalid = crate::motion::shown(
             "context-window-invalid",
             self.invalid.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );

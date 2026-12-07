@@ -1,5 +1,7 @@
+use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
+use agent::ProviderKind;
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
@@ -8,8 +10,6 @@ use gpui::{
 };
 use gpui_base::motion::transition;
 use gpui_base::{h_flex, v_flex};
-
-use agent::ProviderKind;
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ProfileSettingsPatch, ResolvedProfile, Settings};
 use tcode_protocol::HarnessDescription;
@@ -33,12 +33,6 @@ use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const MODELS_SHOWN: usize = 5;
 
@@ -1053,7 +1047,7 @@ impl Render for HarnessDialog {
         self.narrow = self.embedded || window.viewport_size().width < px(STACKED_BELOW);
         let page = self.page.clone();
         let pages =
-            crate::motion::CrossFade::new("harness-page", page.index(), 4, CHANGE, window, cx);
+            crate::motion::CrossFade::new("harness-page", page.index(), 4, STEP, window, cx);
         let mut layers = Vec::new();
         for index in 0..4 {
             if !pages.shows(index) {

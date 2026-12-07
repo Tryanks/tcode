@@ -1,6 +1,6 @@
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agent::{BackgroundKind, ItemContent, ItemStatus};
 use gpui::{
@@ -23,10 +23,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
-
-const ROWS: Duration = Duration::from_millis(200);
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mark {
@@ -233,7 +229,7 @@ pub(super) fn body(
     let rows = crate::motion::keyed(
         "rail-commands",
         rows,
-        ROWS,
+        STEP,
         window,
         cx,
         |key, line, window, cx| {
@@ -266,7 +262,7 @@ pub(super) fn body(
     let more = crate::motion::shown(
         "rail-commands-more",
         (more > 0).then_some(more),
-        CHANGE,
+        STEP,
         window,
         cx,
     )
@@ -479,7 +475,7 @@ fn mark(
     crate::motion::cross_fade_part(
         id.clone(),
         glyph,
-        CHANGE,
+        STEP,
         window,
         cx,
         move |glyph, window, cx| {
@@ -507,7 +503,7 @@ fn mark(
                 SharedString::from(format!("{id}-icon")),
                 icon,
                 color,
-                CHANGE,
+                STEP,
                 window,
                 cx,
             )

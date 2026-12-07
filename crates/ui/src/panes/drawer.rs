@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -21,10 +22,6 @@ use crate::window_state::WindowState;
 actions!(tcode_shell, [CloseRightPanel]);
 
 pub(crate) const RIGHT_PANEL_CONTEXT: &str = "RightPanel";
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const RIGHT_PANEL_WIDTH: f32 = 560.;
 
@@ -343,21 +340,21 @@ impl Drawer {
         let slide = motion.transition(
             "right-panel-in",
             if panel_open { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
         let cover = motion.transition(
             "right-panel-cover",
             if covering { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
         let expand = motion.transition(
             "right-panel-expand",
             if expanded { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -539,7 +536,7 @@ impl Drawer {
                 "right-panel-body",
                 usize::from(frame.tab == RightTab::Preview),
                 2,
-                CHANGE,
+                STEP,
                 window,
                 cx,
             )

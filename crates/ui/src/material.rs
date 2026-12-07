@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -11,8 +12,6 @@ use gpui::{
 use gpui_base::{StyledExt as _, Toolbar, h_flex, v_flex};
 
 pub(crate) mod event_card;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) const CHAT_ACTION_ROW_HEIGHT: f32 = 24.;
 pub(crate) const CHAT_CONTENT_MAX_WIDTH: f32 = 680.;
@@ -28,7 +27,6 @@ pub(crate) const LIST_ROW_MIN_HEIGHT: f32 = 56.;
 pub(crate) const CARD_INSET: f32 = 12.;
 pub(crate) const TOUCH_TARGET: f32 = 44.;
 pub(crate) const TOUCH_ROW_ACTION_WIDTH: f32 = 30.;
-
 pub(crate) const HOVER: std::time::Duration = std::time::Duration::from_millis(200);
 pub(crate) const NUMBER_INPUT_WIDTH: f32 = 96.;
 
@@ -787,7 +785,7 @@ where
         let fill = fill_motion.transition(
             fill_key,
             if selected { active } else { active.opacity(0.) },
-            GLIDE,
+            STEP,
             window,
             cx,
         );

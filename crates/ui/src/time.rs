@@ -1,10 +1,9 @@
+use gpui::{App, BackgroundExecutor};
 use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
 use std::time::UNIX_EPOCH;
 #[cfg(target_family = "wasm")]
 use web_time::UNIX_EPOCH;
-
-use gpui::{App, BackgroundExecutor};
 
 fn since_epoch(executor: &BackgroundExecutor) -> Duration {
     let now = executor.scheduler_executor().scheduler().clock().utc_now();

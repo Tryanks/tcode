@@ -1,12 +1,9 @@
 use super::super::*;
+use crate::motion::STEP;
 use crate::motion::drag_ghost;
 use crate::scroll::ScrollableElement as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, SharedString, WeakEntity};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in super::super) struct DraggedQueued {
     id: u64,
@@ -197,7 +194,7 @@ impl Composer {
         let shown = self.motion.shown(
             self.motion_key("queue-strip"),
             (!queued.is_empty()).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -223,7 +220,7 @@ impl Composer {
             this.motion_key("queue-rows"),
             crate::motion::keyed::Fold::Down,
             rows.collect::<Vec<_>>(),
-            ROWS,
+            STEP,
             window,
             cx,
             |_, (index, message), window, cx| {

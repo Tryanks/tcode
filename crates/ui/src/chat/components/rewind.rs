@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -21,8 +22,6 @@ use crate::store::RewindTarget;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const LIST_MAX_HEIGHT: f32 = 160.;
 const REMOVED_MAX_HEIGHT: f32 = 320.;
@@ -672,7 +671,7 @@ pub(crate) fn rewound_divider(
             .shown(
                 format!("rewound-fold-{key}"),
                 expanded.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

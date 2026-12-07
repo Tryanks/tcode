@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl TerminalDrawer {
     pub(super) fn render_split_body(
@@ -80,7 +81,7 @@ impl TerminalDrawer {
             "terminal-starting",
             usize::from(first.is_some()),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         );

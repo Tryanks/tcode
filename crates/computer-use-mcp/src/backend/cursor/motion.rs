@@ -38,7 +38,6 @@ impl Waypoint {
 const MAX_QUEUED: usize = 6;
 const DWELL_AFTER_EFFECT: Duration = Duration::from_millis(120);
 const REDUCED_MOTION_HOLD: Duration = Duration::from_millis(300);
-
 const FADE_IN: Duration = Duration::from_millis(140);
 const FADE_OUT: Duration = Duration::from_millis(600);
 

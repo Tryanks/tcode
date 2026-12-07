@@ -8,14 +8,13 @@ use crate::{
     widgets::TooltipTrigger as _,
     widgets::switch::Switch,
 };
+use agent::ProviderKind;
 use gpui::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, rgb,
 };
 use gpui_base::{h_flex, v_flex};
-
-use agent::ProviderKind;
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ResolvedProfile, builtin_provider_color};
 

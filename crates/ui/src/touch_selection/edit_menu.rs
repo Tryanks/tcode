@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 #[cfg(target_os = "ios")]
@@ -15,10 +16,6 @@ use crate::{
     theme::ActiveTheme as _,
     widgets::button::{Button, ButtonVariants as _},
 };
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 type ItemHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -94,8 +91,7 @@ const GAP: Pixels = px(8.);
 impl RenderOnce for EditMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let presence =
-            crate::motion::appear((id.clone(), "presence"), self.open, APPEAR, window, cx);
+        let presence = crate::motion::appear((id.clone(), "presence"), self.open, STEP, window, cx);
         if !presence.should_render() {
             return gpui::Empty.into_any_element();
         }
@@ -115,7 +111,7 @@ impl RenderOnce for EditMenu {
         let items = crate::motion::keyed_across(
             (id.clone(), "items"),
             items,
-            ROWS,
+            STEP,
             window,
             cx,
             move |_, (ix, item), _, _| {

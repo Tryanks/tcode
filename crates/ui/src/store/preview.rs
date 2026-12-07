@@ -92,13 +92,9 @@ fn dev_servers_topic(session_id: &str) -> Topic {
 impl WorkspaceStore {
     pub(super) fn offer_preview(&mut self) {
         self.preview.offered = true;
-        let _ = self.host.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Preview {
-                client: self.preview.client.clone(),
-            },
-            after: None,
-        });
+        let _ = self.host.subscribe(Subscription::new(Topic::Preview {
+            client: self.preview.client.clone(),
+        }));
     }
 
     pub(super) fn rename_preview_client(&mut self, name: String) {
@@ -113,21 +109,15 @@ impl WorkspaceStore {
             PreviewClient { id, name, on_host },
         );
         self.offer_preview();
-        let _ = self.host.unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::Preview { client: old },
-            after: None,
-        });
+        let _ = self
+            .host
+            .unsubscribe(Subscription::new(Topic::Preview { client: old }));
     }
 
     pub(super) fn follow_preview(&mut self, session_id: &str, cx: &mut App) {
         if self.offers_preview() {
             self.preview.held(session_id, cx);
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: topic(session_id),
-                after: None,
-            });
+            let _ = self.host.subscribe(Subscription::new(topic(session_id)));
         }
     }
 
@@ -138,11 +128,7 @@ impl WorkspaceStore {
             {
                 held.replicated = false;
             }
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: topic(session_id),
-                after: None,
-            });
+            let _ = self.host.unsubscribe(Subscription::new(topic(session_id)));
         }
     }
 
@@ -234,11 +220,9 @@ impl WorkspaceStore {
             });
         shown.shown += 1;
         if shown.shown == 1 {
-            let _ = self.host.subscribe(Subscription {
-                known_index: None,
-                topic: dev_servers_topic(session_id),
-                after: None,
-            });
+            let _ = self
+                .host
+                .subscribe(Subscription::new(dev_servers_topic(session_id)));
         }
     }
 
@@ -249,11 +233,9 @@ impl WorkspaceStore {
         shown.shown -= 1;
         if shown.shown == 0 {
             self.preview.dev_servers.remove(session_id);
-            let _ = self.host.unsubscribe(Subscription {
-                known_index: None,
-                topic: dev_servers_topic(session_id),
-                after: None,
-            });
+            let _ = self
+                .host
+                .unsubscribe(Subscription::new(dev_servers_topic(session_id)));
         }
     }
 

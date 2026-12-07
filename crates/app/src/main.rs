@@ -12,14 +12,13 @@ use tcode_protocol::{Command, CommandResponse};
 use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
 use tcode_services::{shell_env, store::SessionStore};
 use tcode_traverse::{HostMux, NativeClientHost};
+use tcode_ui::overlay::{DialogActions, OverlayExt as _};
 use tcode_ui::remote::{AttachmentTarget, RemoteController, machine_name};
+use tcode_ui::widgets::button::{Button, ButtonVariants as _};
 use tcode_ui::{
     AppShell, Quit, ShellOptions, ShellPlace, ShellSetup, WindowState, theme::ActiveTheme as _,
 };
 use tcode_ui::{assets, settings};
-
-use tcode_ui::overlay::{DialogActions, OverlayExt as _};
-use tcode_ui::widgets::button::{Button, ButtonVariants as _};
 
 mod editor;
 mod migration;

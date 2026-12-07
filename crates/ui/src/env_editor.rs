@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -15,8 +16,6 @@ use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type CommitEnv = Rc<dyn Fn(Vec<EnvVar>, Vec<(String, Option<String>)>, &mut App)>;
 
@@ -221,7 +220,7 @@ impl Render for EnvEditor {
         let rows = crate::motion::keyed(
             SharedString::from(format!("{id}-rows")),
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, key, _, cx| {

@@ -1,7 +1,6 @@
 use std::cell::RefCell;
 
 use gpui::{TestAppContext, VisualTestContext, size};
-
 use tcode_client::host::Transport;
 
 use tcode_protocol::{
@@ -12,9 +11,7 @@ use tcode_protocol::{
 use super::*;
 
 mod compact_agent;
-
 mod docked_panel;
-
 mod scenes;
 
 struct MountedShell {
@@ -2012,10 +2009,10 @@ fn draw_until(
                     git_diff_reads += 1;
                     Ok(tcode_protocol::QueryResponse::GitDiff(diff.clone()))
                 }
-                _ => Err(tcode_protocol::ProtocolError {
-                    code: "not_found".into(),
-                    message: "no checkout in this test".into(),
-                }),
+                _ => Err(tcode_protocol::ProtocolError::new(
+                    "not_found",
+                    "no checkout in this test",
+                )),
             };
             host.incoming
                 .try_send(
@@ -2223,10 +2220,10 @@ fn held_git_diff_reads(host: &MountedShell, cx: &mut VisualTestContext) -> Vec<u
             answer_query(
                 host,
                 line.id,
-                Err(tcode_protocol::ProtocolError {
-                    code: "not_found".into(),
-                    message: "no checkout in this test".into(),
-                }),
+                Err(tcode_protocol::ProtocolError::new(
+                    "not_found",
+                    "no checkout in this test",
+                )),
             );
         }
         cx.executor()

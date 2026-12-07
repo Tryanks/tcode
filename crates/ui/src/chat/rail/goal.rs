@@ -1,6 +1,6 @@
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use agent::{Goal, GoalStatus};
 use gpui::{
@@ -12,8 +12,6 @@ use gpui_base::v_flex;
 use super::RailView;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
     rail.workspace_store
@@ -58,7 +56,7 @@ pub(super) fn body(
             goal.last_check
                 .clone()
                 .filter(|_| goal.status != GoalStatus::Complete),
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -79,7 +77,7 @@ pub(super) fn body(
     let objective = rail.motion.cross_fade_part(
         "rail-goal-objective",
         goal.objective.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         |objective, _, cx| {

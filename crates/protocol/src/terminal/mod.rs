@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 pub mod mappings;
 
 pub const MAX_TERMINAL_CELLS: u16 = 1000;
-
 pub const DEFAULT_TERMINAL_HEIGHT: f32 = 240.;
 
 bitflags::bitflags! {

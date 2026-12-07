@@ -1,5 +1,6 @@
 use crate::material;
 use crate::motion::PresencePhase;
+use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -18,10 +19,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub use gpui_base::PopoverState;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Popover {
@@ -181,9 +178,8 @@ impl RenderOnce for Popover {
             })
             .read(cx)
             .clone();
-        let presence = (open || shown.get()).then(|| {
-            crate::motion::appear((self.id.clone(), "presence"), open, APPEAR, window, cx)
-        });
+        let presence = (open || shown.get())
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, STEP, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
@@ -335,9 +331,8 @@ impl Popover {
             })
             .read(cx)
             .clone();
-        let presence = (open || shown.get()).then(|| {
-            crate::motion::appear((self.id.clone(), "presence"), open, APPEAR, window, cx)
-        });
+        let presence = (open || shown.get())
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, STEP, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
@@ -438,7 +433,7 @@ impl Popover {
             gpui::SharedString::from(format!("{:?}-sheet", self.id)),
             open,
         )
-        .transition(gpui_base::motion::Transition::new(GLIDE))
+        .transition(gpui_base::motion::Transition::new(STEP))
         .sample(window, cx);
         let progress = presence.progress;
         let toggle: SheetToggle = Rc::new({

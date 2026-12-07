@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
     pub(super) fn render_computer_use(&mut self, cx: &mut Context<Self>) -> gpui::Div {
@@ -8,21 +9,30 @@ impl SettingsPage {
             "reset-cu-enabled",
             settings.computer_use.enabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_computer_use_enabled(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ComputerUseEnabled(false)),
+                    cx,
+                )
             }),
         );
         let allow_input_reset = crate::settings_rows::reset_action(
             "reset-cu-allow-input",
             !settings.computer_use.allow_input,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_computer_use_allow_input(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ComputerUseAllowInput(true)),
+                    cx,
+                )
             }),
         );
         let show_agent_cursor_reset = crate::settings_rows::reset_action(
             "reset-cu-show-agent-cursor",
             !settings.computer_use.show_agent_cursor,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_computer_use_show_agent_cursor(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ComputerUseShowAgentCursor(true)),
+                    cx,
+                )
             }),
         );
         let rows = vec![
@@ -33,7 +43,7 @@ impl SettingsPage {
                 settings.computer_use.enabled,
                 enabled_reset,
                 cx,
-                WorkspaceStore::set_computer_use_enabled,
+                SettingsPatch::ComputerUseEnabled,
             ),
             self.image_mode_row(settings.computer_use.image_mode, cx),
             self.toggle_row(
@@ -43,7 +53,7 @@ impl SettingsPage {
                 settings.computer_use.allow_input,
                 allow_input_reset,
                 cx,
-                WorkspaceStore::set_computer_use_allow_input,
+                SettingsPatch::ComputerUseAllowInput,
             ),
             self.toggle_row(
                 "cu-show-agent-cursor",
@@ -52,7 +62,7 @@ impl SettingsPage {
                 settings.computer_use.show_agent_cursor,
                 show_agent_cursor_reset,
                 cx,
-                WorkspaceStore::set_computer_use_show_agent_cursor,
+                SettingsPatch::ComputerUseShowAgentCursor,
             ),
         ];
         v_flex()

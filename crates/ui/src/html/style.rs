@@ -133,21 +133,17 @@ pub(crate) struct ComputedStyle {
     pub(crate) white_space: WhiteSpaceMode,
     pub(crate) list_style: ListStyleType,
     pub(crate) vars: Rc<Vars>,
-
     pub(crate) underline: bool,
     pub(crate) line_through: bool,
     pub(crate) text_ellipsis: bool,
-
     pub(crate) display: DisplayKind,
     pub(crate) visibility: Visibility,
     pub(crate) opacity: Option<f32>,
-
     pub(crate) position: Position,
     pub(crate) top: Option<Length>,
     pub(crate) right: Option<Length>,
     pub(crate) bottom: Option<Length>,
     pub(crate) left: Option<Length>,
-
     pub(crate) width: Option<Length>,
     pub(crate) height: Option<Length>,
     pub(crate) min_width: Option<Length>,
@@ -155,18 +151,15 @@ pub(crate) struct ComputedStyle {
     pub(crate) max_width: Option<Length>,
     pub(crate) max_height: Option<Length>,
     pub(crate) aspect_ratio: Option<f32>,
-
     pub(crate) margin_top: Option<Length>,
     pub(crate) margin_right: Option<Length>,
     pub(crate) margin_bottom: Option<Length>,
     pub(crate) margin_left: Option<Length>,
     pub(crate) margin_auto_x: bool,
-
     pub(crate) padding_top: Option<DefiniteLength>,
     pub(crate) padding_right: Option<DefiniteLength>,
     pub(crate) padding_bottom: Option<DefiniteLength>,
     pub(crate) padding_left: Option<DefiniteLength>,
-
     pub(crate) border_top_w: Option<AbsoluteLength>,
     pub(crate) border_right_w: Option<AbsoluteLength>,
     pub(crate) border_bottom_w: Option<AbsoluteLength>,
@@ -178,12 +171,10 @@ pub(crate) struct ComputedStyle {
     pub(crate) border_left_color: Option<Hsla>,
     pub(crate) border_style: BorderStyle,
     pub(crate) border_collapse: bool,
-
     pub(crate) radius_tl: Option<AbsoluteLength>,
     pub(crate) radius_tr: Option<AbsoluteLength>,
     pub(crate) radius_br: Option<AbsoluteLength>,
     pub(crate) radius_bl: Option<AbsoluteLength>,
-
     pub(crate) flex_direction: Option<FlexDirection>,
     pub(crate) flex_wrap: Option<FlexWrap>,
     pub(crate) flex_grow: Option<f32>,
@@ -195,19 +186,15 @@ pub(crate) struct ComputedStyle {
     pub(crate) align_content: Option<AlignContent>,
     pub(crate) row_gap: Option<DefiniteLength>,
     pub(crate) col_gap: Option<DefiniteLength>,
-
     pub(crate) grid_columns: Option<GridColumns>,
     pub(crate) grid_rows: Option<u16>,
     pub(crate) grid_location: Option<GridLocation>,
-
     pub(crate) background: Option<Fill>,
     pub(crate) background_hsla: Option<Hsla>,
     pub(crate) box_shadows: Vec<BoxShadow>,
     pub(crate) overflow_x: Option<Overflow>,
     pub(crate) overflow_y: Option<Overflow>,
-
     pub(crate) content: Option<String>,
-
     pub(crate) border_box: bool,
     pub(crate) justify_items: Option<AlignItems>,
     pub(crate) line_clamp: Option<usize>,

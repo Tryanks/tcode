@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -28,14 +29,6 @@ use crate::widgets::menu::DropdownMenu as _;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::Tooltip;
 use gpui_base::PopoverState;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_agents, no_json)]
@@ -668,11 +661,11 @@ pub(crate) fn activity_line(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let id = format!("{surface}-activity-{key}");
-    crate::motion::shown(SharedString::from(id.clone()), activity, SHOW, window, cx).map(|shown| {
+    crate::motion::shown(SharedString::from(id.clone()), activity, STEP, window, cx).map(|shown| {
         let text = crate::motion::cross_fade_part(
             SharedString::from(format!("{surface}-activity-text-{key}")),
             shown.value.clone(),
-            CHANGE,
+            STEP,
             window,
             cx,
             |activity: &LatestActivity, _, _| {
@@ -915,14 +908,14 @@ pub(crate) fn status_mark(
             .map_or(cx.theme().muted_foreground, |execution| {
                 execution_color(execution, cx)
             }),
-        gpui_base::motion::Transition::new(GLIDE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
     crate::motion::cross_fade_part(
         SharedString::from(format!("agent-status-{key}")),
         working,
-        CHANGE,
+        STEP,
         window,
         cx,
         move |working, _, cx| {
@@ -967,7 +960,7 @@ impl AgentsPanel {
             settled_expanded: false,
             hover: crate::motion::ListHover::new(crate::material::HOVER),
             sheet: None,
-            left: Rc::new(RefCell::new(crate::scroll::LeftRows::over(ROWS))),
+            left: Rc::new(RefCell::new(crate::scroll::LeftRows::over(STEP))),
             focus: Default::default(),
             machines: Default::default(),
             _subscriptions: subscriptions,
@@ -1401,7 +1394,7 @@ impl Entries {
             let focused = gpui_base::motion::transition(
                 (group.clone(), "action-focus-reveal"),
                 if keyboard { 1f32 } else { 0. },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -1464,7 +1457,7 @@ impl Entries {
         let badges = crate::motion::keyed_across(
             SharedString::from(format!("agent-badges-{}", row.key)),
             AgentsPanel::delivery_badges(row),
-            ROWS,
+            STEP,
             window,
             cx,
             |key, (style, checked), _, cx| {
@@ -1543,7 +1536,7 @@ impl Entries {
         let preview = crate::motion::shown(
             SharedString::from(format!("agent-preview-{}", row.key)),
             row.result(),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1685,7 +1678,7 @@ impl Render for AgentsPanel {
             "agents-empty-or-list",
             usize::from(!agents.is_empty()),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -1806,7 +1799,7 @@ impl AgentsPanel {
             Some(drawer.render_entry(&entry, window, cx))
         };
         crate::scroll::VirtualList::measured("agents-list", keys.len(), draw)
-            .keyed_live(keys, ROWS, leaving)
+            .keyed_live(keys, STEP, leaving)
             .measure_all()
             .page()
             .reveal(focused)

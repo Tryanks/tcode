@@ -5,11 +5,10 @@ use gpui::{App, Context, Task};
 use tcode_client::ConnectionState;
 use tcode_core::{
     acp::AcpAgentPatch,
-    collaboration::{Collaboration, ModelGuide, ModelRef, Templates},
-    control::SettlementAutomation,
+    collaboration::Templates,
     git::GitAction,
     session::ReviewComment,
-    settings::{ChildApprovalMode, ImageMode, ProfileSettingsPatch, TitleGenerationSettings},
+    settings::ProfileSettingsPatch,
     ui::{TerminalSplitDirection, WorkspaceMode},
 };
 use tcode_protocol::{
@@ -130,7 +129,7 @@ impl WorkspaceStore {
 }
 
 impl WorkspaceStore {
-    fn patch_settings(&mut self, patch: SettingsPatch) {
+    pub(crate) fn patch_settings(&mut self, patch: SettingsPatch) {
         if !self.scope.is_full() || self.view_only {
             match patch {
                 SettingsPatch::LastProject(id) => self.settings_replica.last_project_id = id,
@@ -181,72 +180,6 @@ impl WorkspaceStore {
         self.remember_project(project_id);
     }
 
-    pub fn set_word_wrap_diffs(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::WordWrapDiffs(value));
-    }
-    pub fn set_skip_delete_confirmation(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::SkipDeleteConfirmation(value));
-    }
-    pub fn set_live_command_panel_disabled(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::LiveCommandPanelDisabled(value));
-    }
-    pub fn set_provider_update_checks_disabled(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ProviderUpdateChecksDisabled(value));
-    }
-    pub fn set_inactive_frame_throttle_disabled(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::InactiveFrameThrottleDisabled(value));
-    }
-    pub fn set_scroll_to_latest_on_send(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ScrollToLatestOnSend(value));
-    }
-    pub fn set_shorten_long_commands(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ShortenLongCommands(value));
-    }
-    pub fn set_background_commands_on_steer(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::BackgroundCommandsOnSteer(value));
-    }
-    pub fn set_resume_on_limit_reset(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ResumeOnLimitReset(value));
-    }
-    pub fn set_child_approval(&mut self, value: ChildApprovalMode) {
-        self.patch_settings(SettingsPatch::OrchestrateChildApproval(value));
-    }
-    pub fn set_child_worktrees(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::OrchestrateChildWorktrees(value));
-    }
-    pub fn set_computer_use_enabled(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ComputerUseEnabled(value));
-    }
-    pub fn set_computer_use_image_mode(&mut self, value: ImageMode) {
-        self.patch_settings(SettingsPatch::ComputerUseImageMode(value));
-    }
-    pub fn set_computer_use_allow_input(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ComputerUseAllowInput(value));
-    }
-    pub fn set_computer_use_show_agent_cursor(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::ComputerUseShowAgentCursor(value));
-    }
-    pub fn set_browser_enabled(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::BrowserEnabled(value));
-    }
-    pub fn set_browser_home_url(&mut self, value: Option<String>) {
-        self.patch_settings(SettingsPatch::BrowserHomeUrl(value));
-    }
-    pub fn set_new_project_dir(&mut self, value: Option<String>) {
-        self.patch_settings(SettingsPatch::NewProjectDir(value));
-    }
-    pub fn set_project_start(&mut self, value: tcode_core::settings::ProjectStart) {
-        self.patch_settings(SettingsPatch::ProjectStart(value));
-    }
-    pub fn set_project_start_custom(&mut self, value: Option<String>) {
-        self.patch_settings(SettingsPatch::ProjectStartCustom(value));
-    }
-    pub fn set_browser_allow_evaluate(&mut self, value: bool) {
-        self.patch_settings(SettingsPatch::BrowserAllowEvaluate(value));
-    }
-    pub fn set_title_generation(&mut self, value: Option<TitleGenerationSettings>) {
-        self.patch_settings(SettingsPatch::TitleGeneration(value));
-    }
     pub fn reset_settings(&mut self) {
         self.dispatch(Command::ResetSettings);
     }
@@ -314,60 +247,16 @@ impl WorkspaceStore {
             enabled,
         });
     }
-    pub fn set_auto_settle_after_days(&mut self, days: Option<f64>) {
-        self.patch_settings(SettingsPatch::AutoSettleAfterDays(days));
-    }
-    pub fn set_project_merge_method(
-        &mut self,
-        project_id: String,
-        method: tcode_core::pull_request::PullRequestMergeMethod,
-    ) {
-        self.patch_settings(SettingsPatch::ProjectMergeMethod { project_id, method });
-    }
-    pub fn set_remove_agent_credits_on_merge(&mut self, enabled: bool) {
-        self.patch_settings(SettingsPatch::RemoveAgentCreditsOnMerge(enabled));
-    }
-    pub fn set_auto_settle_on_merge(&mut self, enabled: bool) {
-        self.patch_settings(SettingsPatch::AutoSettleOnMerge(enabled));
-    }
-    pub fn set_project_settlement(
-        &mut self,
-        project_id: String,
-        value: Option<tcode_core::settings::ProjectSettlementSettings>,
-    ) {
-        self.patch_settings(SettingsPatch::ProjectSettlement { project_id, value });
-    }
-    pub fn set_control_enabled(&mut self, enabled: bool) {
-        self.patch_settings(SettingsPatch::ControlEnabled(enabled));
-    }
-    pub fn set_control_machines(&mut self, enabled: bool) {
-        self.patch_settings(SettingsPatch::ControlMachines(enabled));
-    }
-    pub fn set_control_agents(&mut self, agents: tcode_core::control::AgentScope) {
-        self.patch_settings(SettingsPatch::ControlAgents(agents));
-    }
-    pub fn set_visualize_enabled(&mut self, enabled: bool) {
-        self.patch_settings(SettingsPatch::VisualizeEnabled(enabled));
-    }
-    pub fn save_collaboration(&mut self, collaboration: Collaboration) {
-        self.patch_settings(SettingsPatch::SaveCollaboration(collaboration));
-    }
     pub fn toggle_favorite_collaboration(&mut self, id: &str) {
         if let Some(mut collaboration) = self.settings_ref().collaboration(id).cloned() {
             collaboration.favorite = !collaboration.favorite;
-            self.save_collaboration(collaboration);
+            self.patch_settings(SettingsPatch::SaveCollaboration(collaboration));
         }
-    }
-    pub fn remove_collaboration(&mut self, id: String) {
-        self.patch_settings(SettingsPatch::RemoveCollaboration { id });
-    }
-    pub fn set_model_guide(&mut self, guide: ModelGuide) {
-        self.patch_settings(SettingsPatch::ModelGuide(guide));
     }
     pub fn research_model(
         &self,
-        model: ModelRef,
-        lead: ModelRef,
+        model: tcode_core::collaboration::ModelRef,
+        lead: tcode_core::collaboration::ModelRef,
         cx: &mut App,
     ) -> Task<Result<CommandResponse, ProtocolError>> {
         self.command(Command::ResearchModel { model, lead }, cx)
@@ -387,9 +276,6 @@ impl WorkspaceStore {
                 Err(error) => Err(error.message),
             },
         )
-    }
-    pub fn set_settlement_automation(&mut self, value: SettlementAutomation) {
-        self.patch_settings(SettingsPatch::SettlementAutomation(value));
     }
     pub fn set_follow_up(&mut self, session_id: String, on: bool) {
         self.dispatch(Command::SetFollowUp {

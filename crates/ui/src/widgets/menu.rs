@@ -1,6 +1,8 @@
+use crate::motion::STEP;
 use std::path::Path;
 use std::rc::Rc;
 
+use crate::motion::Instant;
 use gpui::{
     Action, Anchor, AnyElement, App, AppContext as _, ClipboardItem, Context, DismissEvent,
     ElementId, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -10,10 +12,6 @@ use gpui::{
 };
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
 use serde::Deserialize;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use crate::overlay::{Notification, OverlayExt as _};
 use crate::typography::TextRole as _;
@@ -22,10 +20,6 @@ use crate::{
     scroll::ScrollableElement as _,
     theme::ActiveTheme as _,
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CONTEXT: &str = "TcodePopupMenu";
 
@@ -401,7 +395,7 @@ impl Render for PopupMenu {
                 .background_executor()
                 .now()
                 .saturating_duration_since(since);
-            let progress = crate::motion::Curve::new(GLIDE).progress(elapsed);
+            let progress = crate::motion::Curve::new(STEP).progress(elapsed);
             self.scroll
                 .set_offset(point(from.x, from.y + (to.y - from.y) * progress));
             if progress < 1. {
@@ -766,7 +760,7 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             let presence = crate::motion::appear(
                 (self.id.clone(), "context-menu"),
                 !closing,
-                APPEAR,
+                STEP,
                 window,
                 cx,
             );

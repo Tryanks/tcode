@@ -10,7 +10,6 @@ use serde_json::Value;
 use crate::{ModelSpec, OptionDescriptor, OptionSelection, SelectOption};
 
 const BUNDLED: &str = include_str!("claude_model_manifest.json");
-
 const SUPPORTED_VERSION: u64 = 1;
 
 fn option_id(id: &str) -> &str {

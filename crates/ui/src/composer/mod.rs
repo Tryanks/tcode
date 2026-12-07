@@ -7,6 +7,7 @@ pub(crate) use components::goal_strip::{
     status_label as goal_status_label, usage_line as goal_usage_line,
 };
 
+use crate::motion::STEP;
 pub(crate) use components::approval::{
     Decide, approval_answerable, approval_decisions, not_answerable,
 };
@@ -17,15 +18,11 @@ use components::steer_gesture::SteerGesture;
 use components::voice::Voice;
 use model::*;
 
+use crate::motion::Instant;
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::rc::Rc;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
-
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use crate::overlay::{DialogButtons, Notification, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
@@ -53,14 +50,6 @@ use gpui::{
 };
 use gpui_base::PopoverState;
 use gpui_base::input::{MoveDown, MoveUp};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) const CONTEXT: &str = "Composer";
 
@@ -100,7 +89,6 @@ use tcode_protocol::WorkspaceListing;
 
 const FILE_MENU_ROW_CAP: usize = 50;
 const THREAD_MENU_ROW_CAP: usize = 5;
-
 const SEND_SIZE: f32 = 32.;
 const BAR_ICON_SIZE: f32 = 30.;
 const MODEL_PICKER_MIN_WIDTH: f32 = 28.;
@@ -1114,7 +1102,7 @@ impl Composer {
         let button = self.motion.cross_fade(
             self.motion_key("compact-action"),
             mode,
-            CHANGE,
+            STEP,
             window,
             cx,
             move |mode, _, cx| {
@@ -1176,7 +1164,7 @@ impl Composer {
             .shown(
                 self.motion_key("compact-action-caption"),
                 (mode == CompactAction::Arrow && turn_running && has_text).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1188,14 +1176,14 @@ impl Composer {
                     } else {
                         cx.theme().muted_foreground
                     },
-                    GLIDE,
+                    STEP,
                     window,
                     cx,
                 );
                 let text = self.motion.cross_fade_part(
                     self.motion_key("compact-action-caption-text"),
                     armed,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     |armed, _, _| {
@@ -1350,7 +1338,7 @@ impl Composer {
             parts
                 .iter()
                 .map(|part| (gpui::SharedString::from(part.key()), *part)),
-            ROWS,
+            STEP,
             window,
             cx,
             |_, part, _, cx| {
@@ -1484,7 +1472,7 @@ impl Composer {
             self.motion_key("chip-rows"),
             crate::motion::keyed::Fold::Down,
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |key, row, window, cx| {
@@ -1497,7 +1485,7 @@ impl Composer {
                         contexts
                             .iter()
                             .map(|context| (context.id.to_string().into(), context.clone())),
-                        ROWS,
+                        STEP,
                         window,
                         cx,
                         |_, context, _, cx| chip(self.terminal_context_chip(context, cx)),
@@ -1522,7 +1510,7 @@ impl Composer {
                             id.clone(),
                             crate::motion::keyed::Fold::Across(px(0.)),
                             items.collect::<Vec<_>>(),
-                            ROWS,
+                            STEP,
                             window,
                             cx,
                             |key, (index, comment), _, cx| {
@@ -1776,7 +1764,7 @@ impl Composer {
             .shown(
                 self.motion_key("mic"),
                 (!subagent && mic.is_some()).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1791,7 +1779,7 @@ impl Composer {
         let attach_menu = self.motion.shown(
             self.motion_key("attach-menu"),
             attach_shown.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -1812,7 +1800,7 @@ impl Composer {
             .shown(
                 self.motion_key("model-picker"),
                 model_label,
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1837,7 +1825,7 @@ impl Composer {
             .shown(
                 self.motion_key("primary"),
                 (!subagent).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1860,7 +1848,7 @@ impl Composer {
                     .shown(
                         self.motion_key(format_args!("control-row-{part}")),
                         subagent.then_some(()),
-                        SHOW,
+                        STEP,
                         window,
                         cx,
                     )
@@ -1888,7 +1876,7 @@ impl Composer {
                                 .shown(
                                     self.motion_key("control-row-traits"),
                                     traits_picker.as_ref().map(|(label, _)| label.clone()),
-                                    SHOW,
+                                    STEP,
                                     window,
                                     cx,
                                 )
@@ -1924,7 +1912,7 @@ impl Composer {
                     .shown(
                         self.motion_key(format_args!("control-row-{part}")),
                         shown.then_some(()),
-                        SHOW,
+                        STEP,
                         window,
                         cx,
                     )
@@ -1938,7 +1926,7 @@ impl Composer {
                         .as_ref()
                         .filter(|_| !folded)
                         .map(|(label, _)| label.clone()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )
@@ -2041,14 +2029,14 @@ impl Composer {
         let lift = self.motion.transition(
             self.motion_key("lift"),
             if composer_focused { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
         let frame = self.motion.transition(
             self.motion_key("card-frame"),
             if subagent { 0f32 } else { 1. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -2057,7 +2045,7 @@ impl Composer {
             .shown(
                 self.motion_key("draft"),
                 (!subagent).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -2187,7 +2175,7 @@ impl Composer {
         if let Some(shown) = self.motion.shown(
             self.motion_key("approval"),
             approval.map(|request| (request, approval_count, approval_asker)),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -2197,7 +2185,7 @@ impl Composer {
         }
         if let Some(shown) =
             self.motion
-                .shown(self.motion_key("user-input"), user_input, SHOW, window, cx)
+                .shown(self.motion_key("user-input"), user_input, STEP, window, cx)
         {
             let (pending, asker) = &shown.value;
             let panel = self.render_user_input_panel(pending, asker.clone(), window, cx);
@@ -2206,7 +2194,7 @@ impl Composer {
         if let Some(shown) = self.motion.shown(
             self.motion_key("trigger-menu"),
             self.trigger_menu(cx),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -2218,7 +2206,7 @@ impl Composer {
         if let Some(shown) = self.motion.shown(
             self.motion_key("goal"),
             composer_state.goal.clone(),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -2244,7 +2232,7 @@ impl Composer {
                     .checkout
                     .clone()
                     .filter(|_| !subagent && !self.compact),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -2278,7 +2266,7 @@ impl Composer {
             .shown(
                 self.motion_key("settings-drawer"),
                 (self.compact && !subagent).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

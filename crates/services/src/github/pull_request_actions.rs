@@ -23,7 +23,6 @@ use tcode_protocol::{
 };
 
 const ACTION_STATE: &str = "query PullRequestActionState($owner: String!, $name: String!, $number: Int!, $headRef: String!) { repository(owner: $owner, name: $name) { viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed autoMergeAllowed pullRequest(number: $number) { id headRefOid isMergeQueueEnabled mergeStateStatus viewerCanUpdate viewerCanUpdateBranch autoMergeRequest { mergeMethod } mergeQueueEntry { position } baseRef { compare(headRef: $headRef) { behindBy } } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on StatusContext { context state createdAt } ... on CheckRun { name status conclusion startedAt completedAt checkSuite { workflowRun { runNumber workflow { databaseId name } } } } } } } } } } } } }";
-
 const MERGE_MESSAGE: &str = "query PullRequestMergeMessage($owner: String!, $name: String!, $number: Int!, $method: PullRequestMergeMethod!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { isMergeQueueEnabled headRefOid viewerMergeBodyText(mergeType: $method) } } }";
 
 fn method_name(method: PullRequestMergeMethod) -> &'static str {

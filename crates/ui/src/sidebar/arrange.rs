@@ -1,14 +1,9 @@
 use super::*;
+use crate::motion::STEP;
 use crate::motion::drag_ghost;
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, WeakEntity, deferred};
 use gpui_base::dock::AnyDrag;
 use tcode_core::thread_sort::{active_rank, order_key_between, plan_reorder, thread_section};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BOUNDARY_LABEL_HEIGHT: f32 = 18.;
 const EMPTY_TARGET_HEIGHT: f32 = 36.;
@@ -170,7 +165,7 @@ fn carried_thread(
         let badge = crate::motion::cross_fade_part(
             "thread-drag-action",
             action,
-            CHANGE,
+            STEP,
             window,
             cx,
             |action, _, cx| {
@@ -202,7 +197,7 @@ fn carried_thread(
     let badge = crate::motion::cross_fade_part(
         "thread-drag-action",
         action,
-        CHANGE,
+        STEP,
         window,
         cx,
         |action, _, cx| {
@@ -945,18 +940,18 @@ impl SessionsSidebar {
         let drag = self.drag.as_ref().filter(|drag| drag.scope == scope);
         let targeted = drag.map(|drag| drag.target(scope.as_ref()) == Some(section));
         let id = SharedString::from(format!("drag-boundary-{section:?}"));
-        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), SHOW, window, cx);
+        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), STEP, window, cx);
         let target = crate::motion::shown(
             SharedString::from(format!("drag-boundary-target-{section:?}")),
             targeted.filter(|_| empty).map(|_| ()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
         let lit = transition(
             (id, "lit"),
             if targeted == Some(true) { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1094,7 +1089,7 @@ impl SessionsSidebar {
         let settled_fold = transition(
             ("arrange-settled", "fold"),
             if open { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1221,7 +1216,7 @@ impl SessionsSidebar {
                 } else {
                     cx.theme().muted_foreground
                 },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             )
@@ -1242,7 +1237,7 @@ impl SessionsSidebar {
                 let Some(shown) = crate::motion::shown(
                     "arrange-pinned-empty",
                     empty.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 ) else {

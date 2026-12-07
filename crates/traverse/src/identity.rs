@@ -7,7 +7,6 @@ use std::{
 
 use iroh::{EndpointId, SecretKey};
 use serde::{Deserialize, Serialize};
-
 use tcode_protocol::GroupDeviceAccess;
 
 use crate::group::{Declined, GroupRecord, MachineAccepts, Membership};

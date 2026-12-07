@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl HarnessDialog {
     pub(super) fn render_endpoint(
@@ -112,7 +113,7 @@ impl HarnessDialog {
                 } else {
                     cx.theme().foreground.opacity(0.)
                 },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -220,7 +221,7 @@ impl HarnessDialog {
                 cx,
             ));
         if let Some(error) =
-            crate::motion::shown("slug-error", self.slug_error.clone(), SHOW, window, cx)
+            crate::motion::shown("slug-error", self.slug_error.clone(), STEP, window, cx)
         {
             group = group.child(
                 error.fold(

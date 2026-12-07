@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -40,10 +41,6 @@ pub(crate) fn init(cx: &mut App) {
         gpui::KeyBinding::new("tab", CompleteFolder, field),
     ]);
 }
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROW_HEIGHT: f32 = 32.;
 const LIST_HEIGHT: f32 = 340.;
@@ -907,7 +904,7 @@ impl Render for AddProjectDialog {
                 column.child(div().text_secondary(false, cx).child(hint))
             })
             .children(
-                crate::motion::shown("add-project-error", self.error.clone(), SHOW, window, cx)
+                crate::motion::shown("add-project-error", self.error.clone(), STEP, window, cx)
                     .map(|error| {
                         error.fold(
                             div()
@@ -1035,11 +1032,11 @@ impl Render for ImportProgress {
             "external-import-outcome",
             usize::from(summary.is_some()),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         );
-        let running = crate::motion::shown("external-import-running", running, SHOW, window, cx)
+        let running = crate::motion::shown("external-import-running", running, STEP, window, cx)
             .map(|running| running.value)
             .filter(|_| outcome.shows(0));
         let mut layers = Vec::new();
@@ -1454,10 +1451,10 @@ mod tests {
             self.send(
                 HostMessage::QueryResult {
                     id,
-                    result: Err(tcode_protocol::ProtocolError {
-                        code: "io".into(),
-                        message: "No such file or directory".into(),
-                    }),
+                    result: Err(tcode_protocol::ProtocolError::new(
+                        "io",
+                        "No such file or directory",
+                    )),
                 },
                 cx,
             );

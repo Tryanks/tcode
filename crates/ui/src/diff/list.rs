@@ -1,9 +1,8 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
-
-const ROWS_IN: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::icon::{Icon, IconName};
 use crate::material;
@@ -29,10 +28,6 @@ use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_colum
 use super::parse::RowKind;
 use super::rows::{DisplayRow as DiffListItem, expand, project_file};
 use crate::motion::list_rows::{Arrival, Attach, Glide, ListRows, RowGlide, changes};
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_diff, no_json)]
@@ -536,7 +531,7 @@ pub(crate) fn render_list<H: DiffListHost>(
         gpui::SharedString::from(format!("{id}-layout")),
         usize::from(split),
         2,
-        CHANGE,
+        STEP,
         window,
         cx,
     );
@@ -988,7 +983,7 @@ impl RowMotion {
     fn new(files: &[RenderedFile], items: &[DiffListItem]) -> Self {
         Self {
             keys: row_keys(files, items, &[], &[]),
-            rows: std::cell::RefCell::new(ListRows::over(ROWS_IN)),
+            rows: std::cell::RefCell::new(ListRows::over(STEP)),
             pending: Default::default(),
         }
     }
@@ -1215,7 +1210,7 @@ fn render_gap<H: DiffListHost>(
             ));
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
-                    let shown = crate::motion::appear(id, true, APPEAR, window, cx).progress;
+                    let shown = crate::motion::appear(id, true, STEP, window, cx).progress;
                     div()
                         .opacity(shown)
                         .child(crate::widgets::fade_text(crate::tr!(

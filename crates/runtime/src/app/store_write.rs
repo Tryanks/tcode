@@ -6,7 +6,6 @@ use super::storage_pass::{StorageJob, StorageJobDone};
 
 const MAX_BATCH_WRITES: usize = 256;
 const MAX_BATCH_BYTES: usize = 4 << 20;
-
 const DELTA_WINDOW: Duration = Duration::from_millis(200);
 
 pub(super) enum StoreWrite {

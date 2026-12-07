@@ -186,9 +186,7 @@ pub enum Query {
 }
 
 pub const MAX_STORED_OUTPUT_COLS: u16 = 400;
-
 pub const STORED_OUTPUT_ROWS: u16 = 32;
-
 pub const MAX_THREAD_EXPORT_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

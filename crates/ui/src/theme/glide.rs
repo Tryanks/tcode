@@ -1,9 +1,6 @@
 use std::time::Duration;
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{App, Global, Hsla, Rgba, Window};
 use gpui_base::motion::{Easing, Timing};

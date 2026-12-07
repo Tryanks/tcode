@@ -1,10 +1,7 @@
 use super::super::*;
+use crate::motion::STEP;
 use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const CHOICE_GAP: Pixels = px(8.);
 
@@ -75,7 +72,7 @@ impl Composer {
                 let revealed = crate::motion::shown(
                     "steer-choices",
                     choices.filter(|choices| choices.revealed).map(|_| ()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 );
@@ -196,7 +193,7 @@ fn render_steer_choices(
                 gpui_base::motion::transition(
                     (id, part),
                     color,
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 )

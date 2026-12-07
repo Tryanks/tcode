@@ -1,4 +1,5 @@
 use crate::icon::{Icon, IconName};
+use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
@@ -13,14 +14,6 @@ use gpui_base::{InteractiveElementExt as _, h_flex, v_flex};
 use crate::material;
 use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub struct PlanPanel {
     store: Entity<WorkspaceStore>,
@@ -70,7 +63,7 @@ impl Render for PlanPanel {
             self.last = plan;
         }
         let fade =
-            crate::motion::CrossFade::new("plan-panel", usize::from(!empty), 2, CHANGE, window, cx)
+            crate::motion::CrossFade::new("plan-panel", usize::from(!empty), 2, STEP, window, cx)
                 .fill();
         let mut layers = Vec::new();
         if fade.shows(0) {
@@ -162,7 +155,7 @@ pub(crate) fn render_explanation(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = crate::motion::shown(id, explanation, SHOW, window, cx)?;
+    let shown = crate::motion::shown(id, explanation, STEP, window, cx)?;
     Some(
         shown.fold(
             div()
@@ -199,7 +192,7 @@ pub(crate) fn render_steps(
     crate::motion::keyed(
         id,
         keyed,
-        ROWS,
+        STEP,
         window,
         cx,
         |key, step, _, cx| match layout {
@@ -218,13 +211,8 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let marker_id = SharedString::from(format!("plan-step-marker-{key}"));
     let text_id = SharedString::from(format!("plan-step-text-{key}"));
     let marker = crate::motion::Sampled::new(move |window, cx| {
-        crate::motion::cross_fade_part(
-            marker_id,
-            status,
-            CHANGE,
-            window,
-            cx,
-            move |status, _, _| match status {
+        crate::motion::cross_fade_part(marker_id, status, STEP, window, cx, move |status, _, _| {
+            match status {
                 PlanStepStatus::Completed => Icon::new(IconName::CircleCheck)
                     .text_color(muted)
                     .into_any_element(),
@@ -232,8 +220,8 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
                 PlanStepStatus::Pending => Icon::new(IconName::CircleDot)
                     .text_color(muted)
                     .into_any_element(),
-            },
-        )
+            }
+        })
     });
     let completed = status == PlanStepStatus::Completed;
     let label = step.step.clone();
@@ -241,7 +229,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
         let color = gpui_base::motion::transition(
             text_id,
             if completed { muted } else { foreground },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -292,7 +280,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
                 PlanStepStatus::InProgress => primary,
                 PlanStepStatus::Pending => foreground,
             },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -312,7 +300,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     };
     let spinner = crate::motion::Sampled::new(move |window, cx| {
         let running = (status == PlanStepStatus::InProgress).then_some(());
-        crate::motion::shown(spinner_id, running, CHANGE, window, cx)
+        crate::motion::shown(spinner_id, running, STEP, window, cx)
             .map(|shown| {
                 shown.fold_across(
                     h_flex().h(line_height).pl_2().child(

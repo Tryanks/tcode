@@ -38,13 +38,8 @@ use crate::widgets::{Collapsible, Popover, Spinner};
 use crate::window_state::WindowState;
 
 const MAX_COLUMNS: usize = 4;
-
 const CELL_WIDTH: f32 = 120.;
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
 const STACKED_BELOW: f32 = 1000.;
-
 const MENU_WIDTH: f32 = 28.;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

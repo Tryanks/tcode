@@ -1,8 +1,5 @@
-use std::cell::Cell;
-use std::rc::Rc;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-
+use crate::motion::Instant;
+use crate::motion::STEP;
 use gpui::{
     Action, Along as _, AnyElement, AnyView, App, AppContext as _, Axis, Bounds, Context, Div,
     Empty, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
@@ -16,8 +13,8 @@ use gpui_base::dock::{
 use gpui_base::motion::Interpolate as _;
 use gpui_base::{ElementExt as _, Placement, ResizeHandleContext, v_flex};
 use serde::Deserialize;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use std::cell::Cell;
+use std::rc::Rc;
 
 mod drawer;
 mod glide;
@@ -35,10 +32,6 @@ use crate::shell::PaneCommand;
 use crate::store::{HostKey, ThreadKey, WorkspaceStore};
 use crate::theme::ActiveTheme as _;
 use crate::widgets::button::Button;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ROW_HOVERED_FILL: f32 = 0.6;
 
@@ -499,7 +492,7 @@ impl ThreadPanel {
 }
 
 fn flight_progress(at: Instant, cx: &App) -> f32 {
-    crate::motion::Curve::new(GLIDE)
+    crate::motion::Curve::new(STEP)
         .progress(cx.background_executor().now().saturating_duration_since(at))
 }
 
@@ -554,7 +547,7 @@ impl ThreadPanel {
                     CHAT
                 },
                 3,
-                GLIDE,
+                STEP,
                 window,
                 cx,
             )
@@ -806,7 +799,7 @@ fn drop_placeholder(
     cx: &mut App,
 ) -> AnyElement {
     let id = "pane-drop-placeholder";
-    let Some(shown) = crate::motion::shown(id, target, SHOW, window, cx) else {
+    let Some(shown) = crate::motion::shown(id, target, STEP, window, cx) else {
         return Empty.into_any_element();
     };
     let travel = shown.leaving() || shown.progress() > 0.;
@@ -815,7 +808,7 @@ fn drop_placeholder(
         gpui_base::motion::spring(
             (id, channel),
             target,
-            gpui_base::motion::Spring::new(GLIDE)
+            gpui_base::motion::Spring::new(STEP)
                 .with_epsilon(0.25)
                 .with_travel(travel),
             window,
@@ -877,7 +870,7 @@ impl TabGroupRenderer for ThreadTabs {
         let fill = motion.transition(
             "row-hovered",
             if hovered { fill } else { fill.opacity(0.) },
-            GLIDE,
+            STEP,
             window,
             cx,
         );

@@ -15,7 +15,6 @@ pub const REGISTRY_URL: &str =
 pub const CACHE_TTL: Duration = Duration::from_secs(60 * 60);
 
 const INSTALL_DIR: &str = "acp-agents";
-
 const CACHE_FILE: &str = "acp-registry.json";
 
 #[derive(Debug)]

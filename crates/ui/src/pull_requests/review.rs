@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
@@ -32,10 +33,6 @@ use crate::{
         input::{InputEvent, Textarea, TextareaState},
     },
 };
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Default)]
 pub(super) struct ReviewSheet {
@@ -587,7 +584,7 @@ impl PullRequestView {
             let stale = self.stale_head(draft).is_some();
             (count, stale)
         });
-        let kept = crate::motion::shown(id("shown"), shown, SHOW, window, cx)?;
+        let kept = crate::motion::shown(id("shown"), shown, STEP, window, cx)?;
         let (count, stale) = kept.value;
         let summary = if count == 1 {
             crate::tr!("pull_requests.review.bar_one").into_owned()
@@ -596,15 +593,11 @@ impl PullRequestView {
         } else {
             crate::tr!("pull_requests.review.bar", count = count.to_string()).into_owned()
         };
-        let summary = crate::motion::cross_fade(
-            id("summary"),
-            summary,
-            CHANGE,
-            window,
-            cx,
-            |summary, _, _| crate::widgets::fade_text(summary.clone()).into_any_element(),
-        );
-        let stale = crate::motion::shown(id("stale"), stale.then_some(()), SHOW, window, cx);
+        let summary =
+            crate::motion::cross_fade(id("summary"), summary, STEP, window, cx, |summary, _, _| {
+                crate::widgets::fade_text(summary.clone()).into_any_element()
+            });
+        let stale = crate::motion::shown(id("stale"), stale.then_some(()), STEP, window, cx);
         let finish = Button::new("pr-review-finish")
             .primary()
             .xsmall()

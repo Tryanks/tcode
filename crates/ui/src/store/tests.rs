@@ -113,10 +113,10 @@ pub(crate) fn answer_outside_index(
                                     .collect(),
                             )))
                         }
-                        None => Err(tcode_protocol::ProtocolError {
-                            code: "thread_not_found".into(),
-                            message: format!("no thread {session_id} to read"),
-                        }),
+                        None => Err(tcode_protocol::ProtocolError::new(
+                            "thread_not_found",
+                            format!("no thread {session_id} to read"),
+                        )),
                     }
                 }
                 _ => continue,
@@ -379,10 +379,10 @@ impl ScriptedSpace {
                         ClientPayload::Query(tcode_protocol::Query::ReadProjectIcon { .. }) => {
                             HostMessage::QueryResult {
                                 id: request.id,
-                                result: Err(tcode_protocol::ProtocolError {
-                                    code: "not_found".into(),
-                                    message: "no project icon".into(),
-                                }),
+                                result: Err(tcode_protocol::ProtocolError::new(
+                                    "not_found",
+                                    "no project icon",
+                                )),
                             }
                         }
                         ClientPayload::Unsubscribe(_) => continue,
@@ -1114,10 +1114,10 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         .send_blocking(
             tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
                 id: request.id,
-                result: Err(tcode_protocol::ProtocolError {
-                    code: "rejected".into(),
-                    message: "Host refused this send".into(),
-                }),
+                result: Err(tcode_protocol::ProtocolError::new(
+                    "rejected",
+                    "Host refused this send",
+                )),
             })
             .unwrap(),
         )
@@ -1282,10 +1282,10 @@ fn scripted_host_send_waits_for_ack_and_rejection_offers_retry(cx: &mut TestAppC
         .send_blocking(
             tcode_protocol::encode_line(&tcode_protocol::HostMessage::Ack {
                 id: request.id,
-                result: Err(tcode_protocol::ProtocolError {
-                    code: "unknown_session".into(),
-                    message: "gone".into(),
-                }),
+                result: Err(tcode_protocol::ProtocolError::new(
+                    "unknown_session",
+                    "gone",
+                )),
             })
             .unwrap(),
         )
@@ -1481,10 +1481,10 @@ fn archived_list_that_fails_says_why_and_waits_for_a_new_revision(cx: &mut TestA
         .try_send(
             tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
                 id: asked[0],
-                result: Err(tcode_protocol::ProtocolError {
-                    code: "storage".into(),
-                    message: "the archive index is unreadable".into(),
-                }),
+                result: Err(tcode_protocol::ProtocolError::new(
+                    "storage",
+                    "the archive index is unreadable",
+                )),
             })
             .unwrap(),
         )
@@ -1756,7 +1756,7 @@ fn rapid_thread_revisit_keeps_cached_history_when_old_replies_arrive(cx: &mut Te
                     assert_eq!(timeline.entries.len(), 1);
                     assert!(matches!(&timeline.entries[0].content, EntryContent::Item(ItemContent::AssistantMessage { text, .. }) if text == if empty { "cached" } else { "cached continued" }));
                     let end = if empty { 12 } else { 14 };
-                    host.subscribe(Subscription { topic: topic.clone(), after: None, known_index: None }).unwrap();
+                    host.subscribe(Subscription::new(topic.clone())).unwrap();
                     let replacement_id = host.subscription_request_id(&topic).unwrap();
                     let replacement = EventEnvelope { request_id: Some(replacement_id), topic: topic.clone(), event: ServerEvent::SessionSnapshot { from: end, end: end + 2, records: vec![record("replacement")], total: end + 2, total_turns: 1, truncated: false } };
                     store.receive(replacement.clone(), cx);
@@ -2136,13 +2136,9 @@ pub(crate) fn draft_status() -> tcode_protocol::SessionStatus {
     else {
         panic!("the host starts a draft");
     };
-    link.subscribe(tcode_protocol::Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
-            session_id: session_id.clone(),
-        },
-        after: None,
-    })
+    link.subscribe(tcode_protocol::Subscription::new(Topic::SessionStatus {
+        session_id: session_id.clone(),
+    }))
     .expect("subscribe to the draft's status");
     let status = loop {
         let envelope = events.recv_blocking().expect("the host's events");
@@ -3172,7 +3168,11 @@ fn a_command_the_host_refuses_is_shown_in_the_hosts_words(cx: &mut TestAppContex
         .detach();
     });
 
-    workspace.update(cx, |store, _| store.set_auto_settle_after_days(Some(0.5)));
+    workspace.update(cx, |store, _| {
+        store.patch_settings(tcode_protocol::SettingsPatch::AutoSettleAfterDays(Some(
+            0.5,
+        )))
+    });
     driver.round_trip(cx);
     let refusal = Settings::default()
         .apply(tcode_core::settings::SettingsPatch::AutoSettleAfterDays(
@@ -3256,7 +3256,9 @@ fn a_settings_change_before_the_scope_arrives_is_queued(cx: &mut TestAppContext)
     let store = cx.new(|cx| {
         WorkspaceStore::new_attached(link.clone(), WorkspaceAttachment::Local, None, None, cx)
     });
-    store.update(cx, |store, _| store.set_word_wrap_diffs(true));
+    store.update(cx, |store, _| {
+        store.patch_settings(tcode_protocol::SettingsPatch::WordWrapDiffs(true))
+    });
     assert!(link.pending_commands().iter().any(|(_, command)| matches!(
         command,
         Command::PatchSettings {
@@ -3455,10 +3457,10 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
         .try_send(
             tcode_protocol::encode_line(&tcode_protocol::HostMessage::QueryResult {
                 id: query.id,
-                result: Err(tcode_protocol::ProtocolError {
-                    code: "store".into(),
-                    message: "the index could not be read".into(),
-                }),
+                result: Err(tcode_protocol::ProtocolError::new(
+                    "store",
+                    "the index could not be read",
+                )),
             })
             .unwrap(),
         )

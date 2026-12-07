@@ -1,11 +1,10 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, RenderOnce, StyleRefinement,
     Styled, Window, div, prelude::FluentBuilder as _,
 };
 
 use crate::icon::{Icon, IconName};
-
-const FOLD: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Collapsible {
@@ -50,7 +49,7 @@ impl RenderOnce for Collapsible {
         let fold = crate::motion::Clock::from(self.motion.as_ref()).shown(
             self.id,
             open,
-            &crate::motion::Curve::new(FOLD),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
         );
@@ -103,7 +102,7 @@ impl Chevron {
         let turn = crate::motion::Clock::from(self.motion.as_ref()).transition(
             (self.id, "chevron"),
             target,
-            &crate::motion::Curve::new(FOLD),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
         );

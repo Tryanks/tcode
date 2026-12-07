@@ -1,6 +1,6 @@
+use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -17,10 +17,6 @@ use crate::sizing::{Sizable as _, Size};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::tooltip::{Tooltip, TooltipTrigger as _};
-
-const ROWS: Duration = Duration::from_millis(200);
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
     rail.session_id
@@ -101,7 +97,7 @@ pub(super) fn body(
         crate::motion::keyed(
             "rail-pull-requests",
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |id, line, window, cx| row(id, line, &session, window, cx),
@@ -146,7 +142,7 @@ fn row(
     let watch = crate::motion::shown(
         SharedString::from(format!("rail-pr-watch-{id}")),
         line.watched.then_some(line.key.number),
-        CHANGE,
+        STEP,
         window,
         cx,
     )
@@ -234,7 +230,7 @@ fn signal<T: Copy + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = crate::motion::shown(SharedString::from(id.clone()), value, CHANGE, window, cx)?;
+    let shown = crate::motion::shown(SharedString::from(id.clone()), value, STEP, window, cx)?;
     let appearance = appearance(shown.value, cx);
     Some(shown.fold_across(glyph(id, appearance, window, cx)))
 }
@@ -253,7 +249,7 @@ fn glyph(
             icon,
             color,
             Size::XSmall,
-            CHANGE,
+            STEP,
             window,
             cx,
         ))

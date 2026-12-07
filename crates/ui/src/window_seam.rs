@@ -1,6 +1,5 @@
+use crate::motion::STEP;
 use gpui::{App, Edges, Global, Pixels, Window, px};
-
-const INSETS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) const COMPACT_BREAKPOINT: f32 = 900.;
 
@@ -17,7 +16,7 @@ pub(crate) fn content_insets(window: &Window) -> Edges<Pixels> {
 
 /// [`content_insets`] as the surface `id` lays its content out against them:
 /// each edge glides to a new value (a software keyboard sliding up or down,
-/// a rotation) over [`INSETS`], and lands at once with motion reduced.
+/// a rotation) over [`STEP`], and lands at once with motion reduced.
 /// The glide is kept by `owner` for a surface drawn under a new parent as
 /// the window turns compact or wide, in element state otherwise.
 ///
@@ -81,7 +80,7 @@ fn glide_insets(
         clock.transition(
             gpui::ElementId::NamedChild(std::sync::Arc::new(id.into()), name.into()),
             value,
-            &crate::motion::Curve::new(INSETS),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
         )

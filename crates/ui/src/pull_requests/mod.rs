@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName, IconNamed as _},
@@ -44,14 +45,6 @@ mod stack;
 
 pub use detail::PullRequestView;
 pub use stack::present_result as present_stack_result;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace=tcode_pull_requests,no_json)]
@@ -219,7 +212,7 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
             let color = gpui_base::motion::transition(
                 "pull-request-badge-color",
                 color,
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -287,7 +280,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
             let chips = crate::motion::keyed_across(
                 "pull-request-numbers",
                 chips,
-                ROWS,
+                STEP,
                 window,
                 cx,
                 |_, (number, glyph, color), window, cx| {
@@ -295,7 +288,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                     let color = gpui_base::motion::transition(
                         SharedString::from(format!("pull-request-number-{number}")),
                         *color,
-                        gpui_base::motion::Transition::new(GLIDE),
+                        gpui_base::motion::Transition::new(STEP),
                         window,
                         cx,
                     );
@@ -1138,7 +1131,7 @@ impl PullRequestsPanel {
         let line_two = crate::motion::cross_fade(
             (row_key.clone(), "line"),
             placeholder.clone(),
-            CHANGE,
+            STEP,
             window,
             cx,
             |shown, _, _| match shown {
@@ -1156,7 +1149,7 @@ impl PullRequestsPanel {
         let title = crate::motion::cross_fade(
             (row_key.clone(), "title"),
             (title.clone(), snapshot.is_none()),
-            CHANGE,
+            STEP,
             window,
             cx,
             |(title, mono), _, cx| {
@@ -1177,7 +1170,7 @@ impl PullRequestsPanel {
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1193,7 +1186,7 @@ impl PullRequestsPanel {
         let eye = crate::motion::shown(
             (row_key.clone(), "eye"),
             (watched && snapshot.is_none_or(|s| s.state == PullRequestState::Open)).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -1214,7 +1207,7 @@ impl PullRequestsPanel {
             (stack::row_blocker(links, &key), running)
         };
         if let Some(kept) =
-            crate::motion::shown((row_key.clone(), "blocker"), blocker, SHOW, window, cx)
+            crate::motion::shown((row_key.clone(), "blocker"), blocker, STEP, window, cx)
         {
             let blocker = kept.value.clone();
             signals = signals.child(
@@ -1232,14 +1225,8 @@ impl PullRequestsPanel {
                 ),
             );
         }
-        let glyph = crate::motion::status_icon(
-            (row_key.clone(), "state"),
-            glyph,
-            color,
-            CHANGE,
-            window,
-            cx,
-        );
+        let glyph =
+            crate::motion::status_icon((row_key.clone(), "state"), glyph, color, STEP, window, cx);
         let draft = crate::motion::shown(
             (row_key.clone(), "draft"),
             snapshot
@@ -1247,7 +1234,7 @@ impl PullRequestsPanel {
                     snapshot.is_draft && snapshot.state == PullRequestState::Open
                 })
                 .then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -1280,7 +1267,7 @@ impl PullRequestsPanel {
             crate::motion::cross_fade(
                 (row_key.clone(), "trailing"),
                 trailing,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |(running, updated), _, cx| match running {
@@ -1462,7 +1449,7 @@ impl PullRequestsPanel {
             } else {
                 cx.theme().muted_foreground
             },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -1614,7 +1601,7 @@ fn snapshot_signals(
     if let Some(check) = crate::motion::shown(
         (row_key.clone(), "checks"),
         open_snapshot.and_then(|s| s.checks_state),
-        SHOW,
+        STEP,
         window,
         cx,
     ) {
@@ -1628,7 +1615,7 @@ fn snapshot_signals(
                             (row_key.clone(), "checks-icon"),
                             icon,
                             color,
-                            CHANGE,
+                            STEP,
                             window,
                             cx,
                         ))
@@ -1642,7 +1629,7 @@ fn snapshot_signals(
     if let Some(review) = crate::motion::shown(
         (row_key.clone(), "review"),
         open_snapshot.and_then(|s| s.review_decision),
-        SHOW,
+        STEP,
         window,
         cx,
     ) {
@@ -1656,7 +1643,7 @@ fn snapshot_signals(
                             (row_key.clone(), "review-icon"),
                             icon,
                             color,
-                            CHANGE,
+                            STEP,
                             window,
                             cx,
                         ))
@@ -1672,7 +1659,7 @@ fn snapshot_signals(
         open_snapshot
             .filter(|s| s.mergeability == Mergeability::Conflicting)
             .map(|s| s.base_branch.clone()),
-        SHOW,
+        STEP,
         window,
         cx,
     ) {
@@ -1755,7 +1742,7 @@ pub(crate) fn agent_sees_body(
         let not_attached = crate::motion::shown(
             SharedString::from(format!("{id}-not-attached")),
             (!attached).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1768,7 +1755,7 @@ pub(crate) fn agent_sees_body(
         let heading = crate::motion::shown(
             SharedString::from(format!("{id}-instructions-caption")),
             (!instructions.is_empty()).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1797,7 +1784,7 @@ pub(crate) fn agent_sees_body(
         let rows = crate::motion::keyed(
             SharedString::from(format!("{id}-instructions")),
             items,
-            ROWS,
+            STEP,
             window,
             cx,
             move |_, (index, injected), _, cx| {
@@ -1938,7 +1925,7 @@ impl PullRequestsPanel {
         let share = self.motion.transition(
             "pr-agent-tools-share",
             if fill { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -1993,7 +1980,7 @@ impl Render for PullRequestsPanel {
             self.detail
                 .update(cx, |detail, cx| detail.show(session, key, cx));
         }
-        let page = crate::motion::shown("pr-detail-page", opened.then_some(()), SHOW, window, cx);
+        let page = crate::motion::shown("pr-detail-page", opened.then_some(()), STEP, window, cx);
         let Some(page) = page else {
             return self.list(window, cx);
         };
@@ -2068,7 +2055,7 @@ impl PullRequestsPanel {
         let entries = crate::motion::keyed(
             "pull-request-entries",
             entries,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, entry, window, cx| {
@@ -2149,7 +2136,7 @@ impl PullRequestsPanel {
             "pr-monitoring-shown",
             (!read_only && watchable && tcode_core::pull_request::watched(&links).next().is_some())
                 .then_some(watches_paused),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -2194,7 +2181,7 @@ impl PullRequestsPanel {
         let emptied = gpui_base::motion::transition(
             "pr-empty",
             if count == 0 { 1. } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -2487,7 +2474,7 @@ impl LinkDialog {
 }
 impl Render for LinkDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let error = crate::motion::shown("pr-link-error", self.error.clone(), SHOW, window, cx);
+        let error = crate::motion::shown("pr-link-error", self.error.clone(), STEP, window, cx);
         let description = match self.store.read(cx).github_repository(&self.id, cx) {
             Some(repository) => {
                 crate::tr!("pull_requests.dialog_desc_repo", repository = repository)

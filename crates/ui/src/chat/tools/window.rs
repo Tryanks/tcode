@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::ops::Range;
 
 use agent::ItemStatus;
@@ -13,10 +14,6 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(in crate::chat) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -221,7 +218,7 @@ pub(in crate::chat) fn fold(
     motion.shown(
         format!("tool-fold-{id}"),
         open.then_some(()),
-        SHOW,
+        STEP,
         window,
         cx,
     )
@@ -642,7 +639,7 @@ fn status_glyph(
         motion.cross_fade_part(
             id,
             glyph,
-            CHANGE,
+            STEP,
             window,
             cx,
             move |glyph, _, _| match glyph {

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{theme::ActiveTheme as _, widgets::Tooltip};
 use gpui::{
@@ -8,8 +9,6 @@ use gpui_base::StyledExt as _;
 use gpui_base::motion::{Transition, transition};
 use gpui_base::{SwitchThumb, SwitchTrack};
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Switch {
@@ -75,7 +74,7 @@ impl RenderOnce for Switch {
         let checked_bg = cx.theme().primary;
         let unchecked_bg = cx.theme().muted;
         let thumb_bg = cx.theme().background;
-        let settle = || Transition::new(GLIDE);
+        let settle = || Transition::new(STEP);
         let track_bg = transition(
             (self.id.clone(), "track-bg"),
             if checked { checked_bg } else { unchecked_bg },

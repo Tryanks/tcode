@@ -1,24 +1,17 @@
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::HighlightStyle;
 
 use super::nodes::{BlockNode, SegmentKind};
 
 const STEP: Duration = Duration::from_millis(28);
-
 const DRAIN: Duration = Duration::from_millis(160);
-
 const MAX_BACKLOG: f32 = 1000.;
-
 const WORD_QUICK: Duration = Duration::from_millis(120);
 const WORD_SETTLE: Duration = Duration::from_millis(560);
 const WORD_QUICK_SHARE: f32 = 0.7;
-
 const ONE_SHOT_CHARS: usize = 512;
 
 type LeafKey = (Vec<u32>, u32);

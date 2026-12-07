@@ -1,10 +1,8 @@
+use crate::motion::Instant;
+use crate::motion::STEP;
 use std::collections::{HashSet, VecDeque};
 use std::f32::consts::TAU;
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use super::arrange::DragAction;
 use super::*;
@@ -439,7 +437,7 @@ fn swiped_surface(
         let fill = transition(
             (key.clone(), "fill"),
             uncovered.colors(cx).0,
-            gpui_base::motion::Transition::new(CHANGE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -447,7 +445,7 @@ fn swiped_surface(
         let shown = crate::motion::cross_fade_part(
             (gpui::ElementId::from(key), "uncovered"),
             uncovered,
-            CHANGE,
+            STEP,
             window,
             cx,
             move |uncovered, _, cx| {

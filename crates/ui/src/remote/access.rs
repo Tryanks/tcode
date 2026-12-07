@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -18,14 +19,6 @@ use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -159,7 +152,7 @@ impl AccessSection {
         let live = crate::motion::shown(
             "remote-invitation-live",
             invitation.map(|(link, remaining)| (link, remaining, group)),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -177,7 +170,7 @@ impl AccessSection {
                 cx,
             ))
         });
-        let expired = crate::motion::shown("remote-invitation-expired", expired, SHOW, window, cx)
+        let expired = crate::motion::shown("remote-invitation-expired", expired, STEP, window, cx)
             .map(|shown| shown.fold(expired_invitation_row(compact, on_new, cx)));
         settings_group(
             crate::tr!("remote.invite.title"),
@@ -222,7 +215,7 @@ impl AccessSection {
         let rows = crate::motion::keyed(
             "remote-devices",
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, device, window, cx| {
@@ -246,14 +239,14 @@ impl AccessSection {
                         Some(_) => cx.theme().success,
                         None => cx.theme().muted_foreground,
                     },
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
                 let path = crate::motion::cross_fade(
                     SharedString::from(format!("device-path-{}", device.id)),
                     super::path_label(device.path.as_ref()),
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     move |label, _, cx| {
@@ -350,7 +343,7 @@ impl gpui::Render for AccessSection {
         let spaces = (self.resolve)(&self.store, cx);
         self.observer.watch(spaces.as_ref(), cx);
         let loaded = spaces.filter(|spaces| spaces.read(cx).loaded());
-        let Some(shown) = crate::motion::shown("remote-access", loaded, SHOW, window, cx) else {
+        let Some(shown) = crate::motion::shown("remote-access", loaded, STEP, window, cx) else {
             super::sync_countdown(&mut self.ticker, false, cx);
             return div().into_any_element();
         };
@@ -386,7 +379,7 @@ impl gpui::Render for AccessSection {
         let invitation = crate::motion::shown(
             "remote-invitation-group",
             accepting.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )

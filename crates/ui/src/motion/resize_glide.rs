@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 use gpui::{
@@ -8,8 +9,6 @@ use gpui_base::{
     ElementExt as _, ResizableState,
     motion::{Presence, PresencePhase},
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Panel {
@@ -186,7 +185,7 @@ impl ResizeGlide {
             ),
             true,
         )
-        .transition(gpui_base::motion::Transition::new(GLIDE))
+        .transition(gpui_base::motion::Transition::new(STEP))
         .sample(window, cx);
         let landed = sample.phase == PresencePhase::Present;
         let progress = if landed { 1. } else { sample.progress };

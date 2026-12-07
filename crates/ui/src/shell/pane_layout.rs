@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl AppShell {
     pub(super) fn return_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1143,7 +1144,7 @@ impl AppShell {
             let close = crate::motion::shown(
                 gpui::ElementId::NamedInteger("pane-close".into(), pane.entity_id().as_u64()),
                 (among_others && !compact).then(|| pane.downgrade()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             );

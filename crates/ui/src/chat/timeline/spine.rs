@@ -35,17 +35,13 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
 const UNFOLD: Duration = Duration::from_millis(180);
-
 const SLIDE: Duration = Duration::from_millis(140);
-
 const REST: Duration = Duration::from_millis(120);
 
 pub(super) const SLOT: f32 = 28.;
 const INSET: f32 = 6.;
-
 const PITCH: f32 = 10.;
 const LINE: f32 = 26.;
-
 const AROUND: f32 = 4.;
 
 const LENGTHS: [f32; 3] = [6., 10., 14.];

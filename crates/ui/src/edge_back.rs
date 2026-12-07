@@ -29,7 +29,6 @@ impl BackProgress {
 }
 
 pub(crate) const SETTLE: Duration = Duration::from_millis(200);
-
 pub(crate) const EDGE_WIDTH: Pixels = px(20.);
 
 pub(crate) fn settle(

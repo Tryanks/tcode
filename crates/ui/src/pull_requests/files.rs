@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
@@ -43,14 +44,6 @@ use crate::{
         tooltip::Tooltip,
     },
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
@@ -538,7 +531,7 @@ impl PullRequestView {
     fn off_diff(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = self.off_diff_card(cx);
         let open = self.page()?.files_view.off_diff_open;
-        let kept = crate::motion::shown("pr-off-diff-card", card, SHOW, window, cx)?;
+        let kept = crate::motion::shown("pr-off-diff-card", card, STEP, window, cx)?;
         let chevron = crate::widgets::Chevron::new("pr-off-diff-chevron", open);
         Some(self.off_diff_body(kept, open, chevron, window, cx))
     }
@@ -678,7 +671,7 @@ impl PullRequestView {
         let rows = crate::motion::keyed(
             "pr-off-diff-rows",
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, row, window, cx| match row {
@@ -889,7 +882,7 @@ impl PullRequestView {
                     crate::motion::cross_fade(
                         "pr-viewed-count",
                         counter,
-                        CHANGE,
+                        STEP,
                         window,
                         cx,
                         |text, _, _| {
@@ -948,7 +941,7 @@ impl PullRequestView {
             .shown(
                 "file-jump",
                 (!wide_column).then_some(count_label),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -1355,7 +1348,7 @@ impl PullRequestView {
                 }
                 .into_owned()
             }),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1373,12 +1366,12 @@ impl PullRequestView {
         .then(|| page.files_view.page_error.is_some());
         let listed = page.files_view.list.is_some();
         let footer =
-            crate::motion::shown("pr-files-footer", footer, SHOW, window, cx).map(|kept| {
+            crate::motion::shown("pr-files-footer", footer, STEP, window, cx).map(|kept| {
                 let failed = kept.value;
                 let failing = gpui_base::motion::transition(
                     "pr-files-footer-failed",
                     if failed { 1. } else { 0. },
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );
@@ -1453,7 +1446,7 @@ impl PullRequestView {
         let column = self.motion.transition(
             "file-column",
             if wide { 1f32 } else { 0. },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -1672,7 +1665,7 @@ impl DiffListHost for PullRequestView {
                 crate::motion::shown(
                     gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
                     changed.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 )
@@ -1833,7 +1826,7 @@ fn settle_viewed(file: usize, known: bool, cell: AnyElement, cx: &App) -> AnyEle
         let unknown = gpui_base::motion::transition(
             gpui::ElementId::from((gpui::ElementId::from(file), "pr-viewed-known")),
             if known { 0. } else { 1. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

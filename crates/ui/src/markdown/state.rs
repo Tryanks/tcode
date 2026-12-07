@@ -20,10 +20,7 @@ use gpui::{
 };
 use gpui_base::{ElementExt as _, v_flex};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use super::{
     link_target::LinkTarget,

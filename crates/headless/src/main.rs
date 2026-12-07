@@ -37,7 +37,6 @@ const STATIC_BUNDLE: Option<StaticBundle> = Some(&[
 ]);
 #[cfg(not(feature = "web"))]
 const STATIC_BUNDLE: Option<StaticBundle> = None;
-
 const DEFAULT_BROWSER_LISTEN: &str = "127.0.0.1:47420";
 const INVITATION_FILE: &str = "invitation.json";
 const MIGRATION_REPORT_INTERVAL: Duration = Duration::from_secs(1);

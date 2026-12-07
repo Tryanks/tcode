@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     ops::Range,
     rc::Rc,
@@ -20,8 +21,6 @@ use super::{
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
 };
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ELEMENT_LEN: usize = 1;
 const INLINE_CODE_PADDING_X: Pixels = px(4.);
@@ -173,7 +172,7 @@ impl InlineFlow {
             crate::motion::Clock::from(&view.read(cx).motion()),
             path.to_owned(),
             &source,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );

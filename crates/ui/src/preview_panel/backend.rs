@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -16,14 +17,6 @@ use super::{PreviewPanel, ReplyTx, unavailable_message, visible_preview_key};
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 fn resize_drag_active(cx: &App) -> bool {
     matches!(
@@ -377,7 +370,7 @@ impl PreviewPanel {
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
         };
         let spinner =
-            crate::motion::shown("preview-loading", loading.then_some(()), SHOW, window, cx).map(
+            crate::motion::shown("preview-loading", loading.then_some(()), STEP, window, cx).map(
                 |shown| {
                     shown
                         .fade(crate::widgets::Spinner::new().color(cx.theme().muted_foreground))
@@ -462,7 +455,7 @@ impl PreviewPanel {
             .dev_servers
             .as_deref()
             .and_then(|session_id| self.store.read(cx).dev_servers(session_id, cx));
-        let shown = crate::motion::shown("preview-dev-servers", servers, SHOW, window, cx)?;
+        let shown = crate::motion::shown("preview-dev-servers", servers, STEP, window, cx)?;
         let compact = self.window_state.read(cx).compact;
         let gap = cx.theme().tokens.spacing.xs;
         let row = gpui_base::h_flex()
@@ -490,7 +483,7 @@ impl PreviewPanel {
             )
         });
         let buttons =
-            crate::motion::keyed_across("preview-dev-server-buttons", servers, ROWS, window, cx, {
+            crate::motion::keyed_across("preview-dev-server-buttons", servers, STEP, window, cx, {
                 |_, server, _, cx| {
                     let url = format!("http://localhost:{}/", server.port);
                     let mut label = format!(":{} {}", server.port, server.process);
@@ -615,7 +608,7 @@ impl PreviewPanel {
             },
             None => 3,
         };
-        let fade = crate::motion::CrossFade::new("preview-body", state, 5, CHANGE, window, cx);
+        let fade = crate::motion::CrossFade::new("preview-body", state, 5, STEP, window, cx);
         let mut layers = Vec::new();
         for layer in (0..5).filter(|layer| fade.shows(*layer)) {
             let content = match layer {
@@ -669,7 +662,7 @@ impl PreviewPanel {
             .into_any_element();
         self.sync_mounted_visibility(cx);
         let error = active.and_then(|key| self.lifecycle().read(cx).load_error(key, cx));
-        if let Some(shown) = crate::motion::shown("preview-load-error", error, SHOW, window, cx) {
+        if let Some(shown) = crate::motion::shown("preview-load-error", error, STEP, window, cx) {
             let error = &shown.value;
             let banner = div()
                 .px(cx.theme().tokens.spacing.sm)
@@ -1188,7 +1181,7 @@ fn page_size(canvas: Option<(u32, u32)>, window: &mut Window, cx: &mut App) -> P
     let size = match (glide.from, glide.started) {
         (Some(from), Some(started)) => {
             let progress =
-                crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(started));
+                crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(started));
             if progress >= 1. {
                 glide.from = None;
                 glide.started = None;

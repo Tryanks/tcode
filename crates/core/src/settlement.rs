@@ -1,5 +1,4 @@
 use agent::{AgentEvent, ItemContent, ThreadItem, TurnStatus};
-
 use serde::{Deserialize, Serialize};
 
 use crate::project::SessionMeta;

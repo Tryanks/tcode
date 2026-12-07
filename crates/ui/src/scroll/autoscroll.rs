@@ -22,10 +22,7 @@
 //! does not start one: there the middle button pastes the primary selection
 //! on Linux, or is reported to the program reading the mouse.
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Element, ElementId, Entity, Global,

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::Path;
 
 use crate::material::{Bar, TOUCH_TARGET, bar_height};
@@ -11,12 +12,9 @@ use gpui::{
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
-
 use tcode_core::session::{TimelineEntry, TurnMeta};
 
 use super::super::timeline::rows::RowPart;
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type WorkLogArgs<'a> = (
     usize,
@@ -136,62 +134,55 @@ fn settled_state(
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let running_selector = running_selector.clone();
-        motion.cross_fade_part(
-            id,
-            running,
-            CHANGE,
-            window,
-            cx,
-            move |running, window, cx| {
-                if *running {
-                    let selector = running_selector.clone();
-                    return div()
-                        .flex_none()
-                        .debug_selector(move || selector.to_string())
-                        .child(Spinner::new().color(primary))
-                        .into_any_element();
-                }
-                let failure = match outcome {
-                    TurnStatus::Completed => None,
-                    TurnStatus::Failed => Some(crate::tr!("chat.work_log_failed")),
-                    TurnStatus::Interrupted => Some(crate::tr!("chat.work_log_interrupted")),
-                };
-                let theme = cx.theme();
-                let typography = &theme.tokens.typography;
-                let duration = duration.clone().map(|duration| {
-                    let drop = crate::typography::baseline_below_centre(
-                        SharedString::from(label.clone()),
-                        theme.font_family.clone(),
-                        typography.sm.size,
-                        window,
-                    ) - crate::typography::baseline_below_centre(
-                        SharedString::from(duration.clone()),
-                        typography.mono.clone(),
-                        typography.xs.size,
-                        window,
-                    );
-                    div()
-                        .flex_none()
-                        .text_meta_mono(false, cx)
-                        .relative()
-                        .top(drop)
-                        .child(duration)
-                });
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .when_some(failure, |row, failure| {
-                        row.child(crate::material::semantic_chip(
-                            failure,
-                            danger.opacity(0.12),
-                            danger,
-                            cx,
-                        ))
-                    })
-                    .children(duration)
-                    .into_any_element()
-            },
-        )
+        motion.cross_fade_part(id, running, STEP, window, cx, move |running, window, cx| {
+            if *running {
+                let selector = running_selector.clone();
+                return div()
+                    .flex_none()
+                    .debug_selector(move || selector.to_string())
+                    .child(Spinner::new().color(primary))
+                    .into_any_element();
+            }
+            let failure = match outcome {
+                TurnStatus::Completed => None,
+                TurnStatus::Failed => Some(crate::tr!("chat.work_log_failed")),
+                TurnStatus::Interrupted => Some(crate::tr!("chat.work_log_interrupted")),
+            };
+            let theme = cx.theme();
+            let typography = &theme.tokens.typography;
+            let duration = duration.clone().map(|duration| {
+                let drop = crate::typography::baseline_below_centre(
+                    SharedString::from(label.clone()),
+                    theme.font_family.clone(),
+                    typography.sm.size,
+                    window,
+                ) - crate::typography::baseline_below_centre(
+                    SharedString::from(duration.clone()),
+                    typography.mono.clone(),
+                    typography.xs.size,
+                    window,
+                );
+                div()
+                    .flex_none()
+                    .text_meta_mono(false, cx)
+                    .relative()
+                    .top(drop)
+                    .child(duration)
+            });
+            h_flex()
+                .gap_1p5()
+                .items_center()
+                .when_some(failure, |row, failure| {
+                    row.child(crate::material::semantic_chip(
+                        failure,
+                        danger.opacity(0.12),
+                        danger,
+                        cx,
+                    ))
+                })
+                .children(duration)
+                .into_any_element()
+        })
     })
     .into_any_element()
 }

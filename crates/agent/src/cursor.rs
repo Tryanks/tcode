@@ -46,9 +46,7 @@ const UPDATE_TODOS: &str = "cursor/update_todos";
 const TASK: &str = "cursor/task";
 const GENERATE_IMAGE: &str = "cursor/generate_image";
 const LIST_AVAILABLE_MODELS: &str = "cursor/list_available_models";
-
 const MODEL_CONFIG_ID: &str = "model";
-
 const RUN_ERROR_PREFIX: &str = "\n\nError: ";
 const RUN_ACTION_REQUIRED: [&str; 4] = [
     "\n\nPlease sign in to continue",

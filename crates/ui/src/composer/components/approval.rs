@@ -1,11 +1,8 @@
 use super::super::*;
 use crate::material::event_card::{self, CardTone};
+use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const DETAIL_MAX_HEIGHT: f32 = 240.;
 
@@ -21,7 +18,7 @@ impl Composer {
         self.motion.cross_fade(
             self.motion_key("approval-request"),
             (request.clone(), asker),
-            CHANGE,
+            STEP,
             window,
             cx,
             |(request, asker), window, cx| {
@@ -184,7 +181,7 @@ impl Composer {
             .shown(
                 self.motion_key(format_args!("approval-delivery-{}", request.id)),
                 pending.then_some(connected),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -192,7 +189,7 @@ impl Composer {
                 let line = self.motion.cross_fade_part(
                     self.motion_key(format_args!("approval-delivery-text-{}", request.id)),
                     shown.value,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                     |connected, _, _| {
@@ -218,7 +215,7 @@ impl Composer {
             .shown(
                 self.motion_key(format_args!("approval-offline-{}", request.id)),
                 (!self.interactive(cx)).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

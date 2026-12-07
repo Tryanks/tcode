@@ -1,7 +1,7 @@
+use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ObjectFit,
@@ -20,12 +20,8 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 
-const CHANGE: Duration = Duration::from_millis(200);
-
 const MIN_PICTURE: f32 = 80.;
-
 const ASPECT: f32 = 10. / 16.;
-
 const PREVIEW_WIDTH: f32 = CHAT_RAIL_WIDEST - 2. * CARD_INSET;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,7 +168,7 @@ pub(super) fn body(
     let picture = rail.motion.cross_fade(
         "rail-screen-picture",
         current.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         |shot, window, cx| {
@@ -181,7 +177,7 @@ pub(super) fn body(
                 crate::motion::Clock::from(&rail.motion),
                 SharedString::from(format!("rail-screen-{}-{}", shot.entry_id, shot.index)),
                 &source,
-                CHANGE,
+                STEP,
                 window,
                 cx,
             );
@@ -198,7 +194,7 @@ pub(super) fn body(
     let caption = rail.motion.cross_fade_part(
         "rail-screen-caption",
         current.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         |shot, _, cx| {
@@ -272,7 +268,7 @@ pub(super) fn body(
         .shown(
             "rail-screen-stepper",
             (total > 1).then_some((position, total)),
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -281,7 +277,7 @@ pub(super) fn body(
             let count = rail.motion.cross_fade_part(
                 "rail-screen-count",
                 (position, total),
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |&(position, total), _, cx| {

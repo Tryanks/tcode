@@ -795,10 +795,10 @@ fn a_failed_ask_for_the_host_home_says_why_once(cx: &mut TestAppContext) {
     };
     answer(
         first,
-        Err(tcode_protocol::ProtocolError {
-            code: "transport_closed".into(),
-            message: "The host went away.".into(),
-        }),
+        Err(tcode_protocol::ProtocolError::new(
+            "transport_closed",
+            "The host went away.",
+        )),
     );
     assert_eq!(drawn(cx), "~/TcodeProjects");
     assert_eq!(drawn(cx), "~/TcodeProjects");

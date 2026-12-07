@@ -1,8 +1,7 @@
+use crate::motion::STEP;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 use crate::fuzzy::fuzzy_score;
 use crate::icon::{Icon, IconName};
@@ -26,9 +25,6 @@ use crate::time::humanize_ago;
 use crate::window_state::{PickerFrom, WindowState};
 
 const MESSAGE_HITS: u32 = 50;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
-
 const DESKTOP_TOP_OFFSET: f32 = 96.;
 
 #[derive(Clone)]
@@ -167,7 +163,7 @@ impl CommandPalette {
             content_hits: HashMap::new(),
             results: None,
             list_state: ListState::new(0, ListAlignment::Top, px(120.)),
-            arrived: crate::motion::list_rows::ListRows::over(ARRIVE),
+            arrived: crate::motion::list_rows::ListRows::over(STEP),
             hits_arrived: Vec::new(),
             list_scroll: Default::default(),
             opened: false,
@@ -1251,7 +1247,7 @@ impl Render for CommandPalette {
         } else if !self.opened {
             self.open(focus_query, window, cx);
         }
-        let presence = self.motion.appear("presence", open, APPEAR, window, cx);
+        let presence = self.motion.appear("presence", open, STEP, window, cx);
         if !open && presence == 0. {
             if self.window_state.read(cx).palette_leaving() {
                 let state = self.window_state.clone();

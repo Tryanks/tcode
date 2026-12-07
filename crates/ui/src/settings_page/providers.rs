@@ -1,4 +1,6 @@
 use super::*;
+use crate::motion::STEP;
+use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
     pub(super) fn render_providers(
@@ -35,7 +37,7 @@ impl SettingsPage {
             );
             crate::tr!("providers.checked", when = ago).into_owned()
         });
-        if let Some(checked) = crate::motion::shown("providers-checked", checked, SHOW, window, cx)
+        if let Some(checked) = crate::motion::shown("providers-checked", checked, STEP, window, cx)
         {
             header = header.child(
                 checked.fade(
@@ -49,7 +51,7 @@ impl SettingsPage {
         if let Some(update) = crate::motion::shown(
             "tcode-update",
             update_available.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -68,7 +70,7 @@ impl SettingsPage {
         if let Some(update_all) = crate::motion::shown(
             "update-all-providers",
             (!automatic.is_empty()).then(|| automatic.clone()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -111,7 +113,12 @@ impl SettingsPage {
             "reset-provider-update-checks",
             update_checks_disabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_provider_update_checks_disabled(false), cx)
+                this.dispatch_settings(
+                    |store| {
+                        store.patch_settings(SettingsPatch::ProviderUpdateChecksDisabled(false))
+                    },
+                    cx,
+                )
             }),
         );
         let updates = vec![self.toggle_row(
@@ -121,7 +128,7 @@ impl SettingsPage {
             !update_checks_disabled,
             provider_updates_reset,
             cx,
-            |store, checked| store.set_provider_update_checks_disabled(!checked),
+            |checked| SettingsPatch::ProviderUpdateChecksDisabled(!checked),
         )];
 
         let harnesses: Vec<(SharedString, HarnessId)> = {
@@ -162,7 +169,7 @@ impl SettingsPage {
         );
 
         let mut section = v_flex().w_full().gap_3().child(header);
-        if let Some(shown) = crate::motion::shown("provider-update-run", run, SHOW, window, cx) {
+        if let Some(shown) = crate::motion::shown("provider-update-run", run, STEP, window, cx) {
             let run = &shown.value;
             section = section.child(
                 shown.fold(

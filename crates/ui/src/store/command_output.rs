@@ -133,13 +133,9 @@ impl WorkspaceStore {
 }
 
 fn command_output_subscription(session_id: &str, item_id: &str, cols: u16) -> Subscription {
-    Subscription {
-        known_index: None,
-        topic: Topic::CommandOutput {
-            session_id: session_id.to_owned(),
-            item_id: item_id.to_owned(),
-            cols,
-        },
-        after: None,
-    }
+    Subscription::new(Topic::CommandOutput {
+        session_id: session_id.to_owned(),
+        item_id: item_id.to_owned(),
+        cols,
+    })
 }

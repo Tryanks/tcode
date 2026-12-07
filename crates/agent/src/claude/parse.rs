@@ -42,7 +42,6 @@ pub(super) fn subagent_description(input: &Value) -> String {
 }
 
 pub(super) const ENTER_PLAN_MODE: &str = "EnterPlanMode";
-
 pub(super) const EXIT_PLAN_MODE: &str = "ExitPlanMode";
 
 pub(super) fn plan_markdown(input: &Value) -> String {

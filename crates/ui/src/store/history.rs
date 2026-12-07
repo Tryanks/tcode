@@ -2,7 +2,6 @@ use super::*;
 use tcode_core::session::{Author, MessageOrigin};
 
 pub(super) const HISTORY_WINDOW_SCREENS: f32 = 6.;
-
 pub(super) const HISTORY_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub(super) struct HeldHistory {

@@ -808,7 +808,6 @@ pub struct Settings {
 }
 
 pub const AUTO_SETTLE_DEFAULT_DAYS: f64 = 3.0;
-
 pub const AUTO_SETTLE_DAYS: std::ops::RangeInclusive<f64> = 1.0..=90.0;
 
 const fn default_auto_settle_after_days() -> Option<f64> {

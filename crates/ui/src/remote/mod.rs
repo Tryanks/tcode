@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -24,12 +25,6 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::window_state::{Destination, WindowState};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[cfg(feature = "remote-hosting")]
 mod hosting;
@@ -702,7 +697,7 @@ impl RemotePanel {
                 "color",
             ),
             color,
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -727,7 +722,7 @@ impl RemotePanel {
             let current = self.store_of(&HostKey::Local, cx).is_some() && !viewing_group;
             let failure = self.local_failure.clone();
             let failed = failure.is_some();
-            let failure = crate::motion::shown("hosts-local-failure", failure, SHOW, window, cx)
+            let failure = crate::motion::shown("hosts-local-failure", failure, STEP, window, cx)
                 .map(|shown| {
                     shown.fold(
                         div()
@@ -743,7 +738,7 @@ impl RemotePanel {
             let current = crate::motion::shown(
                 "hosts-local-current",
                 current.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -751,7 +746,7 @@ impl RemotePanel {
             let actions = crate::motion::shown(
                 "hosts-local-actions",
                 failed.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -831,7 +826,7 @@ impl RemotePanel {
         let current = crate::motion::shown(
             SharedString::from(format!("host-group-current-{}", group.id)),
             group.active.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -898,7 +893,7 @@ impl RemotePanel {
             reason
                 .as_ref()
                 .map(|reason| failure_description(reason, needs_pairing)),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -910,12 +905,12 @@ impl RemotePanel {
                     .child(shown.value.clone()),
             )
         });
-        let status = crate::motion::shown(part("current"), current.then_some(()), SHOW, window, cx)
+        let status = crate::motion::shown(part("current"), current.then_some(()), STEP, window, cx)
             .map(|shown| shown.fade(self.status_glyph(&host.host_id, window, cx)));
         let repair = crate::motion::shown(
             part("repair"),
             needs_pairing.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1204,7 +1199,7 @@ impl RemotePanel {
             let member_rows = crate::motion::keyed(
                 SharedString::from(format!("hosts-group-{group_id}")),
                 member_items,
-                ROWS,
+                STEP,
                 window,
                 cx,
                 |_, (host, current, hidden), window, cx| {
@@ -1243,7 +1238,7 @@ impl RemotePanel {
             let saved = crate::motion::keyed(
                 "hosts-saved",
                 saved,
-                ROWS,
+                STEP,
                 window,
                 cx,
                 |_, row, window, cx| match row {
@@ -1300,7 +1295,7 @@ impl RemotePanel {
             )),
             _ => None,
         };
-        let live = crate::motion::shown("hosts-invite-live", live, SHOW, window, cx).map(|shown| {
+        let live = crate::motion::shown("hosts-invite-live", live, STEP, window, cx).map(|shown| {
             let (link, remaining, group) = &shown.value;
             shown.fold(access::invitation_card(
                 link,
@@ -1317,7 +1312,7 @@ impl RemotePanel {
         let expired = crate::motion::shown(
             "hosts-invite-expired",
             (offer == InvitationOffer::Expired).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1333,7 +1328,7 @@ impl RemotePanel {
             InvitationOffer::NotHosting | InvitationOffer::PairingOff
         )
         .then_some(offer == InvitationOffer::PairingOff);
-        let note = crate::motion::shown("hosts-invite-note", note, SHOW, window, cx).map(|shown| {
+        let note = crate::motion::shown("hosts-invite-note", note, STEP, window, cx).map(|shown| {
             let note = if shown.value {
                 crate::tr!("hosts.invite.pairing_off")
             } else {
@@ -1460,7 +1455,7 @@ impl RemotePanel {
         let busy = crate::motion::shown(
             "hosts-pairing",
             self.form.busy.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -1490,7 +1485,7 @@ impl RemotePanel {
             })
             .flatten();
         let error =
-            crate::motion::shown("hosts-pair-error", error, SHOW, window, cx).map(|shown| {
+            crate::motion::shown("hosts-pair-error", error, STEP, window, cx).map(|shown| {
                 shown.fold(frame(
                     div()
                         .w_full()
@@ -1517,7 +1512,7 @@ impl RemotePanel {
         let shown = crate::motion::shown(
             "hosts-pair-address",
             self.form.needs_address(cx).then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -1527,7 +1522,7 @@ impl RemotePanel {
         } else {
             self.form.address_error(cx).map(str::to_owned)
         };
-        let error = crate::motion::shown("hosts-pair-address-error", error, SHOW, window, cx).map(
+        let error = crate::motion::shown("hosts-pair-address-error", error, STEP, window, cx).map(
             |shown| {
                 shown.fold(
                     div()

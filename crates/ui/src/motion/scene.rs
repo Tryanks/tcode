@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash, Hasher as _},
@@ -9,8 +10,6 @@ use gpui::{
     SharedString, Stateful, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::motion::{Presence, PresencePhase};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct Scene<K> {
     stack: Vec<Layer<K>>,
@@ -72,7 +71,7 @@ impl<K: Clone + Eq + Hash> Scene<K> {
                 ),
                 index <= at,
             )
-            .transition(gpui_base::motion::Transition::new(GLIDE))
+            .transition(gpui_base::motion::Transition::new(STEP))
             .sample(window, cx);
             match sample.phase {
                 PresencePhase::Absent => gone.push(index),

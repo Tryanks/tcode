@@ -799,9 +799,11 @@ impl PlanDialog {
                     .on_click(move |_, window, cx| {
                         removing.update(cx, |dialog, cx| {
                             let id = dialog.id.clone();
-                            dialog
-                                .store
-                                .update(cx, |store, _| store.remove_collaboration(id));
+                            dialog.store.update(cx, |store, _| {
+                                store.patch_settings(
+                                    tcode_protocol::SettingsPatch::RemoveCollaboration { id },
+                                )
+                            });
                         });
                         window.close_dialog(cx);
                     })
@@ -858,8 +860,11 @@ impl PlanDialog {
                 .collect(),
             favorite: self.favorite,
         };
-        self.store
-            .update(cx, |store, _| store.save_collaboration(collaboration));
+        self.store.update(cx, |store, _| {
+            store.patch_settings(tcode_protocol::SettingsPatch::SaveCollaboration(
+                collaboration,
+            ))
+        });
     }
 
     fn caption(
@@ -1333,8 +1338,9 @@ impl GuideDialog {
             thread_id: stored.as_ref().and_then(|guide| guide.thread_id.clone()),
             researched_at: stored.as_ref().and_then(|guide| guide.researched_at),
         };
-        self.store
-            .update(cx, |store, _| store.set_model_guide(guide));
+        self.store.update(cx, |store, _| {
+            store.patch_settings(tcode_protocol::SettingsPatch::ModelGuide(guide))
+        });
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {

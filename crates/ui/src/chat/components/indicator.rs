@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::borrow::Cow;
 use std::time::Duration;
@@ -20,8 +21,6 @@ use std::rc::Rc;
 use super::super::model::{TurnTimeClause, format_elapsed, format_local_time, turn_time_clauses};
 use crate::time::now_millis;
 use tcode_core::session::TurnMeta;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 type Shown = (Option<u64>, bool);
 
@@ -226,7 +225,7 @@ pub(crate) fn turn_working_indicator(
         })
         .child(crate::motion::Sampled::new(move |window, cx| {
             let id = SharedString::from(format!("served-model-{turn}"));
-            match motion.shown(id.clone(), served_model, SHOW, window, cx) {
+            match motion.shown(id.clone(), served_model, STEP, window, cx) {
                 Some(served) => {
                     let tooltip = crate::tr!("chat.served_model_tooltip").into_owned();
                     served.fade(

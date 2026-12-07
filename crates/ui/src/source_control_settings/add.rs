@@ -1,4 +1,5 @@
 use super::{HostEditor, mark, slug};
+use crate::motion::STEP;
 use crate::{
     overlay::{DialogActions, OverlayExt as _},
     sizing::Sizable as _,
@@ -17,8 +18,6 @@ use gpui::{
 };
 use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
 use tcode_core::pull_request::{HostKind, HostRefusal};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 fn prefill(kind: HostKind) -> &'static str {
     if kind.organizations() {
@@ -157,7 +156,7 @@ impl Render for AddHost {
         let error = crate::motion::shown(
             "source-control-add-error",
             self.error.clone(),
-            SHOW,
+            STEP,
             window,
             cx,
         );

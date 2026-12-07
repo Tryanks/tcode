@@ -9,7 +9,6 @@ use turso::Value;
 use crate::{AgentEvent, ContextFreshness, TokenUsage, TurnStatus};
 
 const ERROR_STEP: i64 = 17;
-
 const STEP_STATUS_RUNNING: i64 = 6;
 const STEP_STATUS_GENERATING: i64 = 8;
 

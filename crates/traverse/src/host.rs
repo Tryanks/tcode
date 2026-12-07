@@ -2787,9 +2787,8 @@ fn timed_out(what: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
-    use url::Url;
-
     use tcode_protocol::TraverseManifestState;
+    use url::Url;
 
     use super::*;
 

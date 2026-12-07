@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -15,10 +16,6 @@ use super::{
     LIFT, child_id,
     keyed::{FlipBounds, flip_offset, gliding},
 };
-
-const LIFTING: std::time::Duration = std::time::Duration::from_millis(200);
-
-const FLIP: std::time::Duration = std::time::Duration::from_millis(200);
 
 type Content = Rc<dyn Fn(f32, &mut Window, &mut App) -> AnyElement>;
 
@@ -107,16 +104,21 @@ pub(crate) fn slot(
         .rev()
         .find(|ghost| ghost.key == key)
         .map(Ghost::cover);
-    Slot {
-        key,
-        slots: host.slots.clone(),
-        seen: host.seen.clone(),
-        child: div()
+    let slots = host.slots.clone();
+    let seen = host.seen.clone();
+    super::wrap_prepaint(
+        None,
+        div()
             .when_some(cover, |slot, opacity| slot.opacity(opacity))
             .child(element)
             .into_any_element(),
-    }
-    .into_any_element()
+        move |_, bounds, child, window, cx| {
+            let place = Bounds::new(bounds.origin - gliding(), bounds.size);
+            slots.measure(&key, Point::default(), place);
+            seen.borrow_mut().insert(key.clone());
+            child.as_mut().expect("child").prepaint(window, cx);
+        },
+    )
 }
 
 pub(crate) fn lifted<E: Styled>(el: E, lift: f32) -> E {
@@ -247,13 +249,13 @@ impl Layer {
             let id = ElementId::from(("drag-ghost", ghost.id as usize));
             let lift_id = child_id(&id, "lift");
             if std::mem::take(&mut ghost.fresh) {
-                transition(lift_id.clone(), 0f32, Transition::new(LIFTING), window, cx);
+                transition(lift_id.clone(), 0f32, Transition::new(STEP), window, cx);
             }
             let carried = matches!(ghost.flight, Flight::Carried);
             let lift = transition_with_status(
                 lift_id,
                 if carried { 1f32 } else { 0. },
-                Transition::new(LIFTING),
+                Transition::new(STEP),
                 window,
                 cx,
             );
@@ -267,7 +269,7 @@ impl Layer {
                         super::Clock::Element,
                         child_id(&id, "flight"),
                         Point::default(),
-                        FLIP,
+                        STEP,
                         window,
                         cx,
                     );
@@ -285,7 +287,7 @@ impl Layer {
                         super::Clock::Element,
                         child_id(&id, "flight"),
                         jump,
-                        FLIP,
+                        STEP,
                         window,
                         cx,
                     );
@@ -329,63 +331,5 @@ impl Layer {
             .size_0()
             .children(drawn)
             .into_any_element()
-    }
-}
-
-struct Slot {
-    key: SharedString,
-    slots: FlipBounds,
-    seen: Rc<RefCell<HashSet<SharedString>>>,
-    child: AnyElement,
-}
-
-impl gpui::Element for Slot {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let place = Bounds::new(bounds.origin - gliding(), bounds.size);
-        self.slots.measure(&self.key, Point::default(), place);
-        self.seen.borrow_mut().insert(self.key.clone());
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
     }
 }

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -5,10 +6,7 @@ use std::{
     time::Duration,
 };
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Context, Element, ElementId, Entity, GlobalElementId,
@@ -43,10 +41,8 @@ pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
 
 const REST: Duration = Duration::from_millis(150);
 
-const SWAP: Duration = Duration::from_millis(200);
-
 fn swap_interval() -> Duration {
-    SWAP + REST
+    STEP + REST
 }
 
 enum Raster {
@@ -244,7 +240,7 @@ impl Slot {
 
         if let Some(swap) = self.swap {
             frame.remeasure.push(path.to_string());
-            if env.now.saturating_duration_since(swap.at) >= SWAP {
+            if env.now.saturating_duration_since(swap.at) >= STEP {
                 self.finish_swap();
             } else {
                 frame.moving = true;
@@ -293,7 +289,7 @@ impl Slot {
 
         if let Some(ready) = &self.ready {
             let wait = if ready.attempt.whole {
-                SWAP
+                STEP
             } else {
                 swap_interval()
             };
@@ -513,7 +509,7 @@ pub(super) fn block(
         .filter(|_| layer == Layer::Source && shown.is_none() && failed.is_none());
     let now = cx.background_executor().now();
     let progress = swap.map_or(1., |swap| {
-        crate::motion::Curve::new(SWAP).progress(now.saturating_duration_since(swap.at))
+        crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(swap.at))
     });
 
     let layer_fade = swap

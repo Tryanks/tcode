@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -17,14 +18,7 @@ use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::InputState;
 use crate::widgets::switch::Switch;
 
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
 pub const FIELD_WIDTH: f32 = 240.;
-
 pub const CONTENT_MAX_WIDTH: f32 = 768.;
 
 pub(crate) fn content_column(
@@ -42,7 +36,7 @@ pub(crate) fn content_column(
         } else {
             spacing.xl
         },
-        GLIDE,
+        STEP,
         window,
         cx,
     );
@@ -79,7 +73,7 @@ pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>>(
     cx: &mut C,
     mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> AnyElement,
 ) -> AnyElement {
-    crate::motion::keyed(id, items, ROWS, window, cx, |key, value, window, cx| {
+    crate::motion::keyed(id, items, STEP, window, cx, |key, value, window, cx| {
         let row = build(key, value, window, cx);
         hairlined(row, std::borrow::Borrow::<App>::borrow(&*cx))
     })
@@ -161,7 +155,7 @@ impl RenderOnce for ResetAction {
         let Some(shown) = crate::motion::shown(
             (self.id.clone(), "reset"),
             self.overridden.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) else {
@@ -433,7 +427,7 @@ impl RenderOnce for ToggleRow {
         let error = crate::motion::shown(
             SharedString::from(format!("{id}-error")),
             error,
-            SHOW,
+            STEP,
             window,
             cx,
         );

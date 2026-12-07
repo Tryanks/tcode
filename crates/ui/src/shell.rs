@@ -6,14 +6,11 @@ mod navigation;
 mod pane_layout;
 mod wide;
 
+use crate::motion::Instant;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use crate::overlay::{Notification, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
@@ -60,12 +57,6 @@ use crate::toast::{RuntimeToastNotification, ToastAction, ToastId, ToastKind};
 use crate::window_caption;
 use crate::window_state::{Destination, OpenPanel, Route, WindowState};
 use gpui_base::dock::{DockArea, DockEvent, DockLayout, DockPlacement, InsertTarget, PanelId};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 actions!(tcode, [Quit, TogglePalette]);
 
@@ -622,8 +613,6 @@ pub(crate) const SIDEBAR_WIDTH: f32 = 255.;
 pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.;
 const SIDEBAR_HOVER_EDGE: f32 = 12.;
-const NAV_TRANSITION: Duration = Duration::from_millis(200);
-
 impl AppShell {
     pub fn new(
         window_state: Entity<WindowState>,

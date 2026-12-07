@@ -1,6 +1,7 @@
 #[path = "input_configuration.rs"]
 mod input_configuration;
 
+use crate::motion::STEP;
 use crate::{
     material,
     theme::ActiveTheme as _,
@@ -17,8 +18,6 @@ use gpui::{
 use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
 use serde::Deserialize;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_input, no_json)]
@@ -236,21 +235,21 @@ impl RenderOnce for Input {
         let border = gpui_base::motion::transition(
             (motion_id.clone(), "border"),
             material::field_border(focused, cx),
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let lift = gpui_base::motion::transition(
             (motion_id.clone(), "lift"),
             if focused { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let ink = gpui_base::motion::transition(
             (motion_id, "ink"),
             if self.disabled { 0.5 } else { 1. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -513,14 +512,14 @@ impl RenderOnce for NumberInput {
         let border = gpui_base::motion::transition(
             gpui::ElementId::from(("number-input-border", self.state.entity_id())),
             material::field_border(focused, cx),
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
         let lift = gpui_base::motion::transition(
             gpui::ElementId::from(("number-input-lift", self.state.entity_id())),
             if focused { 1f32 } else { 0. },
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl PluginsSettingsPanel {
     pub(super) fn failures(
@@ -258,7 +259,7 @@ impl PluginsSettingsPanel {
             let cards = crate::motion::keyed(
                 SharedString::from(id),
                 rows,
-                ROWS,
+                STEP,
                 window,
                 cx,
                 |_, row, window, cx| {

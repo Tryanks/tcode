@@ -27,10 +27,9 @@ mod pty;
 mod pty_info;
 mod sync;
 
-pub use project::Projector;
-
 pub use grid_emulator::GridEmulator;
 pub use grid_emulator::GridEvent;
+pub use project::Projector;
 #[cfg(feature = "pty")]
 use pty::{PtyEvent, PtyHandle};
 

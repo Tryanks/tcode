@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(crate) fn set_shown(this: &Entity<Self>, shown: ShownThreads, cx: &mut App) {
@@ -27,7 +28,7 @@ impl SessionsSidebar {
         let row = &state.thread;
         let map = self.shown.cells(row).next().map(|_| self.shown.map.clone());
         let id = SharedString::from(format!("pane-glyph-{}", state.name));
-        let shown = crate::motion::shown(id.clone(), map, SHOW, window, cx)?;
+        let shown = crate::motion::shown(id.clone(), map, STEP, window, cx)?;
         let (filled, other) = {
             let theme = cx.theme();
             (
@@ -48,7 +49,7 @@ impl SessionsSidebar {
                 } else {
                     other
                 },
-                gpui_base::motion::Transition::new(GLIDE),
+                gpui_base::motion::Transition::new(STEP),
                 window,
                 cx,
             );
@@ -99,7 +100,7 @@ impl SessionsSidebar {
         let fill = transition(
             (row_id.clone(), "selected-fill"),
             row::row_fill(light, pinned, cx),
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -228,7 +229,7 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
-        let shown = crate::motion::shown(id, spinning.then_some(()), SHOW, window, cx)?;
+        let shown = crate::motion::shown(id, spinning.then_some(()), STEP, window, cx)?;
         Some(shown.fade(Spinner::new().color(cx.theme().muted_foreground)))
     }
 
@@ -241,7 +242,7 @@ impl SessionsSidebar {
         let shown = crate::motion::shown(
             SharedString::from(format!("follow-up-shown-{name}")),
             meta.follow_up.is_some().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -275,7 +276,7 @@ impl SessionsSidebar {
         let shown = crate::motion::shown(
             SharedString::from(format!("{slot}-{name}")),
             links,
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -745,7 +746,7 @@ impl SessionsSidebar {
                 crate::motion::shown(
                     SharedString::from(format!("thread-time-{name}")),
                     (!working).then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 ),

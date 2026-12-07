@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -12,8 +13,6 @@ use gpui::{
 };
 use gpui_base::motion::Interpolate;
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonVariant {
@@ -406,7 +405,7 @@ impl RenderOnce for Button {
             clocks.clock().cross_fade_part(
                 clocks.channel("icon"),
                 shown,
-                &crate::motion::Curve::new(GLIDE),
+                &crate::motion::Curve::new(STEP),
                 window,
                 cx,
                 build,
@@ -565,7 +564,7 @@ impl Clocks {
         self.clock().transition(
             self.channel(channel),
             target,
-            &crate::motion::Curve::new(GLIDE),
+            &crate::motion::Curve::new(STEP),
             window,
             cx,
         )

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     any::TypeId,
     collections::HashMap,
@@ -25,8 +26,6 @@ use crate::{
     widgets::{Button, ButtonVariants as _},
 };
 use gpui_base::StyledExt as _;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const DEFAULT_WIDTH: gpui::Pixels = px(356.);
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
@@ -240,7 +239,7 @@ impl EventEmitter<DismissEvent> for Notification {}
 impl Render for Notification {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let present = self.transition_status != ToastTransitionStatus::Ending;
-        let progress = self.motion.appear("presence", present, APPEAR, window, cx);
+        let progress = self.motion.appear("presence", present, STEP, window, cx);
         if !present && progress <= 0. {
             return div().into_any_element();
         }
@@ -393,8 +392,8 @@ impl Render for Notification {
 fn toast_manager(compact: bool) -> ToastManager<NotificationId, Entity<Notification>> {
     let sonner = ToastMotion::sonner();
     ToastManager::new(ToastMotion {
-        duration: if compact { APPEAR } else { sonner.duration },
-        exit_duration: APPEAR,
+        duration: if compact { STEP } else { sonner.duration },
+        exit_duration: STEP,
         ..sonner
     })
 }

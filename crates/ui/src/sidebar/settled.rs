@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn reveal_selected_settled(&mut self, cx: &mut Context<Self>) {
@@ -163,7 +164,7 @@ impl SessionsSidebar {
         let color = transition(
             (SharedString::from(format!("settled-{key}")), "color"),
             color,
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

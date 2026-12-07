@@ -35,7 +35,6 @@ pub(super) const MAX_PAGES: usize = 10;
 const VIEWED_PAGES: usize = 5;
 const EMPTY_BLOB: &str = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
 const NODE_IDS: usize = 128;
-
 const ACTOR: &str = "author { login avatarUrl(size: 64) }";
 const REACTIONS: &str = "reactionGroups { content viewerHasReacted reactors { totalCount } }";
 const VIEWER: &str = "viewerCanUpdate viewerCanReact";

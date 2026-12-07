@@ -1,13 +1,9 @@
+use crate::motion::STEP;
 use std::{cell::RefCell, rc::Rc};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{App, FollowMode, ListOffset, ListState, Pixels, Window, px};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ScrollTarget {
@@ -75,7 +71,7 @@ impl ListScroll {
         let progress = if cx.reduce_motion() {
             1.
         } else {
-            crate::motion::Curve::new(GLIDE).progress(
+            crate::motion::Curve::new(STEP).progress(
                 cx.background_executor()
                     .now()
                     .saturating_duration_since(run.at),

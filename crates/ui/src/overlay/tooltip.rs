@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -7,8 +8,6 @@ use gpui::{
 use gpui_base::{TooltipDefaults, TooltipPositioner};
 
 use crate::widgets::Tooltip;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 const TOOLTIP_PRIORITY: usize = gpui_base::POPUP_PRIORITY + 100;
 
@@ -217,7 +216,7 @@ impl Render for TooltipHost {
             crate::motion::appear(
                 gpui::ElementId::from(("tcode-tooltip-presence", shown.id)),
                 present,
-                APPEAR,
+                STEP,
                 window,
                 cx,
             )

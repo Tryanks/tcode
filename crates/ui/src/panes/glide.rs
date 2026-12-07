@@ -1,9 +1,8 @@
+use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Along as _, App, Axis, ElementId, Pixels, Size, Window};
 use gpui_base::dock::{NodeId, PaneNode, PaneRef, PaneTree, PanelId};
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct Glides {
@@ -296,7 +295,7 @@ impl Glides {
             let sample = crate::motion::appear(
                 ElementId::NamedInteger("pane-glide".into(), glide.generation),
                 true,
-                APPEAR,
+                STEP,
                 window,
                 cx,
             );

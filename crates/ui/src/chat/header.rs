@@ -1,12 +1,7 @@
 use super::*;
+use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use tcode_core::project::SessionMeta;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[action(namespace = tcode_chat, no_json)]
@@ -30,13 +25,10 @@ struct HeaderPanels {
 }
 
 pub(crate) const HEADER_COMPACT_MIN_WIDTH: f32 = 490.;
-
 pub(crate) const HEADER_OVERFLOW_MIN_WIDTH: f32 = 300.;
-
 pub(crate) const PANE_CLOSE_WIDTH: f32 = 28.;
 
 const PARENT_LINK_COMPACT_WIDTH: f32 = 28.;
-
 const PARENT_LINK_LABELLED_WIDTH: f32 = 273.;
 
 fn parent_session<'a>(
@@ -104,8 +96,8 @@ fn agents_cue_dot(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = motion.shown("agents-cue", cue, SHOW, window, cx)?;
-    let color = motion.transition("agents-cue-color", shown.value, GLIDE, window, cx);
+    let shown = motion.shown("agents-cue", cue, STEP, window, cx)?;
+    let color = motion.transition("agents-cue-color", shown.value, STEP, window, cx);
     Some(
         div()
             .absolute()
@@ -126,8 +118,8 @@ fn cue_in_pill(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = motion.shown("agents-pill-cue", cue, SHOW, window, cx)?;
-    let color = motion.transition("agents-pill-cue-color", shown.value, GLIDE, window, cx);
+    let shown = motion.shown("agents-pill-cue", cue, STEP, window, cx)?;
+    let color = motion.transition("agents-pill-cue-color", shown.value, STEP, window, cx);
     let gap = gpui::rems(0.25).to_pixels(window.rem_size());
     Some(shown.fold_across_gap(gap, div().size(px(6.)).rounded_full().bg(color)))
 }
@@ -224,7 +216,7 @@ impl ChatView {
                 || links.is_some()
                 || fork)
                 .then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )?;
@@ -233,7 +225,7 @@ impl ChatView {
         let radius = crate::material::radius_chip(cx);
         let background = self
             .motion
-            .shown("phone-background-pill-fold", background, SHOW, window, cx)
+            .shown("phone-background-pill-fold", background, STEP, window, cx)
             .and_then(|pill| {
                 let chip = floating_backing(radius, cx)
                     .child(self.render_background_pill(pill.value, compact, cx)?);
@@ -245,7 +237,7 @@ impl ChatView {
             });
         let agents = self
             .motion
-            .shown("phone-agents-pill-fold", agents, SHOW, window, cx)
+            .shown("phone-agents-pill-fold", agents, STEP, window, cx)
             .map(|pill| {
                 let (count, cue) = pill.value;
                 let pill_element = if compact {
@@ -267,7 +259,7 @@ impl ChatView {
                 started
                     .into_iter()
                     .map(|line| (SharedString::from(line.key.clone()), line)),
-                SHOW,
+                STEP,
                 window,
                 cx,
                 |key, line, window, cx| {
@@ -329,7 +321,7 @@ impl ChatView {
         });
         let pull_requests = self
             .motion
-            .shown("phone-pr-pill-fold", links, SHOW, window, cx)
+            .shown("phone-pr-pill-fold", links, STEP, window, cx)
             .and_then(|pill| {
                 let chip = floating_backing(radius, cx).child(self.render_pull_request_pill(
                     &pill.value,
@@ -344,7 +336,7 @@ impl ChatView {
             });
         let fork = self
             .motion
-            .shown("phone-fork-pill-fold", fork.then_some(()), SHOW, window, cx)
+            .shown("phone-fork-pill-fold", fork.then_some(()), STEP, window, cx)
             .and_then(|pill| {
                 let chip = floating_backing(radius, cx).child(self.render_fork_pill(cx)?);
                 Some(if whole {
@@ -914,14 +906,14 @@ impl ChatView {
         let agents_toggle = motion.shown(
             "agents-toggle-fold",
             agents_cue.is_some().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
         let preview_toggle = motion.shown(
             "preview-toggle-fold",
             self.workspace_store.read(cx).offers_preview().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -932,7 +924,7 @@ impl ChatView {
             } else {
                 cx.theme().tokens.spacing.sm
             },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -959,7 +951,7 @@ impl ChatView {
             } else {
                 cx.theme().foreground
             },
-            GLIDE,
+            STEP,
             window,
             cx,
         );
@@ -1029,7 +1021,7 @@ impl ChatView {
             });
         let tier = show_actions.then(|| {
             let swap = motion
-                .swap("header-tier", usize::from(overflow), 2, CHANGE, window, cx)
+                .swap("header-tier", usize::from(overflow), 2, STEP, window, cx)
                 .across();
             let mut layers = Vec::new();
             if swap.shows(1) {
@@ -1442,7 +1434,7 @@ impl ChatView {
     ) -> Option<AnyElement> {
         let swap = self
             .motion
-            .swap(key, usize::from(labelled), 2, CHANGE, window, cx)
+            .swap(key, usize::from(labelled), 2, STEP, window, cx)
             .across();
         let layers = (0..2)
             .filter(|layer| swap.shows(*layer))

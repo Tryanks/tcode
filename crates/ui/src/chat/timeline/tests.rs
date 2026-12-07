@@ -606,7 +606,9 @@ fn a_message_sent_from_behind_the_end_brings_the_conversation_there(cx: &mut Tes
             store.read_with(cx, |store, _| store.baseline_ready())
         });
         if case == Outcome::SettingOff {
-            store.update(cx, |store, _| store.set_scroll_to_latest_on_send(false));
+            store.update(cx, |store, _| {
+                store.patch_settings(tcode_protocol::SettingsPatch::ScrollToLatestOnSend(false))
+            });
             driver.wait_until(cx, "the setting off", |cx| {
                 store.read_with(cx, |store, _| !store.settings().scroll_to_latest_on_send)
             });

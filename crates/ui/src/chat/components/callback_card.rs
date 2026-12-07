@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -10,20 +11,17 @@ use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Textarea, TextareaState};
+use agent::{ApprovalRequest, UserInputQuestion};
 use gpui::{
     AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
     div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
-
-use agent::{ApprovalRequest, UserInputQuestion};
 use tcode_core::notice::{CallbackEvent, OrchestrateCallback};
 
 use super::super::model::one_line;
 use super::changed_files::ClickHandler;
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 const BODY_MAX_HEIGHT: f32 = 320.;
 const PREVIEW_LINES: usize = 4;
@@ -129,7 +127,7 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-open-shown-{key}"),
                 on_open.is_some().then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -158,7 +156,7 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-preview-{key}"),
                 (!expanded && !form_shown).then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -172,7 +170,7 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-whole-{key}"),
                 expanded.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

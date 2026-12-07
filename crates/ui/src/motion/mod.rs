@@ -1,7 +1,7 @@
 use std::borrow::BorrowMut;
 
 use gpui::{
-    AnyElement, App, Axis, Div, ElementId, InteractiveElement as _, IntoElement,
+    AnyElement, App, Axis, Bounds, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Size, Stateful, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
@@ -10,14 +10,10 @@ use gpui_base::motion::{PresenceSample, Transition, TransitionId, transition};
 pub(crate) use gpui_base::motion::PresencePhase;
 pub(crate) use scene::{Epoch, InScene, Scene};
 
-pub(crate) mod expand;
-mod scene;
-pub(crate) mod shared;
-
-pub(crate) mod focus_ring;
-
 pub(crate) mod drag_ghost;
+pub(crate) mod expand;
 pub(crate) mod faded;
+pub(crate) mod focus_ring;
 mod hover;
 mod image_fade;
 pub(crate) mod keyed;
@@ -25,6 +21,8 @@ mod list_flip;
 mod list_hover;
 pub(crate) mod list_rows;
 mod list_scroll;
+mod scene;
+pub(crate) mod shared;
 mod size_glide;
 
 pub(crate) use hover::{blend, hold_hover_layer, hover_fill, hover_layer, hovered, pointer_hover};
@@ -39,9 +37,8 @@ pub(crate) mod bounce;
 pub(crate) mod native_fade;
 pub(crate) mod reflow;
 pub(crate) use reflow::reflow;
-pub(crate) mod resize_glide;
-
 pub(crate) mod owned;
+pub(crate) mod resize_glide;
 pub(crate) use owned::Clock;
 
 #[derive(Clone)]
@@ -87,6 +84,14 @@ impl From<&Curve> for Curve {
         curve.clone()
     }
 }
+
+pub(crate) const STEP: std::time::Duration = std::time::Duration::from_millis(200);
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use std::time::Instant;
+
+#[cfg(target_family = "wasm")]
+pub(crate) use web_time::Instant;
 
 pub(crate) const LIFT: Pixels = px(6.);
 
@@ -685,5 +690,126 @@ impl Sampled {
 impl gpui::RenderOnce for Sampled {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         (self.0)(window, cx)
+    }
+}
+
+type WrapPrepaint = Box<
+    dyn FnMut(
+        Option<&gpui::GlobalElementId>,
+        Bounds<Pixels>,
+        &mut Option<AnyElement>,
+        &mut Window,
+        &mut App,
+    ),
+>;
+
+pub(crate) fn wrap_prepaint(
+    id: Option<ElementId>,
+    child: AnyElement,
+    on_prepaint: impl FnMut(
+        Option<&gpui::GlobalElementId>,
+        Bounds<Pixels>,
+        &mut Option<AnyElement>,
+        &mut Window,
+        &mut App,
+    ) + 'static,
+) -> AnyElement {
+    WrapElement {
+        id,
+        child: Some(child),
+        on_prepaint: Box::new(on_prepaint),
+        on_paint: None,
+    }
+    .into_any_element()
+}
+
+pub(crate) fn wrap_prepaint_paint(
+    id: Option<ElementId>,
+    child: AnyElement,
+    on_prepaint: impl FnMut(
+        Option<&gpui::GlobalElementId>,
+        Bounds<Pixels>,
+        &mut Option<AnyElement>,
+        &mut Window,
+        &mut App,
+    ) + 'static,
+    on_paint: impl FnMut(&mut AnyElement, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    WrapElement {
+        id,
+        child: Some(child),
+        on_prepaint: Box::new(on_prepaint),
+        on_paint: Some(Box::new(on_paint)),
+    }
+    .into_any_element()
+}
+
+type WrapPaint = Box<dyn FnMut(&mut AnyElement, &mut Window, &mut App)>;
+
+struct WrapElement {
+    id: Option<ElementId>,
+    child: Option<AnyElement>,
+    on_prepaint: WrapPrepaint,
+    on_paint: Option<WrapPaint>,
+}
+
+impl gpui::Element for WrapElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        self.id.clone()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (gpui::LayoutId, ()) {
+        (
+            self.child
+                .as_mut()
+                .expect("child present")
+                .request_layout(window, cx),
+            (),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        (self.on_prepaint)(id, bounds, &mut self.child, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&gpui::GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(child) = &mut self.child else {
+            return;
+        };
+        if let Some(paint) = &mut self.on_paint {
+            paint(child, window, cx);
+        } else {
+            child.paint(window, cx);
+        }
     }
 }

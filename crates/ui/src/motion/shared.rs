@@ -1,16 +1,9 @@
+use crate::motion::STEP;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
-use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, SharedString, Window,
-};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
+use gpui::{AnyElement, App, Bounds, ContentMask, IntoElement, Pixels, Point, SharedString};
 
 #[derive(Clone, Default)]
 pub(crate) struct SharedMoves {
@@ -135,103 +128,56 @@ impl SharedMoves {
             .is_some_and(|placed| placed.site != *site && placed.frame + 1 >= moves.frame)
     }
 
-    pub(crate) fn element(&self, key: impl Into<SharedString>, child: impl IntoElement) -> Shared {
-        Shared {
-            key: key.into(),
-            moves: self.clone(),
-            child: Some(child.into_any_element()),
-        }
+    pub(crate) fn element(
+        &self,
+        key: impl Into<SharedString>,
+        child: impl IntoElement,
+    ) -> AnyElement {
+        let key = key.into();
+        let moves = self.clone();
+        super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                let now = cx.background_executor().now();
+                let (travel, clip) = {
+                    let mut moves = moves.moves();
+                    let clip = moves.clip;
+                    let travel = moves.placed.get_mut(&key).and_then(|placed| {
+                        placed.bounds = Some(bounds);
+                        let travel = placed.travel.as_mut()?;
+                        let offset = *travel.offset.get_or_insert(travel.from - bounds.origin);
+                        Some(offset * (1. - progress(travel, now)))
+                    });
+                    (travel, clip)
+                };
+                match travel {
+                    Some(offset) if offset != Point::default() => {
+                        window.request_animation_frame();
+                        let child = child.take().expect("prepainted once");
+                        window.defer_draw(
+                            child,
+                            window.element_offset() + offset,
+                            0,
+                            clip.map(|bounds| ContentMask { bounds }),
+                        );
+                    }
+                    _ => {
+                        child
+                            .as_mut()
+                            .expect("prepainted once")
+                            .prepaint(window, cx);
+                    }
+                }
+            },
+        )
     }
 }
 
 fn progress(travel: &Travel, now: Instant) -> f32 {
-    crate::motion::Curve::new(GLIDE).progress(now.saturating_duration_since(travel.at))
+    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(travel.at))
 }
 
 fn settled(travel: &Travel, now: Instant) -> bool {
-    now.saturating_duration_since(travel.at) >= GLIDE
-}
-
-pub(crate) struct Shared {
-    key: SharedString,
-    moves: SharedMoves,
-    child: Option<AnyElement>,
-}
-
-impl Element for Shared {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        let child = self.child.as_mut().expect("laid out once");
-        (child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let now = cx.background_executor().now();
-        let (travel, clip) = {
-            let mut moves = self.moves.moves();
-            let clip = moves.clip;
-            let travel = moves.placed.get_mut(&self.key).and_then(|placed| {
-                placed.bounds = Some(bounds);
-                let travel = placed.travel.as_mut()?;
-                let offset = *travel.offset.get_or_insert(travel.from - bounds.origin);
-                Some(offset * (1. - progress(travel, now)))
-            });
-            (travel, clip)
-        };
-        let child = self.child.as_mut().expect("prepainted once");
-        match travel {
-            Some(offset) if offset != Point::default() => {
-                window.request_animation_frame();
-                let child = self.child.take().expect("prepainted once");
-                window.defer_draw(
-                    child,
-                    window.element_offset() + offset,
-                    0,
-                    clip.map(|bounds| ContentMask { bounds }),
-                );
-            }
-            _ => {
-                child.prepaint(window, cx);
-            }
-        }
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if let Some(child) = &mut self.child {
-            child.paint(window, cx);
-        }
-    }
+    now.saturating_duration_since(travel.at) >= STEP
 }

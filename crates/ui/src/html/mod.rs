@@ -12,14 +12,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use css::{Budget, MediaEnv, PseudoElement, Stylesheet};
+use dom::{Document, NodeId};
 use gpui::{
     App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Size, Styled as _, Window, canvas, div,
 };
 use gpui_base::input::SelectAll;
-
-use css::{Budget, MediaEnv, PseudoElement, Stylesheet};
-use dom::{Document, NodeId};
 use render::{Frame, Wanted};
 use style::{Cascade, ComputedStyle, DisplayKind, Palette};
 use svg::MediaSlots;

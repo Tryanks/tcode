@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -63,16 +64,7 @@ pub(crate) use arrange::thread_carried;
 use arrange::{DropZone, Landing, ThreadDrag};
 use gpui_base::dock::AnyDrag;
 
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
 const THREAD_INDENT: f32 = 30.;
-
 const THREADS_COLLAPSED_LIMIT: usize = 6;
 
 fn thread_list_toggle_label(total: usize, expanded: bool) -> Option<Cow<'static, str>> {
@@ -161,7 +153,6 @@ const ROW_GAP: gpui::Pixels = px(6.);
 const SHOWN_FILL: f32 = 0.5;
 const GLYPH_WIDTH: f32 = 14.;
 const GLYPH_HEIGHT: f32 = 12.;
-
 const FLAT_ROW_HEIGHT: f32 = row::DESKTOP_ROW_HEIGHT + row::DESKTOP_ROW_GAP;
 
 fn faded_status<T: Clone + PartialEq + 'static>(
@@ -172,11 +163,11 @@ fn faded_status<T: Clone + PartialEq + 'static>(
     build: impl Fn(&T, &mut Window, &mut App) -> gpui::AnyElement,
 ) -> Option<gpui::AnyElement> {
     let id: SharedString = id.into();
-    let shown = crate::motion::shown(id.clone(), value, SHOW, window, cx)?;
+    let shown = crate::motion::shown(id.clone(), value, STEP, window, cx)?;
     let content = crate::motion::cross_fade(
         (gpui::ElementId::from(id), "swap"),
         shown.value.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         build,
@@ -193,11 +184,11 @@ fn folded_status<T: Clone + PartialEq + 'static>(
     build: impl Fn(&T, &mut Window, &mut App) -> gpui::AnyElement,
 ) -> Option<gpui::AnyElement> {
     let id: SharedString = id.into();
-    let shown = crate::motion::shown(id.clone(), value, SHOW, window, cx)?;
+    let shown = crate::motion::shown(id.clone(), value, STEP, window, cx)?;
     let content = crate::motion::cross_fade(
         (gpui::ElementId::from(id), "swap"),
         shown.value.clone(),
-        CHANGE,
+        STEP,
         window,
         cx,
         build,
@@ -1479,7 +1470,7 @@ impl Render for SessionsSidebar {
                 let rest = (0..2).map(|layer| f32::from(u8::from(layer == current)));
                 crate::motion::CrossFade::sampled(id, current, rest.collect())
             } else {
-                crate::motion::CrossFade::new(id, current, 2, CHANGE, window, cx)
+                crate::motion::CrossFade::new(id, current, 2, STEP, window, cx)
             }
         };
         let fade = layout_fade("sidebar-layout", window, cx);

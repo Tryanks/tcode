@@ -4,11 +4,8 @@ use std::{
     rc::{Rc, Weak},
 };
 
+use crate::motion::Instant;
 use gpui::{App, EntityId, SharedString, Window};
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
 use super::{Curve, owned::Owned};
 

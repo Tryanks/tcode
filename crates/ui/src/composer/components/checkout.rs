@@ -1,6 +1,5 @@
 use super::super::*;
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
+use crate::motion::STEP;
 
 #[derive(Clone, Copy)]
 pub(crate) enum CheckoutRowAt {
@@ -119,7 +118,7 @@ pub(crate) fn checkout_row(
                     "branch-states",
                     usize::from(!branches.is_empty()),
                     2,
-                    CHANGE,
+                    STEP,
                     window,
                     cx,
                 );

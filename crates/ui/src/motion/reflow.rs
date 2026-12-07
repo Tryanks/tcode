@@ -1,19 +1,14 @@
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
+use crate::motion::STEP;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    time::Duration,
 };
 
 use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, Pixels, Point, SharedString, Window};
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
 
+use super::Instant;
 use super::keyed::FlipBounds;
-
-const GLIDE: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy)]
 struct Glide {
@@ -106,201 +101,101 @@ impl Reflow {
     }
 
     pub(crate) fn part(&self, key: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
-        Part {
-            key: key.into(),
-            reflow: self.clone(),
-            child: child.into_any_element(),
-        }
-        .into_any_element()
+        let key = key.into();
+        let reflow = self.clone();
+        super::wrap_prepaint(
+            None,
+            child.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                let offset = part_offset(&reflow, &key, bounds, window, cx);
+                super::keyed::prepaint_gliding(offset, window, |window| {
+                    child.as_mut().expect("child").prepaint(window, cx)
+                });
+            },
+        )
     }
 
     pub(crate) fn render(self, layout: impl IntoElement) -> AnyElement {
-        Scope {
-            reflow: self,
-            child: layout.into_any_element(),
-        }
-        .into_any_element()
+        let reflow = self;
+        super::wrap_prepaint(
+            None,
+            layout.into_any_element(),
+            move |_, bounds, child, window, cx| {
+                let frame = &reflow.frame;
+                frame.origin.set(if frame.in_window.get() {
+                    Point::default()
+                } else if frame.at_end.get() {
+                    bounds.top_right()
+                } else {
+                    bounds.origin
+                });
+                let mut state = reflow.state.borrow_mut();
+                let last = state.width.replace(bounds.size.width);
+                if let Some(layout) = frame.layout.get() {
+                    let changed = state
+                        .layout
+                        .replace(layout)
+                        .is_some_and(|last| last != layout);
+                    frame.reflowed.set(frame.reflowed.get() || changed);
+                }
+                if frame.follows_width.get() {
+                    frame.resized.set(
+                        last.map(|last| bounds.size.width - last)
+                            .filter(|change| *change != Pixels::ZERO),
+                    );
+                }
+                drop(state);
+                child.as_mut().expect("child").prepaint(window, cx);
+            },
+        )
     }
 }
 
-struct Scope {
-    reflow: Reflow,
-    child: AnyElement,
-}
-
-impl gpui::Element for Scope {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
+fn part_offset(
+    reflow: &Reflow,
+    key: &SharedString,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &App,
+) -> Point<Pixels> {
+    let frame = &reflow.frame;
+    let mut state = reflow.state.borrow_mut();
+    let corner = if frame.at_end.get() {
+        Bounds::new(bounds.top_right(), bounds.size)
+    } else {
+        bounds
+    };
+    let moved = state.bounds.measure(key, frame.origin.get(), corner);
+    let now = cx.background_executor().now();
+    let still = |glide: &Glide| {
+        let elapsed = now.saturating_duration_since(glide.started_at);
+        (elapsed < STEP).then(|| glide.from * (1. - super::Curve::new(STEP).progress(elapsed)))
+    };
+    if cx.reduce_motion() {
+        state.glides.remove(key);
+        return Point::default();
     }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
+    let carried = state.glides.get(key).and_then(still).unwrap_or_default();
+    let reflowed = frame.resized.get().is_some_and(|change| {
+        moved.x.abs() > change.abs() + gpui::px(0.5) || moved.y.abs() > gpui::px(0.5)
+    }) || (frame.reflowed.get()
+        && (moved.x.abs() > gpui::px(0.5) || moved.y.abs() > gpui::px(0.5)));
+    if reflowed {
+        let from = carried + moved;
+        state.glides.insert(
+            key.clone(),
+            Glide {
+                from,
+                started_at: now,
+            },
+        );
+        window.request_animation_frame();
+        return from;
     }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
+    if carried == Point::default() {
+        state.glides.remove(key);
+    } else {
+        window.request_animation_frame();
     }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let frame = &self.reflow.frame;
-        frame.origin.set(if frame.in_window.get() {
-            Point::default()
-        } else if frame.at_end.get() {
-            bounds.top_right()
-        } else {
-            bounds.origin
-        });
-        let mut state = self.reflow.state.borrow_mut();
-        let last = state.width.replace(bounds.size.width);
-        if let Some(layout) = frame.layout.get() {
-            let changed = state
-                .layout
-                .replace(layout)
-                .is_some_and(|last| last != layout);
-            frame.reflowed.set(frame.reflowed.get() || changed);
-        }
-        if frame.follows_width.get() {
-            frame.resized.set(
-                last.map(|last| bounds.size.width - last)
-                    .filter(|change| *change != Pixels::ZERO),
-            );
-        }
-        drop(state);
-        self.child.prepaint(window, cx);
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
-}
-
-struct Part {
-    key: SharedString,
-    reflow: Reflow,
-    child: AnyElement,
-}
-
-impl Part {
-    fn offset(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) -> Point<Pixels> {
-        let frame = &self.reflow.frame;
-        let mut state = self.reflow.state.borrow_mut();
-        let corner = if frame.at_end.get() {
-            Bounds::new(bounds.top_right(), bounds.size)
-        } else {
-            bounds
-        };
-        let moved = state.bounds.measure(&self.key, frame.origin.get(), corner);
-        let now = cx.background_executor().now();
-        let still = |glide: &Glide| {
-            let elapsed = now.saturating_duration_since(glide.started_at);
-            (elapsed < GLIDE)
-                .then(|| glide.from * (1. - super::Curve::new(GLIDE).progress(elapsed)))
-        };
-        if cx.reduce_motion() {
-            state.glides.remove(&self.key);
-            return Point::default();
-        }
-        let carried = state
-            .glides
-            .get(&self.key)
-            .and_then(still)
-            .unwrap_or_default();
-        let reflowed = frame.resized.get().is_some_and(|change| {
-            moved.x.abs() > change.abs() + gpui::px(0.5) || moved.y.abs() > gpui::px(0.5)
-        }) || (frame.reflowed.get()
-            && (moved.x.abs() > gpui::px(0.5) || moved.y.abs() > gpui::px(0.5)));
-        if reflowed {
-            let from = carried + moved;
-            state.glides.insert(
-                self.key.clone(),
-                Glide {
-                    from,
-                    started_at: now,
-                },
-            );
-            window.request_animation_frame();
-            return from;
-        }
-        if carried == Point::default() {
-            state.glides.remove(&self.key);
-        } else {
-            window.request_animation_frame();
-        }
-        carried
-    }
-}
-
-impl gpui::Element for Part {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (gpui::LayoutId, ()) {
-        (self.child.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let offset = self.offset(bounds, window, cx);
-        super::keyed::prepaint_gliding(offset, window, |window| self.child.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&gpui::GlobalElementId>,
-        _: Option<&gpui::InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.child.paint(window, cx);
-    }
+    carried
 }

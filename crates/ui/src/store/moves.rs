@@ -180,17 +180,15 @@ impl WorkspaceStore {
     }
 
     pub(super) fn follow_project_moves(&self) {
-        let _ = self.host.subscribe(tcode_protocol::Subscription {
-            known_index: None,
-            topic: Topic::ProjectMoves,
-            after: None,
-        });
+        let _ = self
+            .host
+            .subscribe(tcode_protocol::Subscription::new(Topic::ProjectMoves));
     }
 }
 
 fn unexpected(answer: &QueryResponse) -> ProtocolError {
-    ProtocolError {
-        code: "unexpected_response".into(),
-        message: format!("unexpected response: {answer:?}"),
-    }
+    ProtocolError::new(
+        "unexpected_response",
+        format!("unexpected response: {answer:?}"),
+    )
 }

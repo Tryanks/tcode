@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -46,12 +47,6 @@ use tcode_core::{
     ui::RightTab,
 };
 use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const SUBJECT_WIDEST: f32 = 180.;
 
@@ -867,13 +862,8 @@ impl DiffPanel {
         };
         let measured = self.tab_icons.get();
         let icons = measured.map(|icons| {
-            self.motion.transition(
-                "tab-icons",
-                if icons { 1f32 } else { 0. },
-                GLIDE,
-                window,
-                cx,
-            )
+            self.motion
+                .transition("tab-icons", if icons { 1f32 } else { 0. }, STEP, window, cx)
         });
         let tab_icons = self.tab_icons.clone();
         let panel = cx.entity_id();
@@ -889,7 +879,7 @@ impl DiffPanel {
         };
         let subject = self
             .motion
-            .shown("diff-subject", subject, SHOW, window, cx)
+            .shown("diff-subject", subject, STEP, window, cx)
             .map(|shown| {
                 let label = shown.value.clone();
                 shown.fold_across(
@@ -1356,7 +1346,7 @@ impl DiffPanel {
                 match crate::motion::shown(
                     "diff-base-selector",
                     branch_scope.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 ) {
@@ -1540,7 +1530,7 @@ impl DiffPanel {
             "diff-loading",
             usize::from(!loading),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         )
@@ -1595,7 +1585,7 @@ impl DiffPanel {
                 } else {
                     px(0.)
                 },
-                GLIDE,
+                STEP,
                 window,
                 cx,
             ))
@@ -1628,7 +1618,7 @@ impl DiffPanel {
             ("diff-truncated", truncated),
             ("diff-error", error),
         ] {
-            if let Some(shown) = crate::motion::shown(id, notice, SHOW, window, cx) {
+            if let Some(shown) = crate::motion::shown(id, notice, STEP, window, cx) {
                 content = content.child(shown.fold(render_notice(shown.value.clone(), cx)));
             }
         }
@@ -1934,7 +1924,7 @@ impl Render for DiffPanel {
         let compact = self.compact(cx);
         let strip = self
             .motion
-            .swap("tab-strip", usize::from(!compact), 2, CHANGE, window, cx);
+            .swap("tab-strip", usize::from(!compact), 2, STEP, window, cx);
         let strip_layer = strip
             .shows(1)
             .then(|| (1, self.render_tab_strip(window, cx)));
@@ -1952,7 +1942,7 @@ impl Render for DiffPanel {
             RightTab::Agents => 3,
         };
         let fade =
-            crate::motion::CrossFade::new("right-tab-body", layer, 4, CHANGE, window, cx).fill();
+            crate::motion::CrossFade::new("right-tab-body", layer, 4, STEP, window, cx).fill();
         let body = || v_flex().size_full().min_h_0();
         let mut layers = Vec::new();
         if fade.shows(0) {
@@ -1961,14 +1951,9 @@ impl Render for DiffPanel {
                 body()
                     .debug_selector(|| "diff-tab-body".into())
                     .child({
-                        let toolbar = self.motion.swap(
-                            "toolbar",
-                            usize::from(compact),
-                            2,
-                            CHANGE,
-                            window,
-                            cx,
-                        );
+                        let toolbar =
+                            self.motion
+                                .swap("toolbar", usize::from(compact), 2, STEP, window, cx);
                         let layers = [(0, false), (1, true)]
                             .into_iter()
                             .filter(|(layer, _)| toolbar.shows(*layer))
@@ -2169,10 +2154,10 @@ mod tests {
             );
             for (id, path) in reads {
                 let result = if path.ends_with("file-1.rs") {
-                    Err(ProtocolError {
-                        code: "file_too_large".into(),
-                        message: "preview exceeds the host limit".into(),
-                    })
+                    Err(ProtocolError::new(
+                        "file_too_large",
+                        "preview exceeds the host limit",
+                    ))
                 } else {
                     Ok(QueryResponse::FileBytes(b"new\n".to_vec()))
                 };

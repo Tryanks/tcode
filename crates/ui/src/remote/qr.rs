@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     AnyElement, App, ElementId, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
 };
@@ -5,8 +6,6 @@ use gpui_base::{h_flex, v_flex};
 use qrcode::render::svg;
 
 use crate::theme::ActiveTheme as _;
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(super) fn beside_qr(
     id: impl Into<ElementId>,
@@ -22,7 +21,7 @@ pub(super) fn beside_qr(
         let qr = crate::motion::cross_fade(
             id,
             payload.to_owned(),
-            CHANGE,
+            STEP,
             window,
             cx,
             |payload, _, cx| {

@@ -1,6 +1,6 @@
+use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
 
 use agent::{ChangeCompleteness, FileChange};
 use gpui::{AnyElement, App, Context, SharedString, Window};
@@ -8,8 +8,6 @@ use gpui::{AnyElement, App, Context, SharedString, Window};
 use super::RailView;
 use crate::chat::components::changed_files::{ClickHandler, changed_file_rows};
 use crate::chat::model::ChangeTotals;
-
-const CHANGE: Duration = Duration::from_millis(200);
 
 fn latest(rail: &RailView, cx: &App) -> Option<usize> {
     rail.workspace_store
@@ -116,7 +114,7 @@ pub(super) fn body(
     let motion = rail.motion.scope("rail-changes");
     Some(
         rail.motion
-            .cross_fade("rail-changes", turn, CHANGE, window, cx, |&turn, _, cx| {
+            .cross_fade("rail-changes", turn, STEP, window, cx, |&turn, _, cx| {
                 let (changes, cwd) = {
                     let store = rail.workspace_store.read(cx);
                     let session = rail.session_id.as_deref();

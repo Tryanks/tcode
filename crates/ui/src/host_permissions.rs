@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
     Window, div,
@@ -9,8 +10,6 @@ use crate::{
     sizing::Sizable as _, store::WorkspaceStore, theme::ActiveTheme as _,
     typography::TextRole as _, widgets::button::Button,
 };
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) struct HostPermissions {
     store: Entity<WorkspaceStore>,
@@ -74,7 +73,7 @@ impl Render for HostPermissions {
         let status = crate::motion::cross_fade(
             "host-permissions-status",
             (self.result.clone(), self.connected),
-            CHANGE,
+            STEP,
             window,
             cx,
             |(result, connected), _, cx| {

@@ -384,11 +384,7 @@ impl WorkspaceStore {
                             self.load_archived_sessions(cx);
                         }
                     } else {
-                        let _ = self.host.subscribe(Subscription {
-                            topic: index_topic.clone(),
-                            after: None,
-                            known_index: None,
-                        });
+                        let _ = self.host.subscribe(Subscription::new(index_topic.clone()));
                     }
                 }
                 (Topic::Index, ServerEvent::IndexSummaryReplaced(summary)) => {

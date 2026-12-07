@@ -1,14 +1,14 @@
 use super::*;
 use crate::control::ActivityDay;
+use crate::motion::STEP;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
 use gpui_base::StyledExt as _;
 use std::rc::Rc;
 use tcode_core::control::{AgentGrant, AgentScope, ModelGrant};
 use tcode_core::settings::ChildApprovalMode;
+use tcode_protocol::SettingsPatch;
 use tcode_protocol::{ControlActivityEntry, ControlActivityFilter, ControlActivityPage};
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const ACTIVITY_PAGE: u32 = 50;
 
@@ -44,7 +44,6 @@ impl Default for ControlSection {
 }
 
 const CROSS_OVERHANG: f32 = 5.;
-
 const SEARCHED_FROM: usize = 9;
 
 impl AgentChoice {
@@ -198,7 +197,7 @@ fn agent_pill(
     let shown = gpui_base::motion::transition(
         (id.clone(), "remove-shown"),
         if hovered { 1. } else { 0. },
-        gpui_base::motion::Transition::new(CHANGE),
+        gpui_base::motion::Transition::new(STEP),
         window,
         cx,
     );
@@ -286,7 +285,10 @@ impl SettingsPage {
             "reset-control-enabled",
             !control.enabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_control_enabled(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ControlEnabled(true)),
+                    cx,
+                )
             }),
         );
         let enabled = self.toggle_row(
@@ -300,14 +302,17 @@ impl SettingsPage {
             control.enabled,
             enabled_reset,
             cx,
-            WorkspaceStore::set_control_enabled,
+            SettingsPatch::ControlEnabled,
         );
 
         let machines_reset = crate::settings_rows::reset_action(
             "reset-control-machines",
             !control.machines,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_control_machines(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ControlMachines(true)),
+                    cx,
+                )
             }),
         );
         let machines = self.toggle_row(
@@ -317,14 +322,17 @@ impl SettingsPage {
             control.machines,
             machines_reset,
             cx,
-            WorkspaceStore::set_control_machines,
+            SettingsPatch::ControlMachines,
         );
 
         let visualize_reset = crate::settings_rows::reset_action(
             "reset-visualize-enabled",
             !settings.visualize.enabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_visualize_enabled(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::VisualizeEnabled(true)),
+                    cx,
+                )
             }),
         );
         let visualize = self.toggle_row(
@@ -338,13 +346,13 @@ impl SettingsPage {
             settings.visualize.enabled,
             visualize_reset,
             cx,
-            WorkspaceStore::set_visualize_enabled,
+            SettingsPatch::VisualizeEnabled,
         );
 
         let dim = gpui_base::motion::transition(
             "control-dim",
             if control.enabled { 1. } else { 0.5 },
-            gpui_base::motion::Transition::new(CHANGE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );
@@ -395,7 +403,10 @@ impl SettingsPage {
                 }
                 let scope = settled(grants, &choices);
                 page.update(cx, |page, cx| {
-                    page.dispatch_settings(move |store| store.set_control_agents(scope), cx)
+                    page.dispatch_settings(
+                        move |store| store.patch_settings(SettingsPatch::ControlAgents(scope)),
+                        cx,
+                    )
                 })
             }
         };
@@ -405,7 +416,10 @@ impl SettingsPage {
                 move |_, _, cx| {
                     page.update(cx, |page, cx| {
                         page.dispatch_settings(
-                            |store| store.set_control_agents(AgentScope::Every),
+                            |store| {
+                                store
+                                    .patch_settings(SettingsPatch::ControlAgents(AgentScope::Every))
+                            },
                             cx,
                         )
                     })
@@ -785,7 +799,12 @@ impl SettingsPage {
                 .selected(mode == subagents.child_approval)
                 .on_select(move |_, cx| {
                     page.update(cx, |page, cx| {
-                        page.dispatch_settings(move |store| store.set_child_approval(mode), cx)
+                        page.dispatch_settings(
+                            move |store| {
+                                store.patch_settings(SettingsPatch::OrchestrateChildApproval(mode))
+                            },
+                            cx,
+                        )
                     })
                 })
         })
@@ -794,7 +813,10 @@ impl SettingsPage {
             "reset-child-worktrees",
             subagents.child_worktrees,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_child_worktrees(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::OrchestrateChildWorktrees(false)),
+                    cx,
+                )
             }),
         );
         let worktrees = self.toggle_row(
@@ -804,7 +826,7 @@ impl SettingsPage {
             subagents.child_worktrees,
             worktrees_reset,
             cx,
-            WorkspaceStore::set_child_worktrees,
+            SettingsPatch::OrchestrateChildWorktrees,
         );
         v_flex()
             .child(crate::material::group_caption(
@@ -865,7 +887,7 @@ impl SettingsPage {
         let body = crate::motion::cross_fade(
             "control-activity",
             state,
-            CHANGE,
+            STEP,
             window,
             cx,
             |state, window, cx| {

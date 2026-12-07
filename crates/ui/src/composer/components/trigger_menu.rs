@@ -1,6 +1,5 @@
 use super::super::*;
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
+use crate::motion::STEP;
 
 impl Composer {
     pub(in super::super) fn menu_visible(&self, cx: &App) -> bool {
@@ -335,7 +334,7 @@ impl Composer {
             };
             let (motion, key) = (self.motion.clone(), self.motion_key("trigger-empty"));
             crate::motion::Sampled::new(move |window, cx| {
-                motion.cross_fade(key, text, CHANGE, window, cx, |text, _, cx| {
+                motion.cross_fade(key, text, STEP, window, cx, |text, _, cx| {
                     crate::material::empty_row(text.clone(), cx).into_any_element()
                 })
             })

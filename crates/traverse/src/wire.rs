@@ -7,14 +7,12 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt as _, BufReader};
 
 pub const ALPN_PAIR: &[u8] = b"tcode/pair/1";
 pub const ALPN_MAIN: &[u8] = b"tcode/1";
-
 pub const MAX_CONTROL_LINE: usize = 4096;
 pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 pub const MAX_LINE: usize = tcode_protocol::MAX_LINE_BYTES;
 pub const MAX_STREAMS: u32 = 64;
 pub const MAX_TUNNELS: usize = MAX_STREAMS as usize - 8;
 pub const TUNNEL_CONNECT: Duration = Duration::from_secs(10);
-
 pub const KEEP_ALIVE: Duration = Duration::from_secs(10);
 pub const MAX_IDLE: Duration = Duration::from_secs(30);
 

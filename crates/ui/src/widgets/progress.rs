@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::{
     sizing::{Sizable, Size},
     theme::ActiveTheme as _,
@@ -10,8 +11,6 @@ use gpui_base::StyledExt as _;
 use gpui_base::motion::{Transition, transition};
 use gpui_base::{ProgressIndicator, ProgressTrack};
 use std::time::Duration;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(IntoElement)]
 pub struct Progress {
@@ -62,7 +61,7 @@ impl RenderOnce for Progress {
         let color = transition(
             (self.id.clone(), "color"),
             self.color.unwrap_or(cx.theme().primary),
-            Transition::new(GLIDE),
+            Transition::new(STEP),
             window,
             cx,
         );
@@ -77,7 +76,7 @@ impl RenderOnce for Progress {
         let shown = transition(
             (self.id.clone(), "value"),
             value,
-            Transition::new(GLIDE),
+            Transition::new(STEP),
             window,
             cx,
         );

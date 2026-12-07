@@ -1,14 +1,12 @@
 use crate::pull_request_watch::{self, WatchNotice};
 
 pub const CONTROL_CALLBACK_PREFIX: &str = "[control] ";
-
 pub const ORCHESTRATE_CALLBACK_PREFIX: &str = "[orchestrate] thread ";
 pub const ORCHESTRATE_APPROVAL_PHRASE: &str = "is waiting for approval: ";
 pub const ORCHESTRATE_QUESTION_PHRASE: &str = "is asking (";
 pub const ORCHESTRATE_APPROVAL_ID_PHRASE: &str = " (approval_id: ";
 pub const ORCHESTRATE_QUESTION_ID_PHRASE: &str = "question_id: ";
 pub const ORCHESTRATE_QUESTIONS_PHRASE: &str = "). Questions: ";
-
 pub const ORCHESTRATE_REPORT_LABEL: &str = "Result (reported via report_result):\n";
 pub const ORCHESTRATE_FALLBACK_LABEL: &str =
     "Final message (the child ended without report_result; this is a fallback, not its report):\n";

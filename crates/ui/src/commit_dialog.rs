@@ -14,7 +14,6 @@ use gpui::{
     Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
-
 use tcode_core::git::{GitAction, GitFileEntry, feature_branch_name, included_paths};
 
 use crate::overlay::{Notification, OverlayExt as _};

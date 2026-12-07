@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn compact_model(
@@ -451,7 +452,7 @@ impl SessionsSidebar {
         crate::motion::keyed(
             "pending-thread-rows",
             pending,
-            ROWS,
+            STEP,
             window,
             cx,
             |name, (thread, preview), _, cx| {
@@ -548,7 +549,7 @@ impl SessionsSidebar {
                 let empty = crate::motion::shown(
                     "threads-empty",
                     (!model.has_rows).then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 );
@@ -916,7 +917,7 @@ impl SessionsSidebar {
         let fill = transition(
             (cached.row_id.clone(), "fill"),
             row::row_fill(RowLight::None, shows.pinned, cx),
-            gpui_base::motion::Transition::new(GLIDE),
+            gpui_base::motion::Transition::new(STEP),
             window,
             cx,
         );

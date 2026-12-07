@@ -1,5 +1,6 @@
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
+use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -14,10 +15,7 @@ use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
 use super::changed_files::ClickHandler;
 
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
 const BODY_MAX_HEIGHT: f32 = 320.;
-
 const RECORD_LINE: f32 = 12.5;
 const RECORD_TIME: f32 = 11.5;
 const RECORD_GLYPH: f32 = 15.;
@@ -214,7 +212,7 @@ pub(crate) fn update_card(
             .shown(
                 format!("pull-request-update-fold-{key}"),
                 expanded.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )

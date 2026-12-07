@@ -16,7 +16,6 @@ mod streams;
 mod superseded;
 
 pub use boundaries::{RewindCut, TurnBoundaries, TurnBoundaryChange, TurnStarts};
-
 pub use streams::{ItemStreams, SupersededStream};
 pub use superseded::{TurnSnapshots, drop_turn_diffs};
 

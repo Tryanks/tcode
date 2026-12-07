@@ -9,11 +9,7 @@ pub(crate) use mask::AreaMask;
 
 use std::{ops::Range, panic::Location, rc::Rc};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
-
+use crate::motion::Instant;
 use crate::motion::{ListScroll, ScrollTarget};
 use crate::widgets::scrollbar::Scrollbar;
 
@@ -57,7 +53,6 @@ pub(crate) fn page_viewport<H: ScrollbarHandle + Clone + 'static>(
 }
 
 const TAIL_ESCAPE: Pixels = px(2.);
-
 const FITTING_ROOM: Pixels = px(0.005);
 
 #[derive(Clone)]

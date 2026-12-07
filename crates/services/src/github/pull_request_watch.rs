@@ -17,7 +17,6 @@ use tcode_core::{
 
 const MAX_PAGES: usize = 10;
 const FINGERPRINT_BATCH: usize = 25;
-
 const FINGERPRINT_SELECTION: &str = "state mergeable headRefOid comments(first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { totalCount nodes { lastEditedAt } } reviews(last: 100) { totalCount nodes { lastEditedAt } } reviewThreads { totalCount } commits(last: 1) { nodes { commit { statusCheckRollup { contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }";
 const REMARK: &str = "id body createdAt lastEditedAt url author { login }";
 

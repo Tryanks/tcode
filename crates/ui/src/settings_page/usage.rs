@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SettingsPage {
     pub(super) fn render_usage(
@@ -47,7 +48,7 @@ impl SettingsPage {
             );
             crate::tr!("usage.updated", when = ago).into_owned()
         });
-        if let Some(updated) = crate::motion::shown("usage-updated", updated, SHOW, window, cx) {
+        if let Some(updated) = crate::motion::shown("usage-updated", updated, STEP, window, cx) {
             header = header.child(
                 updated.fade(
                     div()
@@ -73,7 +74,7 @@ impl SettingsPage {
         if let Some(none) = crate::motion::shown(
             "usage-no-profiles",
             rows.is_empty().then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         ) {
@@ -94,7 +95,7 @@ impl SettingsPage {
         let cards = crate::motion::keyed(
             "usage-cards",
             cards,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, (profile_id, name, kind, usage, checking), window, cx| {
@@ -131,7 +132,7 @@ impl SettingsPage {
         let plan = crate::motion::shown(
             (card_id.clone(), "plan"),
             usage.and_then(|u| u.plan.clone()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -140,7 +141,7 @@ impl SettingsPage {
         let error = crate::motion::shown(
             (card_id.clone(), "error"),
             reported.and_then(|usage| usage.error.clone()),
-            SHOW,
+            STEP,
             window,
             cx,
         );
@@ -154,7 +155,7 @@ impl SettingsPage {
         let body = crate::motion::cross_fade(
             (card_id.clone(), "body"),
             slot,
-            CHANGE,
+            STEP,
             window,
             cx,
             |slot, window, cx| match *slot {
@@ -182,7 +183,7 @@ impl SettingsPage {
                     let windows = crate::motion::keyed(
                         (card_id.clone(), "windows"),
                         windows,
-                        ROWS,
+                        STEP,
                         window,
                         cx,
                         |_, window, _, cx| {

@@ -30,7 +30,6 @@ pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
 }
 
 const API_KEY_AUTH_METHOD: &str = "xai.api_key";
-
 const ASK_USER_QUESTION: &str = "_x.ai/ask_user_question";
 const EXIT_PLAN_MODE: &str = "_x.ai/exit_plan_mode";
 const INTERJECT: &str = "_x.ai/interject";

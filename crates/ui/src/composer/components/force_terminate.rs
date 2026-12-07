@@ -1,9 +1,8 @@
 use super::super::*;
+use crate::motion::STEP;
 use crate::widgets::button::ButtonVariant;
 
 pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 impl Composer {
     pub(in super::super) fn render_force_terminate(
@@ -41,7 +40,7 @@ impl Composer {
         let shown = self.motion.shown(
             self.motion_key("force-terminate"),
             harness,
-            SHOW,
+            STEP,
             window,
             cx,
         )?;

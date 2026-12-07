@@ -4,12 +4,11 @@ use gpui_webview::WebView;
 use serde_json::Value;
 use tcode_protocol::PreviewResponse;
 
+use super::ReplyTx;
 #[cfg(target_os = "android")]
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
-
-use super::ReplyTx;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 const MAX_PIXELS: f64 = 16_000_000.;

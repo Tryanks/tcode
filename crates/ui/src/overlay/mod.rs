@@ -7,6 +7,7 @@ pub use dialog::{AlertDialog, Dialog, DialogActions, DialogButtons, DialogConten
 pub use notification::{Notification, NotificationType};
 pub(crate) use tooltip::{TooltipBuilder, TooltipHost, TooltipOwner};
 
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -18,8 +19,6 @@ use gpui::{
 use crate::theme::ActiveTheme as _;
 use dialog::ActiveDialog;
 use notification::NotificationList;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Default)]
 pub(crate) struct OutsideDismissal(Rc<std::cell::Cell<bool>>);
@@ -173,7 +172,7 @@ impl Render for Overlays {
                 crate::motion::appear(
                     ElementId::from(("tcode-dialog", active.id)),
                     !active.closing,
-                    APPEAR,
+                    STEP,
                     window,
                     cx,
                 )

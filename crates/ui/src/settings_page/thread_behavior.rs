@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 use tcode_core::{
     control::SettlementAutomation,
     project::Project,
@@ -7,12 +8,7 @@ use tcode_core::{
         ProjectSettlementSettings, ProjectStart, Settings,
     },
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
+use tcode_protocol::SettingsPatch;
 
 pub(crate) fn open_project_rules(
     store: Entity<WorkspaceStore>,
@@ -73,7 +69,7 @@ impl SettingsPage {
         self.auto_settle_input.push(value.to_string(), window, cx);
         if parsed.is_some() {
             self.dispatch_settings(
-                move |store| store.set_auto_settle_after_days(Some(value)),
+                move |store| store.patch_settings(SettingsPatch::AutoSettleAfterDays(Some(value))),
                 cx,
             );
         }
@@ -89,35 +85,50 @@ impl SettingsPage {
             "reset-delete-confirm",
             settings.skip_delete_confirmation,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_skip_delete_confirmation(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::SkipDeleteConfirmation(false)),
+                    cx,
+                )
             }),
         );
         let scroll_on_send_reset = crate::settings_rows::reset_action(
             "reset-scroll-to-latest-on-send",
             !settings.scroll_to_latest_on_send,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_scroll_to_latest_on_send(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ScrollToLatestOnSend(true)),
+                    cx,
+                )
             }),
         );
         let shorten_commands_reset = crate::settings_rows::reset_action(
             "reset-shorten-long-commands",
             !settings.shorten_long_commands,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_shorten_long_commands(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ShortenLongCommands(true)),
+                    cx,
+                )
             }),
         );
         let background_on_steer_reset = crate::settings_rows::reset_action(
             "reset-background-commands-on-steer",
             settings.background_commands_on_steer,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_background_commands_on_steer(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::BackgroundCommandsOnSteer(false)),
+                    cx,
+                )
             }),
         );
         let resume_on_limit_reset_reset = crate::settings_rows::reset_action(
             "reset-resume-on-limit-reset",
             !settings.resume_on_limit_reset,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_resume_on_limit_reset(true), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ResumeOnLimitReset(true)),
+                    cx,
+                )
             }),
         );
         let threads = vec![
@@ -129,7 +140,7 @@ impl SettingsPage {
                 !settings.skip_delete_confirmation,
                 delete_confirm_reset,
                 cx,
-                |store, checked| store.set_skip_delete_confirmation(!checked),
+                |checked| SettingsPatch::SkipDeleteConfirmation(!checked),
             ),
             self.toggle_row(
                 "scroll-to-latest-on-send",
@@ -138,7 +149,7 @@ impl SettingsPage {
                 settings.scroll_to_latest_on_send,
                 scroll_on_send_reset,
                 cx,
-                WorkspaceStore::set_scroll_to_latest_on_send,
+                SettingsPatch::ScrollToLatestOnSend,
             ),
             self.toggle_row(
                 "shorten-long-commands",
@@ -147,7 +158,7 @@ impl SettingsPage {
                 settings.shorten_long_commands,
                 shorten_commands_reset,
                 cx,
-                WorkspaceStore::set_shorten_long_commands,
+                SettingsPatch::ShortenLongCommands,
             ),
             self.toggle_row(
                 "background-commands-on-steer",
@@ -156,7 +167,7 @@ impl SettingsPage {
                 settings.background_commands_on_steer,
                 background_on_steer_reset,
                 cx,
-                WorkspaceStore::set_background_commands_on_steer,
+                SettingsPatch::BackgroundCommandsOnSteer,
             ),
             self.toggle_row(
                 "resume-on-limit-reset",
@@ -165,7 +176,7 @@ impl SettingsPage {
                 settings.resume_on_limit_reset,
                 resume_on_limit_reset_reset,
                 cx,
-                WorkspaceStore::set_resume_on_limit_reset,
+                SettingsPatch::ResumeOnLimitReset,
             ),
         ];
         let settling = self.settling_rows(&settings, window, cx);
@@ -220,7 +231,10 @@ impl SettingsPage {
             "reset-new-project-dir",
             settings.new_project_dir.is_some(),
             cx.listener(|this, _, window, cx| {
-                this.dispatch_settings(|store| store.set_new_project_dir(None), cx);
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::NewProjectDir(None)),
+                    cx,
+                );
                 this.new_project_dir_input.push(String::new(), window, cx);
             }),
         );
@@ -282,7 +296,10 @@ impl SettingsPage {
             "reset-project-start",
             !start.is_default(),
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_project_start(ProjectStart::Home), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::ProjectStart(ProjectStart::Home)),
+                    cx,
+                )
             }),
         );
         let start_row = crate::settings_rows::select_row(
@@ -306,7 +323,10 @@ impl SettingsPage {
                 let page = cx.entity();
                 move |value, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.dispatch_settings(move |store| store.set_project_start(value), cx)
+                        page.dispatch_settings(
+                            move |store| store.patch_settings(SettingsPatch::ProjectStart(value)),
+                            cx,
+                        )
                     })
                 }
             },
@@ -347,14 +367,20 @@ impl SettingsPage {
             "reset-live-command-panel",
             settings.live_command_panel_disabled,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_live_command_panel_disabled(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::LiveCommandPanelDisabled(false)),
+                    cx,
+                )
             }),
         );
         let word_wrap_reset = crate::settings_rows::reset_action(
             "reset-word-wrap",
             settings.word_wrap_diffs,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_word_wrap_diffs(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::WordWrapDiffs(false)),
+                    cx,
+                )
             }),
         );
         vec![
@@ -365,7 +391,7 @@ impl SettingsPage {
                 !settings.live_command_panel_disabled,
                 live_command_panel_reset,
                 cx,
-                |store, checked| store.set_live_command_panel_disabled(!checked),
+                |checked| SettingsPatch::LiveCommandPanelDisabled(!checked),
             ),
             self.toggle_row(
                 "word-wrap",
@@ -374,7 +400,7 @@ impl SettingsPage {
                 settings.word_wrap_diffs,
                 word_wrap_reset,
                 cx,
-                WorkspaceStore::set_word_wrap_diffs,
+                SettingsPatch::WordWrapDiffs,
             ),
         ]
     }
@@ -390,7 +416,11 @@ impl SettingsPage {
             !automation.is_default(),
             cx.listener(|this, _, _, cx| {
                 this.dispatch_settings(
-                    |store| store.set_settlement_automation(SettlementAutomation::default()),
+                    |store| {
+                        store.patch_settings(SettingsPatch::SettlementAutomation(
+                            SettlementAutomation::default(),
+                        ))
+                    },
                     cx,
                 )
             }),
@@ -454,7 +484,9 @@ impl SettingsPage {
                 move |value, _, cx| {
                     page.update(cx, |page, cx| {
                         page.dispatch_settings(
-                            move |store| store.set_settlement_automation(value),
+                            move |store| {
+                                store.patch_settings(SettingsPatch::SettlementAutomation(value))
+                            },
                             cx,
                         )
                     })
@@ -475,7 +507,11 @@ impl SettingsPage {
             settings.auto_settle_after_days != Some(AUTO_SETTLE_DEFAULT_DAYS),
             cx.listener(|this, _, _, cx| {
                 this.dispatch_settings(
-                    |store| store.set_auto_settle_after_days(Some(AUTO_SETTLE_DEFAULT_DAYS)),
+                    |store| {
+                        store.patch_settings(SettingsPatch::AutoSettleAfterDays(Some(
+                            AUTO_SETTLE_DEFAULT_DAYS,
+                        )))
+                    },
                     cx,
                 )
             }),
@@ -488,8 +524,8 @@ impl SettingsPage {
             settings.auto_settle_after_days.is_some(),
             reset,
             cx,
-            |store, checked| {
-                store.set_auto_settle_after_days(checked.then_some(AUTO_SETTLE_DEFAULT_DAYS))
+            |checked| {
+                SettingsPatch::AutoSettleAfterDays(checked.then_some(AUTO_SETTLE_DEFAULT_DAYS))
             },
         ));
         rows.push(
@@ -521,7 +557,10 @@ impl SettingsPage {
             "reset-auto-settle-on-merge",
             settings.auto_settle_on_merge,
             cx.listener(|this, _, _, cx| {
-                this.dispatch_settings(|store| store.set_auto_settle_on_merge(false), cx)
+                this.dispatch_settings(
+                    |store| store.patch_settings(SettingsPatch::AutoSettleOnMerge(false)),
+                    cx,
+                )
             }),
         );
         rows.push(self.toggle_row(
@@ -531,7 +570,7 @@ impl SettingsPage {
             settings.auto_settle_on_merge,
             merge_reset,
             cx,
-            |store, checked| store.set_auto_settle_on_merge(checked),
+            SettingsPatch::AutoSettleOnMerge,
         ));
         let projects = self.store.read(cx).projects();
         let summary = |project: &Project| -> Option<SharedString> {
@@ -556,7 +595,7 @@ impl SettingsPage {
             "project-rules-form",
             usize::from(compact),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         );
@@ -585,7 +624,7 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "project-rules",
                     projects,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, project, _, cx| {
@@ -688,7 +727,7 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "settle-overrides",
                     overrides,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, (project, summary), _, cx| {
@@ -727,8 +766,11 @@ impl SettingsPage {
                                     .icon(IconName::Close)
                                     .tooltip(crate::tr!("settings.auto_settle.remove_override"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.dispatch_settings(
-                                            |store| store.set_project_settlement(id.clone(), None),
+                                        this.patch(
+                                            SettingsPatch::ProjectSettlement {
+                                                project_id: id.clone(),
+                                                value: None,
+                                            },
                                             cx,
                                         )
                                     })),
@@ -876,7 +918,10 @@ impl ProjectRulesEditor {
         let value =
             (self.draft != ProjectSettlementSettings::default()).then(|| self.draft.clone());
         self.store.update(cx, |store, _| {
-            store.set_project_settlement(self.project.id.clone(), value)
+            store.patch_settings(SettingsPatch::ProjectSettlement {
+                project_id: self.project.id.clone(),
+                value,
+            })
         });
         true
     }
@@ -988,7 +1033,7 @@ impl Render for ProjectRulesEditor {
             "save-project-rules",
             usize::from(compact),
             2,
-            CHANGE,
+            STEP,
             window,
             cx,
         );
@@ -1040,7 +1085,7 @@ fn rule_selector<T: Clone + 'static>(
     cx: &mut Context<ProjectRulesEditor>,
 ) -> AnyElement {
     let compact = crate::window_seam::window_is_compact(window, cx);
-    let swap = motion.swap(id, usize::from(compact), 2, CHANGE, window, cx);
+    let swap = motion.swap(id, usize::from(compact), 2, STEP, window, cx);
     let mut layers = Vec::new();
     if swap.shows(0) {
         layers.push((
@@ -1073,7 +1118,7 @@ fn rule_list<T: Clone + 'static>(
                 let mark = gpui_base::motion::transition(
                     SharedString::from(format!("{id}-check-{index}")),
                     if checked { 1. } else { 0. },
-                    gpui_base::motion::Transition::new(GLIDE),
+                    gpui_base::motion::Transition::new(STEP),
                     window,
                     cx,
                 );

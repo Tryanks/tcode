@@ -1,17 +1,13 @@
+use crate::motion::STEP;
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
-#[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
-#[cfg(target_family = "wasm")]
-use web_time::Instant;
+use crate::motion::Instant;
 
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
     InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Style, Styled as _,
     Window, div, point, prelude::FluentBuilder as _, px, relative, size,
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
@@ -552,7 +548,7 @@ impl Element for RowGlide {
                 state.height.map(|height| {
                     let shown = match state.run {
                         Some((from, at)) => {
-                            let progress = crate::motion::Curve::new(GLIDE)
+                            let progress = crate::motion::Curve::new(STEP)
                                 .progress(now.saturating_duration_since(at));
                             if progress < 1. {
                                 window.request_animation_frame();
@@ -595,7 +591,7 @@ impl Element for RowGlide {
                         let clock =
                             super::Clock::from(self.owner.as_ref().map(|owner| &owner.motion));
                         let (glided, settled) =
-                            clock.glide("tail", aim, &super::Curve::new(GLIDE), window, cx);
+                            clock.glide("tail", aim, &super::Curve::new(STEP), window, cx);
                         self.measured(global_id, window, |state| {
                             state.aim = aim;
                             state.gliding = !settled || held;

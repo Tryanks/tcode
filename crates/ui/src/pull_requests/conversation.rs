@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -33,16 +34,6 @@ use crate::{
         tooltip::Tooltip,
     },
 };
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const CHANGE: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Action, Clone, PartialEq, Deserialize)]
 #[action(namespace = tcode_pull_requests, no_json)]
@@ -134,8 +125,7 @@ fn fade_on_edit(
     let editing = editor.is_some();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            let fade =
-                crate::motion::CrossFade::new(id, usize::from(editing), 2, CHANGE, window, cx);
+            let fade = crate::motion::CrossFade::new(id, usize::from(editing), 2, STEP, window, cx);
             let layers = [(0, text), (1, editor)]
                 .into_iter()
                 .filter_map(|(layer, element)| element.map(|element| (layer, element)));
@@ -934,7 +924,7 @@ impl PullRequestView {
                 let chips = crate::motion::keyed_across(
                     SharedString::from(format!("pr-reactions-row-{comment_id}")),
                     chips,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, reaction, _, cx| {
@@ -993,7 +983,7 @@ impl PullRequestView {
             ));
             let count = reaction.count.to_string();
             crate::motion::Sampled::new(move |window, cx| {
-                crate::motion::cross_fade(id, count, CHANGE, window, cx, |count, _, _| {
+                crate::motion::cross_fade(id, count, STEP, window, cx, |count, _, _| {
                     div().child(count.clone()).into_any_element()
                 })
             })
@@ -1264,7 +1254,7 @@ impl PullRequestView {
             );
             let id = SharedString::from(format!("pr-thread-{}-{inline}-{label}", thread.id));
             crate::motion::Sampled::new(move |window, cx| {
-                match crate::motion::shown(id, shown.then_some(()), SHOW, window, cx) {
+                match crate::motion::shown(id, shown.then_some(()), STEP, window, cx) {
                     Some(kept) => kept.fade(chip),
                     None => div().absolute().into_any_element(),
                 }
@@ -1366,7 +1356,7 @@ impl PullRequestView {
                     let rail = gpui_base::motion::transition(
                         rail_id,
                         rail,
-                        gpui_base::motion::Transition::new(GLIDE),
+                        gpui_base::motion::Transition::new(STEP),
                         window,
                         cx,
                     );
@@ -1490,7 +1480,7 @@ impl PullRequestView {
                 .text_color(cx.theme().warning);
             card =
                 card.child(crate::motion::Sampled::new(
-                    move |window, cx| match crate::motion::shown(failed_id, error, SHOW, window, cx)
+                    move |window, cx| match crate::motion::shown(failed_id, error, STEP, window, cx)
                     {
                         Some(kept) => kept.fold(
                             note.child(
@@ -1616,7 +1606,7 @@ impl PullRequestView {
                 let id = SharedString::from(format!("pr-reply-editing-{}", thread.id));
                 let mut reply = Some(reply);
                 crate::motion::Sampled::new(move |window, cx| {
-                    crate::motion::cross_fade(id, editing, CHANGE, window, cx, |shown, _, cx| {
+                    crate::motion::cross_fade(id, editing, STEP, window, cx, |shown, _, cx| {
                         match reply.take().filter(|_| *shown == editing) {
                             Some(reply) => reply,
                             None if !*shown => {
@@ -2008,18 +1998,14 @@ fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyEl
     Some(
         crate::motion::Sampled::new(move |window, cx| {
             let mut stand_in = Some(stand_in);
-            crate::motion::cross_fade(
-                id,
-                loading,
-                CHANGE,
-                window,
-                cx,
-                |shown, _, cx| match stand_in.take().filter(|_| *shown == loading) {
-                    Some(stand_in) => stand_in,
-                    None if *shown => loading_media(cx).into_any_element(),
-                    None => div().into_any_element(),
-                },
-            )
+            crate::motion::cross_fade(id, loading, STEP, window, cx, |shown, _, cx| match stand_in
+                .take()
+                .filter(|_| *shown == loading)
+            {
+                Some(stand_in) => stand_in,
+                None if *shown => loading_media(cx).into_any_element(),
+                None => div().into_any_element(),
+            })
         })
         .into_any_element(),
     )
@@ -2205,7 +2191,7 @@ pub(super) fn avatar_image(
                 crate::motion::Clock::Element,
                 id,
                 &source,
-                ARRIVE,
+                STEP,
                 window,
                 cx,
             );

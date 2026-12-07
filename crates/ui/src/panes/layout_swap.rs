@@ -1,11 +1,10 @@
+use crate::motion::STEP;
 use gpui::{App, ElementId, Window};
 use gpui_base::motion::{Presence, PresencePhase, PresenceSample, Transition};
 
 use super::PaneLayout;
 
 const LOWEST: f32 = 0.04;
-
-const SWAP: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Default)]
 pub(crate) struct LayoutSwap {
@@ -60,7 +59,7 @@ impl LayoutSwap {
         let id = ElementId::NamedInteger("pane-layout-swap".into(), switch.generation);
         let fade = |out: bool, window: &mut Window, cx: &mut App| -> PresenceSample {
             Presence::new(id.clone(), out)
-                .transition(Transition::new(SWAP / 2))
+                .transition(Transition::new(STEP / 2))
                 .sample(window, cx)
         };
         let mut sample = fade(switch.chosen.is_some(), window, cx);

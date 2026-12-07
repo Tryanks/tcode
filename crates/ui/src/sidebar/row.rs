@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
@@ -312,7 +313,7 @@ impl SessionsSidebar {
             crate::motion::shown(
                 SharedString::from(format!("compact-pin-{name}")),
                 shows.pinned.then_some(()),
-                SHOW,
+                STEP,
                 window,
                 cx,
             )
@@ -442,7 +443,7 @@ impl SessionsSidebar {
         let verb = crate::motion::shown(
             SharedString::from(format!("row-verb-{name}")),
             status.map(|status| (status.kind, status.name.is_some())),
-            SHOW,
+            STEP,
             window,
             cx,
         )
@@ -455,7 +456,7 @@ impl SessionsSidebar {
             let word = crate::motion::cross_fade(
                 SharedString::from(format!("row-verb-swap-{name}")),
                 shown.value,
-                CHANGE,
+                STEP,
                 window,
                 cx,
                 |(kind, named), _, cx| {
@@ -506,7 +507,7 @@ impl SessionsSidebar {
         let model = crate::motion::cross_fade(
             SharedString::from(format!("row-model-{name}")),
             shows.model.clone(),
-            CHANGE,
+            STEP,
             window,
             cx,
             |model, _, _| {
@@ -520,7 +521,7 @@ impl SessionsSidebar {
         let spinner = crate::motion::shown(
             SharedString::from(format!("title-spinner-{}", state.row_key)),
             state.title_generating.then_some(()),
-            SHOW,
+            STEP,
             window,
             cx,
         )

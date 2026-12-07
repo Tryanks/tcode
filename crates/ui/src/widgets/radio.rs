@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
@@ -6,8 +7,6 @@ use gpui::{
 use gpui_base::motion::{Transition, transition};
 use gpui_base::{Radio, RadioGroup, StyledExt as _, v_flex};
 use std::rc::Rc;
-
-const GLIDE: std::time::Duration = std::time::Duration::from_millis(200);
 
 const INDICATOR: f32 = 16.;
 
@@ -119,7 +118,7 @@ fn option_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let settle = || Transition::new(GLIDE);
+    let settle = || Transition::new(STEP);
     let id = option.id.clone();
     let primary = cx.theme().primary;
     let border = transition(

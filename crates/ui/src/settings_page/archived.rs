@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SettingsPage {
     pub(super) fn render_archived(
@@ -21,7 +22,7 @@ impl SettingsPage {
         let body = crate::motion::cross_fade(
             "archived-body",
             slot,
-            CHANGE,
+            STEP,
             window,
             cx,
             |slot, window, cx| match *slot {
@@ -156,7 +157,7 @@ impl SettingsPage {
         let projects = crate::motion::keyed(
             "archived-projects",
             projects,
-            ROWS,
+            STEP,
             window,
             cx,
             |project_id, (project_name, sessions), window, cx| {
@@ -166,7 +167,7 @@ impl SettingsPage {
                 let rows = crate::motion::keyed(
                     SharedString::from(format!("archived-rows-{project_id}")),
                     rows,
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |_, meta, _, cx| self.archived_row(meta, now, full, compact, cx),

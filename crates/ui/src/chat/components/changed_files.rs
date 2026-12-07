@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::path::Path;
 
 use crate::icon::IconName;
@@ -16,8 +17,6 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 
 use super::super::model::{ChangeTotals, live_edit_counts};
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
@@ -149,7 +148,7 @@ pub(crate) fn changed_files(
             "changed-files",
             crate::motion::keyed::Fold::Across(px(0.)),
             chips,
-            ROWS,
+            STEP,
             window,
             cx,
             |key, chip, _, cx| {
@@ -236,7 +235,7 @@ pub(crate) fn changed_file_rows(
             format!("changed-file-rows-{index}"),
             crate::motion::keyed::Fold::Down,
             rows,
-            ROWS,
+            STEP,
             window,
             cx,
             |key, row, _, cx| rail_row(index, &cwd, key, row, cx),

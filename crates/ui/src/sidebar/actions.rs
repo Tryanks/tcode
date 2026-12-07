@@ -1,4 +1,5 @@
 use super::*;
+use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn add_project(
@@ -854,7 +855,7 @@ impl SessionsSidebar {
         let shown = crate::motion::shown(
             SharedString::from(format!("shared-badge-{name}")),
             names,
-            SHOW,
+            STEP,
             window,
             cx,
         )?;

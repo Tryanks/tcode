@@ -1619,9 +1619,7 @@ pub fn permission_control(provider: ProviderKind) -> Option<OptionDescriptor> {
 }
 
 pub const EFFORT_OPTION_ID: &str = "reasoningEffort";
-
 pub const ACP_MODE_OPTION_ID: &str = "acp:mode";
-
 pub const ACP_MODEL_OPTION_ID: &str = "acp:model";
 
 pub fn option_governs_approvals(provider: ProviderKind, id: &str) -> bool {

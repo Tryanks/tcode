@@ -1,5 +1,6 @@
 use super::*;
 use crate::markdown::SelectionGesture;
+use crate::motion::STEP;
 use gpui::WeakEntity;
 
 mod expansion;
@@ -180,7 +181,7 @@ impl TimelineView {
             carried_anchor: false,
             rows: Vec::new(),
             turn_index_cache: TurnIndexCache::default(),
-            rows_motion: crate::motion::list_rows::ListRows::over(ROWS_IN).in_scene(scene),
+            rows_motion: crate::motion::list_rows::ListRows::over(STEP).in_scene(scene),
             row_folds: Vec::new(),
             shared: crate::motion::shared::SharedMoves::in_scene(scene),
             side_origins: crate::motion::expand::Origins::in_scene(scene),
@@ -647,7 +648,6 @@ impl TimelineView {
 }
 
 pub(super) const TURN_GAP: f32 = 36.;
-
 pub(super) const SEGMENT_GAP: f32 = 16.;
 
 pub(super) fn history_screens_covered(list: &ListState, leading: gpui::Pixels) -> Option<f32> {

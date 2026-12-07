@@ -11,7 +11,6 @@ use tcode_protocol::{
 use tcode_services::forge::{MergeSubmission, StackRebase};
 
 const UNCONFIRMED_KEPT_SECS: u64 = 24 * 60 * 60;
-
 const MERGE_DEADLINE_SECS: u64 = 300;
 
 fn poll_schedule() -> Vec<u64> {

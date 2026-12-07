@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
@@ -12,8 +13,6 @@ use gpui::{
     Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{h_flex, v_flex};
-
-const SHOW: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub type ToastId = u64;
 
@@ -112,7 +111,7 @@ pub fn notification(
                 let reveal = crate::motion::shown(
                     gpui::ElementId::from(("toast-detail", id as usize)),
                     is_expanded.then_some(()),
-                    SHOW,
+                    STEP,
                     window,
                     cx,
                 );

@@ -1,3 +1,4 @@
+use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -10,8 +11,6 @@ use gpui_base::{SelectionEdge, TouchHandle};
 use super::TouchSelectionLayout;
 
 use crate::theme::ActiveTheme as _;
-
-const APPEAR: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub(crate) type SnapshotSource = Rc<dyn Fn(&Window, &App) -> Option<TouchSelectionLayout>>;
 pub(crate) type DragHandler =
@@ -172,7 +171,7 @@ impl RenderOnce for SelectionHandles {
         let on_drag = self.on_drag;
         let present = source(window, cx).is_some_and(|snapshot| !snapshot.is_empty());
         let presence =
-            crate::motion::appear((self.id.clone(), "handles"), present, APPEAR, window, cx);
+            crate::motion::appear((self.id.clone(), "handles"), present, STEP, window, cx);
         let last = window
             .use_keyed_state((self.id, "handles-last"), cx, |_, _| {
                 Rc::new(std::cell::RefCell::new(Vec::new()))

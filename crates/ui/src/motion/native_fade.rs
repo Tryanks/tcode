@@ -11,6 +11,7 @@
 //! does; a view that cannot be covered that way stops taking input through
 //! [`NativeView::set_inert`].
 
+use crate::motion::STEP;
 use std::time::Duration;
 
 use gpui::{
@@ -19,7 +20,6 @@ use gpui::{
 };
 use gpui_base::motion::{Presence, Transition};
 
-const ENTER: Duration = Duration::from_millis(200);
 const LEAVE: Duration = Duration::from_millis(120);
 
 pub(crate) trait NativeView: 'static {
@@ -70,7 +70,7 @@ impl<V: NativeView> IntoElement for NativeFade<V> {
                         .transition(Transition::new(if !shown {
                             Duration::ZERO
                         } else if present {
-                            ENTER
+                            STEP
                         } else {
                             LEAVE
                         }))

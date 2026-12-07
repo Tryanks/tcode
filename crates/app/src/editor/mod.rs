@@ -18,7 +18,6 @@ use tcode_client::host::{
 };
 
 const MAX_REQUEST: usize = 256;
-
 const ZED_USES_A_MASTER: bool = cfg!(unix);
 
 fn chain(pid: u32) -> Option<grant::Chain> {

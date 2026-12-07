@@ -1,15 +1,12 @@
 use super::super::*;
 use crate::attachments::{TransferVerdict, transfer_verdict};
+use crate::motion::STEP;
 use crate::thread_export::format_size;
 use crate::widgets::menu::ContextMenuExt as _;
 use gpui::StyledImage as _;
 use image::GenericImageView as _;
 use std::cell::RefCell;
 use tcode_core::attachments::{AttachError, MAX_EDGE_PX};
-
-const ROWS: std::time::Duration = std::time::Duration::from_millis(200);
-
-const ARRIVE: std::time::Duration = std::time::Duration::from_millis(200);
 
 #[derive(Clone)]
 pub(in super::super) struct PendingImage {
@@ -568,7 +565,7 @@ impl Composer {
             self.motion_key("image-strip"),
             crate::motion::keyed::Fold::Down,
             strip,
-            ROWS,
+            STEP,
             window,
             cx,
             |_, thumbs, window, cx| {
@@ -577,7 +574,7 @@ impl Composer {
                     self.motion_key("image-thumbs"),
                     crate::motion::keyed::Fold::Across(px(0.)),
                     thumbs.clone(),
-                    ROWS,
+                    STEP,
                     window,
                     cx,
                     |key, thumb, window, cx| {
@@ -631,7 +628,7 @@ impl Composer {
             crate::motion::Clock::from(&self.motion),
             self.motion_key(format_args!("thumb-arrival-{key}")),
             &preview,
-            ARRIVE,
+            STEP,
             window,
             cx,
         );
