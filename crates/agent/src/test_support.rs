@@ -240,12 +240,15 @@ pub mod ev {
 #[macro_export]
 macro_rules! assert_ev {
     ($expr:expr, $pat:pat $(if $guard:expr)? $(,)?) => {{
-        let __ev = &$expr;
-        assert!(
-            matches!(__ev, $pat $(if $guard)?),
-            "expected {}, got {__ev:?}",
-            stringify!($pat $(if $guard)?)
-        );
+        match $expr {
+            ref __ev => {
+                assert!(
+                    matches!(__ev, $pat $(if $guard)?),
+                    "expected {}, got {__ev:?}",
+                    stringify!($pat $(if $guard)?)
+                );
+            }
+        }
     }};
 }
 
