@@ -12,6 +12,7 @@ use sha2::{Digest as _, Sha256};
 use tcode_core::project::{Project, SessionMeta, rebase_path};
 use tcode_protocol::MovePart;
 
+use crate::fs_tree::{read_json, remove_if_present as remove_dir, write_json_atomic};
 use crate::store::{Mutation, SessionStore};
 use crate::user_files::{attachment_dir, write_journal_dir};
 
@@ -103,24 +104,6 @@ fn sha256_file(path: &Path) -> io::Result<(u64, String)> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     Ok((size, hash))
-}
-
-fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(value).map_err(io::Error::other)?)?;
-    fs::rename(tmp, path)
-}
-
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<T> {
-    serde_json::from_slice(&fs::read(path)?)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
-}
-
-fn remove_dir(path: &Path) -> io::Result<()> {
-    match fs::remove_dir_all(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
-    }
 }
 
 pub struct Outgoing<'a> {
@@ -314,7 +297,7 @@ fn prepare_parts(
     };
     write_threads(store, &out.join(THREADS_TAR), &scratch, outgoing.threads).map_err(error)?;
     names.push(THREADS_TAR.to_owned());
-    write_json(
+    write_json_atomic(
         &out.join(MANIFEST),
         &Manifest {
             project_name: outgoing.project_name.to_owned(),
@@ -326,6 +309,7 @@ fn prepare_parts(
                 .map(|meta| meta.id.clone())
                 .collect(),
         },
+        false,
     )
     .map_err(error)?;
     remove_dir(&scratch).map_err(error)?;
@@ -337,7 +321,7 @@ fn prepare_parts(
         })
         .collect::<io::Result<Vec<_>>>()
         .map_err(error)?;
-    write_json(&out.join(PARTS_FILE), &parts).map_err(error)?;
+    write_json_atomic(&out.join(PARTS_FILE), &parts, false).map_err(error)?;
     Ok(parts)
 }
 
@@ -442,7 +426,7 @@ pub fn stage_begin(
             }
         }
     }
-    write_json(&dir.join(BEGIN_FILE), staged)?;
+    write_json_atomic(&dir.join(BEGIN_FILE), staged, false)?;
     Ok(held)
 }
 

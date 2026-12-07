@@ -271,19 +271,25 @@ struct RegisteredWorktree {
     branch: Option<String>,
 }
 
-fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, WorktreeError> {
+fn wt_git<S: AsRef<std::ffi::OsStr>>(root: &Path, args: &[S]) -> Result<String, WorktreeError> {
     let output = crate::process::command("git")
         .current_dir(root)
-        .args(["worktree", "list", "--porcelain"])
+        .args(args)
         .output()
         .map_err(io_error)?;
-    if !output.status.success() {
-        return Err(WorktreeError(
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(WorktreeError(
             String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ));
+        ))
     }
+}
+
+fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, WorktreeError> {
+    let stdout = wt_git(root, &["worktree", "list", "--porcelain"])?;
     let mut worktrees: Vec<RegisteredWorktree> = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
+    for line in stdout.lines() {
         if let Some(path) = line.strip_prefix("worktree ") {
             worktrees.push(RegisteredWorktree {
                 path: PathBuf::from(path),
@@ -340,34 +346,16 @@ pub fn repair(root: &Path, worktrees: &[PathBuf]) -> Result<(), WorktreeError> {
     if worktrees.is_empty() {
         return Ok(());
     }
-    let output = crate::process::command("git")
-        .current_dir(root)
-        .args(["worktree", "repair"])
-        .args(worktrees)
-        .output()
-        .map_err(io_error)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(WorktreeError(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ))
-    }
+    let mut args = vec![
+        std::ffi::OsString::from("worktree"),
+        std::ffi::OsString::from("repair"),
+    ];
+    args.extend(worktrees.iter().map(|p| p.as_os_str().to_owned()));
+    wt_git(root, &args).map(drop)
 }
 
 fn prune(root: &Path) -> Result<(), WorktreeError> {
-    let output = crate::process::command("git")
-        .current_dir(root)
-        .args(["worktree", "prune"])
-        .output()
-        .map_err(io_error)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(WorktreeError(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ))
-    }
+    wt_git(root, &["worktree", "prune"]).map(drop)
 }
 
 pub fn remove(root: &Path, worktree: &Path) -> Result<(), WorktreeError> {
@@ -393,18 +381,7 @@ fn remove_registered(root: &Path, path: &Path, force: bool) -> Result<(), Worktr
         args.push("--force");
     }
     args.push(&path);
-    let output = crate::process::command("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(io_error)?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(WorktreeError(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ))
-    }
+    wt_git(root, &args).map(drop)
 }
 
 fn delete_branch_without_own_commits(root: &Path, branch: &str) {

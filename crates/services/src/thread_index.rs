@@ -665,26 +665,29 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     }
 }
 
-fn first_lines(text: &str, count: usize, max_chars: usize) -> Option<String> {
-    let mut lines = Vec::new();
+fn non_fenced_lines(text: &str) -> impl Iterator<Item = &str> {
     let mut fenced = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
+    text.lines().map(str::trim).filter(move |line| {
+        if line.starts_with("```") {
             fenced = !fenced;
-            continue;
+            false
+        } else {
+            !fenced
         }
-        if fenced || trimmed.is_empty() || heading_text(trimmed).is_some() {
-            continue;
-        }
-        lines.push(truncate_chars(
-            &trimmed.split_whitespace().collect::<Vec<_>>().join(" "),
-            max_chars,
-        ));
-        if lines.len() == count {
-            break;
-        }
-    }
+    })
+}
+
+fn first_lines(text: &str, count: usize, max_chars: usize) -> Option<String> {
+    let lines: Vec<_> = non_fenced_lines(text)
+        .filter(|line| !line.is_empty() && heading_text(line).is_none())
+        .take(count)
+        .map(|line| {
+            truncate_chars(
+                &line.split_whitespace().collect::<Vec<_>>().join(" "),
+                max_chars,
+            )
+        })
+        .collect();
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -698,19 +701,10 @@ fn heading_text(line: &str) -> Option<&str> {
 }
 
 fn headings(text: &str) -> Vec<String> {
-    let mut fenced = false;
-    let mut found = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
-            fenced = !fenced;
-            continue;
-        }
-        if !fenced && let Some(heading) = heading_text(trimmed) {
-            found.push(heading.to_owned());
-        }
-    }
-    found
+    non_fenced_lines(text)
+        .filter_map(heading_text)
+        .map(str::to_owned)
+        .collect()
 }
 
 const TOKEN_EDGES: &[char] = &[
@@ -733,6 +727,12 @@ fn is_hex(text: &str) -> bool {
     text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+fn is_issue_ref(token: &str) -> bool {
+    token
+        .strip_prefix('#')
+        .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn collect_references(text: &str, out: &mut Vec<String>) {
     let mut after_commit = false;
     for token in tokens(text) {
@@ -741,15 +741,11 @@ fn collect_references(text: &str, out: &mut Vec<String>) {
             push_unique(out, lower.clone());
         }
         after_commit = lower == "commit";
-        if let Some(number) = token.strip_prefix('#')
-            && !number.is_empty()
-            && number.bytes().all(|byte| byte.is_ascii_digit())
-        {
-            push_unique(out, token.to_owned());
-        } else if (lower.starts_with("http://") || lower.starts_with("https://"))
-            && ["/pull/", "/pulls/", "/merge_requests/", "/pull-requests/"]
-                .iter()
-                .any(|marker| lower.contains(marker))
+        if is_issue_ref(token)
+            || ((lower.starts_with("http://") || lower.starts_with("https://"))
+                && ["/pull/", "/pulls/", "/merge_requests/", "/pull-requests/"]
+                    .iter()
+                    .any(|marker| lower.contains(marker)))
         {
             push_unique(out, token.to_owned());
         }
@@ -818,10 +814,7 @@ fn classify_hint(token: &str) -> Option<(String, usize)> {
     if token.len() < 3 || token.starts_with("http://") || token.starts_with("https://") {
         return None;
     }
-    if let Some(number) = token.strip_prefix('#')
-        && !number.is_empty()
-        && number.bytes().all(|b| b.is_ascii_digit())
-    {
+    if is_issue_ref(token) {
         return Some((token.to_owned(), 1));
     }
     if token.contains('/') {

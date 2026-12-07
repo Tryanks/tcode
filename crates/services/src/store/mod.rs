@@ -732,27 +732,27 @@ impl SessionStore {
     }
 
     pub fn load_acp_catalog(&self, agent_id: &str) -> Option<agent::AcpCatalog> {
-        load_json_cache(&self.acp_catalog_path(agent_id))
+        crate::fs_tree::read_json(&self.acp_catalog_path(agent_id)).ok()
     }
 
     pub fn save_acp_catalog(&self, agent_id: &str, catalog: &agent::AcpCatalog) -> io::Result<()> {
-        save_json_cache(self.acp_catalog_path(agent_id), catalog)
+        crate::fs_tree::write_json_atomic(&self.acp_catalog_path(agent_id), catalog, true)
     }
 
     pub fn remove_acp_catalog(&self, agent_id: &str) -> io::Result<()> {
-        remove_file_if_present(&self.acp_catalog_path(agent_id))
+        crate::fs_tree::remove_if_present(&self.acp_catalog_path(agent_id))
     }
 
     pub fn load_models(&self, provider: ProviderKind) -> Vec<ModelSpec> {
-        load_json_cache(&self.models_path(provider)).unwrap_or_default()
+        crate::fs_tree::read_json(&self.models_path(provider)).unwrap_or_default()
     }
 
     pub fn save_models(&self, provider: ProviderKind, models: &[ModelSpec]) -> io::Result<()> {
-        save_json_cache(self.models_path(provider), models)
+        crate::fs_tree::write_json_atomic(&self.models_path(provider), models, true)
     }
 
     pub fn load_commands(&self, key: &CommandsCacheKey) -> Vec<ProviderCommand> {
-        load_json_cache(&self.commands_path(key)).unwrap_or_default()
+        crate::fs_tree::read_json(&self.commands_path(key)).unwrap_or_default()
     }
 
     pub fn save_commands(
@@ -760,11 +760,11 @@ impl SessionStore {
         key: &CommandsCacheKey,
         commands: &[ProviderCommand],
     ) -> io::Result<()> {
-        save_json_cache(self.commands_path(key), commands)
+        crate::fs_tree::write_json_atomic(&self.commands_path(key), commands, true)
     }
 
     pub fn invalidate_commands(&self, key: &CommandsCacheKey) -> io::Result<()> {
-        remove_file_if_present(&self.commands_path(key))
+        crate::fs_tree::remove_if_present(&self.commands_path(key))
     }
 
     pub fn read_file(&self) -> io::Result<IndexFile> {
@@ -799,8 +799,7 @@ impl SessionStore {
     fn remove_project_icon(&self, path: Option<PathBuf>) {
         if let Some(path) = path
             && path.parent() == Some(self.root.join("project-icons").as_path())
-            && let Err(error) = fs::remove_file(&path)
-            && error.kind() != io::ErrorKind::NotFound
+            && let Err(error) = crate::fs_tree::remove_if_present(&path)
         {
             log::warn!("could not remove project icon {}: {error}", path.display());
         }
@@ -1344,25 +1343,6 @@ fn provider_slug(provider: ProviderKind) -> &'static str {
         ProviderKind::Grok => "grok",
         ProviderKind::Antigravity => "antigravity",
         ProviderKind::Acp => "acp",
-    }
-}
-
-fn load_json_cache<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
-    let bytes = fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-fn save_json_cache<T: serde::Serialize + ?Sized>(path: PathBuf, value: &T) -> io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec_pretty(value).map_err(invalid_data)?;
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path)
-}
-
-fn remove_file_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
     }
 }
 

@@ -147,21 +147,18 @@ fn cache_path(data_dir: &Path) -> PathBuf {
     data_dir.join(CACHE_FILE)
 }
 
+fn read_cache(data_dir: &Path) -> Option<CachedRegistry> {
+    crate::fs_tree::read_json(&cache_path(data_dir)).ok()
+}
+
 pub fn cached(data_dir: &Path) -> Option<Registry> {
-    let bytes = std::fs::read(cache_path(data_dir)).ok()?;
-    serde_json::from_slice::<CachedRegistry>(&bytes)
-        .ok()
-        .map(|cached| cached.registry)
+    read_cache(data_dir).map(|cached| cached.registry)
 }
 
 pub fn cache_is_fresh(data_dir: &Path) -> bool {
-    let Ok(bytes) = std::fs::read(cache_path(data_dir)) else {
-        return false;
-    };
-    let Ok(cached) = serde_json::from_slice::<CachedRegistry>(&bytes) else {
-        return false;
-    };
-    tcode_core::project::now_secs().saturating_sub(cached.fetched_at) < CACHE_TTL.as_secs()
+    read_cache(data_dir).is_some_and(|cached| {
+        tcode_core::project::now_secs().saturating_sub(cached.fetched_at) < CACHE_TTL.as_secs()
+    })
 }
 
 pub fn load(data_dir: &Path) -> Result<Registry, RegistryError> {
@@ -193,9 +190,7 @@ fn write_cache(data_dir: &Path, registry: &Registry) -> std::io::Result<()> {
         fetched_at: tcode_core::project::now_secs(),
         registry: registry.clone(),
     };
-    let tmp = cache_path(data_dir).with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(&cached)?)?;
-    std::fs::rename(tmp, cache_path(data_dir))
+    crate::fs_tree::write_json_atomic(&cache_path(data_dir), &cached, false)
 }
 
 pub fn fetch() -> Result<Registry, RegistryError> {

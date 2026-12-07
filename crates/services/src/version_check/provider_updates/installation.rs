@@ -776,6 +776,27 @@ fn package_for_binary(context: &Context<'_>, binary: &Path) -> Option<Package> {
     None
 }
 
+const JS_MANAGERS: [(&str, InstallSource, &[&str], &[&str]); 3] = [
+    (
+        "pnpm",
+        InstallSource::Pnpm,
+        &["root", "--global"],
+        &["bin", "--global"],
+    ),
+    (
+        "yarn",
+        InstallSource::Yarn,
+        &["global", "dir"],
+        &["global", "bin"],
+    ),
+    (
+        "npm",
+        InstallSource::Npm,
+        &["root", "--global"],
+        &["prefix", "--global"],
+    ),
+];
+
 async fn js_manager_root(
     context: &Context<'_>,
     manager: &str,
@@ -793,12 +814,8 @@ async fn javascript(context: &Context<'_>) -> Option<Installation> {
     let Some(package) = package_for_binary(context, &context.canonical) else {
         return javascript_windows(context).await;
     };
-    for (manager, source, query_args) in [
-        ("pnpm", InstallSource::Pnpm, vec!["root", "--global"]),
-        ("yarn", InstallSource::Yarn, vec!["global", "dir"]),
-        ("npm", InstallSource::Npm, vec!["root", "--global"]),
-    ] {
-        let Some((program, root)) = js_manager_root(context, manager, &query_args).await else {
+    for &(manager, source, query_args, _) in &JS_MANAGERS {
+        let Some((program, root)) = js_manager_root(context, manager, query_args).await else {
             continue;
         };
         if !context.same(&root.join(&package.name), &package.root) {
@@ -974,30 +991,11 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
     if name.is_empty() {
         return None;
     }
-    for (manager, source, args, bin_args) in [
-        (
-            "pnpm",
-            InstallSource::Pnpm,
-            vec!["root", "--global"],
-            vec!["bin", "--global"],
-        ),
-        (
-            "yarn",
-            InstallSource::Yarn,
-            vec!["global", "dir"],
-            vec!["global", "bin"],
-        ),
-        (
-            "npm",
-            InstallSource::Npm,
-            vec!["root", "--global"],
-            vec!["prefix", "--global"],
-        ),
-    ] {
-        let Some((program, root)) = js_manager_root(context, manager, &args).await else {
+    for &(manager, source, args, bin_args) in &JS_MANAGERS {
+        let Some((program, root)) = js_manager_root(context, manager, args).await else {
             continue;
         };
-        let Some(bin) = context.output(&program, &bin_args).await else {
+        let Some(bin) = context.output(&program, bin_args).await else {
             continue;
         };
         let bin = PathBuf::from(bin.trim());
@@ -1011,14 +1009,12 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
         let Ok(manifest) = serde_json::from_str::<Value>(&json) else {
             continue;
         };
-        if manifest.get("name").and_then(Value::as_str) != Some(name) {
+        if manifest.str_at("name") != Some(name) {
             continue;
         }
         let Some(declared) = manifest.get("bin").and_then(|bin| {
-            bin.as_str().or_else(|| {
-                bin.get(binary_name(context.provider))
-                    .and_then(Value::as_str)
-            })
+            bin.as_str()
+                .or_else(|| bin.str_at(binary_name(context.provider)))
         }) else {
             continue;
         };

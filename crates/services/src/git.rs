@@ -406,33 +406,23 @@ pub enum CheckoutError {
 }
 
 pub fn checkout_if_clean(cwd: &Path, branch: &str) -> Result<(), CheckoutError> {
-    let status = crate::process::command("git")
-        .args(["status", "--porcelain"])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| CheckoutError::Git(format!("git status failed: {e}")))?;
-    if !status.status.success() {
-        let stderr = String::from_utf8_lossy(&status.stderr);
-        return Err(CheckoutError::Git(format!(
-            "git status failed: {}",
-            stderr.trim()
-        )));
-    }
-    if !status.stdout.is_empty() {
+    let exec = |args: &[&str], name: &str| {
+        let out = crate::process::command("git")
+            .args(args)
+            .current_dir(cwd)
+            .output()
+            .map_err(|e| CheckoutError::Git(format!("git {name} failed: {e}")))?;
+        out.status.success().then_some(out.stdout).ok_or_else(|| {
+            CheckoutError::Git(format!(
+                "git {name} failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))
+        })
+    };
+    if !exec(&["status", "--porcelain"], "status")?.is_empty() {
         return Err(CheckoutError::Dirty);
     }
-    let checkout = crate::process::command("git")
-        .args(["checkout", branch])
-        .current_dir(cwd)
-        .output()
-        .map_err(|e| CheckoutError::Git(format!("git checkout failed: {e}")))?;
-    if !checkout.status.success() {
-        let stderr = String::from_utf8_lossy(&checkout.stderr);
-        return Err(CheckoutError::Git(format!(
-            "git checkout failed: {}",
-            stderr.trim()
-        )));
-    }
+    exec(&["checkout", branch], "checkout")?;
     Ok(())
 }
 

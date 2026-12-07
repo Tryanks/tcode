@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use agent::{LaunchEnv, ProviderKind};
+use agent::{JsonValueExt as _, LaunchEnv, ProviderKind};
 use tcode_core::provider_status::{
     AuthStatus, ProviderAuth, ProviderProbeDiagnostic, ProviderSnapshot, ProviderStatusKind,
 };
@@ -10,42 +10,36 @@ use crate::provider_auth::{
     parse_opencode_auth,
 };
 
+async fn capture_env(
+    program: &str,
+    args: &[&str],
+    env: &[(String, String)],
+    require_ok: bool,
+    fallback_stderr: bool,
+) -> Option<String> {
+    let output = provider_command(program, env)
+        .args(args)
+        .output()
+        .await
+        .ok()?;
+    if require_ok && !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !stdout.is_empty() {
+        return Some(stdout);
+    }
+    fallback_stderr
+        .then(|| String::from_utf8_lossy(&output.stderr).trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
 pub async fn run_capture_env(
     program: &str,
     args: &[&str],
     env: &[(String, String)],
 ) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!text.is_empty()).then_some(text)
-}
-
-async fn run_capture_either_env(
-    program: &str,
-    args: &[&str],
-    env: &[(String, String)],
-) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !text.is_empty() {
-        return Some(text);
-    }
-    let text = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    (!text.is_empty()).then_some(text)
+    capture_env(program, args, env, true, false).await
 }
 
 async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, Option<String>> {
@@ -69,16 +63,6 @@ async fn run_version(program: &str, env: &[(String, String)]) -> Result<String, 
     } else {
         format!("{}: {printed}", output.status)
     }))
-}
-
-async fn run_stdout_env(program: &str, args: &[&str], env: &[(String, String)]) -> Option<String> {
-    let output = provider_command(program, env)
-        .args(args)
-        .output()
-        .await
-        .ok()?;
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    (!text.is_empty()).then_some(text)
 }
 
 pub(crate) fn provider_command(program: &str, env: &[(String, String)]) -> smol::process::Command {
@@ -130,7 +114,7 @@ pub async fn probe_provider(
     let auth = match provider {
         ProviderKind::ClaudeCode => {
             let plan_name = claude_account_plan_name(&launch_env);
-            run_stdout_env(&program, &["auth", "status", "--json"], &env)
+            capture_env(&program, &["auth", "status", "--json"], &env, false, false)
                 .await
                 .as_deref()
                 .and_then(|json| parse_claude_auth(json, plan_name.as_deref()))
@@ -154,12 +138,12 @@ pub async fn probe_provider(
         .as_deref()
         .and_then(parse_opencode_auth),
         ProviderKind::Cursor => {
-            run_capture_either_env(&program, &["status", "--format", "json"], &env)
+            capture_env(&program, &["status", "--format", "json"], &env, true, true)
                 .await
                 .as_deref()
                 .and_then(|json| parse_cursor_auth(json, cursor_key_configured(&env)))
         }
-        ProviderKind::Grok => run_capture_either_env(&program, &["models"], &env)
+        ProviderKind::Grok => capture_env(&program, &["models"], &env, true, true)
             .await
             .as_deref()
             .and_then(parse_grok_models_auth),
@@ -187,33 +171,29 @@ fn read_version(provider: ProviderKind, printed: String) -> (String, Option<Stri
 
 fn parse_cursor_auth(json: &str, key_configured: bool) -> Option<ProviderAuth> {
     let status: serde_json::Value = serde_json::from_str(json).ok()?;
-    if status.get("isAuthenticated") == Some(&serde_json::Value::Bool(true)) {
+    if status.flag("isAuthenticated") {
         return Some(ProviderAuth {
             status: AuthStatus::Authenticated,
             label: None,
             email: status
-                .pointer("/userInfo/email")
-                .and_then(serde_json::Value::as_str)
+                .str_ptr("/userInfo/email")
                 .filter(|email| !email.is_empty())
                 .map(str::to_string),
         });
     }
-    (status.get("status").and_then(serde_json::Value::as_str) == Some("unauthenticated")
-        && !key_configured)
-        .then_some(ProviderAuth {
+    (status.str_at("status") == Some("unauthenticated") && !key_configured).then_some(
+        ProviderAuth {
             status: AuthStatus::Unauthenticated,
             label: None,
             email: None,
-        })
+        },
+    )
 }
 
 fn cursor_key_configured(env: &[(String, String)]) -> bool {
-    ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"].iter().any(|key| {
-        match env.iter().rev().find(|(name, _)| name == key) {
-            Some((_, value)) => !value.is_empty(),
-            None => std::env::var_os(key).is_some_and(|value| !value.is_empty()),
-        }
-    })
+    ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]
+        .iter()
+        .any(|key| env_lookup(env, key).is_some_and(|v| !v.is_empty()))
 }
 
 fn parse_grok_models_auth(output: &str) -> Option<ProviderAuth> {
@@ -229,13 +209,15 @@ fn parse_grok_models_auth(output: &str) -> Option<ProviderAuth> {
     })
 }
 
-fn env_configured(env: &[(String, String)], key: &str) -> Option<String> {
+fn env_lookup(env: &[(String, String)], key: &str) -> Option<String> {
     match env.iter().rev().find(|(name, _)| name == key) {
-        Some((_, value)) => (!value.trim().is_empty()).then(|| value.clone()),
-        None => std::env::var(key)
-            .ok()
-            .filter(|value| !value.trim().is_empty()),
+        Some((_, value)) => Some(value.clone()),
+        None => std::env::var(key).ok(),
     }
+}
+
+fn env_configured(env: &[(String, String)], key: &str) -> Option<String> {
+    env_lookup(env, key).filter(|value| !value.trim().is_empty())
 }
 
 async fn probe_antigravity_auth(
