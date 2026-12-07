@@ -115,8 +115,5 @@ pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
 pub const MACHINE_REFUSES: &str = "machine_refuses";
 
 fn stopped() -> ProtocolError {
-    ProtocolError {
-        code: NO_GROUP.into(),
-        message: "this machine is not hosting a machine group".into(),
-    }
+    ProtocolError::new(NO_GROUP, "this machine is not hosting a machine group")
 }

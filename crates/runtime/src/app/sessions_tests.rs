@@ -35,11 +35,7 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     state.deliver(
         cx,
         100,
-        ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Index,
-            after: None,
-        }),
+        ClientPayload::Subscribe(Subscription::new(Topic::Index)),
     );
     cx.run_until_parked();
     cx.drain_outgoing();
@@ -339,13 +335,9 @@ fn an_import_that_fails_names_the_thread_and_why() {
     state.deliver(
         cx,
         100,
-        ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: Topic::ExternalImport {
-                project_id: project.id.clone(),
-            },
-            after: None,
-        }),
+        ClientPayload::Subscribe(Subscription::new(Topic::ExternalImport {
+            project_id: project.id.clone(),
+        })),
     );
     let missing = store.root().join("history/gone.jsonl");
     let thread = tcode_protocol::ExternalThread {

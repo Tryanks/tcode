@@ -67,10 +67,7 @@ fn client_ndjson_preserves_ids_text_and_record_boundaries() {
 
 #[test]
 fn host_responses_preserve_errors_and_correlation() {
-    let error = ProtocolError {
-        code: "not_found".into(),
-        message: "missing session".into(),
-    };
+    let error = ProtocolError::new("not_found", "missing session");
     for (message, kind) in [
         (
             HostMessage::Ack {
@@ -451,11 +448,7 @@ fn command_output_subscription_uses_its_documented_wire_shape() {
         principal: None,
         key: None,
         id: 11,
-        payload: ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: topic.clone(),
-            after: None,
-        }),
+        payload: ClientPayload::Subscribe(Subscription::new(topic.clone())),
     };
     assert_eq!(
         serde_json::to_value(&request).unwrap(),

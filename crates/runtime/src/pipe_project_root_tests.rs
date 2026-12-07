@@ -45,12 +45,7 @@ fn fixture() -> Fixture {
     let host = spawn_host(store.clone(), HostServices::default()).unwrap();
     let link = host.link();
     let events = super::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     Fixture {
         host,
         link,

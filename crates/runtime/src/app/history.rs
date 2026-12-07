@@ -1184,10 +1184,10 @@ impl AppState {
         }
         let task = cx.spawn_background(async move {
             answered.recv().await.unwrap_or_else(|_| {
-                Err(ProtocolError {
-                    code: "host_stopped".into(),
-                    message: "host stopped during history read".into(),
-                })
+                Err(ProtocolError::new(
+                    "host_stopped",
+                    "host stopped during history read",
+                ))
             })
         });
         (answer, task)
@@ -1304,10 +1304,7 @@ impl AppState {
         cx.spawn_background(async move {
             task.await
                 .map(QueryResponse::FileBytes)
-                .map_err(|error| ProtocolError {
-                    code: "preview_unavailable".into(),
-                    message: error.to_string(),
-                })
+                .map_err(|error| ProtocolError::new("preview_unavailable", error.to_string()))
         })
     }
 

@@ -32,12 +32,7 @@ fn create_new_project_creates_and_registers_a_host_directory() {
     let (host, root) = fixture(true);
     let link = host.link();
     let events = super::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     let command = Command::CreateNewProject {
         name: "  my-project  ".into(),
         parent: None,
@@ -105,12 +100,7 @@ fn create_project_reads_the_root_as_a_host_path() {
     let (host, root) = fixture(true);
     let link = host.link();
     let events = super::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     let folder = root.join("home/src/app");
     std::fs::create_dir_all(&folder).unwrap();
     let create = |root: std::path::PathBuf| match link
@@ -149,12 +139,7 @@ fn scratch_draft_uses_todays_host_documents_directory_and_reuses_the_draft() {
         let (host, root) = fixture(documents);
         let link = host.link();
         let events = super::p4b_tests::observed_events(&link);
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Index,
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(Topic::Index)).unwrap();
         super::tests::next_event(&events, |event| {
             matches!(&event.event, ServerEvent::IndexSnapshot(_))
         });
@@ -179,13 +164,9 @@ fn scratch_draft_uses_todays_host_documents_directory_and_reuses_the_draft() {
             project.quick_chat,
             "new scratch drafts are replicated as quick chats"
         );
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: id.clone(),
-            },
-            after: None,
-        })
+        link.subscribe(Subscription::new(Topic::SessionStatus {
+            session_id: id.clone(),
+        }))
         .unwrap();
         let session = super::tests::next_event(&events, |event| {
             event.topic
@@ -349,19 +330,13 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
         })
         .unwrap();
     };
-    let status = |id: &str| Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
+    let status = |id: &str| {
+        Subscription::new(Topic::SessionStatus {
             session_id: id.into(),
-        },
-        after: None,
+        })
     };
     let listed = |link: &HostLink, events: &async_channel::Receiver<EventEnvelope>| {
-        let index = Subscription {
-            known_index: None,
-            topic: Topic::Index,
-            after: None,
-        };
+        let index = Subscription::new(Topic::Index);
         link.subscribe(index.clone()).unwrap();
         let snapshot = super::tests::next_event(events, |event| {
             matches!(&event.event, ServerEvent::IndexSnapshot(_))
@@ -382,11 +357,7 @@ fn a_draft_holding_text_is_kept_and_the_next_new_thread_is_another() {
     let first = start(&link);
     assert_eq!(start(&link), first, "nothing typed: the same page");
     link.subscribe(status(&first)).unwrap();
-    let index = Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    };
+    let index = Subscription::new(Topic::Index);
     let events = super::p4b_tests::observed_events(&link);
     link.subscribe(index.clone()).unwrap();
     type_text(&link, &first, "half a thought");

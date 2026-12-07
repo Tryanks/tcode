@@ -813,13 +813,9 @@ fn stored_terminal_thread(store: &SessionStore) -> String {
 }
 
 fn session_status_topic(session_id: &str) -> Subscription {
-    Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
-            session_id: session_id.to_owned(),
-        },
-        after: None,
-    }
+    Subscription::new(Topic::SessionStatus {
+        session_id: session_id.to_owned(),
+    })
 }
 
 fn load_conversation(
@@ -1040,13 +1036,9 @@ fn subscribe_events(session_id: &str, after: Option<u64>) -> tcode_protocol::Cli
 }
 
 fn unsubscribe_events(session_id: &str) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Unsubscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionEvents {
-            session_id: session_id.into(),
-        },
-        after: None,
-    })
+    tcode_protocol::ClientPayload::Unsubscribe(Subscription::new(Topic::SessionEvents {
+        session_id: session_id.into(),
+    }))
 }
 
 fn history_page(session_id: &str, before: u64) -> tcode_protocol::ClientPayload {

@@ -63,10 +63,7 @@ pub(super) fn resolve_selection(
 }
 
 fn error(code: &str, message: &str) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 #[derive(Clone, PartialEq)]
@@ -290,10 +287,7 @@ impl ProviderCommands {
         }
         self.commands
             .try_send(command)
-            .map_err(|error| ProtocolError {
-                code: "provider_unavailable".into(),
-                message: error.to_string(),
-            })
+            .map_err(|error| ProtocolError::new("provider_unavailable", error.to_string()))
     }
 
     pub(super) fn is_closed(&self) -> bool {

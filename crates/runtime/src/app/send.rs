@@ -1281,8 +1281,5 @@ impl AppState {
 }
 
 fn provider_command_error(error: impl std::fmt::Display) -> tcode_protocol::ProtocolError {
-    tcode_protocol::ProtocolError {
-        code: "provider_unavailable".into(),
-        message: error.to_string(),
-    }
+    tcode_protocol::ProtocolError::new("provider_unavailable", error.to_string())
 }

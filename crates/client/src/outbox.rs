@@ -16,8 +16,5 @@ pub struct Entry {
 }
 
 pub fn storage_error(error: impl std::fmt::Display) -> ProtocolError {
-    ProtocolError {
-        code: "outbox_storage".into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new("outbox_storage", error.to_string())
 }

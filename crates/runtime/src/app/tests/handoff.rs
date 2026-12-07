@@ -542,13 +542,9 @@ fn a_moved_threads_handoff_waits_for_its_log() {
     state.deliver(
         cx,
         1,
-        tcode_protocol::ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: "thread".into(),
-            },
-            after: None,
-        }),
+        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::SessionStatus {
+            session_id: "thread".into(),
+        })),
     );
     state.dispatch_command(
         cx,

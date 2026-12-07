@@ -11,18 +11,19 @@ pub struct ProtocolError {
 }
 
 impl ProtocolError {
-    pub fn out_of_scope(message: impl Into<String>) -> Self {
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
-            code: "out_of_scope".to_string(),
+            code: code.into(),
             message: message.into(),
         }
     }
 
+    pub fn out_of_scope(message: impl Into<String>) -> Self {
+        Self::new("out_of_scope", message)
+    }
+
     pub fn decode(message: impl Into<String>) -> Self {
-        Self {
-            code: "decode_error".to_string(),
-            message: message.into(),
-        }
+        Self::new("decode_error", message)
     }
 }
 
@@ -92,16 +93,23 @@ pub struct Subscription {
     pub after: Option<u64>,
 }
 
+impl Subscription {
+    pub fn new(topic: Topic) -> Self {
+        Self {
+            known_index: None,
+            topic,
+            after: None,
+        }
+    }
+}
+
 pub fn encode_line<T: Serialize>(value: &T) -> Result<String, ProtocolError> {
     serde_json::to_string(value)
         .map(|mut line| {
             line.push('\n');
             line
         })
-        .map_err(|error| ProtocolError {
-            code: "encode_error".to_string(),
-            message: error.to_string(),
-        })
+        .map_err(|error| ProtocolError::new("encode_error", error.to_string()))
 }
 
 pub fn decode_client_line(line: &str) -> Result<ClientMessage, ProtocolError> {

@@ -83,25 +83,17 @@ fn stale_timeline_completion_cannot_land_on_another_session() {
     }
     let (state, _providers) = played_host(cx, &test_store);
     let events = |id: &str| {
-        tcode_protocol::ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: id.into(),
-            },
-            after: None,
-        })
+        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: id.into(),
+        }))
     };
     state.deliver(cx, 1, events("a"));
     state.deliver(
         cx,
         2,
-        tcode_protocol::ClientPayload::Unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: "a".into(),
-            },
-            after: None,
-        }),
+        tcode_protocol::ClientPayload::Unsubscribe(Subscription::new(Topic::SessionEvents {
+            session_id: "a".into(),
+        })),
     );
     state.open(cx, "b");
     let texts = |cx: &TestAppContext, id: &str| {

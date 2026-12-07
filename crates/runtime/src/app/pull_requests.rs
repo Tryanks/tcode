@@ -52,10 +52,7 @@ struct SyncGroup {
 }
 
 pub(super) fn failure(message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: "pull_request_failed".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("pull_request_failed", message)
 }
 fn read_error(error: ForgeError) -> ProtocolError {
     let code = match &error.kind {
@@ -71,10 +68,7 @@ fn read_error(error: ForgeError) -> ProtocolError {
         ForgeErrorKind::Deadline => "pull_request_deadline",
         _ => "pull_request_failed",
     };
-    ProtocolError {
-        code: code.into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new(code, error.to_string())
 }
 fn resolve_reference(
     forge: &dyn Forge,
@@ -102,9 +96,11 @@ fn resolve_reference(
             ),
         });
     }
-    let invalid = || ProtocolError {
-        code: "pull_request_invalid_reference".into(),
-        message: "Enter a pull request URL or positive number.".into(),
+    let invalid = || {
+        ProtocolError::new(
+            "pull_request_invalid_reference",
+            "Enter a pull request URL or positive number.",
+        )
     };
     let number: u64 = reference
         .trim()
@@ -373,9 +369,11 @@ impl AppState {
         self.find_meta(session_id)
             .filter(|meta| pull_request::shown(&meta.pull_requests, key))
             .map(|_| ())
-            .ok_or_else(|| ProtocolError {
-                code: "pull_request_not_linked".into(),
-                message: "The pull request is not linked to this thread.".into(),
+            .ok_or_else(|| {
+                ProtocolError::new(
+                    "pull_request_not_linked",
+                    "The pull request is not linked to this thread.",
+                )
             })
     }
     pub(crate) fn read_pull_request(
@@ -653,13 +651,12 @@ impl AppState {
         let id = session_id.to_owned();
         let host = cx.clone();
         cx.spawn_background(async move {
-            let anchor_error = |code: &str, message: &str| ProtocolError {
-                code: code.into(),
-                message: message.into(),
-            };
-            let head_changed = || ProtocolError {
-                code: "pull_request_head_changed".into(),
-                message: "The pull request's head changed.".into(),
+            let anchor_error = |code: &str, message: &str| ProtocolError::new(code, message);
+            let head_changed = || {
+                ProtocolError::new(
+                    "pull_request_head_changed",
+                    "The pull request's head changed.",
+                )
             };
             let account = {
                 let (forge, key) = (forge.clone(), key.clone());

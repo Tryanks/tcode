@@ -36,11 +36,7 @@ impl Machine {
         smol::spawn(async move { pump.pump().await }).detach();
         let events = client.events();
         client
-            .subscribe(Subscription {
-                known_index: None,
-                topic: Topic::ProjectMoves,
-                after: None,
-            })
+            .subscribe(Subscription::new(Topic::ProjectMoves))
             .unwrap();
         let state = loop {
             let envelope = events
@@ -63,11 +59,7 @@ impl Machine {
             }
         };
         self.client
-            .unsubscribe(Subscription {
-                known_index: None,
-                topic: Topic::Index,
-                after: None,
-            })
+            .unsubscribe(Subscription::new(Topic::Index))
             .unwrap();
         let Ok(QueryResponse::ArchivedSessions(archived)) = self.query(Query::ArchivedSessions)
         else {

@@ -76,37 +76,43 @@ impl DomainDiff {
                 && (!drafts_changed
                     || drafts.eq(state.listed_drafts().filter(|meta| in_scope(meta))))
         };
+        let emit_events = |topic: &Topic, events: Vec<ServerEvent>, cx: &mut HostCx| {
+            for event in events {
+                emit_replacement(topic.clone(), event, cx);
+            }
+        };
         if state.subscriptions.contains(&Topic::Index) {
             if !self.subscriptions.contains(&Topic::Index) {
                 self.index = state.index_snapshot();
+            } else if self.index.projects != state.projects
+                || !lists(&self.index.sessions, &|_| true)
+            {
+                let index = state.index_snapshot();
+                emit_events(
+                    &Topic::Index,
+                    index_changes(&self.index, &index, |s| state.baseline_summary(s)),
+                    cx,
+                );
+                self.index = index;
+            } else if summary_changed
+                || (residents_touched && !self.update_touched_activity(state, cx))
+            {
+                let summary = state.build_index_summary();
+                emit_events(
+                    &Topic::Index,
+                    index_summary_changes(&self.index.summary, &summary, |s| {
+                        state.baseline_summary(s)
+                    }),
+                    cx,
+                );
+                self.index.summary = summary;
             } else {
-                if self.index.projects != state.projects || !lists(&self.index.sessions, &|_| true)
-                {
-                    let index = state.index_snapshot();
-                    for event in index_changes(&self.index, &index, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(Topic::Index, event, cx);
-                    }
-                    self.index = index;
-                } else if summary_changed
-                    || (residents_touched && !self.update_touched_activity(state, cx))
-                {
-                    let summary = state.build_index_summary();
-                    for event in index_summary_changes(&self.index.summary, &summary, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(Topic::Index, event, cx);
-                    }
-                    self.index.summary = summary;
-                } else {
-                    #[cfg(debug_assertions)]
-                    assert_eq!(
-                        self.index.summary,
-                        state.build_index_summary(),
-                        "index summary inputs changed without a revision"
-                    );
-                }
+                #[cfg(debug_assertions)]
+                assert_eq!(
+                    self.index.summary,
+                    state.build_index_summary(),
+                    "index summary inputs changed without a revision"
+                );
             }
         } else {
             if self.subscriptions.contains(&Topic::Index) {
@@ -156,11 +162,13 @@ impl DomainDiff {
                             .map_or(0, |archive| archive.revision)
                 {
                     let summary = state.space_index_summary(id, &old.projects);
-                    for event in index_summary_changes(&old.summary, &summary, |summary| {
-                        state.baseline_summary(summary)
-                    }) {
-                        emit_replacement(topic.clone(), event, cx);
-                    }
+                    emit_events(
+                        &topic,
+                        index_summary_changes(&old.summary, &summary, |s| {
+                            state.baseline_summary(s)
+                        }),
+                        cx,
+                    );
                     old.summary = summary;
                 } else {
                     #[cfg(debug_assertions)]
@@ -174,9 +182,11 @@ impl DomainDiff {
             }
             let index = state.space_index_snapshot(id, projects);
             if let Some(old) = self.space_indexes.get(id) {
-                for event in index_changes(old, &index, |summary| state.baseline_summary(summary)) {
-                    emit_replacement(topic.clone(), event, cx);
-                }
+                emit_events(
+                    &topic,
+                    index_changes(old, &index, |s| state.baseline_summary(s)),
+                    cx,
+                );
             }
             self.space_indexes.insert(id.clone(), index);
         }
@@ -1505,17 +1515,8 @@ impl AppState {
             provider_option_descriptors.push(descriptor);
         }
         for descriptor in &session.provider_options {
-            let id = match descriptor {
-                OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
-            };
-            provider_option_descriptors.retain(|existing| match existing {
-                OptionDescriptor::Select {
-                    id: existing_id, ..
-                }
-                | OptionDescriptor::Boolean {
-                    id: existing_id, ..
-                } => existing_id != id,
-            });
+            let id = descriptor.id();
+            provider_option_descriptors.retain(|existing| existing.id() != id);
             provider_option_descriptors.push(descriptor.clone());
         }
         let (provider_option_selections, provider_option_unconfirmed) =

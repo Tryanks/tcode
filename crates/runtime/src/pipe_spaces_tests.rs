@@ -363,13 +363,9 @@ fn space_index_and_scope_project_only_the_members_projects() {
     }
     host.request(
         stale,
-        ClientPayload::Unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: "b".into(),
-            },
-            after: None,
-        }),
+        ClientPayload::Unsubscribe(Subscription::new(Topic::SessionStatus {
+            session_id: "b".into(),
+        })),
     );
     host.command(
         Principal::Full,
@@ -457,11 +453,7 @@ fn space_index_and_scope_project_only_the_members_projects() {
     }
     host.request(
         host.member("one"),
-        ClientPayload::Unsubscribe(Subscription {
-            known_index: None,
-            topic: topic.clone(),
-            after: None,
-        }),
+        ClientPayload::Unsubscribe(Subscription::new(topic.clone())),
     );
     host.subscribe(host.member("one"), topic.clone());
     let ServerEvent::IndexSnapshot(index) = host
@@ -700,11 +692,7 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
     ));
     denied(host.request(
         member.clone(),
-        ClientPayload::Subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Terminal { terminal_id },
-            after: None,
-        }),
+        ClientPayload::Subscribe(Subscription::new(Topic::Terminal { terminal_id })),
     ));
     denied(host.request(
         member,

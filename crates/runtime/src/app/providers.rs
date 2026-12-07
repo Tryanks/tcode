@@ -826,10 +826,10 @@ impl AppState {
                             message,
                         })?;
                     if state.settings.profiles.contains_key(&id) {
-                        return Err(ProtocolError {
-                            code: "profile_exists".into(),
-                            message: "A profile with this name was just added.".into(),
-                        });
+                        return Err(ProtocolError::new(
+                            "profile_exists",
+                            "A profile with this name was just added.",
+                        ));
                     }
                     if let Err(error) = seeded {
                         state.report_error(RuntimeError::ProfileConfig { error }, cx);
@@ -848,9 +848,11 @@ impl AppState {
                     Ok(id)
                 })
                 .await
-                .map_err(|_| ProtocolError {
-                    code: "transport_closed".into(),
-                    message: "Host stopped before creating the profile.".into(),
+                .map_err(|_| {
+                    ProtocolError::new(
+                        "transport_closed",
+                        "Host stopped before creating the profile.",
+                    )
                 })?
         })
     }

@@ -142,10 +142,7 @@ fn plan(
 }
 
 fn refused(message: &str) -> ProtocolError {
-    ProtocolError {
-        code: "pull_request_watch_refused".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("pull_request_watch_refused", message)
 }
 
 impl AppState {

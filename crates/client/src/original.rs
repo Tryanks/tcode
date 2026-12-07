@@ -164,10 +164,7 @@ impl Drop for OriginalTransfer {
 }
 
 pub fn error(message: impl ToString) -> ProtocolError {
-    ProtocolError {
-        code: "io".into(),
-        message: message.to_string(),
-    }
+    ProtocolError::new("io", message.to_string())
 }
 
 pub(crate) struct LocalOriginal(pub crate::HostLink);

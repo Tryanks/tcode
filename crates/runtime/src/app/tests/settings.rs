@@ -162,11 +162,7 @@ fn unreadable_secrets_are_reported_and_never_written_over() {
     state.deliver(
         cx,
         1000,
-        tcode_protocol::ClientPayload::Subscribe(Subscription {
-            topic: Topic::Providers,
-            after: None,
-            known_index: None,
-        }),
+        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::Providers)),
     );
     cx.run_until_parked();
     let unreadable = cx

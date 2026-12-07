@@ -2,10 +2,7 @@ use super::*;
 use tcode_protocol::{SpaceApproval, SpacePolicy};
 
 pub(crate) fn policy_error(message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: "space_policy".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("space_policy", message)
 }
 
 impl AppState {

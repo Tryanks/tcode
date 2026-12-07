@@ -2,6 +2,128 @@ use super::*;
 use agent::{ApprovalDecision, ApprovalKind, FileChangeKind, RewindMode};
 use serde_json::json;
 
+fn at(ts: u64, event: AgentEvent) -> StoredEvent {
+    StoredEvent {
+        origin: None,
+        author: None,
+        ts: Some(ts),
+        event,
+        elided: None,
+    }
+}
+
+fn item(id: &str, content: ItemContent) -> ThreadItem {
+    ThreadItem {
+        id: id.into(),
+        parent_item_id: None,
+        content,
+    }
+}
+
+fn started(ts: u64, t: ThreadItem) -> StoredEvent {
+    at(ts, AgentEvent::ItemStarted(t))
+}
+
+fn updated(ts: u64, t: ThreadItem) -> StoredEvent {
+    at(ts, AgentEvent::ItemUpdated(t))
+}
+
+fn completed(ts: u64, t: ThreadItem) -> StoredEvent {
+    at(ts, AgentEvent::ItemCompleted(t))
+}
+
+fn command(id: &str, status: ItemStatus) -> ThreadItem {
+    item(
+        id,
+        ItemContent::CommandExecution {
+            command: "ls".into(),
+            input: Vec::new(),
+            output: String::new(),
+            exit_code: None,
+            status,
+        },
+    )
+}
+
+fn running(id: &str) -> ThreadItem {
+    command(id, ItemStatus::InProgress)
+}
+
+fn ran(id: &str) -> ThreadItem {
+    command(id, ItemStatus::Completed)
+}
+
+fn subagent(id: &str, status: ItemStatus) -> ThreadItem {
+    item(
+        id,
+        ItemContent::Subagent {
+            agent_type: "explore".into(),
+            description: "look around".into(),
+            status,
+            summary: None,
+            model: None,
+            effort: None,
+        },
+    )
+}
+
+fn user_msg(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::ItemCompleted(item(
+        id,
+        ItemContent::UserMessage {
+            text: text.into(),
+            attachments: Vec::new(),
+        },
+    ))
+}
+
+fn assistant(id: &str, text: &str) -> AgentEvent {
+    AgentEvent::ItemCompleted(item(
+        id,
+        ItemContent::AssistantMessage {
+            text: text.into(),
+            summarized: false,
+        },
+    ))
+}
+
+fn web_search(id: &str) -> ThreadItem {
+    item(
+        id,
+        ItemContent::WebSearch {
+            query: "rust union of intervals".into(),
+        },
+    )
+}
+
+fn other_item(id: &str) -> ThreadItem {
+    item(
+        id,
+        ItemContent::Other {
+            provider_kind: "customTool".into(),
+            summary: "doing something".into(),
+        },
+    )
+}
+
+fn turn_started() -> AgentEvent {
+    AgentEvent::TurnStarted {
+        turn_id: "turn-1".into(),
+    }
+}
+
+fn turn_completed() -> AgentEvent {
+    AgentEvent::TurnCompleted {
+        turn_id: "turn-1".into(),
+        status: TurnStatus::Completed,
+        usage: None,
+    }
+}
+
+fn timing_of(events: Vec<StoredEvent>) -> Option<TurnTiming> {
+    Timeline::fold_events(events).turns[0].timing
+}
+
 #[test]
 fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
     let item = |id: &str, content| ThreadItem {
@@ -136,10 +258,9 @@ fn latest_activity_follows_item_starts_and_clears_when_the_turn_ends() {
 #[test]
 fn latest_activity_takes_what_an_update_names_and_clips_it() {
     let call = |input| {
-        AgentEvent::ItemUpdated(ThreadItem {
-            id: "call".into(),
-            parent_item_id: None,
-            content: ItemContent::ToolCall {
+        AgentEvent::ItemUpdated(item(
+            "call",
+            ItemContent::ToolCall {
                 image_reads: Vec::new(),
                 name: "bash".into(),
                 input,
@@ -147,7 +268,7 @@ fn latest_activity_takes_what_an_update_names_and_clips_it() {
                 status: ItemStatus::InProgress,
                 family: None,
             },
-        })
+        ))
     };
     let mut timeline = Timeline::default();
     for event in [
@@ -217,13 +338,12 @@ fn latest_activity_prefers_an_earlier_in_progress_command_over_interim_prose() {
             Some(long_cmd.clone()),
         ),
         (
-            AgentEvent::ItemStarted(ThreadItem {
-                id: "thought".into(),
-                parent_item_id: None,
-                content: ItemContent::Reasoning {
+            AgentEvent::ItemStarted(item(
+                "thought",
+                ItemContent::Reasoning {
                     text: "Checking progress".into(),
                 },
-            }),
+            )),
             Some(LatestActivity::Thinking),
         ),
         (
@@ -295,12 +415,13 @@ fn an_item_seen_starting_keeps_when_it_finished() {
 #[test]
 fn a_plan_streams_into_one_entry_and_feedback_on_it_reads_as_the_users_words() {
     let mut timeline = Timeline::default();
-    let plan = |markdown: &str| ThreadItem {
-        id: "plan-1".into(),
-        parent_item_id: None,
-        content: ItemContent::Plan {
-            markdown: markdown.into(),
-        },
+    let plan = |markdown: &str| {
+        item(
+            "plan-1",
+            ItemContent::Plan {
+                markdown: markdown.into(),
+            },
+        )
     };
     for event in [
         AgentEvent::TurnStarted {
@@ -349,17 +470,6 @@ fn a_plan_streams_into_one_entry_and_feedback_on_it_reads_as_the_users_words() {
             ] if markdown == "# Plan\n\n1. Step" && text == "Split step one"),
         "{contents:?}"
     );
-}
-
-fn user_msg(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::UserMessage {
-            text: text.into(),
-            attachments: Vec::new(),
-        },
-    })
 }
 
 #[test]
@@ -804,10 +914,9 @@ fn completed_file_snapshot_keeps_diff_from_started_snapshot() {
     let path = "/tmp/tcode-outside-workspace.txt";
     let timeline = Timeline::fold_events([
         user_msg("user-1", "write it"),
-        AgentEvent::ItemStarted(ThreadItem {
-            id: "write-external".into(),
-            parent_item_id: None,
-            content: ItemContent::FileChange {
+        AgentEvent::ItemStarted(item(
+            "write-external",
+            ItemContent::FileChange {
                 changes: vec![FileChange {
                     path: path.into(),
                     kind: FileChangeKind::Create,
@@ -817,11 +926,10 @@ fn completed_file_snapshot_keeps_diff_from_started_snapshot() {
                 output: None,
                 command: None,
             },
-        }),
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "write-external".into(),
-            parent_item_id: None,
-            content: ItemContent::FileChange {
+        )),
+        AgentEvent::ItemCompleted(item(
+            "write-external",
+            ItemContent::FileChange {
                 changes: vec![FileChange {
                     path: path.into(),
                     kind: FileChangeKind::Create,
@@ -831,7 +939,7 @@ fn completed_file_snapshot_keeps_diff_from_started_snapshot() {
                 output: None,
                 command: None,
             },
-        }),
+        )),
     ]);
 
     let change_set = timeline.turns[0]
@@ -850,10 +958,9 @@ fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
         AgentEvent::TurnStarted {
             turn_id: "turn-1".into(),
         },
-        AgentEvent::ItemCompleted(ThreadItem {
-            id: "edit-1".into(),
-            parent_item_id: None,
-            content: ItemContent::FileChange {
+        AgentEvent::ItemCompleted(item(
+            "edit-1",
+            ItemContent::FileChange {
                 changes: vec![FileChange {
                     path: "src/lib.rs".into(),
                     kind: FileChangeKind::Modify,
@@ -863,7 +970,7 @@ fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
                 output: None,
                 command: None,
             },
-        }),
+        )),
     ]);
 
     timeline.apply_at(
@@ -880,10 +987,9 @@ fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
     );
     timeline.apply_at(
         None,
-        &AgentEvent::ItemCompleted(ThreadItem {
-            id: "edit-2".into(),
-            parent_item_id: None,
-            content: ItemContent::FileChange {
+        &AgentEvent::ItemCompleted(item(
+            "edit-2",
+            ItemContent::FileChange {
                 changes: vec![FileChange {
                     path: "late.txt".into(),
                     kind: FileChangeKind::Create,
@@ -893,7 +999,7 @@ fn exact_turn_snapshot_replaces_partial_operations_and_survives_late_items() {
                 output: None,
                 command: None,
             },
-        }),
+        )),
     );
 
     let change_set = timeline.turns[0].changes.as_ref().unwrap();
@@ -1118,10 +1224,9 @@ fn streamed_item_snapshots_preserve_partial_text_and_accept_rewrites() {
         DeltaKind::CommandOutput,
     ] {
         let snapshot = |text: &str| {
-            AgentEvent::ItemUpdated(ThreadItem {
-                id: "msg".into(),
-                parent_item_id: None,
-                content: match kind {
+            AgentEvent::ItemUpdated(item(
+                "msg",
+                match kind {
                     DeltaKind::AssistantText => ItemContent::AssistantMessage {
                         text: text.into(),
                         summarized: false,
@@ -1135,7 +1240,7 @@ fn streamed_item_snapshots_preserve_partial_text_and_accept_rewrites() {
                         status: ItemStatus::Completed,
                     },
                 },
-            })
+            ))
         };
         let mut timeline = Timeline::fold_events([
             AgentEvent::Delta {
@@ -1485,10 +1590,9 @@ fn errors_and_session_close_fold_into_timeline() {
 
 #[test]
 fn parented_items_are_dropped_while_subagent_spawn_status_merges() {
-    let spawn = ThreadItem {
-        id: "spawn".into(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
+    let spawn = item(
+        "spawn",
+        ItemContent::Subagent {
             agent_type: "general-purpose".into(),
             description: "Ping test".into(),
             status: ItemStatus::InProgress,
@@ -1496,7 +1600,7 @@ fn parented_items_are_dropped_while_subagent_spawn_status_merges() {
             model: Some("opus".into()),
             effort: None,
         },
-    };
+    );
     let child = ThreadItem {
         id: "spawn:user-1".into(),
         parent_item_id: Some("spawn".into()),
@@ -1542,115 +1646,6 @@ fn a_stored_user_message_with_a_context_length_reads_as_its_whole_text() {
     let timeline = Timeline::fold_events([event]);
     assert!(matches!(&timeline.entries[0].content,
             EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "PREFIX\n\nvisible"));
-}
-
-fn at(ts: u64, event: AgentEvent) -> StoredEvent {
-    StoredEvent {
-        origin: None,
-        author: None,
-        ts: Some(ts),
-        event,
-        elided: None,
-    }
-}
-
-fn started(ts: u64, item: ThreadItem) -> StoredEvent {
-    at(ts, AgentEvent::ItemStarted(item))
-}
-
-fn updated(ts: u64, item: ThreadItem) -> StoredEvent {
-    at(ts, AgentEvent::ItemUpdated(item))
-}
-
-fn completed(ts: u64, item: ThreadItem) -> StoredEvent {
-    at(ts, AgentEvent::ItemCompleted(item))
-}
-
-fn command(id: &str, status: ItemStatus) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::CommandExecution {
-            command: "ls".into(),
-            input: Vec::new(),
-            output: String::new(),
-            exit_code: None,
-            status,
-        },
-    }
-}
-
-fn running(id: &str) -> ThreadItem {
-    command(id, ItemStatus::InProgress)
-}
-
-fn ran(id: &str) -> ThreadItem {
-    command(id, ItemStatus::Completed)
-}
-
-fn subagent(id: &str, status: ItemStatus) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::Subagent {
-            agent_type: "explore".into(),
-            description: "look around".into(),
-            status,
-            summary: None,
-            model: None,
-            effort: None,
-        },
-    }
-}
-
-fn assistant(id: &str, text: &str) -> AgentEvent {
-    AgentEvent::ItemCompleted(ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    })
-}
-
-fn web_search(id: &str) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::WebSearch {
-            query: "rust union of intervals".into(),
-        },
-    }
-}
-
-fn other_item(id: &str) -> ThreadItem {
-    ThreadItem {
-        id: id.into(),
-        parent_item_id: None,
-        content: ItemContent::Other {
-            provider_kind: "customTool".into(),
-            summary: "doing something".into(),
-        },
-    }
-}
-
-fn turn_started() -> AgentEvent {
-    AgentEvent::TurnStarted {
-        turn_id: "turn-1".into(),
-    }
-}
-
-fn turn_completed() -> AgentEvent {
-    AgentEvent::TurnCompleted {
-        turn_id: "turn-1".into(),
-        status: TurnStatus::Completed,
-        usage: None,
-    }
-}
-
-fn timing_of(events: Vec<StoredEvent>) -> Option<TurnTiming> {
-    Timeline::fold_events(events).turns[0].timing
 }
 
 #[test]
@@ -2002,40 +1997,25 @@ fn served_model_change_sets_turn_meta_and_adds_one_divider() {
 fn streamed_deltas_follow_background_items_and_keep_reused_replies_in_their_turns() {
     let turn = |n: u64| {
         [
-            StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(n * 10),
-                event: user_msg(&format!("user-{n}"), "go"),
-                elided: None,
-            },
-            StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(n * 10 + 1),
-                event: AgentEvent::TurnStarted {
+            at(n * 10, user_msg(&format!("user-{n}"), "go")),
+            at(
+                n * 10 + 1,
+                AgentEvent::TurnStarted {
                     turn_id: format!("turn-{n}"),
                 },
-                elided: None,
-            },
-            StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(n * 10 + 2),
-                event: assistant_delta("pi-assistant-0:0", &format!("text {n}")),
-                elided: None,
-            },
-            StoredEvent {
-                origin: None,
-                author: None,
-                ts: Some(n * 10 + 3),
-                event: AgentEvent::TurnCompleted {
+            ),
+            at(
+                n * 10 + 2,
+                assistant_delta("pi-assistant-0:0", &format!("text {n}")),
+            ),
+            at(
+                n * 10 + 3,
+                AgentEvent::TurnCompleted {
                     turn_id: format!("turn-{n}"),
                     status: TurnStatus::Completed,
                     usage: None,
                 },
-                elided: None,
-            },
+            ),
         ]
     };
     let mut log = Vec::new();
@@ -2185,43 +2165,27 @@ fn a_restarted_provider_reusing_an_earlier_turns_item_ids_keeps_both_turns_repli
 
 #[test]
 fn synthetic_entry_ids_do_not_depend_on_how_much_earlier_history_is_folded() {
-    let error = |ts: u64| StoredEvent {
-        origin: None,
-        author: None,
-        ts: Some(ts),
-        event: AgentEvent::Error {
-            message: format!("boom {ts}"),
-            fatal: false,
-        },
-        elided: None,
+    let error = |ts: u64| {
+        at(
+            ts,
+            AgentEvent::Error {
+                message: format!("boom {ts}"),
+                fatal: false,
+            },
+        )
     };
     let log = [
-        StoredEvent {
-            origin: None,
-            author: None,
-            ts: Some(1),
-            event: user_msg("user-1", "go"),
-            elided: None,
-        },
+        at(1, user_msg("user-1", "go")),
         error(2),
-        StoredEvent {
-            origin: None,
-            author: None,
-            ts: Some(3),
-            event: AgentEvent::TurnCompleted {
+        at(
+            3,
+            AgentEvent::TurnCompleted {
                 turn_id: "turn-1".into(),
                 status: TurnStatus::Failed,
                 usage: None,
             },
-            elided: None,
-        },
-        StoredEvent {
-            origin: None,
-            author: None,
-            ts: Some(4),
-            event: user_msg("user-2", "again"),
-            elided: None,
-        },
+        ),
+        at(4, user_msg("user-2", "again")),
         error(5),
         error(5),
     ];

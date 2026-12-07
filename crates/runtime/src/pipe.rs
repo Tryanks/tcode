@@ -175,10 +175,7 @@ impl SpawnedHost {
 
 #[cfg(any(test, feature = "test-support"))]
 fn transport_error(error: impl std::fmt::Display) -> ProtocolError {
-    ProtocolError {
-        code: "transport_closed".into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new("transport_closed", error.to_string())
 }
 
 struct RunningHost;
@@ -469,10 +466,10 @@ pub(crate) fn handle_client_message(
                                 code: "store_flush_failed".into(),
                                 message,
                             }),
-                            Err(error) => Err(ProtocolError {
-                                code: "store_barrier_closed".into(),
-                                message: error.to_string(),
-                            }),
+                            Err(error) => Err(ProtocolError::new(
+                                "store_barrier_closed",
+                                error.to_string(),
+                            )),
                         };
                         response_cx.send_message(HostMessage::Ack { id, result });
                     });
@@ -528,6 +525,15 @@ enum CommandOutcome {
     Immediate(Result<CommandResponse, ProtocolError>),
     StoreBarrier(smol::channel::Receiver<Result<(), String>>),
     Pending(crate::host::HostTask<Result<CommandResponse, ProtocolError>>),
+}
+
+fn pending_unit(
+    cx: &HostCx,
+    task: crate::host::HostTask<Result<(), ProtocolError>>,
+) -> CommandOutcome {
+    CommandOutcome::Pending(
+        cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
+    )
 }
 
 fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> CommandOutcome {
@@ -923,9 +929,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             move_files,
         } => {
             let task = app.set_project_root(&project_id, root, move_files, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, task);
         }
         Command::StartScratchDraft => {
             let task = app.start_scratch_draft(cx);
@@ -975,9 +979,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             op,
         } => {
             let task = app.control_remote_child(&session_id, &machine, &thread_id, op, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, task);
         }
         Command::SetAutoSettle {
             session_id,
@@ -1003,18 +1005,18 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         Command::ForkThread { id, at: None } => match app.fork_thread(&id, cx) {
             Ok(forked) => response = CommandResponse::SessionId(Some(forked)),
             Err(refusal) => {
-                return CommandOutcome::Immediate(Err(ProtocolError {
-                    code: "fork_unavailable".into(),
-                    message: refusal.into(),
-                }));
+                return CommandOutcome::Immediate(Err(ProtocolError::new(
+                    "fork_unavailable",
+                    refusal,
+                )));
             }
         },
         Command::ForkThread { id, at: Some(at) } => {
             let Some(forked) = app.fork_thread_at(&id, &at, cx) else {
-                return CommandOutcome::Immediate(Err(ProtocolError {
-                    code: "fork_unavailable".into(),
-                    message: "This thread cannot be forked through that turn now.".into(),
-                }));
+                return CommandOutcome::Immediate(Err(ProtocolError::new(
+                    "fork_unavailable",
+                    "This thread cannot be forked through that turn now.",
+                )));
             };
             response = CommandResponse::SessionId(Some(forked));
         }
@@ -1024,9 +1026,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             cwd,
         } => {
             let moved = app.move_session(session_id, project_id, cwd, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { moved.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, moved);
         }
         Command::MergeWorktree { session_id } => {
             app.merge_worktree(&session_id, cx);
@@ -1036,15 +1036,11 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             remove_worktree,
         } => {
             let uploads = app.delete_session(&session_id, remove_worktree, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { uploads.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, uploads);
         }
         Command::DeleteProject { project_id } => {
             let uploads = app.delete_project(&project_id, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { uploads.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, uploads);
         }
         Command::MoveProject {
             project_id,
@@ -1053,21 +1049,15 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             include_ignored,
         } => {
             let task = app.move_project(&project_id, &machine, &root, include_ignored, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, task);
         }
         Command::ResumeProjectMove { project_id } => {
             let task = app.resume_project_move(&project_id, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, task);
         }
         Command::CancelProjectMove { project_id, force } => {
             let task = app.cancel_project_move(&project_id, force, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { task.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, task);
         }
         Command::MarkSessionUnread { session_id } => app.mark_session_unread(&session_id, cx),
         Command::MarkSessionRead {
@@ -1238,9 +1228,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         }
         Command::RefreshCollaborationTemplates => {
             let refreshed = app.refresh_collaboration_templates(cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { refreshed.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, refreshed);
         }
         Command::SetActiveOption {
             session_id,
@@ -1252,9 +1240,7 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
         }
         Command::LoadBranches { session_id } => {
             let loaded = app.load_branches(&session_id, cx);
-            return CommandOutcome::Pending(
-                cx.spawn_background(async move { loaded.await.map(|()| CommandResponse::Unit) }),
-            );
+            return pending_unit(cx, loaded);
         }
         Command::CheckoutBranch { session_id, branch } => {
             app.checkout_branch(&session_id, branch, cx);
@@ -1282,9 +1268,11 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
                 };
                 app.rewind_turn(&session_id, at, mode, client_id, cx)
                     .map(|_| CommandResponse::Unit)
-                    .ok_or_else(|| ProtocolError {
-                        code: "rewind_unavailable".into(),
-                        message: "This turn cannot be restored now.".into(),
+                    .ok_or_else(|| {
+                        ProtocolError::new(
+                            "rewind_unavailable",
+                            "This turn cannot be restored now.",
+                        )
                     })
             };
             let Some(settled) = app.timeline_settled(&target) else {
@@ -1293,13 +1281,12 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
             let host_cx = cx.clone();
             return CommandOutcome::Pending(cx.spawn_background(async move {
                 let _ = settled.recv().await;
-                host_cx
-                    .enqueue_and_wait(rewind)
-                    .await
-                    .map_err(|()| ProtocolError {
-                        code: "host_stopped".into(),
-                        message: "The host stopped before the rewind could start.".into(),
-                    })?
+                host_cx.enqueue_and_wait(rewind).await.map_err(|()| {
+                    ProtocolError::new(
+                        "host_stopped",
+                        "The host stopped before the rewind could start.",
+                    )
+                })?
             }));
         }
         Command::PreviewRewind {
@@ -1320,9 +1307,8 @@ fn dispatch_command(app: &mut AppState, cx: &mut HostCx, command: Command) -> Co
                     .recv()
                     .await
                     .map(CommandResponse::RewindPreview)
-                    .map_err(|error| ProtocolError {
-                        code: "rewind_preview_unanswered".into(),
-                        message: error.to_string(),
+                    .map_err(|error| {
+                        ProtocolError::new("rewind_preview_unanswered", error.to_string())
                     })
             }));
         }
@@ -1362,14 +1348,29 @@ fn after_timeline_settles(
     let host_cx = cx.clone();
     CommandOutcome::Pending(cx.spawn_background(async move {
         let _ = settled.recv().await;
-        host_cx
-            .enqueue_and_wait(switch)
-            .await
-            .map_err(|()| ProtocolError {
-                code: "host_stopped".into(),
-                message: "The host stopped before the model could change.".into(),
-            })?
+        host_cx.enqueue_and_wait(switch).await.map_err(|()| {
+            ProtocolError::new(
+                "host_stopped",
+                "The host stopped before the model could change.",
+            )
+        })?
     }))
+}
+
+fn query_value<T: Send + 'static>(
+    cx: &HostCx,
+    value: Result<T, ProtocolError>,
+) -> crate::host::HostTask<Result<T, ProtocolError>> {
+    cx.spawn_background(async move { value })
+}
+
+fn unblock_io<T: Send + 'static>(
+    cx: &HostCx,
+    work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+    map: impl FnOnce(T) -> QueryResponse + Send + 'static,
+) -> crate::host::HostTask<Result<QueryResponse, ProtocolError>> {
+    let task = cx.unblock(work);
+    cx.spawn_background(async move { task.await.map(map).map_err(io_protocol_error) })
 }
 
 fn dispatch_query(
@@ -1384,18 +1385,20 @@ fn dispatch_query(
             before,
             limit,
         } => app.session_history_page(&session_id, before, limit, policy.line_limit(), cx),
-        Query::Hosting { .. } => cx.spawn_background(async {
-            Err(ProtocolError {
-                code: "unsupported".into(),
-                message: "this host has no remote hosting controls".into(),
-            })
-        }),
-        Query::ComputerUsePermissions => cx.spawn_background(async {
+        Query::Hosting { .. } => query_value(
+            cx,
+            Err(ProtocolError::new(
+                "unsupported",
+                "this host has no remote hosting controls",
+            )),
+        ),
+        Query::ComputerUsePermissions => query_value(
+            cx,
             Ok(QueryResponse::ComputerUsePermissions(
                 computer_use_mcp::permissions::host_status(),
-            ))
-        }),
-        Query::Ping => cx.spawn_background(async { Ok(QueryResponse::Pong) }),
+            )),
+        ),
+        Query::Ping => query_value(cx, Ok(QueryResponse::Pong)),
         Query::ListActiveWorkspace { session_id } => app.list_workspace(&session_id, cx),
         Query::ScanExternalHistory => {
             let task = app.scan_external_history(cx);
@@ -1409,10 +1412,7 @@ fn dispatch_query(
             cx.spawn_background(async move {
                 task.await
                     .map(QueryResponse::CommitMessage)
-                    .map_err(|message| ProtocolError {
-                        code: "commit_message_failed".into(),
-                        message,
-                    })
+                    .map_err(|message| ProtocolError::new("commit_message_failed", message))
             })
         }
         Query::LoadGitDiff {
@@ -1426,27 +1426,24 @@ fn dispatch_query(
             });
             cx.spawn_background(async move { Ok(QueryResponse::GitDiff(task.await)) })
         }
-        Query::BrowseIconImages { directory } => {
-            let task = cx.unblock(move || tcode_services::project_icons::browse(&directory));
-            cx.spawn_background(async move { task.await.map_err(io_protocol_error) })
-        }
+        Query::BrowseIconImages { directory } => unblock_io(
+            cx,
+            move || tcode_services::project_icons::browse(&directory),
+            std::convert::identity,
+        ),
         Query::BrowseDirectories { path } => {
             let directories = app.user_directories().clone();
-            let task = cx.unblock(move || directories.browse_directories(&path));
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::Directories)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || directories.browse_directories(&path),
+                QueryResponse::Directories,
+            )
         }
-        Query::ReadIconImage { path } => {
-            let task = cx.unblock(move || tcode_services::project_icons::thumbnail(&path));
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::FileBytes)
-                    .map_err(io_protocol_error)
-            })
-        }
+        Query::ReadIconImage { path } => unblock_io(
+            cx,
+            move || tcode_services::project_icons::thumbnail(&path),
+            QueryResponse::FileBytes,
+        ),
         Query::ReadImagePreview {
             path,
             pixels,
@@ -1454,30 +1451,25 @@ fn dispatch_query(
         } => app.image_preview(path, pixels, cover, cx),
         Query::ReadProjectIcon { project_id, pixels } => {
             let project = app.projects.iter().find(|p| p.id == project_id).cloned();
-            let task = cx.unblock(move || {
-                let project = project.ok_or_else(|| std::io::Error::other("unknown project"))?;
-                tcode_services::project_icons::read_project_icon(&project, pixels)
-            });
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::FileBytes)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || {
+                    let project =
+                        project.ok_or_else(|| std::io::Error::other("unknown project"))?;
+                    tcode_services::project_icons::read_project_icon(&project, pixels)
+                },
+                QueryResponse::FileBytes,
+            )
         }
         Query::ReadFilePreview { path } => {
-            let task = cx.unblock(move || {
-                tcode_services::user_files::read_bounded(
-                    &path,
-                    policy
-                        .read_limit(Some(tcode_services::git::MAX_FILE_TEXT_BYTES))
-                        .unwrap(),
-                )
-            });
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::FileBytes)
-                    .map_err(io_protocol_error)
-            })
+            let limit = policy
+                .read_limit(Some(tcode_services::git::MAX_FILE_TEXT_BYTES))
+                .unwrap();
+            unblock_io(
+                cx,
+                move || tcode_services::user_files::read_bounded(&path, limit),
+                QueryResponse::FileBytes,
+            )
         }
         Query::ReadFileBytes { path, max_bytes } => {
             let max_bytes = policy.read_limit(max_bytes);
@@ -1488,10 +1480,7 @@ fn dispatch_query(
             cx.spawn_background(async move {
                 task.await.map(QueryResponse::FileBytes).map_err(|error| {
                     if error.kind() == std::io::ErrorKind::FileTooLarge {
-                        ProtocolError {
-                            code: "file_too_large".into(),
-                            message: error.to_string(),
-                        }
+                        ProtocolError::new("file_too_large", error.to_string())
                     } else {
                         io_protocol_error(error)
                     }
@@ -1502,48 +1491,43 @@ fn dispatch_query(
             if bytes.len() as u64 > tcode_core::attachments::MAX_BYTES
                 || !app.accepts_attachment(&dir, &ext)
             {
-                return cx.spawn_background(async {
-                    Err(ProtocolError {
-                        code: "invalid_attachment".into(),
-                        message: "attachment too large or outside the host's attachments directory"
-                            .into(),
-                    })
-                });
+                return query_value(
+                    cx,
+                    Err(ProtocolError::new(
+                        "invalid_attachment",
+                        "attachment too large or outside the host's attachments directory",
+                    )),
+                );
             }
-            let task = cx.unblock(move || AppState::save_attachment_to_dir(&dir, &bytes, &ext));
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::SavedAttachment)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || AppState::save_attachment_to_dir(&dir, &bytes, &ext),
+                QueryResponse::SavedAttachment,
+            )
         }
-        Query::RemoveUserFile { path } => {
-            let task = cx.unblock(move || std::fs::remove_file(&path));
-            cx.spawn_background(async move {
-                task.await
-                    .map(|()| QueryResponse::UserFileRemoved)
-                    .map_err(io_protocol_error)
-            })
-        }
+        Query::RemoveUserFile { path } => unblock_io(
+            cx,
+            move || std::fs::remove_file(&path),
+            |()| QueryResponse::UserFileRemoved,
+        ),
         Query::BeginUpload {
             session_id,
             name,
             size,
         } => {
             if size > tcode_core::attachments::MAX_UPLOAD_BYTES {
-                return cx.spawn_background(async { Err(upload_refused("file too large")) });
+                return query_value(cx, Err(upload_refused("file too large")));
             }
             if app.find_meta(&session_id).is_none() {
-                return cx.spawn_background(async { Err(upload_refused("unknown thread")) });
+                return query_value(cx, Err(upload_refused("unknown thread")));
             }
             let directories = app.user_directories().clone();
             let today = cx.clock().today();
-            let task = cx.unblock(move || directories.reserve_upload(&session_id, &name, today));
-            cx.spawn_background(async move {
-                task.await
-                    .map(QueryResponse::UploadBegun)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || directories.reserve_upload(&session_id, &name, today),
+                QueryResponse::UploadBegun,
+            )
         }
         Query::WriteUpload {
             session_id,
@@ -1555,26 +1539,23 @@ fn dispatch_query(
             if end > tcode_core::attachments::MAX_UPLOAD_BYTES
                 || !app.user_directories().is_upload_of(&session_id, &path)
             {
-                return cx.spawn_background(async { Err(upload_refused("not an open upload")) });
+                return query_value(cx, Err(upload_refused("not an open upload")));
             }
-            let task = cx
-                .unblock(move || tcode_services::user_files::append_upload(&path, offset, &bytes));
-            cx.spawn_background(async move {
-                task.await
-                    .map(|_| QueryResponse::UploadWritten)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || tcode_services::user_files::append_upload(&path, offset, &bytes),
+                |_| QueryResponse::UploadWritten,
+            )
         }
         Query::DiscardUpload { session_id, path } => {
             if !app.user_directories().is_upload_of(&session_id, &path) {
-                return cx.spawn_background(async { Err(upload_refused("not an upload")) });
+                return query_value(cx, Err(upload_refused("not an upload")));
             }
-            let task = cx.unblock(move || tcode_services::user_files::discard_upload(&path));
-            cx.spawn_background(async move {
-                task.await
-                    .map(|()| QueryResponse::UploadDiscarded)
-                    .map_err(io_protocol_error)
-            })
+            unblock_io(
+                cx,
+                move || tcode_services::user_files::discard_upload(&path),
+                |()| QueryResponse::UploadDiscarded,
+            )
         }
         Query::RenderThreadExport { session_id, format } => {
             app.render_thread_export(&session_id, format, cx)
@@ -1618,7 +1599,7 @@ fn dispatch_query(
         } => app.read_pull_request(&session_id, key, read, cx),
         Query::ArchivedSessions => {
             let archived = app.scoped_archived_sessions(&cx.principal);
-            cx.spawn_background(async move { Ok(QueryResponse::ArchivedSessions(archived)) })
+            query_value(cx, Ok(QueryResponse::ArchivedSessions(archived)))
         }
         Query::SettledSessions {
             scope,
@@ -1626,28 +1607,30 @@ fn dispatch_query(
             limit,
         } => {
             let page = app.settled_sessions(&cx.principal, &scope, before.as_ref(), limit as usize);
-            cx.spawn_background(async move { Ok(QueryResponse::SettledSessions(page)) })
+            query_value(cx, Ok(QueryResponse::SettledSessions(page)))
         }
         Query::FindSettledSessions { query, limit } => {
             let page = app.find_settled_sessions(&cx.principal, &query, limit as usize);
-            cx.spawn_background(async move { Ok(QueryResponse::SettledSessions(page)) })
+            query_value(cx, Ok(QueryResponse::SettledSessions(page)))
         }
-        Query::ThreadFamily { session_id } => {
-            let family = app
-                .thread_family(&cx.principal, &session_id)
-                .ok_or_else(|| ProtocolError {
-                    code: "thread_not_found".into(),
-                    message: format!("no thread {session_id} to read"),
-                });
-            cx.spawn_background(async move { family.map(QueryResponse::ThreadFamily) })
-        }
+        Query::ThreadFamily { session_id } => query_value(
+            cx,
+            app.thread_family(&cx.principal, &session_id)
+                .map(QueryResponse::ThreadFamily)
+                .ok_or_else(|| {
+                    ProtocolError::new(
+                        "thread_not_found",
+                        format!("no thread {session_id} to read"),
+                    )
+                }),
+        ),
         Query::ControlActivity { limit, filter } => {
             let activity = app.control_activity(&filter, limit as usize);
-            cx.spawn_background(async move { Ok(QueryResponse::ControlActivity(activity)) })
+            query_value(cx, Ok(QueryResponse::ControlActivity(activity)))
         }
         Query::CollaborationTemplates => {
             let templates = app.collaboration_templates();
-            cx.spawn_background(async move { Ok(QueryResponse::CollaborationTemplates(templates)) })
+            query_value(cx, Ok(QueryResponse::CollaborationTemplates(templates)))
         }
         Query::NativeMcpServers { profile_id } => {
             let servers = app.native_mcp_servers(profile_id, cx);
@@ -1655,10 +1638,7 @@ fn dispatch_query(
                 servers
                     .await
                     .map(QueryResponse::NativeMcpServers)
-                    .map_err(|message| ProtocolError {
-                        code: "native_mcp_unreadable".into(),
-                        message,
-                    })
+                    .map_err(|message| ProtocolError::new("native_mcp_unreadable", message))
             })
         }
         Query::Machine(request) => {
@@ -1667,11 +1647,12 @@ fn dispatch_query(
                 machine_name,
             } = cx.principal.clone()
             else {
-                return cx.spawn_background(async {
+                return query_value(
+                    cx,
                     Err(ProtocolError::out_of_scope(
                         "only another machine of the group sends machine requests",
-                    ))
-                });
+                    )),
+                );
             };
             let peer = crate::app::machines::MachinePeer {
                 id: machine_id,
@@ -1689,23 +1670,17 @@ fn dispatch_query(
         }
         Query::MovedThread { thread_id } => {
             let machine = app.moved_thread_machine(&thread_id).map(str::to_owned);
-            cx.spawn_background(async move { Ok(QueryResponse::MovedThread(machine)) })
+            query_value(cx, Ok(QueryResponse::MovedThread(machine)))
         }
     }
 }
 
 fn upload_refused(reason: &str) -> ProtocolError {
-    ProtocolError {
-        code: "invalid_upload".into(),
-        message: reason.into(),
-    }
+    ProtocolError::new("invalid_upload", reason)
 }
 
 fn io_protocol_error(error: std::io::Error) -> ProtocolError {
-    ProtocolError {
-        code: "io_error".into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new("io_error", error.to_string())
 }
 
 #[cfg(test)]
@@ -1888,13 +1863,9 @@ mod tests {
             .expect("append image");
         let host = spawn_host(store, HostServices::default()).expect("spawn host");
         let link = host.link();
-        link.subscribe(Subscription {
-            known_index: None,
-            after: None,
-            topic: Topic::SessionEvents {
-                session_id: meta.id.clone(),
-            },
-        })
+        link.subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: meta.id.clone(),
+        }))
         .expect("subscribe to the thread");
         let source = smol::block_on(host.open(
             tcode_protocol::Principal::Full,
@@ -2054,12 +2025,8 @@ mod tests {
         let session_topic = Topic::SessionEvents {
             session_id: meta.id.clone(),
         };
-        link.subscribe(tcode_protocol::Subscription {
-            known_index: None,
-            topic: session_topic.clone(),
-            after: None,
-        })
-        .expect("subscribe to the session");
+        link.subscribe(tcode_protocol::Subscription::new(session_topic.clone()))
+            .expect("subscribe to the session");
         next_event(&events, |event| {
             event.topic == session_topic
                 && matches!(event.event, ServerEvent::SessionSnapshot { .. })
@@ -2071,12 +2038,8 @@ mod tests {
             cols,
         };
         let subscribe = |topic: &Topic| {
-            link.subscribe(tcode_protocol::Subscription {
-                known_index: None,
-                topic: topic.clone(),
-                after: None,
-            })
-            .expect("subscribe to command output");
+            link.subscribe(tcode_protocol::Subscription::new(topic.clone()))
+                .expect("subscribe to command output");
         };
         let frame_of = |event: EventEnvelope| match event.event {
             ServerEvent::CommandOutputReplaced(frame) => *frame,
@@ -2196,12 +2159,8 @@ mod tests {
             TerminalColor::Indexed(2)
         );
 
-        link.unsubscribe(tcode_protocol::Subscription {
-            known_index: None,
-            topic: running.clone(),
-            after: None,
-        })
-        .expect("unsubscribe");
+        link.unsubscribe(tcode_protocol::Subscription::new(running.clone()))
+            .expect("unsubscribe");
         record(vec![delta("unseen\n")]);
         subscribe(&running);
         let resubscribed = next_event(&events, |event| event.topic == running);
@@ -2247,12 +2206,7 @@ mod tests {
                 }),
             ),
         ] {
-            link.subscribe(Subscription {
-                known_index: None,
-                topic: topic.clone(),
-                after: None,
-            })
-            .unwrap();
+            link.subscribe(Subscription::new(topic.clone())).unwrap();
             let mut snapshot = next_event(&events, |event| event.topic == topic);
             if let ServerEvent::ScopeSnapshot { host_unix_ms, .. } = &mut snapshot.event {
                 *host_unix_ms = 0;
@@ -2401,12 +2355,7 @@ mod tests {
         let topic = Topic::SessionEvents {
             session_id: "legacy-thread".into(),
         };
-        link.subscribe(Subscription {
-            known_index: None,
-            after: None,
-            topic: topic.clone(),
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(topic.clone())).unwrap();
         let snapshot = next_event(&stream, |event| {
             event.topic == topic && matches!(event.event, ServerEvent::SessionSnapshot { .. })
         });
@@ -2476,12 +2425,8 @@ mod tests {
         let link = host.link();
         let events = super::p4b_tests::observed_events(&link);
 
-        link.subscribe(Subscription {
-            known_index: None,
-            after: None,
-            topic: Topic::Index,
-        })
-        .expect("send subscription");
+        link.subscribe(Subscription::new(Topic::Index))
+            .expect("send subscription");
         let snapshot = next_event(&events, |event| {
             event.topic == Topic::Index && matches!(&event.event, ServerEvent::IndexSnapshot(_))
         });

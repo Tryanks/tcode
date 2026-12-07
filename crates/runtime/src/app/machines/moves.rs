@@ -20,10 +20,7 @@ pub(crate) const PROJECT_MOVING: &str = "project_moving";
 pub(crate) const THREAD_MOVED: &str = "thread_moved";
 
 fn refusal(code: &str, message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn host_stopped() -> ProtocolError {

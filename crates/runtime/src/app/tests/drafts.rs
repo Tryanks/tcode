@@ -144,13 +144,9 @@ fn only_a_loaded_conversation_marks_a_thread_read() {
         );
     });
 
-    let subscription = Subscription {
-        known_index: None,
-        topic: Topic::SessionEvents {
-            session_id: id.clone(),
-        },
-        after: None,
-    };
+    let subscription = Subscription::new(Topic::SessionEvents {
+        session_id: id.clone(),
+    });
     state.deliver(cx, 1, ClientPayload::Subscribe(subscription.clone()));
     state.deliver(cx, 2, ClientPayload::Unsubscribe(subscription));
     cx.run_until_parked();

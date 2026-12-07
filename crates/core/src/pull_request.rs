@@ -42,27 +42,34 @@ pub const UNKNOWN: HostTerms = HostTerms {
     checks_page: None,
 };
 
+fn strip_http_parts(value: &str) -> Option<Vec<&str>> {
+    let value = value.trim().split(['?', '#']).next()?;
+    let rest = value
+        .strip_prefix("https://")
+        .or_else(|| value.strip_prefix("http://"))?;
+    Some(rest.split('/').collect())
+}
+
+fn positive_pr_number(segment: &str) -> bool {
+    segment.parse::<u64>().is_ok_and(|number| number > 0)
+}
+
 pub const GITHUB: HostTerms = HostTerms {
     name: "GitHub",
     clis: "gh, gh stack",
     stacks: Some(("GitHub native stacks", STACKS_DOCS_URL)),
     merge_commands: &[("gh", "pr")],
     pull_request_url: |value| {
-        let value = value.split(['?', '#']).next().unwrap_or_default();
-        let Some(rest) = value
-            .strip_prefix("https://")
-            .or_else(|| value.strip_prefix("http://"))
-        else {
+        let Some(parts) = strip_http_parts(value) else {
             return false;
         };
-        let parts: Vec<_> = rest.split('/').collect();
         let [host, owner, repository, "pull", number, ..] = parts.as_slice() else {
             return false;
         };
         !host.is_empty()
             && !owner.is_empty()
             && !repository.is_empty()
-            && number.parse::<u64>().is_ok_and(|number| number > 0)
+            && positive_pr_number(number)
     },
     named_by_host: false,
     mark: "icons/github.svg",
@@ -88,24 +95,16 @@ pub const GITEA: HostTerms = HostTerms {
 };
 
 fn forgejo_pull_request_url(value: &str) -> bool {
-    let value = value.split(['?', '#']).next().unwrap_or_default();
-    let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    else {
+    let Some(parts) = strip_http_parts(value) else {
         return false;
     };
-    let parts: Vec<_> = rest.split('/').collect();
     parts.iter().enumerate().any(|(index, part)| {
         *part == "pulls"
             && index >= 3
             && !parts[0].is_empty()
             && !parts[index - 2].is_empty()
             && !parts[index - 1].is_empty()
-            && parts
-                .get(index + 1)
-                .and_then(|number| number.parse::<u64>().ok())
-                .is_some_and(|number| number > 0)
+            && parts.get(index + 1).is_some_and(|n| positive_pr_number(n))
     })
 }
 
@@ -122,14 +121,9 @@ pub const GITLAB: HostTerms = HostTerms {
 };
 
 fn gitlab_pull_request_url(value: &str) -> bool {
-    let value = value.split(['?', '#']).next().unwrap_or_default();
-    let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    else {
+    let Some(parts) = strip_http_parts(value) else {
         return false;
     };
-    let parts: Vec<_> = rest.split('/').collect();
     parts.iter().enumerate().any(|(index, part)| {
         let project = if index >= 1 && parts[index - 1] == "-" {
             index - 1
@@ -140,10 +134,7 @@ fn gitlab_pull_request_url(value: &str) -> bool {
             && project >= 3
             && !parts[0].is_empty()
             && parts[1..project].iter().all(|part| !part.is_empty())
-            && parts
-                .get(index + 1)
-                .and_then(|number| number.parse::<u64>().ok())
-                .is_some_and(|number| number > 0)
+            && parts.get(index + 1).is_some_and(|n| positive_pr_number(n))
     })
 }
 
@@ -160,21 +151,16 @@ pub const BITBUCKET: HostTerms = HostTerms {
 };
 
 fn bitbucket_pull_request_url(value: &str) -> bool {
-    let value = value.split(['?', '#']).next().unwrap_or_default();
-    let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    else {
+    let Some(parts) = strip_http_parts(value) else {
         return false;
     };
-    let parts: Vec<_> = rest.split('/').collect();
     let [host, workspace, repository, "pull-requests", number, ..] = parts.as_slice() else {
         return false;
     };
     host.eq_ignore_ascii_case(HostKind::Bitbucket.public_host())
         && !workspace.is_empty()
         && !repository.is_empty()
-        && number.parse::<u64>().is_ok_and(|number| number > 0)
+        && positive_pr_number(number)
 }
 
 pub const AZURE: HostTerms = HostTerms {
@@ -190,25 +176,21 @@ pub const AZURE: HostTerms = HostTerms {
 };
 
 pub fn azure_pull_request(value: &str) -> Option<(String, String, String, u64)> {
-    let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?;
-    let parts: Vec<_> = rest.split('/').collect();
+    let parts = strip_http_parts(value)?;
     let (organization, path) = match parts.as_slice() {
         [host, organization, path @ ..] if host.eq_ignore_ascii_case(AZURE_HOST) => {
             (*organization, path)
         }
         [host, path @ ..] => {
-            let host = host.to_ascii_lowercase();
-            let organization = host.strip_suffix(".visualstudio.com")?;
+            let host_lower = host.to_ascii_lowercase();
+            let organization = host_lower.strip_suffix(".visualstudio.com")?;
             let path = match path {
                 [collection, path @ ..] if collection.eq_ignore_ascii_case("defaultcollection") => {
                     path
                 }
                 path => path,
             };
-            (&rest[..organization.len()], path)
+            (&host[..organization.len()], path)
         }
         _ => return None,
     };

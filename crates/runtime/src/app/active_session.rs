@@ -235,29 +235,13 @@ impl ActiveSession {
             return self
                 .provider_options
                 .iter()
-                .find(|option| {
-                    matches!(
-                        option,
-                        OptionDescriptor::Select {
-                            role: agent::OptionRole::Permission,
-                            ..
-                        } | OptionDescriptor::Boolean {
-                            role: agent::OptionRole::Permission,
-                            ..
-                        }
-                    )
-                })
+                .find(|option| option.role() == agent::OptionRole::Permission)
                 .cloned();
         };
-        let id = match &descriptor {
-            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
-        };
+        let id = descriptor.id();
         self.provider_options
             .iter()
-            .find(|option| match option {
-                OptionDescriptor::Select { id: option_id, .. }
-                | OptionDescriptor::Boolean { id: option_id, .. } => option_id == id,
-            })
+            .find(|option| option.id() == id)
             .cloned()
             .or(Some(descriptor))
     }
@@ -267,11 +251,7 @@ impl ActiveSession {
             return false;
         }
         let permission = self.permission_descriptor();
-        let permission_id = permission.as_ref().map(|descriptor| match descriptor {
-            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => {
-                id.as_str()
-            }
-        });
+        let permission_id = permission.as_ref().map(OptionDescriptor::id);
         permission.as_ref().is_some_and(|descriptor| {
             let default = descriptor.default_value();
             let value = |selections: &[OptionSelection]| {
@@ -297,11 +277,7 @@ impl ActiveSession {
             return permission_restart;
         }
         let permission = self.permission_descriptor();
-        let permission_id = permission.as_ref().map(|descriptor| match descriptor {
-            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => {
-                id.as_str()
-            }
-        });
+        let permission_id = permission.as_ref().map(OptionDescriptor::id);
         let ignore_effort = self.meta.provider.caps().per_turn_effort;
         let model_selections = |selections: &[OptionSelection]| {
             let selections: Vec<_> = selections

@@ -8,10 +8,7 @@ use crate::app::control::{Answer, Caller, RemoteCaller};
 use crate::app::*;
 
 fn refused(message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: "refused".into(),
-        message: message.into(),
-    }
+    ProtocolError::new("refused", message)
 }
 
 fn failed(message: String) -> ProtocolError {

@@ -151,10 +151,7 @@ impl AppState {
         let host = cx.clone();
         cx.spawn_background(async move {
             if !given {
-                return Err(ProtocolError {
-                    code: "collaboration_needs_control".into(),
-                    message: "The decision model writes a guide through tcode_control, which this thread would not be given.".into(),
-                });
+                return Err(ProtocolError::new("collaboration_needs_control", "The decision model writes a guide through tcode_control, which this thread would not be given."));
             }
             let id = draft.await?;
             let opened = id.clone();
@@ -172,10 +169,7 @@ impl AppState {
                 }
             })
             .await
-            .map_err(|()| ProtocolError {
-                code: "transport_closed".into(),
-                message: "Host stopped before opening the thread.".into(),
-            })?;
+            .map_err(|()| ProtocolError::new("transport_closed", "Host stopped before opening the thread."))?;
             Ok(id)
         })
     }

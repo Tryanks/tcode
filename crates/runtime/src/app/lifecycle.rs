@@ -252,10 +252,7 @@ impl AppState {
                             resident.runtime = Runtime::Live(commands.clone());
                             resident._pump = Some(pump);
                             if let Some(descriptor) = resident.permission_descriptor() {
-                                let id = match &descriptor {
-                                    OptionDescriptor::Select { id, .. }
-                                    | OptionDescriptor::Boolean { id, .. } => id.clone(),
-                                };
+                                let id = descriptor.id().to_owned();
                                 let default = descriptor.default_value();
                                 let selected = resident
                                     .meta

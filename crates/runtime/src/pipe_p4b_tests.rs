@@ -75,13 +75,9 @@ fn fixture_in_project(
     else {
         panic!("no session");
     };
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
-            session_id: session_id.clone(),
-        },
-        after: None,
-    })
+    link.subscribe(Subscription::new(Topic::SessionStatus {
+        session_id: session_id.clone(),
+    }))
     .unwrap();
     (host, mux, link, session_id, project)
 }
@@ -99,13 +95,9 @@ fn preview_client(link: &HostLink, name: &str, on_host: bool) -> tcode_protocol:
         name: name.into(),
         on_host,
     };
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Preview {
-            client: client.clone(),
-        },
-        after: None,
-    })
+    link.subscribe(Subscription::new(Topic::Preview {
+        client: client.clone(),
+    }))
     .unwrap();
     link.command_blocking(Command::OpenLatestSession).unwrap(); // subscription barrier
     client
@@ -153,13 +145,9 @@ fn preview_fixture() -> (
     else {
         panic!("no session");
     };
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionStatus {
-            session_id: session_id.clone(),
-        },
-        after: None,
-    })
+    link.subscribe(Subscription::new(Topic::SessionStatus {
+        session_id: session_id.clone(),
+    }))
     .unwrap();
     link.command_blocking(Command::SendTurn {
         session_id: session_id.clone(),
@@ -296,13 +284,9 @@ fn rendering(event: &ServerEvent) -> Option<Vec<String>> {
 }
 
 fn watch_session(link: &HostLink, session_id: &str) {
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::PreviewSession {
-            session_id: session_id.into(),
-        },
-        after: None,
-    })
+    link.subscribe(Subscription::new(Topic::PreviewSession {
+        session_id: session_id.into(),
+    }))
     .unwrap();
 }
 
@@ -1033,13 +1017,9 @@ fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
         .find_map(|line| line.unwrap().strip_prefix("listening:")?.parse().ok())
         .unwrap();
     phone
-        .subscribe(Subscription {
-            known_index: None,
-            topic: Topic::DevServers {
-                session_id: session_id.clone(),
-            },
-            after: None,
-        })
+        .subscribe(Subscription::new(Topic::DevServers {
+            session_id: session_id.clone(),
+        }))
         .unwrap();
     let listed = |event: &ServerEvent| match event {
         ServerEvent::DevServersReplaced(servers) => Some(servers.clone()),

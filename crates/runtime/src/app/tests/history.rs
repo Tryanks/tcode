@@ -56,13 +56,9 @@ fn mux_clients_target_independent_drafts_and_receive_only_their_session_tail() {
         else {
             panic!("draft id missing")
         };
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: id.clone(),
-            },
-            after: None,
-        })
+        link.subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: id.clone(),
+        }))
         .unwrap();
         let window = link
             .events()
@@ -482,13 +478,9 @@ fn session_history_snapshot_pages_and_absolute_tail_cursors() {
         state
             .event_records
             .insert("large".into(), session_log(records.clone()));
-        let subscription = tcode_protocol::Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: "large".into(),
-            },
-            after: None,
-        };
+        let subscription = tcode_protocol::Subscription::new(Topic::SessionEvents {
+            session_id: "large".into(),
+        });
         let snapshot = events_reply(state, &subscription);
         let ServerEvent::SessionSnapshot {
             from,
@@ -608,13 +600,9 @@ fn history_snapshot_and_pages_start_at_turn_boundaries() {
 
         let snapshot = events_reply(
             state,
-            &tcode_protocol::Subscription {
-                known_index: None,
-                topic: Topic::SessionEvents {
-                    session_id: "streamed".into(),
-                },
-                after: None,
-            },
+            &tcode_protocol::Subscription::new(Topic::SessionEvents {
+                session_id: "streamed".into(),
+            }),
         );
         let ServerEvent::SessionSnapshot { from, .. } = snapshot.event else {
             panic!("snapshot")
@@ -709,11 +697,7 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
     state.deliver(
         cx,
         1000,
-        tcode_protocol::ClientPayload::Subscribe(Subscription {
-            topic: Topic::Index,
-            after: None,
-            known_index: None,
-        }),
+        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::Index)),
     );
     cx.run_until_parked();
     cx.drain_outgoing();
@@ -903,13 +887,9 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
             .insert("outputs".into(), session_log(records.clone()));
         let snapshot = events_reply(
             state,
-            &tcode_protocol::Subscription {
-                known_index: None,
-                topic: Topic::SessionEvents {
-                    session_id: "outputs".into(),
-                },
-                after: None,
-            },
+            &tcode_protocol::Subscription::new(Topic::SessionEvents {
+                session_id: "outputs".into(),
+            }),
         );
         let ServerEvent::SessionSnapshot { records: sent, .. } = snapshot.event else {
             panic!("snapshot")
@@ -1283,11 +1263,8 @@ fn clients_hear_of_the_move_of_an_older_builds_threads_only_while_it_runs() {
         }) => Some((*request_id, migration.clone())),
         _ => None,
     };
-    let subscription = tcode_protocol::ClientPayload::Subscribe(Subscription {
-        topic: Topic::StorageMigration,
-        after: None,
-        known_index: None,
-    });
+    let subscription =
+        tcode_protocol::ClientPayload::Subscribe(Subscription::new(Topic::StorageMigration));
 
     state.deliver(cx, 1, subscription.clone());
     let (reply, _) = cx.run_until_sent(migration);
@@ -1464,13 +1441,9 @@ fn history_windows_are_byte_budgeted() {
             .insert("wide".into(), session_log(records.clone()));
         let mut snapshot = events_reply(
             state,
-            &tcode_protocol::Subscription {
-                known_index: None,
-                topic: Topic::SessionEvents {
-                    session_id: "wide".into(),
-                },
-                after: None,
-            },
+            &tcode_protocol::Subscription::new(Topic::SessionEvents {
+                session_id: "wide".into(),
+            }),
         );
         snapshot.request_id = Some(u64::MAX);
         let line = tcode_protocol::encode_line(&HostMessage::Event(snapshot.clone())).unwrap();
@@ -1637,13 +1610,9 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
         })
         .collect();
     clients[0]
-        .subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: "cold".into(),
-            },
-            after: None,
-        })
+        .subscribe(Subscription::new(Topic::SessionStatus {
+            session_id: "cold".into(),
+        }))
         .unwrap();
     clients[0]
         .command_blocking(Command::SendTurn {
@@ -1657,13 +1626,9 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
         Ok(SessionCommand::SendTurn { .. })
     ));
     for link in &clients {
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: "cold".into(),
-            },
-            after: None,
-        })
+        link.subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: "cold".into(),
+        }))
         .unwrap();
     }
     provider
@@ -2008,13 +1973,9 @@ fn an_unindexed_cold_thread_opens_through_hydration() {
     assert_eq!(
         window,
         window_of(&whole.events_window(
-            &Subscription {
-                topic: Topic::SessionEvents {
-                    session_id: "legacy".into()
-                },
-                after: None,
-                known_index: None,
-            },
+            &Subscription::new(Topic::SessionEvents {
+                session_id: "legacy".into()
+            }),
             None,
         ))
         .unwrap()

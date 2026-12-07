@@ -45,9 +45,11 @@ impl AppState {
     }
 
     pub(crate) fn machine_link(&self) -> Result<&MachineLink, ProtocolError> {
-        self.machine_link.as_ref().ok_or_else(|| ProtocolError {
-            code: NO_GROUP.into(),
-            message: "this machine has no way to the machines of a group".into(),
+        self.machine_link.as_ref().ok_or_else(|| {
+            ProtocolError::new(
+                NO_GROUP,
+                "this machine has no way to the machines of a group",
+            )
         })
     }
 

@@ -48,15 +48,11 @@ impl AppState {
             let same_provider = active.meta.provider == provider;
             let permission = if same_provider {
                 permission_control(provider).and_then(|descriptor| {
-                    let id = match descriptor {
-                        OptionDescriptor::Select { id, .. }
-                        | OptionDescriptor::Boolean { id, .. } => id,
-                    };
                     active
                         .meta
                         .option_selections
                         .iter()
-                        .find(|selection| selection.id == id)
+                        .find(|selection| selection.id == descriptor.id())
                         .cloned()
                 })
             } else {
@@ -138,14 +134,13 @@ impl AppState {
         if active.meta.model == model {
             return;
         }
-        let permission_id = permission_control(provider).map(|descriptor| match descriptor {
-            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
-        });
+        let permission = permission_control(provider);
+        let permission_id = permission.as_ref().map(OptionDescriptor::id);
         active.meta.model = model;
         active
             .meta
             .option_selections
-            .retain(|selection| Some(selection.id.as_str()) == permission_id.as_deref());
+            .retain(|selection| Some(selection.id.as_str()) == permission_id);
         active.meta.option_selections.extend(remembered_effort);
         if matches!(active.runtime, Runtime::Idle) {
             active.provider_options.clear();
@@ -168,21 +163,10 @@ impl AppState {
         };
         let permission = active.permission_descriptor();
         let value = value.or_else(|| {
-            permission.as_ref().and_then(|descriptor| match descriptor {
-                OptionDescriptor::Select {
-                    id: option_id,
-                    default_value,
-                    ..
-                } if option_id == id => default_value
-                    .as_ref()
-                    .map(|value| serde_json::Value::String(value.clone())),
-                OptionDescriptor::Boolean {
-                    id: option_id,
-                    default_value,
-                    ..
-                } if option_id == id => Some(serde_json::Value::Bool(*default_value)),
-                _ => None,
-            })
+            permission
+                .as_ref()
+                .filter(|d| d.id() == id)
+                .and_then(OptionDescriptor::default_value)
         });
         active.meta.option_selections.retain(|s| s.id != id);
         if let Some(value) = value {
@@ -191,12 +175,7 @@ impl AppState {
                 value,
             });
         }
-        let is_permission = permission
-            .as_ref()
-            .is_some_and(|descriptor| match descriptor {
-                OptionDescriptor::Select { id: option_id, .. }
-                | OptionDescriptor::Boolean { id: option_id, .. } => option_id == id,
-            });
+        let is_permission = permission.as_ref().is_some_and(|d| d.id() == id);
         let permission_restart = permission.as_ref().is_some_and(|descriptor| {
             if !is_permission {
                 return false;

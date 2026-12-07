@@ -57,12 +57,7 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     let host = spawn_host((*store).clone(), services()).unwrap();
     let link = host.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     link.command_blocking(Command::RenameSession {
         session_id: "aged".into(),
         title: "Recently renamed".into(),
@@ -108,12 +103,7 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     .unwrap();
     let link = restarted.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     loop {
         if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&events).event {
             let settled = settled_threads(&link);
@@ -371,12 +361,7 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
     .unwrap();
     let link = host.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     loop {
         if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&events).event {
             assert_eq!(snapshot.summary.activity.len(), 3);
@@ -1401,12 +1386,7 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
         crate::pipe::spawn_host((*store).clone(), crate::pipe::HostServices::default()).unwrap();
     let link = host.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     let mut activity = HashMap::new();
     loop {
         match next_host_event(&events).event {
@@ -1436,12 +1416,7 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
     .unwrap();
     let link = restarted.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     loop {
         if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&events).event {
             let mut activity = snapshot.summary.activity;
@@ -1489,12 +1464,7 @@ fn deleting_the_last_child_releases_its_leads_automatic_settlement() {
     .unwrap();
     let link = host.link();
     let events = crate::pipe::p4b_tests::observed_events(&link);
-    link.subscribe(Subscription {
-        known_index: None,
-        topic: Topic::Index,
-        after: None,
-    })
-    .unwrap();
+    link.subscribe(Subscription::new(Topic::Index)).unwrap();
     loop {
         if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&events).event {
             assert!(children_hold(&snapshot.summary.activity["lead"]));

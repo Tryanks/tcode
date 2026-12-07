@@ -256,9 +256,11 @@ impl AppState {
                 app.apply_project_root(&project_id, root, cx)
             })
             .await
-            .map_err(|_| ProtocolError {
-                code: "transport_closed".into(),
-                message: "Host stopped before the project root changed.".into(),
+            .map_err(|_| {
+                ProtocolError::new(
+                    "transport_closed",
+                    "Host stopped before the project root changed.",
+                )
             })?
         })
     }
@@ -274,9 +276,8 @@ impl AppState {
             .projects
             .iter()
             .find(|project| project.id == project_id)
-            .ok_or_else(|| ProtocolError {
-                code: "unknown_project".into(),
-                message: "This project is no longer available.".into(),
+            .ok_or_else(|| {
+                ProtocolError::new("unknown_project", "This project is no longer available.")
             })?;
         if !root.is_absolute() {
             return Err(ProtocolError {
@@ -352,10 +353,10 @@ impl AppState {
             .find(|project| project.id == project_id)
             .cloned()
         else {
-            return Err(ProtocolError {
-                code: "unknown_project".into(),
-                message: "This project is no longer available.".into(),
-            });
+            return Err(ProtocolError::new(
+                "unknown_project",
+                "This project is no longer available.",
+            ));
         };
         let old_root = project.root.clone();
         let absorbing = self
@@ -487,10 +488,10 @@ impl AppState {
             })
             .await
             .unwrap_or_else(|()| {
-                Err(ProtocolError {
-                    code: "transport_closed".into(),
-                    message: "Host stopped before moving the thread.".into(),
-                })
+                Err(ProtocolError::new(
+                    "transport_closed",
+                    "Host stopped before moving the thread.",
+                ))
             })
         })
     }
@@ -632,9 +633,11 @@ impl AppState {
             let root = task.await.map_err(project_directory_error)?;
             host.enqueue_and_wait(move |app, cx| app.create_project(root, cx))
                 .await
-                .map_err(|_| ProtocolError {
-                    code: "transport_closed".into(),
-                    message: "Host stopped before creating the project.".into(),
+                .map_err(|_| {
+                    ProtocolError::new(
+                        "transport_closed",
+                        "Host stopped before creating the project.",
+                    )
                 })?
         })
     }
@@ -651,9 +654,11 @@ impl AppState {
                 app.start_draft(project_id, cwd, cx)
             })
             .await
-            .map_err(|_| ProtocolError {
-                code: "transport_closed".into(),
-                message: "Host stopped before creating the project.".into(),
+            .map_err(|_| {
+                ProtocolError::new(
+                    "transport_closed",
+                    "Host stopped before creating the project.",
+                )
             })?
         })
     }
@@ -968,10 +973,7 @@ impl AppState {
             let bytes = host_cx
                 .unblock(move || export::render_thread(&store, &meta, format))
                 .await
-                .map_err(|error| ProtocolError {
-                    code: "export_failed".into(),
-                    message: error.to_string(),
-                })?;
+                .map_err(|error| ProtocolError::new("export_failed", error.to_string()))?;
             if bytes.len() > tcode_protocol::MAX_THREAD_EXPORT_BYTES {
                 return Err(ProtocolError {
                     code: "export_too_large".into(),
@@ -2035,12 +2037,7 @@ impl AppState {
                     .find(|selection| selection.id == id)
                     .cloned()
             };
-            let permission = match permission_control(meta.provider) {
-                Some(
-                    OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. },
-                ) => selection(&id),
-                None => None,
-            };
+            let permission = permission_control(meta.provider).and_then(|d| selection(d.id()));
             return (
                 meta.provider,
                 meta.model.clone(),
@@ -2279,7 +2276,10 @@ impl AppState {
             Some((profile, model))
         });
         let Some((profile, model)) = choice else {
-            return Err(ProtocolError { code: "no_available_model".into(), message: "Enable an account and a model in Harness settings before starting a new thread.".into() });
+            return Err(ProtocolError::new(
+                "no_available_model",
+                "Enable an account and a model in Harness settings before starting a new thread.",
+            ));
         };
         Ok(Some((profile, model)))
     }
@@ -2612,10 +2612,7 @@ pub(super) fn fork_refusal(availability: ForkAvailability) -> Option<&'static st
 }
 
 fn unknown_project() -> ProtocolError {
-    ProtocolError {
-        code: "unknown_project".into(),
-        message: "This project is no longer available.".into(),
-    }
+    ProtocolError::new("unknown_project", "This project is no longer available.")
 }
 
 fn project_directory(root: &Path, cwd: Option<PathBuf>) -> Result<PathBuf, ProtocolError> {

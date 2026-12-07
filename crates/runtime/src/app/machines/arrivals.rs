@@ -7,10 +7,7 @@ use super::MachinePeer;
 use crate::app::*;
 
 fn refusal(code: &str, message: impl Into<String>) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn io_refusal(error: std::io::Error) -> ProtocolError {

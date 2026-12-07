@@ -134,13 +134,9 @@ fn a_cold_rewind_answers_the_client_that_asked_and_lets_the_provider_go() {
     state.deliver(
         cx,
         1,
-        ClientPayload::Subscribe(Subscription {
-            topic: Topic::SessionStatus {
-                session_id: "rewound-thread".into(),
-            },
-            after: None,
-            known_index: None,
-        }),
+        ClientPayload::Subscribe(Subscription::new(Topic::SessionStatus {
+            session_id: "rewound-thread".into(),
+        })),
     );
     state.dispatch_command(cx, 2, rewind_command("phone"));
     assert!(matches!(
@@ -599,13 +595,9 @@ fn a_history_window_never_begins_inside_turns_a_rewind_took_out() {
     state.deliver(
         cx,
         7,
-        ClientPayload::Subscribe(Subscription {
-            topic: Topic::SessionEvents {
-                session_id: "rewound-thread".into(),
-            },
-            after: None,
-            known_index: None,
-        }),
+        ClientPayload::Subscribe(Subscription::new(Topic::SessionEvents {
+            session_id: "rewound-thread".into(),
+        })),
     );
     let records = cx.run_until_sent(|message| match message {
         HostMessage::Event(EventEnvelope {

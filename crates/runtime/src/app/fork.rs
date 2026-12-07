@@ -262,13 +262,9 @@ impl AppState {
                     state.select_session(&fork.id, cx);
                     state.reply_to_subscription(
                         None,
-                        tcode_protocol::Subscription {
-                            known_index: None,
-                            topic: Topic::SessionEvents {
-                                session_id: fork.id.clone(),
-                            },
-                            after: None,
-                        },
+                        tcode_protocol::Subscription::new(Topic::SessionEvents {
+                            session_id: fork.id.clone(),
+                        }),
                         Some(tcode_protocol::MAX_LINE_BYTES),
                         cx,
                     );

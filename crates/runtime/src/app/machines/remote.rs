@@ -645,10 +645,7 @@ impl AppState {
         op: RemoteChildOp,
         cx: &mut HostCx,
     ) -> HostTask<Result<(), ProtocolError>> {
-        let refused = |message: &str| ProtocolError {
-            code: "remote_child_state".into(),
-            message: message.into(),
-        };
+        let refused = |message: &str| ProtocolError::new("remote_child_state", message);
         let Some(mut child) = self.find_meta(lead).and_then(|meta| {
             meta.remote_children
                 .into_iter()
@@ -810,10 +807,10 @@ impl AppState {
                         state.remote_child_done(&lead, &machine, &thread, op, cx);
                         None
                     }
-                    (Some(result), _) => Some(ProtocolError {
-                        code: "refused".into(),
-                        message: result["reason"].as_str().unwrap_or_default().to_owned(),
-                    }),
+                    (Some(result), _) => Some(ProtocolError::new(
+                        "refused",
+                        result["reason"].as_str().unwrap_or_default().to_owned(),
+                    )),
                     (None, Err(error)) if error.code != MACHINE_UNREACHABLE => Some(error.clone()),
                     (None, Ok(other)) => Some(ProtocolError {
                         code: "unexpected_reply".into(),

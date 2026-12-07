@@ -27,10 +27,7 @@ impl AppState {
         command: &tcode_protocol::Command,
     ) -> Result<(), tcode_protocol::ProtocolError> {
         use tcode_protocol::Command;
-        let error = |code: &str, message: &str| tcode_protocol::ProtocolError {
-            code: code.into(),
-            message: message.into(),
-        };
+        let error = |code: &str, message: &str| tcode_protocol::ProtocolError::new(code, message);
         if let Some(refused) = self.move_refusal(command) {
             return Err(refused);
         }

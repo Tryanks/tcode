@@ -260,10 +260,10 @@ impl AppState {
     ) -> Result<(), ProtocolError> {
         let seen = self.previews.tick();
         let Some((client, last_seen)) = self.previews.clients.get_mut(client_id) else {
-            return Err(ProtocolError {
-                code: "preview_unavailable".into(),
-                message: "this client does not offer a preview browser".into(),
-            });
+            return Err(ProtocolError::new(
+                "preview_unavailable",
+                "this client does not offer a preview browser",
+            ));
         };
         *last_seen = seen;
         let client = client.clone();

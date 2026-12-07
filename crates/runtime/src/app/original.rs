@@ -296,17 +296,11 @@ fn file_identity(metadata: std::fs::Metadata) -> Result<(u64, SystemTime), Proto
 }
 
 fn changed() -> ProtocolError {
-    ProtocolError {
-        code: "changed".into(),
-        message: "original changed during the read".into(),
-    }
+    ProtocolError::new("changed", "original changed during the read")
 }
 
 fn not_a_file() -> ProtocolError {
-    ProtocolError {
-        code: "not_a_file".into(),
-        message: "not a regular file".into(),
-    }
+    ProtocolError::new("not_a_file", "not a regular file")
 }
 
 fn expand_home(path: &std::path::Path) -> std::path::PathBuf {
@@ -324,10 +318,7 @@ fn expand_home(path: &std::path::Path) -> std::path::PathBuf {
 
 fn io_error(err: io::Error) -> ProtocolError {
     if err.kind() == io::ErrorKind::NotFound {
-        ProtocolError {
-            code: "not_found".into(),
-            message: err.to_string(),
-        }
+        ProtocolError::new("not_found", err.to_string())
     } else {
         error(err)
     }

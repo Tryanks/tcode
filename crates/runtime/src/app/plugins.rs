@@ -56,10 +56,7 @@ struct PluginOperation {
 }
 
 fn error(code: &str, message: &str) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn native_message(error: AgentError) -> String {

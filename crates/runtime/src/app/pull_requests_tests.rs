@@ -210,13 +210,9 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     let preview = preview_mcp::tool_descriptions().remove(0);
     let visualize = visualize_mcp::tool_descriptions().remove(0);
     for (provider, id) in &threads {
-        link.subscribe(tcode_protocol::Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: id.clone(),
-            },
-            after: None,
-        })
+        link.subscribe(tcode_protocol::Subscription::new(Topic::SessionStatus {
+            session_id: id.clone(),
+        }))
         .unwrap();
         let tools = disclosed_once(id, None)
             .unwrap_or_else(|| panic!("{provider:?}: its provider receives the tools"));

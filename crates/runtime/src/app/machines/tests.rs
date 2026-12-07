@@ -19,12 +19,7 @@ struct Index {
 impl Index {
     fn of(link: tcode_client::HostLink) -> Self {
         let events = link.events();
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Index,
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(Topic::Index)).unwrap();
         Self {
             link,
             events,

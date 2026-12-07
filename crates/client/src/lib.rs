@@ -960,17 +960,11 @@ fn unexpected_response(expected: &str, actual: &HostMessage) -> ProtocolError {
 }
 
 fn transport_error(error: impl std::fmt::Display) -> ProtocolError {
-    ProtocolError {
-        code: "transport_closed".into(),
-        message: error.to_string(),
-    }
+    ProtocolError::new("transport_closed", error.to_string())
 }
 
 fn error(code: &str, message: &str) -> ProtocolError {
-    ProtocolError {
-        code: code.into(),
-        message: message.into(),
-    }
+    ProtocolError::new(code, message)
 }
 
 fn snapshot(delivery: &Delivery) -> Vec<outbox::Entry> {
@@ -1488,13 +1482,9 @@ mod tests {
         let (to_host, outgoing) = async_channel::unbounded();
         let (_incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
-        let subscription = Subscription {
-            known_index: None,
-            topic: Topic::SessionEvents {
-                session_id: "one".into(),
-            },
-            after: None,
-        };
+        let subscription = Subscription::new(Topic::SessionEvents {
+            session_id: "one".into(),
+        });
         link.subscribe(subscription.clone()).unwrap();
         outgoing.try_recv().unwrap();
         link.set_connection_state(ConnectionState::Syncing { path: None });
@@ -1553,22 +1543,12 @@ mod tests {
         let (to_host, outgoing) = async_channel::unbounded();
         let (_incoming, from_host) = async_channel::unbounded();
         let link = HostLink::new(to_host, from_host);
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Scope,
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(Topic::Scope)).unwrap();
         outgoing.try_recv().unwrap();
         let topic = Topic::SessionEvents {
             session_id: "one".into(),
         };
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: topic.clone(),
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(topic.clone())).unwrap();
         outgoing.try_recv().unwrap();
         link.remember_after(&topic, 7);
         assert!(outgoing.try_recv().is_err(), "remembering asks for nothing");

@@ -22,12 +22,8 @@ impl Replica {
         terminal_id: u64,
         clock: &Arc<ManualClock>,
     ) -> Self {
-        link.subscribe(Subscription {
-            known_index: None,
-            topic: Topic::Terminal { terminal_id },
-            after: None,
-        })
-        .unwrap();
+        link.subscribe(Subscription::new(Topic::Terminal { terminal_id }))
+            .unwrap();
         let ServerEvent::TerminalFrame { frame, .. } = next(&events, |event| {
             matches!(event, ServerEvent::TerminalFrame { .. })
         }) else {
@@ -381,13 +377,9 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     assert_eq!((second.frame.cols, second.frame.rows), (71, 19));
 
     second_link
-        .unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::Terminal {
-                terminal_id: session.terminal_id,
-            },
-            after: None,
-        })
+        .unsubscribe(Subscription::new(Topic::Terminal {
+            terminal_id: session.terminal_id,
+        }))
         .unwrap();
     let mut rejoined = Replica::attach(
         &second_link,
@@ -412,13 +404,9 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     let watcher = linked(&session.mux);
     let watcher_events = observed_events(&watcher);
     watcher
-        .subscribe(Subscription {
-            known_index: None,
-            topic: Topic::SessionStatus {
-                session_id: session.session_id.clone(),
-            },
-            after: None,
-        })
+        .subscribe(Subscription::new(Topic::SessionStatus {
+            session_id: session.session_id.clone(),
+        }))
         .unwrap();
     session
         .link
@@ -506,13 +494,9 @@ fn projection_sends_changed_rows_and_defers_bursty_history_until_a_stable_gap() 
     session.plain_shell();
     session
         .link
-        .unsubscribe(Subscription {
-            known_index: None,
-            topic: Topic::Terminal {
-                terminal_id: session.terminal_id,
-            },
-            after: None,
-        })
+        .unsubscribe(Subscription::new(Topic::Terminal {
+            terminal_id: session.terminal_id,
+        }))
         .unwrap();
     session.resize(100, 30);
     let start = Instant::now();

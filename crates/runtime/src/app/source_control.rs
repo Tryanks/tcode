@@ -83,10 +83,7 @@ impl AppState {
             .filter(|email| !email.is_empty());
         if token.is_empty() {
             return cx.spawn_background(async {
-                Err(ProtocolError {
-                    code: "invalid_token".into(),
-                    message: "The token is empty.".into(),
-                })
+                Err(ProtocolError::new("invalid_token", "The token is empty."))
             });
         }
         let forge = self.forge.clone();
@@ -121,10 +118,10 @@ impl AppState {
         let host = host.trim().to_ascii_lowercase();
         let Some(kind) = self.settings.source_control.kind(&host) else {
             return cx.spawn_background(async {
-                Err(ProtocolError {
-                    code: "unknown_host_kind".into(),
-                    message: "Choose what kind of host this is before giving it a token.".into(),
-                })
+                Err(ProtocolError::new(
+                    "unknown_host_kind",
+                    "Choose what kind of host this is before giving it a token.",
+                ))
             });
         };
         let (completion, receiver) = smol::channel::bounded(1);
@@ -145,10 +142,7 @@ impl AppState {
                 .recv()
                 .await
                 .map_err(|_| closed())?
-                .map_err(|error| ProtocolError {
-                    code: "settings_write_failed".into(),
-                    message: error,
-                })?;
+                .map_err(|error| ProtocolError::new("settings_write_failed", error))?;
             host_cx.enqueue(move |state, cx| {
                 state.forge.forget_credential(&host);
                 state.refresh_host_credentials(cx);
@@ -159,8 +153,5 @@ impl AppState {
 }
 
 fn closed() -> ProtocolError {
-    ProtocolError {
-        code: "store_closed".into(),
-        message: "The settings writer stopped.".into(),
-    }
+    ProtocolError::new("store_closed", "The settings writer stopped.")
 }

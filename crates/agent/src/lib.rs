@@ -1324,6 +1324,34 @@ pub struct SelectOption {
 }
 
 impl OptionDescriptor {
+    pub fn id(&self) -> &str {
+        match self {
+            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        match self {
+            OptionDescriptor::Select { label, .. } | OptionDescriptor::Boolean { label, .. } => {
+                label
+            }
+        }
+    }
+
+    pub fn role(&self) -> OptionRole {
+        match self {
+            OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => *role,
+        }
+    }
+
+    pub fn apply(&self) -> ApplyTiming {
+        match self {
+            OptionDescriptor::Select { apply, .. } | OptionDescriptor::Boolean { apply, .. } => {
+                *apply
+            }
+        }
+    }
+
     pub fn default_value(&self) -> Option<serde_json::Value> {
         match self {
             OptionDescriptor::Select { default_value, .. } => {

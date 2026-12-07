@@ -211,22 +211,14 @@ impl AppState {
                         active.meta.provider.caps().option_descriptors,
                         OptionDescriptors::Wire
                     ) {
-                        let current_ids: HashSet<_> = descriptors
-                            .iter()
-                            .map(|descriptor| match descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id.as_str(),
-                            })
-                            .collect();
+                        let current_ids: HashSet<_> =
+                            descriptors.iter().map(OptionDescriptor::id).collect();
                         let retired_ids: HashSet<_> = active
                             .provider_options
                             .iter()
                             .filter_map(|descriptor| {
-                                let id = match descriptor {
-                                    OptionDescriptor::Select { id, .. }
-                                    | OptionDescriptor::Boolean { id, .. } => id,
-                                };
-                                (!current_ids.contains(id.as_str())).then(|| id.clone())
+                                let id = descriptor.id();
+                                (!current_ids.contains(id)).then(|| id.to_owned())
                             })
                             .collect();
                         active
@@ -242,27 +234,16 @@ impl AppState {
                         active.provider_options = descriptors.clone();
                     } else {
                         for descriptor in descriptors {
-                            let id = match descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id,
-                            };
-                            active.provider_options.retain(|existing| match existing {
-                                OptionDescriptor::Select {
-                                    id: existing_id, ..
-                                }
-                                | OptionDescriptor::Boolean {
-                                    id: existing_id, ..
-                                } => existing_id != id,
-                            });
+                            let id = descriptor.id();
+                            active
+                                .provider_options
+                                .retain(|existing| existing.id() != id);
                             active.provider_options.push(descriptor.clone());
                         }
                     }
                     let launch_permission_id =
                         active.permission_descriptor().and_then(|descriptor| {
-                            let id = match &descriptor {
-                                OptionDescriptor::Select { id, .. }
-                                | OptionDescriptor::Boolean { id, .. } => id.clone(),
-                            };
+                            let id = descriptor.id().to_owned();
                             let default = descriptor.default_value();
                             let selected = active
                                 .meta
@@ -1220,10 +1201,10 @@ async fn generate_ai_title_inner(
                     })
                 })
         } else {
-            Err(ProtocolError {
-                code: "title_cancelled".into(),
-                message: "Title generation was cancelled.".into(),
-            })
+            Err(ProtocolError::new(
+                "title_cancelled",
+                "Title generation was cancelled.",
+            ))
         };
         let _ = reply.try_send(result);
     });
