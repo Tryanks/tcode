@@ -662,12 +662,12 @@ fn status_pathspecs(paths: &[String]) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::path::PathBuf;
     use tcode_core::git::GitFileEntry;
 
-    fn run(root: &Path, args: &[&str]) {
+    pub(crate) fn run(root: &Path, args: &[&str]) {
         let output = crate::process::command("git")
             .args(args)
             .current_dir(root)
@@ -685,7 +685,7 @@ mod tests {
         );
     }
 
-    fn scratch_repo(prefix: &str) -> (PathBuf, PathBuf) {
+    pub(crate) fn scratch_repo(prefix: &str) -> (PathBuf, PathBuf) {
         let temp = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         let root = temp.join("repo");
         std::fs::create_dir_all(&root).unwrap();

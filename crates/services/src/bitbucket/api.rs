@@ -2,16 +2,16 @@
 //! credential: an API token sent with its Atlassian account's email, or an access token alone.
 //! Reads of a public repository need neither; writes do.
 
+pub(super) use crate::forge::rest::{Auth, Redirects, Request, Response, RestCore, error};
 use crate::{
-    forge::{ForgeError, ForgeErrorKind, account},
+    forge::{ForgeError, ForgeErrorKind, account, unparsed},
     settings::SettingsStore,
 };
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Read as _,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant, SystemTime},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tcode_core::{
     pull_request::HostKind,
@@ -20,20 +20,9 @@ use tcode_core::{
 
 pub(super) const HOST: &str = "bitbucket.org";
 const API: &str = "https://api.bitbucket.org/2.0";
-const DEADLINE: Duration = Duration::from_secs(60);
-/// Same-origin redirects followed for one read, as `/diff` and `/diffstat` answer with one.
-const REDIRECTS: usize = 3;
-/// The token for bitbucket.org, an API token when `ENV_EMAIL` names its account.
 pub(super) const ENV_TOKEN: &str = "BITBUCKET_TOKEN";
 pub(super) const ENV_EMAIL: &str = "BITBUCKET_EMAIL";
 pub(super) const PAGE_LIMIT: usize = 50;
-
-pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
-    ForgeError {
-        kind,
-        description: description.into(),
-    }
-}
 
 #[derive(Clone)]
 pub(super) struct Credential {
@@ -43,15 +32,15 @@ pub(super) struct Credential {
 }
 
 impl Credential {
-    /// An API token goes with its account's email; an access token goes alone. A token that
-    /// is not one header-safe word is none at all, so it never reaches a request.
     fn new(token: &str, email: Option<&str>, source: CredentialSource) -> Option<Self> {
         use base64::Engine as _;
         let token = token.trim();
-        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        let valid = !token.is_empty() && token.bytes().all(|b| b > 0x20 && b != 0x7f);
+        if !valid {
             return None;
         }
-        let authorization = match email.map(str::trim).filter(|email| !email.is_empty()) {
+        let email = email.map(str::trim).filter(|e| !e.is_empty());
+        let authorization = match email {
             Some(email) => format!(
                 "Basic {}",
                 base64::engine::general_purpose::STANDARD.encode(format!("{email}:{token}"))
@@ -59,10 +48,7 @@ impl Credential {
             None => format!("Bearer {token}"),
         };
         Some(Self {
-            verification: crate::settings::credential_fingerprint(
-                token,
-                email.map(str::trim).filter(|email| !email.is_empty()),
-            ),
+            verification: crate::settings::credential_fingerprint(token, email),
             authorization,
             source,
         })
@@ -74,83 +60,13 @@ impl Credential {
         digest[..8].iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Whether Bitbucket may refuse to say whose it is: an access token belongs to a
-    /// repository, project or workspace, not to an account.
     pub(super) fn bearer(&self) -> bool {
         self.authorization.starts_with("Bearer ")
     }
 }
 
-#[derive(Debug)]
-pub(super) struct Response {
-    pub(super) status: u16,
-    pub(super) body: Vec<u8>,
-    pub(super) truncated: bool,
-}
-
-impl Response {
-    pub(super) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ForgeError> {
-        if self.truncated {
-            return Err(error(
-                ForgeErrorKind::TooLarge,
-                "Bitbucket response too large",
-            ));
-        }
-        serde_json::from_slice(&self.body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "Bitbucket response unreadable"))
-    }
-}
-
-pub(super) struct Request<'a> {
-    pub(super) method: &'a str,
-    /// Below `/2.0`, query included, or a `next` page Bitbucket named, which must be on the
-    /// API's own origin.
-    pub(super) path: String,
-    pub(super) body: Option<Value>,
-    pub(super) accept: &'a str,
-    pub(super) operation: &'static str,
-    /// A write goes only with a credential.
-    pub(super) write: bool,
-    pub(super) limit: Option<usize>,
-}
-
-impl<'a> Request<'a> {
-    pub(super) fn get(path: impl Into<String>, operation: &'static str) -> Self {
-        Self {
-            method: "GET",
-            path: path.into(),
-            body: None,
-            accept: "application/json",
-            operation,
-            write: false,
-            limit: None,
-        }
-    }
-    pub(super) fn write(
-        method: &'a str,
-        path: impl Into<String>,
-        body: Option<Value>,
-        operation: &'static str,
-    ) -> Self {
-        Self {
-            method,
-            body,
-            write: true,
-            ..Self::get(path, operation)
-        }
-    }
-}
-
 pub(super) struct Api {
-    store: SettingsStore,
-    environment: BTreeMap<String, String>,
-    hosts: RwLock<BTreeMap<String, HostSettings>>,
-    agent: ureq::Agent,
-    /// Until when, and for which credential's fingerprint: Bitbucket limits each credential, and
-    /// anonymous reads by address, apart.
-    rate_limits: Mutex<crate::forge::RateLimits>,
-    /// The account each credential reads as, by fingerprint, for a few minutes: every read
-    /// that names the viewer would otherwise spend one of Bitbucket's hourly requests on it.
+    core: RestCore,
     viewers: Mutex<HashMap<String, (Instant, Option<Value>)>>,
 }
 
@@ -160,34 +76,29 @@ impl Api {
         environment: impl IntoIterator<Item = (String, String)>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            store,
-            environment: environment.into_iter().collect(),
-            hosts: RwLock::default(),
-            // Redirects are followed by hand, on the API's origin only.
-            agent: crate::forge::http::agent(),
-            rate_limits: Mutex::default(),
+            core: RestCore::new(
+                HostKind::Bitbucket,
+                "Bitbucket",
+                "bitbucket",
+                store,
+                environment,
+            ),
             viewers: Mutex::default(),
         })
     }
 
     pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        *self.hosts.write().unwrap() = hosts;
+        self.core.configure(hosts);
     }
 
     pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.hosts.read().unwrap().clone()
+        self.core.configured()
     }
 
     fn enabled(&self) -> bool {
-        self.hosts
-            .read()
-            .unwrap()
-            .get(HOST)
-            .is_none_or(|choice| choice.enabled)
+        self.core.enabled(HOST)
     }
 
-    /// The credential saved for bitbucket.org, then `BITBUCKET_TOKEN` (with `BITBUCKET_EMAIL`
-    /// when it is an API token). `None` reads anonymously. No other server is ever sent one.
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
         if authority != HOST {
             return Ok(None);
@@ -199,6 +110,7 @@ impl Api {
             ));
         }
         if let Some((token, email)) = self
+            .core
             .store
             .saved_credential(HostKind::Bitbucket, HOST)
             .map_err(ForgeError::credentials_unreadable)?
@@ -211,10 +123,10 @@ impl Api {
             };
             return Ok(Credential::new(&token, email.as_deref(), source));
         }
-        Ok(self.environment.get(ENV_TOKEN).and_then(|token| {
+        Ok(self.core.environment.get(ENV_TOKEN).and_then(|token| {
             Credential::new(
                 token,
-                self.environment.get(ENV_EMAIL).map(String::as_str),
+                self.core.environment.get(ENV_EMAIL).map(String::as_str),
                 CredentialSource::Env {
                     name: ENV_TOKEN.into(),
                 },
@@ -223,27 +135,23 @@ impl Api {
     }
 
     pub(super) fn token_saved(&self) -> bool {
-        matches!(self.store.token(HostKind::Bitbucket, HOST), Ok(Some(_)))
+        matches!(
+            self.core.store.token(HostKind::Bitbucket, HOST),
+            Ok(Some(_))
+        )
     }
 
     pub(super) fn assessed(
         &self,
         credential: &Credential,
     ) -> (Option<HostProblem>, Option<String>) {
-        account::assessed(
-            &self.store,
-            HostKind::Bitbucket,
-            HOST,
-            &credential.source,
-            &credential.verification,
-        )
+        self.core
+            .assessed(HOST, &credential.source, &credential.verification)
     }
 
-    /// Whose the credential is. An access token belongs to a repository, project or
-    /// workspace, so Bitbucket may refuse to name an account for one however good it is.
     fn whose_credential(&self, credential: &Credential) -> account::Whose {
         let answer = account::ask(
-            &self.agent,
+            &self.core.agent,
             &format!("{API}/user"),
             &credential.authorization,
             &[],
@@ -258,7 +166,6 @@ impl Api {
         ))
     }
 
-    /// Whose `token` is: an API token sent with the account's `email`, or an access token.
     pub(super) fn whose(&self, token: &str, email: Option<&str>) -> account::Whose {
         let credential = Credential::new(token, email, CredentialSource::SavedBearer)
             .ok_or(TokenCheck::Rejected { status: 401 })?;
@@ -267,14 +174,10 @@ impl Api {
 
     pub(super) fn identify(&self) {
         if let Ok(Some(credential)) = self.credential(HOST) {
-            account::identify(
-                &self.store,
-                HostKind::Bitbucket,
-                HOST,
-                &credential.source,
-                &credential.verification,
-                || self.whose_credential(&credential),
-            );
+            self.core
+                .identify(HOST, &credential.source, &credential.verification, || {
+                    self.whose_credential(&credential)
+                });
         }
     }
 
@@ -283,16 +186,14 @@ impl Api {
     }
 
     pub(super) fn environment_names_host(&self) -> bool {
-        self.environment.contains_key(ENV_TOKEN)
+        self.core.environment.contains_key(ENV_TOKEN)
     }
 
-    /// The account the credential reads as, `None` anonymously or with a credential Bitbucket
-    /// will not name an account for: an access token, or a token without the account scope.
     pub(super) fn viewer(&self) -> Result<Option<Value>, ForgeError> {
         let Some(credential) = self.credential(HOST)? else {
             return Ok(None);
         };
-        let fingerprint = credential.fingerprint();
+        let fingerprint = credential.verification.clone();
         if let Some((at, viewer)) = self.viewers.lock().unwrap().get(&fingerprint)
             && at.elapsed() < Duration::from_secs(300)
         {
@@ -303,7 +204,6 @@ impl Api {
             "Viewer",
         )) {
             Ok(response) => Some(response.json::<Value>()?),
-            // A token without the account scope may still read pull requests.
             Err(ForgeError {
                 kind: ForgeErrorKind::Refused { .. },
                 ..
@@ -335,172 +235,24 @@ impl Api {
 
     pub(super) fn send(&self, request: Request<'_>) -> Result<Response, ForgeError> {
         let credential = self.credential(HOST)?;
-        let fingerprint = credential
-            .as_ref()
-            .map_or_else(|| "anonymous".to_owned(), Credential::fingerprint);
-        let lease = self
-            .rate_limits
-            .lock()
-            .unwrap()
-            .admit(HOST, &fingerprint, false)
-            .map_err(|retry_at| {
-                error(
-                    ForgeErrorKind::Paused { retry_at },
-                    "Bitbucket request paused",
-                )
-            })?;
-        if request.write && credential.is_none() {
-            return Err(error(
-                ForgeErrorKind::NoCredential,
-                "Bitbucket credential unavailable",
-            ));
-        }
-        let mut url = Self::url(&request.path)?;
-        let started = Instant::now();
-        let mut redirects = 0;
-        let response = loop {
-            let mut call = ureq::http::Request::builder()
-                .method(request.method)
-                .uri(url.as_str())
-                .header("Accept", request.accept)
-                .header("User-Agent", "tcode");
-            if let Some(credential) = &credential {
-                call = call.header("Authorization", &credential.authorization);
-            }
-            if request.body.is_some() {
-                call = call.header("Content-Type", "application/json");
-            }
-            let body = request
-                .body
-                .as_ref()
-                .map(|body| serde_json::to_vec(body).unwrap_or_default());
-            let response = match crate::forge::http::send(
-                &self.agent,
-                call,
-                body.as_deref(),
-                DEADLINE.saturating_sub(started.elapsed()),
-            ) {
-                Ok(response) => response,
-                Err(_) => {
-                    return Err(if started.elapsed() >= DEADLINE {
-                        error(ForgeErrorKind::Deadline, "Bitbucket request deadline")
-                    } else {
-                        error(
-                            ForgeErrorKind::Uncertain,
-                            "Bitbucket request failed (network)",
-                        )
-                    });
-                }
-            };
-            log::debug!(
-                "bitbucket path={} operation={} status={}",
-                url.path(),
-                request.operation,
-                response.status().as_u16()
-            );
-            // `/diff` and `/diffstat` answer with a redirect to the comparison they name. One
-            // off the API's origin is refused, so the credential never leaves it.
-            if response.status().is_redirection() && request.method == "GET" {
-                let next = crate::forge::http::text(&response, "location")
-                    .and_then(|location| url.join(location).ok())
-                    .filter(|next| crate::forge::same_origin(next, &url))
-                    .ok_or_else(|| {
-                        error(ForgeErrorKind::Uncertain, "Bitbucket redirect off the API")
-                    })?;
-                redirects += 1;
-                if redirects > REDIRECTS {
-                    return Err(error(
-                        ForgeErrorKind::Uncertain,
-                        "Bitbucket redirects without end",
-                    ));
-                }
-                url = next;
-                continue;
-            }
-            break response;
-        };
-        let status = response.status().as_u16();
-        let retry_after = crate::forge::http::text(&response, "retry-after").map(str::to_owned);
-        let mut body = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(request.limit.map_or(u64::MAX, |limit| limit as u64 + 1))
-            .read_to_end(&mut body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "Bitbucket response cut off"))?;
-        let truncated = request.limit.is_some_and(|limit| body.len() > limit);
-        if let Some(limit) = request.limit {
-            body.truncate(limit);
-        }
-        if status == 429 {
-            let named = retry_after.as_deref().and_then(retry_at);
-            let retry_at =
-                self.rate_limits
-                    .lock()
-                    .unwrap()
-                    .refused(HOST, &fingerprint, lease, named);
-            return Err(error(
-                ForgeErrorKind::RateLimited { retry_at },
-                "Bitbucket request failed (rate limited)",
-            ));
-        }
-        if (200..300).contains(&status) {
-            self.rate_limits
-                .lock()
-                .unwrap()
-                .succeeded(HOST, &fingerprint, lease);
-            if let Some(credential) = &credential {
-                account::record(
-                    &self.store,
-                    HostKind::Bitbucket,
-                    HOST,
-                    &credential.source,
-                    &credential.verification,
-                    true,
-                );
-            }
-            return Ok(Response {
-                status,
-                body,
-                truncated,
-            });
-        }
-        Err(match status {
-            401 => {
-                // An access token may be refused the account it reads as and still work.
-                if let Some(credential) = credential.as_ref().filter(|credential| {
-                    !(credential.bearer() && request.path.starts_with("/user"))
-                }) {
-                    account::record(
-                        &self.store,
-                        HostKind::Bitbucket,
-                        HOST,
-                        &credential.source,
-                        &credential.verification,
-                        false,
-                    );
-                }
-                self.forget();
-                error(
-                    ForgeErrorKind::Unauthorized,
-                    "Bitbucket request failed (unauthorized)",
-                )
-            }
-            404 => error(
-                ForgeErrorKind::NotFound,
-                "Bitbucket request failed (not found)",
-            ),
-            500.. => error(
-                ForgeErrorKind::Uncertain,
-                format!("Bitbucket response failed ({status})"),
-            ),
-            _ => error(
-                ForgeErrorKind::Refused {
-                    messages: messages(&body),
-                },
-                format!("Bitbucket response failed ({status})"),
-            ),
-        })
+        let url = Self::url(&request.path)?;
+        let auth = credential.as_ref().map(|c| Auth {
+            authorization: &c.authorization,
+            verification: &c.verification,
+            source: &c.source,
+            record_unauthorized: !(c.bearer() && request.path.starts_with("/user")),
+        });
+        self.core.call(
+            HOST,
+            url,
+            &request,
+            auth,
+            Redirects::SameOrigin,
+            &[],
+            None,
+            || self.forget(),
+            messages,
+        )
     }
 
     pub(super) fn list(
@@ -532,29 +284,13 @@ impl Api {
             .ok()
             .flatten()
             .map(|credential| credential.authorization);
-        crate::forge::media(
-            &self.agent,
-            url,
-            authorization.as_deref(),
-            validator,
-            "Bitbucket",
-        )
+        self.core.media(url, authorization.as_deref(), validator)
     }
-}
-
-/// `Retry-After` as seconds or as an HTTP date (RFC 9110, 10.2.3).
-fn retry_at(value: &str) -> Option<SystemTime> {
-    let value = value.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(SystemTime::now() + Duration::from_secs(seconds));
-    }
-    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(u64::try_from(at.timestamp()).ok()?))
 }
 
 pub(super) fn messages(body: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
-        return crate::forge::unparsed(body);
+        return unparsed(body);
     };
     let error = &value["error"];
     error["message"]
@@ -581,8 +317,6 @@ pub(super) fn messages(body: &[u8]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// A files cursor is the `next` page Bitbucket named, which a client sends back: only a page
-    /// below the API on its own origin is read, so a cursor never carries the credential away.
     #[test]
     fn a_cursor_is_only_a_page_of_the_api() {
         let next = "https://api.bitbucket.org/2.0/repositories/a/b/diffstat/a/b:1%0D2?page=2";
@@ -608,10 +342,6 @@ mod tests {
         }
     }
 
-    /// The saved credential is an API token sent with its account's email, or an access token
-    /// sent alone, and saving one method clears the other; without one, `BITBUCKET_TOKEN` (with
-    /// `BITBUCKET_EMAIL` when it is an API token) is used. Neither ever goes to another host,
-    /// and a token that is not one header-safe word is never sent.
     #[test]
     fn a_credential_is_the_saved_method_then_the_environment() {
         use base64::Engine as _;
@@ -666,7 +396,6 @@ mod tests {
                 basic("me@acme.test", "api-secret"),
             ))
         );
-        // A new email keeps the API token it is saved with.
         store
             .set_credential(HostKind::Bitbucket, HOST, None, Some("you@acme.test"))
             .unwrap();
@@ -681,7 +410,6 @@ mod tests {
             read(&api, HOST),
             Some((CredentialSource::SavedBearer, "Bearer access-secret".into()))
         );
-        // An access token is no API token: an email alone does not turn it into one.
         assert!(
             store
                 .set_credential(HostKind::Bitbucket, HOST, None, Some("me@acme.test"))

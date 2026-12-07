@@ -1,9 +1,6 @@
 use super::{GitHubApi, GitHubError};
-use crate::forge::http::text;
-use std::{
-    io::Read as _,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+use crate::forge::http::{MediaError, fetch_media};
+use std::time::Duration;
 use tcode_protocol::{MAX_PULL_REQUEST_MEDIA_BYTES, PullRequestMedia};
 use url::Url;
 
@@ -15,10 +12,7 @@ const CREDENTIALED_HOSTS: [&str; 4] = [
     "raw.githubusercontent.com",
     "media.githubusercontent.com",
 ];
-const MAX_REDIRECTS: usize = 3;
 const TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a client may reuse the bytes before asking again.
-const EXPIRY: Duration = Duration::from_secs(3600);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MediaSource {
@@ -151,107 +145,34 @@ pub(super) fn fetch(
     source: &MediaSource,
     validator: Option<&str>,
 ) -> Result<PullRequestMedia, GitHubError> {
-    let mut target = source.url().clone();
-    let token = matches!(source, MediaSource::Credentialed(_))
+    let authorization = matches!(source, MediaSource::Credentialed(_))
         .then(|| api.credentials().get("github.com").ok())
         .flatten()
-        .map(|credential| credential.token);
-    let started = Instant::now();
+        .map(|credential| format!("Bearer {}", credential.token));
     let _permit = api.gate.acquire();
-    let response = 'hops: {
-        for hop in 0..=MAX_REDIRECTS {
-            let remaining = TIMEOUT.saturating_sub(started.elapsed());
-            if remaining.is_zero() {
-                return Err(GitHubError::Deadline);
-            }
-            let mut request = ureq::http::Request::get(target.as_str())
-                .header("User-Agent", "tcode")
-                .header("Accept-Encoding", "identity");
+    fetch_media(
+        &api.agent,
+        source.url(),
+        TIMEOUT,
+        Some(MAX_PULL_REQUEST_MEDIA_BYTES as u64),
+        |target| {
             let credentialed = target.host_str().is_some_and(|host| {
                 CREDENTIALED_HOSTS.contains(&host.to_ascii_lowercase().as_str())
             });
-            if let (true, Some(token)) = (credentialed, &token) {
-                request = request.header("Authorization", format!("Bearer {token}"));
-            }
-            if let Some(validator) = validator {
-                let header = if validator.starts_with('"') || validator.starts_with("W/") {
-                    "If-None-Match"
-                } else {
-                    "If-Modified-Since"
-                };
-                request = request.header(header, validator);
-            }
-            let response =
-                crate::forge::http::send(&api.agent, request, None, remaining).map_err(|_| {
-                    if started.elapsed() >= TIMEOUT {
-                        GitHubError::Deadline
-                    } else {
-                        GitHubError::Request
-                    }
-                })?;
-            match response.status().as_u16() {
-                404 => return Err(GitHubError::NotFound),
-                status @ 400.. => {
-                    return Err(GitHubError::Response {
-                        status,
-                        messages: Vec::new(),
-                    });
-                }
-                300..=303 | 305..=399 => {}
-                _ => break 'hops response,
-            }
-            let next = text(&response, "location")
-                .and_then(|location| target.join(location).ok())
-                .filter(|next| next.scheme() == "https" && hop < MAX_REDIRECTS)
-                .ok_or(GitHubError::InvalidResponse)?;
-            target = next;
-        }
-        return Err(GitHubError::InvalidResponse);
-    };
-    let expires_at = (SystemTime::now() + EXPIRY)
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    if response.status() == 304 {
-        return Ok(PullRequestMedia::NotModified { expires_at });
-    }
-    let mime = text(&response, "content-type")
-        .and_then(media_type)
-        .or_else(|| type_from_name(&target).map(str::to_owned))
-        .or_else(|| type_from_name(source.url()).map(str::to_owned))
-        .ok_or(GitHubError::UnsupportedMedia)?;
-    if !mime.starts_with("image/") {
-        return Ok(PullRequestMedia::External { mime });
-    }
-    let declared = text(&response, "content-length").and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > MAX_PULL_REQUEST_MEDIA_BYTES as u64) {
-        return Err(GitHubError::BodyTooLarge);
-    }
-    let validator = text(&response, "etag")
-        .or_else(|| text(&response, "last-modified"))
-        .map(str::to_owned);
-    let limit = tcode_protocol::max_pull_request_media_bytes(&mime, validator.as_deref());
-    let mut bytes = Vec::new();
-    response
-        .into_body()
-        .into_reader()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| {
-            if started.elapsed() >= TIMEOUT {
-                GitHubError::Deadline
-            } else {
-                GitHubError::Request
-            }
-        })?;
-    if bytes.len() > limit {
-        return Err(GitHubError::BodyTooLarge);
-    }
-    bounded(&mime, &bytes)?;
-    Ok(PullRequestMedia::Image {
-        bytes,
-        mime,
+            credentialed.then_some(authorization.as_deref()).flatten()
+        },
         validator,
-        expires_at,
+    )
+    .map_err(|failure| match failure {
+        MediaError::NotFound => GitHubError::NotFound,
+        MediaError::TooLarge => GitHubError::BodyTooLarge,
+        MediaError::UnsupportedMedia => GitHubError::UnsupportedMedia,
+        MediaError::Deadline => GitHubError::Deadline,
+        MediaError::Status(status) => GitHubError::Response {
+            status,
+            messages: Vec::new(),
+        },
+        MediaError::Redirect => GitHubError::InvalidResponse,
+        MediaError::Unreadable => GitHubError::Request,
     })
 }

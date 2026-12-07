@@ -1,14 +1,14 @@
-use crate::forge::Repository;
-use tcode_core::pull_request::{HostKind, PullRequestKey, dns_name, host_name};
+use crate::forge::{
+    Repository,
+    checkout::{
+        RemoteLocation, component as base_component, parse_remote, pr_number,
+        resolve_ssh_authority, strip_http_scheme, web_url_rest,
+    },
+};
+use tcode_core::pull_request::{HostKind, PullRequestKey};
 
 fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && !value.starts_with('-')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    !value.starts_with('-') && base_component(value)
 }
 
 pub(super) fn repository(authority: &str, path: &[&str]) -> Option<Repository> {
@@ -54,11 +54,7 @@ fn authority_of(known: &[String], host_port: &str) -> Option<String> {
 /// A merge request's web URL, `https://host[:port]/group[/sub…]/project[/-]/merge_requests/N
 /// [/…]`, on a server in `known` or one whose name says GitLab.
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
-    let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?
-        .to_ascii_lowercase();
+    let rest = web_url_rest(value)?;
     let mut parts = rest.split('/');
     let host_port = parts.next()?.to_owned();
     let path: Vec<_> = parts.collect();
@@ -68,11 +64,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
         Some((&"-", project)) => project,
         _ => &path[..at],
     };
-    let number: u64 = path
-        .get(at + 1)?
-        .parse()
-        .ok()
-        .filter(|number| *number > 0)?;
+    let number = pr_number(path.get(at + 1)?)?;
     let key = repository(&authority, project)?.key(number);
     let url = url(&key);
     Some((key, url))
@@ -80,10 +72,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
 
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
+    let value = strip_http_scheme(value).unwrap_or(value);
     let parts: Vec<_> = value.split('/').collect();
     let (first, rest) = parts.split_first()?;
     let first = first.to_ascii_lowercase();
@@ -97,40 +86,17 @@ pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repo
 }
 
 pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
-    let value = value.trim();
-    if let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-        let mut parts = rest.split('/');
-        let host_port = parts.next()?.to_ascii_lowercase();
-        let path: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
-        return repository(&authority_of(known, &host_port)?, &path);
+    match parse_remote(value)? {
+        RemoteLocation::Http { host_port, path } => {
+            repository(&authority_of(known, &host_port)?, &path)
+        }
+        RemoteLocation::Ssh { host, path } => {
+            let authority = resolve_ssh_authority(known, &host, |h| {
+                HostKind::detect(h) == Some(HostKind::Gitlab)
+            })?;
+            repository(&authority, &path)
+        }
     }
-    let rest = value.strip_prefix("ssh://").unwrap_or(value);
-    let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-    let (host, path) = if value.starts_with("ssh://") {
-        let (host_port, path) = rest.split_once('/')?;
-        (host_port.split(':').next()?, path)
-    } else {
-        rest.split_once(':')?
-    };
-    let host = host.to_ascii_lowercase();
-    if !dns_name(&host) {
-        return None;
-    }
-    let segments: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let named: Vec<_> = known
-        .iter()
-        .filter(|authority| host_name(authority) == host)
-        .collect();
-    let authority = match named.as_slice() {
-        [authority] => (*authority).clone(),
-        [] => (HostKind::detect(&host) == Some(HostKind::Gitlab)).then(|| host.clone())?,
-        _ => return None,
-    };
-    repository(&authority, &segments)
 }
 
 /// The checkout's project: `upstream`, then `origin`, then the first remote here.

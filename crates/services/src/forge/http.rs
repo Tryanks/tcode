@@ -123,28 +123,37 @@ pub(crate) fn same_origin(left: &url::Url, right: &url::Url) -> bool {
 /// Media on a host's own server, read with `authorization` as its Authorization header. A
 /// redirect may lead to object storage that authorizes with its own signature, which never
 /// sees the credential. `host` names the host in error descriptions.
-pub(crate) fn media(
+pub(crate) enum MediaError {
+    NotFound,
+    TooLarge,
+    UnsupportedMedia,
+    Deadline,
+    Status(u16),
+    Unreadable,
+    Redirect,
+}
+
+pub(crate) fn fetch_media<'a>(
     agent: &ureq::Agent,
     url: &url::Url,
-    authorization: Option<&str>,
+    timeout: Duration,
+    max_content_length: Option<u64>,
+    authorize: impl Fn(&url::Url) -> Option<&'a str>,
     validator: Option<&str>,
-    host: &str,
-) -> Result<PullRequestMedia, ForgeError> {
+) -> Result<PullRequestMedia, MediaError> {
     use crate::github::media;
-    let error = |kind, what: &str| ForgeError {
-        kind,
-        description: format!("{host} media {what}"),
-    };
-    let failed = || error(ForgeErrorKind::Uncertain, "unreadable");
     let started = Instant::now();
     let mut target = url.clone();
     let mut response = None;
-    for _ in 0..=3 {
-        let remaining = DEADLINE.saturating_sub(started.elapsed());
+    for hop in 0..=3 {
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            return Err(MediaError::Deadline);
+        }
         let mut request = ureq::http::Request::get(target.as_str())
             .header("User-Agent", "tcode")
             .header("Accept-Encoding", "identity");
-        if let Some(authorization) = authorization.filter(|_| same_origin(&target, url)) {
+        if let Some(authorization) = authorize(&target) {
             request = request.header("Authorization", authorization);
         }
         if let Some(validator) = validator {
@@ -155,25 +164,29 @@ pub(crate) fn media(
             };
             request = request.header(header, validator);
         }
-        let answer = send(agent, request, None, remaining).map_err(|_| failed())?;
-        let status = answer.status().as_u16();
-        if status == 404 {
-            return Err(error(ForgeErrorKind::NotFound, "not found"));
+        let answer = send(agent, request, None, remaining).map_err(|_| {
+            if started.elapsed() >= timeout {
+                MediaError::Deadline
+            } else {
+                MediaError::Unreadable
+            }
+        })?;
+        match answer.status().as_u16() {
+            404 => return Err(MediaError::NotFound),
+            status @ 400.. => return Err(MediaError::Status(status)),
+            300..=303 | 305..=399 => {
+                target = text(&answer, "location")
+                    .and_then(|location| target.join(location).ok())
+                    .filter(|next| next.scheme() == "https" && hop < 3)
+                    .ok_or(MediaError::Redirect)?;
+            }
+            _ => {
+                response = Some(answer);
+                break;
+            }
         }
-        if status >= 400 {
-            return Err(failed());
-        }
-        if (300..400).contains(&status) && status != 304 {
-            target = text(&answer, "location")
-                .and_then(|location| target.join(location).ok())
-                .filter(|next| next.scheme() == "https")
-                .ok_or_else(failed)?;
-            continue;
-        }
-        response = Some(answer);
-        break;
     }
-    let response = response.ok_or_else(failed)?;
+    let response = response.ok_or(MediaError::Redirect)?;
     let expires_at = (SystemTime::now() + Duration::from_secs(3600))
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -185,9 +198,16 @@ pub(crate) fn media(
         .and_then(media::media_type)
         .or_else(|| media::type_from_name(&target).map(str::to_owned))
         .or_else(|| media::type_from_name(url).map(str::to_owned))
-        .ok_or_else(|| error(ForgeErrorKind::UnsupportedMedia, "is not media"))?;
+        .ok_or(MediaError::UnsupportedMedia)?;
     if !mime.starts_with("image/") {
         return Ok(PullRequestMedia::External { mime });
+    }
+    if let Some(max_len) = max_content_length {
+        let declared =
+            text(&response, "content-length").and_then(|value| value.parse::<u64>().ok());
+        if declared.is_some_and(|length| length > max_len) {
+            return Err(MediaError::TooLarge);
+        }
     }
     let validator = text(&response, "etag")
         .or_else(|| text(&response, "last-modified"))
@@ -199,16 +219,52 @@ pub(crate) fn media(
         .into_reader()
         .take(limit as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| failed())?;
+        .map_err(|_| {
+            if started.elapsed() >= timeout {
+                MediaError::Deadline
+            } else {
+                MediaError::Unreadable
+            }
+        })?;
     if bytes.len() > limit {
-        return Err(error(ForgeErrorKind::TooLarge, "too large"));
+        return Err(MediaError::TooLarge);
     }
-    media::bounded(&mime, &bytes)?;
+    media::bounded(&mime, &bytes).map_err(|_| MediaError::UnsupportedMedia)?;
     Ok(PullRequestMedia::Image {
         bytes,
         mime,
         validator,
         expires_at,
+    })
+}
+
+pub(crate) fn media(
+    agent: &ureq::Agent,
+    url: &url::Url,
+    authorization: Option<&str>,
+    validator: Option<&str>,
+    host: &str,
+) -> Result<PullRequestMedia, ForgeError> {
+    let error = |kind, what: &str| ForgeError {
+        kind,
+        description: format!("{host} media {what}"),
+    };
+    fetch_media(
+        agent,
+        url,
+        DEADLINE,
+        None,
+        |target| authorization.filter(|_| same_origin(target, url)),
+        validator,
+    )
+    .map_err(|failure| match failure {
+        MediaError::NotFound => error(ForgeErrorKind::NotFound, "not found"),
+        MediaError::TooLarge => error(ForgeErrorKind::TooLarge, "too large"),
+        MediaError::UnsupportedMedia => error(ForgeErrorKind::UnsupportedMedia, "is not media"),
+        MediaError::Deadline
+        | MediaError::Status(_)
+        | MediaError::Unreadable
+        | MediaError::Redirect => error(ForgeErrorKind::Uncertain, "unreadable"),
     })
 }
 

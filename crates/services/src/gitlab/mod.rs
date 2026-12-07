@@ -5,8 +5,13 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Held, Moved, Repository, Summary, Tails,
-        ViewedMarks, account, held,
+        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
+        ViewedMarks, account,
+        rest::{
+            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
+            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
+            no_native_stacks, validate_revision_path,
+        },
     },
     settings::SettingsStore,
 };
@@ -15,8 +20,8 @@ use reads::{MAX_PAGES, Mr, text};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    sync::{Arc, RwLock},
+    time::SystemTime,
 };
 use tcode_core::{
     pull_request::{
@@ -25,29 +30,23 @@ use tcode_core::{
     },
     pull_request_watch::{CheckStatus, PullRequestRemark, PullRequestWatchRead},
     session::ReviewSide,
-    settings::{CredentialSource, HostProblem, HostSettings, HostStatus, TokenCheck},
+    settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
     PullRequestLabelCandidate, PullRequestLabelCandidates, PullRequestMedia, PullRequestRead,
     PullRequestReadResponse, PullRequestReviewVerdict, PullRequestReviewerCandidate,
-    PullRequestReviewerCandidates, PullRequestThreadReplies, PullRequestViewedFiles,
+    PullRequestReviewerCandidates, PullRequestViewedFiles,
 };
 
-const READ_TTL: Duration = Duration::from_secs(60);
-/// Text at a commit never changes; the bound is only on how long it holds memory.
-const TEXT_TTL: Duration = Duration::from_secs(600);
-const FILE_BYTES: usize = 1024 * 1024;
-const ANONYMOUS: &str = "anonymous";
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
 pub struct GitLab {
     api: Arc<Api>,
     viewed: Arc<ViewedMarks>,
     known: RwLock<Vec<String>>,
-    reads: Held<(PullRequestKey, String), PullRequestReadResponse>,
-    conversations: Held<PullRequestKey, PullRequestConversation>,
+    cache: ReadCache,
 }
 
 impl GitLab {
@@ -60,8 +59,7 @@ impl GitLab {
             viewed,
             api: Api::new(store, environment),
             known: RwLock::default(),
-            reads: Mutex::default(),
-            conversations: Mutex::default(),
+            cache: ReadCache::default(),
         })
     }
 
@@ -74,23 +72,6 @@ impl GitLab {
             api: &self.api,
             key,
         }
-    }
-
-    fn now() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    }
-
-    fn cached(
-        &self,
-        key: &PullRequestKey,
-        name: String,
-        ttl: Duration,
-        read: impl FnOnce() -> Result<PullRequestReadResponse, ForgeError>,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        held(&self.reads, (key.clone(), name), ttl, TEXT_TTL, read)
     }
 
     fn account_of(&self, viewer: Option<&str>, key: &PullRequestKey) -> String {
@@ -156,15 +137,7 @@ impl GitLab {
         revision: &str,
         path: &str,
     ) -> Result<PullRequestFileText, ForgeError> {
-        if !revision.bytes().all(|b| b.is_ascii_hexdigit())
-            || revision.is_empty()
-            || path.split('/').any(|part| part.is_empty() || part == "..")
-        {
-            return Err(error(
-                ForgeErrorKind::InvalidInput,
-                "invalid revision or path",
-            ));
-        }
+        validate_revision_path(revision, path)?;
         let mr = self.mr(key);
         let answer = self.api.send(
             mr.authority(),
@@ -180,17 +153,7 @@ impl GitLab {
                 )
             },
         );
-        Ok(match answer {
-            Ok(response) if response.truncated => PullRequestFileText::Oversized,
-            Ok(response) if response.body.contains(&0) => PullRequestFileText::Binary,
-            Ok(response) => String::from_utf8(response.body)
-                .map_or(PullRequestFileText::Binary, PullRequestFileText::Text),
-            Err(ForgeError {
-                kind: ForgeErrorKind::NotFound,
-                ..
-            }) => PullRequestFileText::Missing,
-            Err(error) => return Err(error),
-        })
+        file_text_response(answer)
     }
 
     fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError> {
@@ -406,51 +369,19 @@ impl GitLab {
         if !own {
             return Ok(PullRequestMedia::Unsupported);
         }
-        let (conversation, _) = self.conversation_read(key)?;
-        let named = std::iter::once(&conversation.description)
-            .chain(&conversation.comments)
-            .chain(
-                conversation
-                    .threads
-                    .iter()
-                    .flat_map(|thread| &thread.comments),
-            )
-            .any(|comment| {
-                comment.body.contains(url)
-                    || comment
-                        .author
-                        .as_ref()
-                        .and_then(|author| author.avatar_url.as_deref())
-                        == Some(url)
-            })
-            || conversation
+        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
+        if conversation_names_url(&conversation, url, true).is_err()
+            && !conversation
                 .reviewers
                 .iter()
-                .any(|reviewer| reviewer.avatar_url.as_deref() == Some(url));
-        if !named {
+                .any(|reviewer| reviewer.avatar_url.as_deref() == Some(url))
+        {
             return Err(error(
                 ForgeErrorKind::InvalidInput,
                 "media not in the conversation",
             ));
         }
         self.api.media(&key.host, &parsed, validator)
-    }
-
-    fn conversation_read(
-        &self,
-        key: &PullRequestKey,
-    ) -> Result<(PullRequestConversation, SystemTime), ForgeError> {
-        held(&self.conversations, key.clone(), READ_TTL, TEXT_TTL, || {
-            self.conversation(key)
-        })
-    }
-
-    fn drop_reads(&self, key: &PullRequestKey) {
-        self.reads
-            .lock()
-            .unwrap()
-            .retain(|(held, name), _| held != key || name.starts_with("text:"));
-        self.conversations.lock().unwrap().remove(key);
     }
 }
 
@@ -519,45 +450,29 @@ impl Forge for GitLab {
                     .as_ref()
                     .map(|credential| self.api.assessed(&host, credential))
                     .unwrap_or_default();
-                let problem = match &credential {
-                    None if !enabled => None,
-                    None if failed.is_some() => failed,
-                    None if glab => Some(HostProblem::NotSignedIn {
-                        tool: "glab".into(),
-                        command: Some(format!("glab auth login --hostname {host}")),
-                    }),
-                    None => Some(HostProblem::NoCredential {
-                        tools_missing: vec!["glab".into()],
-                    }),
-                    Some(_) if !enabled => None,
-                    Some(_) => assessed,
-                };
                 (
                     host.clone(),
-                    HostStatus {
-                        kind: HostKind::Gitlab,
+                    build_host_status(
+                        HostKind::Gitlab,
                         added,
-                        token_set: self.api.token_saved(&host),
+                        enabled,
+                        self.api.token_saved(&host),
                         source,
-                        accounts: Vec::new(),
-                        env_overrides_account: false,
-                        order: vec![
-                            CredentialSource::Saved,
-                            CredentialSource::Env {
-                                name: api::ENV_TOKEN.into(),
-                            },
-                            CredentialSource::Cli {
-                                tool: "glab".into(),
-                            },
-                        ],
-                        problem,
-                        token_url: Some(format!(
+                        failed,
+                        Some((
+                            "glab",
+                            glab.then(|| format!("glab auth login --hostname {host}")),
+                        )),
+                        assessed,
+                        login,
+                        api::ENV_TOKEN,
+                        Some("glab"),
+                        Some(format!(
                             "https://{host}/-/user_settings/personal_access_tokens?name=Tcode&scopes=api"
                         )),
-                        access_token_url: None,
-                        token_scopes: vec!["api".into()],
-                        login,
-                    },
+                        None,
+                        vec!["api".into()],
+                    ),
                 )
             })
             .collect()
@@ -600,7 +515,7 @@ impl Forge for GitLab {
         let read = mr.mr()?;
         let stats = mr.diff_stats()?;
         Ok(Summary {
-            snapshot: reads::snapshot(&read, stats, reads::mergeability(&read), Self::now())
+            snapshot: reads::snapshot(&read, stats, reads::mergeability(&read), account::now())
                 .ok_or_else(|| {
                     error(ForgeErrorKind::Uncertain, "GitLab merge request unreadable")
                 })?,
@@ -628,41 +543,40 @@ impl Forge for GitLab {
                             .ok_or_else(|| error(ForgeErrorKind::InvalidInput, "invalid cursor"))
                     })
                     .transpose()?;
-                self.cached(key, format!("files:{page:?}"), READ_TTL, || {
-                    self.files(key, page).map(PullRequestReadResponse::Files)
-                })
+                self.cache
+                    .cached(key, format!("files:{page:?}"), READ_TTL, || {
+                        self.files(key, page).map(PullRequestReadResponse::Files)
+                    })
             }
             PullRequestRead::FileText { revision, path } => {
-                self.cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                    self.file_text(key, &revision, &path)
-                        .map(PullRequestReadResponse::FileText)
-                })
+                self.cache
+                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
+                        self.file_text(key, &revision, &path)
+                            .map(PullRequestReadResponse::FileText)
+                    })
             }
-            PullRequestRead::Conversation => {
-                self.conversation_read(key).map(|(conversation, fresh)| {
+            PullRequestRead::Conversation => self
+                .cache
+                .conversation(key, || self.conversation(key))
+                .map(|(conversation, fresh)| {
                     (
                         PullRequestReadResponse::Conversation(Box::new(conversation)),
                         fresh,
                     )
-                })
-            }
-            PullRequestRead::ThreadReplies { .. } => Ok((
-                PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
-                    comments: Vec::new(),
-                    after: None,
                 }),
-                SystemTime::now(),
-            )),
+            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
             PullRequestRead::ViewedFiles => Ok((
                 PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
                 SystemTime::now(),
             )),
-            PullRequestRead::LabelCandidates => self.cached(key, "labels".into(), READ_TTL, || {
-                self.label_candidates(key)
-                    .map(PullRequestReadResponse::LabelCandidates)
-            }),
+            PullRequestRead::LabelCandidates => {
+                self.cache.cached(key, "labels".into(), READ_TTL, || {
+                    self.label_candidates(key)
+                        .map(PullRequestReadResponse::LabelCandidates)
+                })
+            }
             PullRequestRead::ReviewerCandidates => {
-                self.cached(key, "reviewers".into(), READ_TTL, || {
+                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
                     self.reviewer_candidates(key)
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
@@ -671,26 +585,17 @@ impl Forge for GitLab {
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),
             )),
-            PullRequestRead::StackState { .. } => Err(error(
-                ForgeErrorKind::NotFound,
-                "no native stacks on this host",
-            )),
+            PullRequestRead::StackState { .. } => no_native_stacks(),
             PullRequestRead::Media { url, validator } => {
                 let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = match &media {
-                    PullRequestMedia::Image { expires_at, .. }
-                    | PullRequestMedia::NotModified { expires_at } => {
-                        UNIX_EPOCH + Duration::from_secs(*expires_at)
-                    }
-                    _ => SystemTime::now(),
-                };
+                let expires_at = media_expiry(&media);
                 Ok((PullRequestReadResponse::Media(media), expires_at))
             }
         }
     }
 
     fn invalidate(&self, key: &PullRequestKey) {
-        self.drop_reads(key);
+        self.cache.drop(key);
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
@@ -712,9 +617,9 @@ impl Forge for GitLab {
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {
-        self.drop_reads(key);
+        self.cache.drop(key);
         let outcome = actions::act(&self.mr(key), action);
-        self.drop_reads(key);
+        self.cache.drop(key);
         outcome
     }
 
@@ -726,7 +631,7 @@ impl Forge for GitLab {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
-        self.drop_reads(key);
+        self.cache.drop(key);
         let files = if comments.is_empty() {
             Vec::new()
         } else {
@@ -736,7 +641,7 @@ impl Forge for GitLab {
             }
         };
         let outcome = actions::submit_review(&self.mr(key), &files, verdict, head, body, comments);
-        self.drop_reads(key);
+        self.cache.drop(key);
         outcome
     }
 

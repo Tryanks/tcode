@@ -4,7 +4,8 @@ use serde_json::Value;
 
 use super::InstallSource;
 use super::installation::{
-    Context, Installation, LatestQuery, SystemProbe, UpdateCommand, env_value, unread,
+    Context, Installation, LatestQuery, UpdateCommand, canonical, env_value, output, read, run,
+    unread, which,
 };
 
 #[derive(Debug, Clone)]
@@ -19,10 +20,10 @@ pub(super) enum Query {
 
 /// The newest version the system's package manager offers, as
 /// [`super::latest_version`] answers it.
-pub(super) async fn latest(probe: &SystemProbe, query: &Query) -> Result<Option<String>, String> {
+pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
     match query {
         Query::Apt(command) => {
-            let output = probe.run(command).await?;
+            let output = run(command).await?;
             let candidate = output
                 .lines()
                 .find_map(|line| line.trim().strip_prefix("Candidate:"))
@@ -44,9 +45,7 @@ pub(super) async fn latest(probe: &SystemProbe, query: &Query) -> Result<Option<
         }
         Query::Apk { command, package } => {
             let world = Path::new("/etc/apk/world");
-            let world = probe
-                .read(world)
-                .ok_or_else(|| format!("could not read {}", world.display()))?;
+            let world = read(world).ok_or_else(|| format!("could not read {}", world.display()))?;
             if world.lines().any(|line| {
                 let line = line.split('#').next().unwrap_or_default().trim();
                 line.split(['@', '=', '<', '>', '~']).next() == Some(package.as_str())
@@ -54,7 +53,7 @@ pub(super) async fn latest(probe: &SystemProbe, query: &Query) -> Result<Option<
             }) {
                 return Ok(None);
             }
-            let output = probe.run(command).await?;
+            let output = run(command).await?;
             Ok(output.lines().find_map(|line| {
                 let mut fields = line.split_whitespace();
                 let installed = fields
@@ -76,9 +75,8 @@ pub(super) async fn latest(probe: &SystemProbe, query: &Query) -> Result<Option<
             }))
         }
         Query::ScoopManifest(path) => {
-            let manifest = probe
-                .read(path)
-                .ok_or_else(|| format!("could not read {}", path.display()))?;
+            let manifest =
+                read(path).ok_or_else(|| format!("could not read {}", path.display()))?;
             serde_json::from_str::<Value>(&manifest)
                 .ok()
                 .and_then(|manifest| manifest.get("version")?.as_str().map(str::to_string))
@@ -107,8 +105,8 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
     for path in [&ctx.canonical, &ctx.binary] {
         let path = path.to_str()?;
         if let Some(query) = ctx.command("dpkg-query", &["--search", "--", path])
-            && let Some(output) = ctx.probe.output(&query).await
-            && let Some(package) = debian_owner(&output, path)
+            && let Some(out) = output(&query).await
+            && let Some(package) = debian_owner(&out, path)
         {
             let selection = ctx.command(
                 "dpkg-query",
@@ -121,10 +119,9 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
                 ],
             );
             let update_allowed = if let Some(selection) = selection {
-                ctx.probe
-                    .output(&selection)
+                output(&selection)
                     .await
-                    .is_some_and(|output| output.trim() == "install installed")
+                    .is_some_and(|out| out.trim() == "install installed")
             } else {
                 false
             };
@@ -146,8 +143,8 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
             return Some(ctx.installation(InstallSource::System, update, latest));
         }
         if let Some(query) = ctx.command("rpm", &["-qf", "--queryformat", "%{NAME}\n", "--", path])
-            && let Some(output) = ctx.probe.output(&query).await
-            && let Some(package) = single_package(&output)
+            && let Some(out) = output(&query).await
+            && let Some(package) = single_package(&out)
         {
             let update = terminal(ctx, "dnf", &["upgrade", "--", package])
                 .or_else(|| terminal(ctx, "yum", &["upgrade", "--", package]))
@@ -155,16 +152,16 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
             return Some(ctx.managed(InstallSource::System, update));
         }
         if let Some(query) = ctx.command("pacman", &["-Qoq", "--", path])
-            && let Some(output) = ctx.probe.output(&query).await
-            && single_package(&output).is_some()
+            && let Some(out) = output(&query).await
+            && single_package(&out).is_some()
         {
             return Some(ctx.managed(InstallSource::System, None));
         }
         if let Some(query) = ctx.command("apk", &["info", "--who-owns", "--quiet", "--", path])
-            && let Some(output) = ctx.probe.output(&query).await
-            && let Some(package) = single_package(&output)
+            && let Some(out) = output(&query).await
+            && let Some(package) = single_package(&out)
             && let Some(verify) = ctx.command("apk", &["info", "--installed", "--", package])
-            && let Some(installed) = ctx.probe.output(&verify).await
+            && let Some(installed) = output(&verify).await
             && installed.trim() == package
         {
             let update = terminal(ctx, "apk", &["upgrade", "--", package]);
@@ -216,11 +213,8 @@ fn valid_package(package: &str) -> bool {
 }
 
 fn terminal(ctx: &Context<'_>, manager: &str, args: &[&str]) -> Option<UpdateCommand> {
-    let manager = ctx.probe.which(manager, ctx.env)?;
-    let privilege_command = ctx
-        .probe
-        .which("sudo", ctx.env)
-        .or_else(|| ctx.probe.which("doas", ctx.env));
+    let manager = which(manager, ctx.env)?;
+    let privilege_command = which("sudo", ctx.env).or_else(|| which("doas", ctx.env));
     let mut command = if let Some(privilege_command) = privilege_command {
         let mut command = ctx.at(privilege_command, &[]);
         command.args.push(manager.to_string_lossy().into_owned());
@@ -253,16 +247,16 @@ fn scoop(ctx: &Context<'_>) -> Option<Installation> {
         });
     for (root, global) in [(user_root.clone(), false), (global_root, true)] {
         let Some(root) = root else { continue };
-        let Some(apps) = ctx.probe.canonical(&root.join("apps")) else {
+        let Some(apps) = canonical(&root.join("apps")) else {
             continue;
         };
         let target = if ctx.same(ctx.binary.parent()?, &root.join("shims")) {
-            let shim = ctx.probe.read(&ctx.binary.with_extension("shim"))?;
+            let shim = read(&ctx.binary.with_extension("shim"))?;
             let path = shim.lines().find_map(|line| {
                 let (key, value) = line.split_once('=')?;
                 (key.trim() == "path").then(|| value.trim().trim_matches('"'))
             })?;
-            ctx.probe.canonical(Path::new(path))?
+            canonical(Path::new(path))?
         } else {
             ctx.canonical.clone()
         };
@@ -327,15 +321,13 @@ fn chocolatey(ctx: &Context<'_>) -> Option<Installation> {
         .or_else(|| {
             env_value(ctx.env, "ProgramData").map(|root| PathBuf::from(root).join("chocolatey"))
         })?;
-    let packages = ctx.probe.canonical(&root.join("lib"))?;
+    let packages = canonical(&root.join("lib"))?;
     let relative = ctx.canonical.strip_prefix(&packages).ok()?;
     let package = relative.components().next()?.as_os_str().to_str()?;
     if !valid_package(package) {
         return None;
     }
-    let manifest = ctx
-        .probe
-        .read(&packages.join(package).join(format!("{package}.nuspec")))?;
+    let manifest = read(&packages.join(package).join(format!("{package}.nuspec")))?;
     let id = manifest.split_once("<id>")?.1.split_once("</id>")?.0.trim();
     if !id.eq_ignore_ascii_case(package) {
         return None;
@@ -356,12 +348,7 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
         let Some(package) = name.strip_suffix(SOURCE_SUFFIX) else {
             continue;
         };
-        if !valid_package(package)
-            || ctx
-                .probe
-                .canonical(&directory.join(format!("{name}.db")))
-                .is_none()
-        {
+        if !valid_package(package) || canonical(&directory.join(format!("{name}.db"))).is_none() {
             continue;
         }
         let query = ctx.command(
@@ -376,7 +363,7 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
                 "--disable-interactivity",
             ],
         )?;
-        let output = ctx.probe.output(&query).await?;
+        let output = output(&query).await?;
         if !output.lines().any(|line| {
             line.split_whitespace()
                 .any(|word| word.eq_ignore_ascii_case(package))
@@ -395,6 +382,6 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
     None
 }
 
-fn json(ctx: &Context<'_>, path: &Path) -> Option<Value> {
-    serde_json::from_str(&ctx.probe.read(path)?).ok()
+fn json(_ctx: &Context<'_>, path: &Path) -> Option<Value> {
+    serde_json::from_str(&read(path)?).ok()
 }

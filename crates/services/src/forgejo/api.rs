@@ -1,33 +1,28 @@
 //! Forgejo and Gitea REST, each server reached directly with its own token. Reads of a public
 //! repository need none; writes do.
 
+pub(super) use crate::forge::rest::{
+    Auth, Cached, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error,
+    find_program, git_credential_password, message_field, nonempty,
+};
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account},
     settings::SettingsStore,
 };
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Read as _,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant, SystemTime},
+    sync::{Arc, Mutex},
 };
 use tcode_core::{
     pull_request::HostKind,
     settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
 };
 
-const DEADLINE: Duration = Duration::from_secs(60);
-/// The environment token tea itself reads, for the server its companion variable names.
 pub(super) const ENV_TOKEN: &str = "GITEA_TOKEN";
 const ENV_URL: &str = "GITEA_INSTANCE_URL";
-
-pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
-    ForgeError {
-        kind,
-        description: description.into(),
-    }
-}
+const KIND: HostKind = HostKind::Forgejo;
+pub(super) const PAGE_LIMIT: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Server {
@@ -61,81 +56,10 @@ impl Credential {
     }
 }
 
-/// Forgejo and Gitea share one token store, so either kind names a server's checks.
-const KIND: HostKind = HostKind::Forgejo;
-
-#[derive(Debug)]
-pub(super) struct Response {
-    pub(super) body: Vec<u8>,
-    pub(super) truncated: bool,
-}
-
-impl Response {
-    pub(super) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ForgeError> {
-        if self.truncated {
-            return Err(error(
-                ForgeErrorKind::TooLarge,
-                "Forgejo response too large",
-            ));
-        }
-        serde_json::from_slice(&self.body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "Forgejo response unreadable"))
-    }
-}
-
-pub(super) struct Request<'a> {
-    pub(super) method: &'a str,
-    pub(super) path: String,
-    pub(super) body: Option<serde_json::Value>,
-    pub(super) accept: &'a str,
-    pub(super) operation: &'static str,
-    /// A write goes only with a credential.
-    pub(super) write: bool,
-    pub(super) limit: Option<usize>,
-}
-
-impl<'a> Request<'a> {
-    pub(super) fn get(path: impl Into<String>, operation: &'static str) -> Self {
-        Self {
-            method: "GET",
-            path: path.into(),
-            body: None,
-            accept: "application/json",
-            operation,
-            write: false,
-            limit: None,
-        }
-    }
-    pub(super) fn write(
-        method: &'a str,
-        path: impl Into<String>,
-        body: Option<serde_json::Value>,
-        operation: &'static str,
-    ) -> Self {
-        Self {
-            method,
-            body,
-            write: true,
-            ..Self::get(path, operation)
-        }
-    }
-}
-
-type CredentialRead = Result<Option<Credential>, ForgeError>;
-
-struct Cached<V> {
-    value: V,
-    expires: Instant,
-}
-
 pub(super) struct Api {
-    store: SettingsStore,
-    environment: BTreeMap<String, String>,
-    hosts: RwLock<BTreeMap<String, HostSettings>>,
-    agent: ureq::Agent,
-    tokens: Mutex<HashMap<String, Cached<CredentialRead>>>,
-    servers: Mutex<HashMap<String, Cached<Server>>>,
-    rate_limits: Mutex<crate::forge::RateLimits>,
+    core: RestCore,
+    tokens: TokenCache<Credential>,
+    servers: Mutex<HashMap<String, Cached<(Server, u64)>>>,
 }
 
 impl Api {
@@ -144,30 +68,22 @@ impl Api {
         environment: impl IntoIterator<Item = (String, String)>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            store,
-            environment: environment.into_iter().collect(),
-            hosts: RwLock::default(),
-            agent: crate::forge::http::agent(),
+            core: RestCore::new(KIND, "Forgejo", "forgejo", store, environment),
             tokens: Mutex::default(),
             servers: Mutex::default(),
-            rate_limits: Mutex::default(),
         })
     }
 
     pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        *self.hosts.write().unwrap() = hosts;
+        self.core.configure(hosts);
     }
 
     pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.hosts.read().unwrap().clone()
+        self.core.configured()
     }
 
     pub(super) fn enabled(&self, authority: &str) -> bool {
-        self.hosts
-            .read()
-            .unwrap()
-            .get(authority)
-            .is_none_or(|choice| choice.enabled)
+        self.core.enabled(authority)
     }
 
     /// The token saved for the server, then `GITEA_TOKEN` when `GITEA_INSTANCE_URL` names it,
@@ -180,13 +96,15 @@ impl Api {
             ));
         }
         let kind = self
+            .core
             .hosts
             .read()
             .unwrap()
             .get(authority)
             .map(|choice| choice.kind)
-            .unwrap_or(HostKind::Forgejo);
+            .unwrap_or(KIND);
         if let Some(token) = self
+            .core
             .store
             .token(kind, authority)
             .map_err(ForgeError::credentials_unreadable)?
@@ -202,27 +120,24 @@ impl Api {
                 },
             )));
         }
-        let mut tokens = self.tokens.lock().unwrap();
-        tokens.retain(|_, cached| cached.expires > Instant::now());
-        if let Some(cached) = tokens.get(authority) {
-            return cached.value.clone();
-        }
-        let value = self.tea_token(authority).map(|found| {
-            found.map(|token| Credential::new(token, CredentialSource::Cli { tool: "tea".into() }))
-        });
-        let ttl = if matches!(value, Ok(Some(_))) {
-            300
-        } else {
-            10
-        };
-        tokens.insert(
+        cached_lookup(
+            &self.tokens,
             authority.to_owned(),
-            Cached {
-                value: value.clone(),
-                expires: Instant::now() + Duration::from_secs(ttl),
+            |value| {
+                if matches!(value, Ok(Some(_))) {
+                    300
+                } else {
+                    10
+                }
             },
-        );
-        value
+            || {
+                self.tea_token(authority).map(|found| {
+                    found.map(|token| {
+                        Credential::new(token, CredentialSource::Cli { tool: "tea".into() })
+                    })
+                })
+            },
+        )
     }
 
     pub(super) fn forget(&self, authority: &str) {
@@ -230,9 +145,7 @@ impl Api {
     }
 
     pub(super) fn token_saved(&self, kind: HostKind, authority: &str) -> bool {
-        self.store
-            .token(kind, authority)
-            .is_ok_and(|token| token.and_then(nonempty).is_some())
+        self.core.token_saved(kind, authority)
     }
 
     pub(super) fn assessed(
@@ -240,20 +153,15 @@ impl Api {
         authority: &str,
         credential: &Credential,
     ) -> (Option<HostProblem>, Option<String>) {
-        account::assessed(
-            &self.store,
-            KIND,
-            authority,
-            &credential.source,
-            &credential.verification,
-        )
+        self.core
+            .assessed(authority, &credential.source, &credential.verification)
     }
 
     /// Whose `token` is on the server. Gitea refuses a token without `read:user` the account
     /// with a 403 naming the scopes it lacks.
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
         let answer = account::ask(
-            &self.agent,
+            &self.core.agent,
             &format!("https://{authority}/api/v1/user"),
             &format!("token {token}"),
             &[],
@@ -279,12 +187,9 @@ impl Api {
         Ok((account::account(&body, "login", "full_name"), Vec::new()))
     }
 
-    /// Learns whose the token in use is, when that is not yet known.
     pub(super) fn identify(&self, authority: &str) {
         if let Ok(Some(credential)) = self.credential(authority) {
-            account::identify(
-                &self.store,
-                KIND,
+            self.core.identify(
                 authority,
                 &credential.source,
                 &credential.verification,
@@ -294,28 +199,24 @@ impl Api {
     }
 
     fn environment_token(&self, authority: &str) -> Option<String> {
-        let named = self.environment.get(ENV_URL)?;
+        let named = self.core.environment.get(ENV_URL)?;
         (HostKind::Gitea.authority(named).ok()? == authority)
-            .then(|| self.environment.get(ENV_TOKEN).cloned().and_then(nonempty))?
+            .then(|| self.core.environment.get(ENV_TOKEN).and_then(nonempty))?
     }
 
     pub(super) fn environment_host(&self) -> Option<String> {
         HostKind::Gitea
-            .authority(self.environment.get(ENV_URL)?)
+            .authority(self.core.environment.get(ENV_URL)?)
             .ok()
     }
 
     pub(super) fn tea_program(&self) -> Option<PathBuf> {
-        let path = self.environment.get("PATH")?;
-        std::env::split_paths(path)
-            .map(|dir| dir.join(if cfg!(windows) { "tea.exe" } else { "tea" }))
-            .find(|program| program.is_file())
+        find_program(
+            &self.core.environment,
+            &[if cfg!(windows) { "tea.exe" } else { "tea" }],
+        )
     }
 
-    /// tea's git credential helper answers with the stored token of the login whose URL is the
-    /// server's; `tea login list` never prints one. Without a login it fails like any other
-    /// error, saying "no login found for host" (tea 0.16, `cmd/login/helper.go`), which is
-    /// none; any other failure is tea's.
     fn tea_token(&self, authority: &str) -> Result<Option<String>, ForgeError> {
         let Some(program) = self.tea_program() else {
             return Ok(None);
@@ -326,27 +227,30 @@ impl Api {
             input.push_str(&format!("path={path}\n"));
         }
         input.push('\n');
-        let output = match self.run_tea(program, &["login", "helper", "get"], Some(&input)) {
-            Ok(output) => output,
-            Err(failure) if failure.exited && failure.said.contains("no login found for host") => {
-                return Ok(None);
-            }
-            Err(failure) => return Err(failure.error("tea")),
-        };
-        Ok(output
-            .lines()
-            .find_map(|line| line.strip_prefix("password="))
-            .map(str::to_owned)
-            .and_then(nonempty))
+        git_credential_password(
+            program,
+            &["login", "helper", "get"],
+            &input,
+            &self.core.environment,
+            &[ENV_TOKEN, ENV_URL],
+            "tea",
+            |failure| failure.exited && failure.said.contains("no login found for host"),
+        )
     }
 
     pub(super) fn tea_logins(&self) -> Result<Vec<String>, ForgeError> {
         let Some(program) = self.tea_program() else {
             return Ok(Vec::new());
         };
-        let output = self
-            .run_tea(program, &["logins", "list", "--output", "json"], None)
-            .map_err(|failure| failure.error("tea"))?;
+        let output = crate::forge::run_cli(
+            program,
+            &["logins", "list", "--output", "json"],
+            None,
+            &self.core.environment,
+            &[ENV_TOKEN, ENV_URL],
+            true,
+        )
+        .map_err(|failure| failure.error("tea"))?;
         let logins: Vec<serde_json::Value> = serde_json::from_str(&output).map_err(|error| {
             crate::forge::CliFailure {
                 exited: false,
@@ -361,53 +265,23 @@ impl Api {
             .collect())
     }
 
-    fn run_tea(
-        &self,
-        program: PathBuf,
-        args: &[&str],
-        input: Option<&str>,
-    ) -> Result<String, crate::forge::CliFailure> {
-        // tea would otherwise prefer these over its stored login.
-        crate::forge::run_cli(
-            program,
-            args,
-            input,
-            &self.environment,
-            &[ENV_TOKEN, ENV_URL],
-            true,
-        )
-    }
-
     pub(super) fn server(&self, authority: &str) -> Server {
-        if let Some(cached) = self.servers.lock().unwrap().get(authority)
-            && cached.expires > Instant::now()
-        {
-            return cached.value;
-        }
-        let read = self
-            .send(
-                authority,
-                Request {
-                    operation: "Version",
-                    ..Request::get("/version", "Version")
-                },
-            )
-            .and_then(|response| response.json::<serde_json::Value>());
-        let (value, ttl) = match read {
-            Ok(version) => (
-                Server::parse(version["version"].as_str().unwrap_or_default()),
-                3600,
-            ),
-            Err(_) => (Server { gitea: false }, 60),
-        };
-        self.servers.lock().unwrap().insert(
+        cached_lookup(
+            &self.servers,
             authority.to_owned(),
-            Cached {
-                value,
-                expires: Instant::now() + Duration::from_secs(ttl),
+            |&(_, ttl)| ttl,
+            || match self
+                .send(authority, Request::get("/version", "Version"))
+                .and_then(|response| response.json::<serde_json::Value>())
+            {
+                Ok(version) => (
+                    Server::parse(version["version"].as_str().unwrap_or_default()),
+                    3600,
+                ),
+                Err(_) => (Server { gitea: false }, 60),
             },
-        );
-        value
+        )
+        .0
     }
 
     pub(super) fn send(
@@ -416,149 +290,30 @@ impl Api {
         request: Request<'_>,
     ) -> Result<Response, ForgeError> {
         let credential = self.credential(authority)?;
-        let fingerprint = credential.as_ref().map_or_else(
-            || "anonymous".to_owned(),
-            |credential| credential.verification.clone(),
-        );
-        let lease = self
-            .rate_limits
-            .lock()
-            .unwrap()
-            .admit(authority, &fingerprint, false)
-            .map_err(|retry_at| {
-                error(
-                    ForgeErrorKind::Paused { retry_at },
-                    "Forgejo request paused",
-                )
-            })?;
-        if request.write && credential.is_none() {
-            return Err(error(
-                ForgeErrorKind::NoCredential,
-                "Forgejo credential unavailable",
-            ));
-        }
-        let url = format!("https://{authority}/api/v1{}", request.path);
-        let started = Instant::now();
-        let mut call = ureq::http::Request::builder()
-            .method(request.method)
-            .uri(&url)
-            .header("Accept", request.accept)
-            .header("User-Agent", "tcode");
-        if let Some(credential) = &credential {
-            call = call.header("Authorization", format!("token {}", credential.token));
-        }
-        if request.body.is_some() {
-            call = call.header("Content-Type", "application/json");
-        }
-        let body = request
-            .body
+        let header = credential.as_ref().map(|c| format!("token {}", c.token));
+        let auth = credential
             .as_ref()
-            .map(|body| serde_json::to_vec(body).unwrap_or_default());
-        let response = match crate::forge::http::send(&self.agent, call, body.as_deref(), DEADLINE)
-        {
-            Ok(response) => response,
-            Err(_) => {
-                return Err(if started.elapsed() >= DEADLINE {
-                    error(ForgeErrorKind::Deadline, "Forgejo request deadline")
-                } else {
-                    error(
-                        ForgeErrorKind::Uncertain,
-                        "Forgejo request failed (network)",
-                    )
-                });
-            }
-        };
-        let status = response.status().as_u16();
-        log::debug!(
-            "forgejo host={} path={} operation={} status={}",
+            .zip(header.as_deref())
+            .map(|(c, authorization)| Auth {
+                authorization,
+                verification: &c.verification,
+                source: &c.source,
+                record_unauthorized: true,
+            });
+        let url = self
+            .core
+            .api_url(authority, &format!("/api/v1{}", request.path))?;
+        self.core.call(
             authority,
-            request.path.split('?').next().unwrap_or("/"),
-            request.operation,
-            status
-        );
-        let headers: BTreeMap<_, _> = crate::forge::http::headers(&response);
-        let mut body = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(request.limit.map_or(u64::MAX, |limit| limit as u64 + 1))
-            .read_to_end(&mut body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "Forgejo response cut off"))?;
-        let truncated = request.limit.is_some_and(|limit| body.len() > limit);
-        if let Some(limit) = request.limit {
-            body.truncate(limit);
-        }
-        if status == 429 {
-            let named = headers
-                .get("retry-after")
-                .and_then(|value| value.trim().parse().ok())
-                .map(|seconds| SystemTime::now() + Duration::from_secs(seconds));
-            let retry_at =
-                self.rate_limits
-                    .lock()
-                    .unwrap()
-                    .refused(authority, &fingerprint, lease, named);
-            return Err(error(
-                ForgeErrorKind::RateLimited { retry_at },
-                "Forgejo request failed (rate limited)",
-            ));
-        }
-        if (200..300).contains(&status) {
-            self.rate_limits
-                .lock()
-                .unwrap()
-                .succeeded(authority, &fingerprint, lease);
-            if let Some(credential) = &credential {
-                account::record(
-                    &self.store,
-                    KIND,
-                    authority,
-                    &credential.source,
-                    &credential.verification,
-                    true,
-                );
-            }
-            return Ok(Response { body, truncated });
-        }
-        let messages = match serde_json::from_slice::<serde_json::Value>(&body) {
-            Ok(value) => value["message"]
-                .as_str()
-                .map(str::to_owned)
-                .into_iter()
-                .collect(),
-            Err(_) => crate::forge::unparsed(&body),
-        };
-        Err(match status {
-            401 => {
-                if let Some(credential) = &credential {
-                    account::record(
-                        &self.store,
-                        KIND,
-                        authority,
-                        &credential.source,
-                        &credential.verification,
-                        false,
-                    );
-                }
-                self.forget(authority);
-                error(
-                    ForgeErrorKind::Unauthorized,
-                    "Forgejo request failed (unauthorized)",
-                )
-            }
-            404 => error(
-                ForgeErrorKind::NotFound,
-                "Forgejo request failed (not found)",
-            ),
-            500.. => error(
-                ForgeErrorKind::Uncertain,
-                format!("Forgejo response failed ({status})"),
-            ),
-            _ => error(
-                ForgeErrorKind::Refused { messages },
-                format!("Forgejo response failed ({status})"),
-            ),
-        })
+            url,
+            &request,
+            auth,
+            Redirects::None,
+            &[],
+            None,
+            || self.forget(authority),
+            message_field,
+        )
     }
 
     pub(super) fn list(
@@ -581,7 +336,9 @@ impl Api {
                     ),
                 )?
                 .json()?;
-            let full = page_full(batch.len(), size.get_or_insert(batch.len()));
+            let n = batch.len();
+            let first = *size.get_or_insert(n);
+            let full = n > 0 && n >= first;
             rows.extend(batch);
             if !full {
                 return Ok((rows, true));
@@ -589,11 +346,7 @@ impl Api {
         }
         Ok((rows, false))
     }
-}
 
-impl Api {
-    /// An upload or avatar on the server, read with its token. `authority` is the server the
-    /// pull request is on, mount path included, whose credential the URL's host is sent.
     pub(super) fn media(
         &self,
         authority: &str,
@@ -605,25 +358,8 @@ impl Api {
             .ok()
             .flatten()
             .map(|credential| format!("token {}", credential.token));
-        crate::forge::media(
-            &self.agent,
-            url,
-            authorization.as_deref(),
-            validator,
-            "Forgejo",
-        )
+        self.core.media(url, authorization.as_deref(), validator)
     }
-}
-
-pub(super) const PAGE_LIMIT: usize = 50;
-
-pub(super) fn page_full(rows: usize, first: &usize) -> bool {
-    rows > 0 && rows >= *first
-}
-
-fn nonempty(value: String) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 #[cfg(test)]

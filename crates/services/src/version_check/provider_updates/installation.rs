@@ -160,57 +160,53 @@ pub(super) enum LatestQuery {
     System(super::system_managers::Query),
 }
 
-pub(super) struct SystemProbe;
+pub(super) async fn output(command: &UpdateCommand) -> Option<String> {
+    run(command).await.ok()
+}
 
-impl SystemProbe {
-    pub(super) async fn output(&self, command: &UpdateCommand) -> Option<String> {
-        self.run(command).await.ok()
+/// What `command` printed, or why it printed nothing usable.
+pub(super) async fn run(command: &UpdateCommand) -> Result<String, String> {
+    run_process(command, Duration::from_secs(12)).await
+}
+
+pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
+    path.canonicalize().ok()
+}
+
+pub(super) fn read(path: &Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+pub(super) fn which(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
+    let path = env_value(env, "PATH")?;
+    let mut names = Vec::new();
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        names.extend(
+            env_value(env, "PATHEXT")
+                .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
+                .split(';')
+                .map(|extension| format!("{name}{extension}")),
+        );
     }
-
-    /// What `command` printed, or why it printed nothing usable.
-    pub(super) async fn run(&self, command: &UpdateCommand) -> Result<String, String> {
-        run_process(command, Duration::from_secs(12)).await
-    }
-
-    pub(super) fn canonical(&self, path: &Path) -> Option<PathBuf> {
-        path.canonicalize().ok()
-    }
-
-    pub(super) fn read(&self, path: &Path) -> Option<String> {
-        std::fs::read_to_string(path).ok()
-    }
-
-    pub(super) fn which(&self, name: &str, env: &[(String, String)]) -> Option<PathBuf> {
-        let path = env_value(env, "PATH")?;
-        let mut names = Vec::new();
-        if cfg!(windows) && Path::new(name).extension().is_none() {
-            names.extend(
-                env_value(env, "PATHEXT")
-                    .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
-                    .split(';')
-                    .map(|extension| format!("{name}{extension}")),
-            );
-        }
-        names.push(name.to_string());
-        std::env::split_paths(&path)
-            .filter(|path| path.is_absolute())
-            .find_map(|dir| {
-                names.iter().map(|name| dir.join(name)).find(|path| {
-                    let Ok(metadata) = std::fs::metadata(path) else {
-                        return false;
-                    };
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt as _;
-                        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
-                    }
-                    #[cfg(not(unix))]
-                    {
-                        metadata.is_file()
-                    }
-                })
+    names.push(name.to_string());
+    std::env::split_paths(&path)
+        .filter(|path| path.is_absolute())
+        .find_map(|dir| {
+            names.iter().map(|name| dir.join(name)).find(|path| {
+                let Ok(metadata) = std::fs::metadata(path) else {
+                    return false;
+                };
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                }
+                #[cfg(not(unix))]
+                {
+                    metadata.is_file()
+                }
             })
-    }
+        })
 }
 
 async fn run_process(command: &UpdateCommand, timeout: Duration) -> Result<String, String> {
@@ -278,7 +274,6 @@ pub(super) fn env_value(env: &[(String, String)], key: &str) -> Option<String> {
 }
 
 pub(super) struct Context<'a> {
-    pub probe: &'a SystemProbe,
     pub provider: ProviderKind,
     pub binary: PathBuf,
     pub canonical: PathBuf,
@@ -288,7 +283,11 @@ pub(super) struct Context<'a> {
 
 impl Context<'_> {
     pub fn command(&self, name: &str, args: &[&str]) -> Option<UpdateCommand> {
-        Some(self.at(self.probe.which(name, self.env)?, args))
+        Some(self.at(which(name, self.env)?, args))
+    }
+
+    pub async fn output(&self, program: &Path, args: &[&str]) -> Option<String> {
+        output(&self.at(program.to_path_buf(), args)).await
     }
 
     pub fn at(&self, program: PathBuf, args: &[&str]) -> UpdateCommand {
@@ -323,9 +322,8 @@ impl Context<'_> {
     }
 
     pub fn same(&self, first: &Path, second: &Path) -> bool {
-        self.probe
-            .canonical(first)
-            .zip(self.probe.canonical(second))
+        canonical(first)
+            .zip(canonical(second))
             .is_some_and(|(first, second)| first == second)
     }
 }
@@ -344,27 +342,23 @@ pub async fn resolve_installation(
             env.push(((*key).to_string(), value));
         }
     }
-    resolve(&SystemProbe, provider, binary, &env, cwd).await
+    resolve(provider, binary, &env, cwd).await
 }
 
 async fn resolve(
-    probe: &SystemProbe,
     provider: ProviderKind,
     binary: &Path,
     env: &[(String, String)],
     cwd: PathBuf,
 ) -> Installation {
     let context = Context {
-        probe,
         provider,
         binary: binary.to_path_buf(),
-        canonical: probe
-            .canonical(binary)
-            .unwrap_or_else(|| binary.to_path_buf()),
+        canonical: canonical(binary).unwrap_or_else(|| binary.to_path_buf()),
         cwd,
         env,
     };
-    if provider == ProviderKind::Acp || probe.canonical(binary).is_none() {
+    if provider == ProviderKind::Acp || canonical(binary).is_none() {
         return context.managed(InstallSource::Unknown, None);
     }
     if let Some(installation) = mise(&context).await {
@@ -390,7 +384,7 @@ async fn resolve(
 /// error where the channel could not be asked or its answer not read. Run
 /// on the host's blocking worker: release registries use synchronous HTTP.
 pub fn latest_version(installation: &Installation) -> Result<Option<String>, String> {
-    smol::block_on(latest(&SystemProbe, &installation.latest))
+    smol::block_on(latest(&installation.latest))
 }
 
 /// That `source` answered something without a version Tcode can read.
@@ -398,46 +392,43 @@ pub(super) fn unread(source: &str) -> String {
     format!("could not read a version in what `{source}` answered")
 }
 
-async fn latest(probe: &SystemProbe, query: &LatestQuery) -> Result<Option<String>, String> {
+fn http_get_string(url: &str) -> Result<String, String> {
+    let response = ureq::get(url)
+        .config()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .call()
+        .map_err(|error| format!("{url}: {error}"))?;
+    let mut text = String::new();
+    response
+        .into_body()
+        .into_reader()
+        .read_to_string(&mut text)
+        .map_err(|error| format!("{url}: {error}"))?;
+    Ok(text)
+}
+
+fn http_get_json_version(url: &str) -> Result<Option<String>, String> {
+    let body = http_get_string(url)?;
+    serde_json::from_str::<Value>(&body)
+        .ok()
+        .and_then(|json| json.get("version")?.as_str().map(str::to_string))
+        .map(Some)
+        .ok_or_else(|| unread(url))
+}
+
+async fn latest(query: &LatestQuery) -> Result<Option<String>, String> {
     match query {
         LatestQuery::None => Ok(None),
         LatestQuery::Registry(package) => {
-            let url = format!("https://registry.npmjs.org/{package}/latest");
-            let response = ureq::get(&url)
-                .config()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build()
-                .call()
-                .map_err(|error| format!("{url}: {error}"))?;
-            let mut bytes = Vec::new();
-            response
-                .into_body()
-                .into_reader()
-                .read_to_end(&mut bytes)
-                .map_err(|error| format!("{url}: {error}"))?;
-            serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|json| json.get("version")?.as_str().map(str::to_string))
-                .map(Some)
-                .ok_or_else(|| unread(&url))
+            http_get_json_version(&format!("https://registry.npmjs.org/{package}/latest"))
         }
-        LatestQuery::Package { command, yarn } => package_latest(&probe.run(command).await?, *yarn)
+        LatestQuery::Package { command, yarn } => package_latest(&run(command).await?, *yarn)
             .map(Some)
             .ok_or_else(|| unread(&command.summary())),
         LatestQuery::Claude { channel, maximum } => {
             let url = format!("https://downloads.claude.ai/claude-code-releases/{channel}");
-            let response = ureq::get(&url)
-                .config()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build()
-                .call()
-                .map_err(|error| format!("{url}: {error}"))?;
-            let mut version = String::new();
-            response
-                .into_body()
-                .into_reader()
-                .read_to_string(&mut version)
-                .map_err(|error| format!("{url}: {error}"))?;
+            let version = http_get_string(&url)?;
             let parsed = super::parse_version(&version).ok_or_else(|| unread(&url))?;
             if maximum.is_some_and(|maximum| parsed > maximum) {
                 return Ok(None);
@@ -448,26 +439,9 @@ async fn latest(probe: &SystemProbe, query: &LatestQuery) -> Result<Option<Strin
             let Some(platform) = antigravity_manifest_platform() else {
                 return Ok(None);
             };
-            let url = format!(
+            http_get_json_version(&format!(
                 "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{platform}.json"
-            );
-            let response = ureq::get(&url)
-                .config()
-                .timeout_global(Some(Duration::from_secs(10)))
-                .build()
-                .call()
-                .map_err(|error| format!("{url}: {error}"))?;
-            let mut bytes = Vec::new();
-            response
-                .into_body()
-                .into_reader()
-                .read_to_end(&mut bytes)
-                .map_err(|error| format!("{url}: {error}"))?;
-            serde_json::from_slice::<Value>(&bytes)
-                .ok()
-                .and_then(|json| json.get("version")?.as_str().map(str::to_string))
-                .map(Some)
-                .ok_or_else(|| unread(&url))
+            ))
         }
         LatestQuery::Mise {
             command,
@@ -475,8 +449,7 @@ async fn latest(probe: &SystemProbe, query: &LatestQuery) -> Result<Option<Strin
             current,
         } => {
             let unread = || unread(&command.summary());
-            let json: Value =
-                serde_json::from_str(&probe.run(command).await?).map_err(|_| unread())?;
+            let json: Value = serde_json::from_str(&run(command).await?).map_err(|_| unread())?;
             let entries = json.as_object().ok_or_else(unread)?;
             match entries.get(tool) {
                 Some(entry) => entry
@@ -492,12 +465,12 @@ async fn latest(probe: &SystemProbe, query: &LatestQuery) -> Result<Option<Strin
             command,
             target,
             cask,
-        } => serde_json::from_str::<Value>(&probe.run(command).await?)
+        } => serde_json::from_str::<Value>(&run(command).await?)
             .ok()
             .and_then(|json| brew_latest(&json, target, *cask))
             .map(Some)
             .ok_or_else(|| unread(&command.summary())),
-        LatestQuery::System(query) => super::system_managers::latest(probe, query).await,
+        LatestQuery::System(query) => super::system_managers::latest(query).await,
     }
 }
 
@@ -532,12 +505,8 @@ fn binary_name(provider: ProviderKind) -> &'static str {
     provider.harness().binary_name
 }
 
-fn within(context: &Context<'_>, path: &Path, root: &Path) -> bool {
-    path.starts_with(root)
-        || context
-            .probe
-            .canonical(root)
-            .is_some_and(|root| path.starts_with(root))
+fn within(_context: &Context<'_>, path: &Path, root: &Path) -> bool {
+    path.starts_with(root) || canonical(root).is_some_and(|root| path.starts_with(root))
 }
 
 async fn mise(context: &Context<'_>) -> Option<Installation> {
@@ -560,9 +529,7 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
     let Some(list) = context.command("mise", &["ls", "--json"]) else {
         return fallback();
     };
-    let Some(json) = context
-        .probe
-        .output(&list)
+    let Some(json) = output(&list)
         .await
         .and_then(|json| serde_json::from_str::<Value>(&json).ok())
     else {
@@ -571,15 +538,10 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
     let Some(tools) = json.as_object() else {
         return fallback();
     };
-    let which = context.at(
-        list.program.clone(),
-        &["which", binary_name(context.provider)],
-    );
     let selected = context
-        .probe
-        .output(&which)
+        .output(&list.program, &["which", binary_name(context.provider)])
         .await
-        .and_then(|path| context.probe.canonical(Path::new(path.trim())));
+        .and_then(|path| canonical(Path::new(path.trim())));
     let Some(selected) = selected else {
         return fallback();
     };
@@ -594,10 +556,8 @@ async fn mise(context: &Context<'_>) -> Option<Installation> {
             if !within(context, &selected, Path::new(root)) {
                 continue;
             }
-            let metadata = context.at(list.program.clone(), &["tool", tool, "--json"]);
             let backend = context
-                .probe
-                .output(&metadata)
+                .output(&list.program, &["tool", tool, "--json"])
                 .await
                 .and_then(|output| serde_json::from_str::<Value>(&output).ok())
                 .and_then(|value| {
@@ -696,11 +656,9 @@ async fn version_managers(context: &Context<'_>) -> Option<Installation> {
         else {
             return Some(context.managed(InstallSource::Volta, None));
         };
-        let actual = context
-            .probe
-            .output(&which)
+        let actual = output(&which)
             .await
-            .and_then(|path| context.probe.canonical(Path::new(path.trim())));
+            .and_then(|path| canonical(Path::new(path.trim())));
         let shim = context.binary.parent() == Some(volta.join("bin").as_path());
         let Some(actual) = actual.filter(|actual| shim || *actual == context.canonical) else {
             return Some(context.managed(InstallSource::Volta, None));
@@ -709,12 +667,10 @@ async fn version_managers(context: &Context<'_>) -> Option<Installation> {
             && let Some(package) = package_for_binary(context, &actual)
         {
             let target = format!("{}@latest", package.name);
-            let npm = context.at(which.program.clone(), &["which", "npm"]);
             let latest = if let Some(npm) = context
-                .probe
-                .output(&npm)
+                .output(&which.program, &["which", "npm"])
                 .await
-                .and_then(|path| context.probe.canonical(Path::new(path.trim())))
+                .and_then(|path| canonical(Path::new(path.trim())))
             {
                 LatestQuery::Package {
                     command: context.at(npm, &["view", &target, "version", "--json"]),
@@ -772,9 +728,8 @@ fn brew_name(record: &Value, cask: bool) -> Option<&str> {
 
 async fn brew(context: &Context<'_>) -> Option<Installation> {
     let info = context.command("brew", &["info", "--json=v2", "--installed"])?;
-    let json: Value = serde_json::from_str(&context.probe.output(&info).await?).ok()?;
-    let prefix_command = context.at(info.program.clone(), &["--prefix"]);
-    let prefix = PathBuf::from(context.probe.output(&prefix_command).await?.trim());
+    let json: Value = serde_json::from_str(&output(&info).await?).ok()?;
+    let prefix = PathBuf::from(context.output(&info.program, &["--prefix"]).await?.trim());
     for cask in [false, true] {
         for record in json
             .get(if cask { "casks" } else { "formulae" })
@@ -871,7 +826,7 @@ fn recognized_package(provider: ProviderKind, name: &str) -> bool {
 /// name this provider and its declared bin must resolve to the selected file.
 fn package_for_binary(context: &Context<'_>, binary: &Path) -> Option<Package> {
     for root in binary.ancestors().skip(1) {
-        let Some(json) = context.probe.read(&root.join("package.json")) else {
+        let Some(json) = read(&root.join("package.json")) else {
             continue;
         };
         let Ok(manifest) = serde_json::from_str::<Value>(&json) else {
@@ -900,45 +855,42 @@ fn package_for_binary(context: &Context<'_>, binary: &Path) -> Option<Package> {
     None
 }
 
+async fn js_manager_root(
+    context: &Context<'_>,
+    manager: &str,
+    root_args: &[&str],
+) -> Option<(PathBuf, PathBuf)> {
+    let query = context.command(manager, root_args)?;
+    let mut root = PathBuf::from(output(&query).await?.trim());
+    if manager == "yarn" {
+        root.push("node_modules");
+    }
+    Some((query.program, root))
+}
+
 async fn javascript(context: &Context<'_>) -> Option<Installation> {
     let Some(package) = package_for_binary(context, &context.canonical) else {
         return javascript_windows(context).await;
     };
-    // Each candidate must report the exact global package root. The existence
-    // of another copy of the package in a manager's store is not ownership.
     for (manager, source, query_args) in [
         ("pnpm", InstallSource::Pnpm, vec!["root", "--global"]),
         ("yarn", InstallSource::Yarn, vec!["global", "dir"]),
         ("npm", InstallSource::Npm, vec!["root", "--global"]),
     ] {
-        let Some(query) = context.command(manager, &query_args) else {
+        let Some((program, root)) = js_manager_root(context, manager, &query_args).await else {
             continue;
         };
-        let Some(root) = context.probe.output(&query).await else {
-            continue;
-        };
-        let mut root = PathBuf::from(root.trim());
-        if manager == "yarn" {
-            root.push("node_modules");
-        }
         if !context.same(&root.join(&package.name), &package.root) {
             continue;
         }
-        if let Some(installation) = javascript_plan(
-            context,
-            source,
-            query.program,
-            &root,
-            &package,
-            cfg!(windows),
-        )
-        .await
+        if let Some(installation) =
+            javascript_plan(context, source, program, &root, &package, cfg!(windows)).await
         {
             return Some(installation);
         }
     }
     if let Some(query) = context.command("bun", &["pm", "bin", "--global"])
-        && let Some(bin) = context.probe.output(&query).await
+        && let Some(bin) = output(&query).await
     {
         let bin = PathBuf::from(bin.trim());
         if context.same(&bin.join(binary_name(context.provider)), &context.canonical)
@@ -980,9 +932,7 @@ fn bun_global_directory<'a>(context: &Context<'_>, package: &'a Package) -> Opti
         .find(|directory| {
             // Isolated linking puts another node_modules inside the .bun store;
             // only the global project's manifest and direct link own the install.
-            context
-                .probe
-                .read(&directory.join("package.json"))
+            read(&directory.join("package.json"))
                 .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
                 .is_some_and(|json| {
                     json.get("dependencies")
@@ -1006,8 +956,7 @@ async fn javascript_plan(
     let target = format!("{}@latest", package.name);
     let update = match source {
         InstallSource::Npm => {
-            let prefix_query = context.at(program.clone(), &["prefix", "--global"]);
-            let prefix = context.probe.output(&prefix_query).await?;
+            let prefix = context.output(&program, &["prefix", "--global"]).await?;
             let prefix = prefix.trim();
             let expected_root = if windows {
                 PathBuf::from(prefix).join("node_modules")
@@ -1023,10 +972,7 @@ async fn javascript_plan(
             )
         }
         InstallSource::Pnpm => {
-            let bin_query = context.at(program.clone(), &["bin", "--global"]);
-            let bin = context.probe.output(&bin_query).await?;
-            let bin = PathBuf::from(bin.trim());
-            // pnpm's global root has a layout version below global-dir.
+            let bin = PathBuf::from(context.output(&program, &["bin", "--global"]).await?.trim());
             let global_dir = root.parent()?.parent()?;
             context.at(
                 program,
@@ -1044,8 +990,7 @@ async fn javascript_plan(
         }
         InstallSource::Yarn => {
             let dir = root.parent()?;
-            let prefix_query = context.at(program.clone(), &["global", "bin"]);
-            let bin = context.probe.output(&prefix_query).await?;
+            let bin = context.output(&program, &["global", "bin"]).await?;
             let prefix = Path::new(bin.trim()).parent()?;
             context.at(
                 program,
@@ -1105,7 +1050,7 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
     {
         return None;
     }
-    let wrapper = context.probe.read(&context.canonical)?;
+    let wrapper = read(&context.canonical)?;
     let name = npm_package(context.provider);
     if name.is_empty() {
         return None;
@@ -1130,18 +1075,10 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
             vec!["prefix", "--global"],
         ),
     ] {
-        let Some(query) = context.command(manager, &args) else {
+        let Some((program, root)) = js_manager_root(context, manager, &args).await else {
             continue;
         };
-        let Some(root) = context.probe.output(&query).await else {
-            continue;
-        };
-        let mut root = PathBuf::from(root.trim());
-        if source == InstallSource::Yarn {
-            root.push("node_modules");
-        }
-        let bin_query = context.at(query.program.clone(), &bin_args);
-        let Some(bin) = context.probe.output(&bin_query).await else {
+        let Some(bin) = context.output(&program, &bin_args).await else {
             continue;
         };
         let bin = PathBuf::from(bin.trim());
@@ -1149,7 +1086,7 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
             continue;
         }
         let package_root = root.join(name);
-        let Some(json) = context.probe.read(&package_root.join("package.json")) else {
+        let Some(json) = read(&package_root.join("package.json")) else {
             continue;
         };
         let Ok(manifest) = serde_json::from_str::<Value>(&json) else {
@@ -1167,7 +1104,7 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
             continue;
         };
         let target = package_root.join(declared);
-        if context.probe.canonical(&target).is_none() {
+        if canonical(&target).is_none() {
             continue;
         }
         let Some(relative) = windows_relative(&bin, &target) else {
@@ -1180,15 +1117,8 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
             name: name.to_string(),
             root: package_root,
         };
-        if let Some(installation) = javascript_plan(
-            context,
-            source,
-            query.program.clone(),
-            &root,
-            &package,
-            true,
-        )
-        .await
+        if let Some(installation) =
+            javascript_plan(context, source, program, &root, &package, true).await
         {
             return Some(installation);
         }
@@ -1300,7 +1230,7 @@ fn claude_channel(context: &Context<'_>, home: &Path) -> Option<LatestQuery> {
         context.cwd.join(".claude/settings.local.json"),
         managed,
     ] {
-        let Some(raw) = context.probe.read(&path) else {
+        let Some(raw) = read(&path) else {
             continue;
         };
         let json: Value = serde_json::from_str(&raw).ok()?;

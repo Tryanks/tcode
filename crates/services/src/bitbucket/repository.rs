@@ -1,15 +1,11 @@
 use super::api::HOST;
-use crate::forge::Repository;
+use crate::forge::{
+    Repository,
+    checkout::{
+        RemoteLocation, component, parse_remote, pr_number, strip_http_scheme, web_url_rest,
+    },
+};
 use tcode_core::pull_request::PullRequestKey;
-
-fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
 
 pub(super) fn repository(path: &[&str]) -> Option<Repository> {
     let [workspace, slug] = path else {
@@ -39,11 +35,7 @@ pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> Stri
 
 /// A pull request's web URL, `https://bitbucket.org/workspace/slug/pull-requests/N[/…]`.
 pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
-    let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?
-        .to_ascii_lowercase();
+    let rest = web_url_rest(value)?;
     let parts: Vec<_> = rest.split('/').collect();
     let [host, workspace, slug, "pull-requests", number, ..] = parts.as_slice() else {
         return None;
@@ -51,7 +43,7 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
     if *host != HOST {
         return None;
     }
-    let number: u64 = number.parse().ok().filter(|number| *number > 0)?;
+    let number = pr_number(number)?;
     let key = repository(&[workspace, slug])?.key(number);
     let url = url(&key);
     Some((key, url))
@@ -59,10 +51,7 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
 
 pub(super) fn selector(value: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
+    let value = strip_http_scheme(value).unwrap_or(value);
     let parts: Vec<_> = value.split('/').collect();
     match parts.as_slice() {
         [host, rest @ ..] if host.eq_ignore_ascii_case(HOST) => repository(rest),
@@ -71,24 +60,14 @@ pub(super) fn selector(value: &str) -> Option<Repository> {
 }
 
 pub(super) fn remote(value: &str) -> Option<Repository> {
-    let value = value.trim();
-    let (host, path) = if let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .or_else(|| value.strip_prefix("ssh://"))
-    {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-        let (host_port, path) = rest.split_once('/')?;
-        (host_port.split(':').next()?, path)
-    } else {
-        let rest = value.rsplit_once('@').map_or(value, |(_, rest)| rest);
-        rest.split_once(':')?
-    };
-    if !host.eq_ignore_ascii_case(HOST) {
-        return None;
+    match parse_remote(value)? {
+        RemoteLocation::Http { host_port, path } => host_port
+            .split(':')
+            .next()
+            .is_some_and(|h| h == HOST)
+            .then(|| repository(&path))?,
+        RemoteLocation::Ssh { host, path } => (host == HOST).then(|| repository(&path))?,
     }
-    let segments: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    repository(&segments)
 }
 
 pub(super) fn resolve(checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {

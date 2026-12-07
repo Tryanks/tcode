@@ -1,14 +1,11 @@
-use crate::forge::Repository;
+use crate::forge::{
+    Repository,
+    checkout::{
+        RemoteLocation, component, parse_remote, pr_number, resolve_ssh_authority,
+        strip_http_scheme, web_url_rest,
+    },
+};
 use tcode_core::pull_request::{HostKind, PullRequestKey};
-
-fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
 
 pub(super) fn repository(authority: &str, owner: &str, name: &str) -> Option<Repository> {
     let name = name.strip_suffix(".git").unwrap_or(name);
@@ -65,11 +62,7 @@ fn authority_of(known: &[String], host_port: &str, path: &[&str]) -> Option<(Str
 /// A pull request's web URL, `https://host[:port][/mount]/owner/name/pulls/N[/…]`, on a server
 /// in `known` or one whose name says Forgejo or Gitea.
 pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullRequestKey, String)> {
-    let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?
-        .to_ascii_lowercase();
+    let rest = web_url_rest(value)?;
     let mut parts = rest.split('/');
     let host_port = parts.next()?.to_owned();
     let path: Vec<_> = parts.collect();
@@ -77,7 +70,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
     let [owner, name, "pulls", number, ..] = &path[depth..] else {
         return None;
     };
-    let number: u64 = number.parse().ok().filter(|number| *number > 0)?;
+    let number = pr_number(number)?;
     let key = repository(&authority, owner, name)?.key(number);
     let url = url(&key);
     Some((key, url))
@@ -85,10 +78,7 @@ pub(super) fn pull_request_url(known: &[String], value: &str) -> Option<(PullReq
 
 pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
+    let value = strip_http_scheme(value).unwrap_or(value);
     let parts: Vec<_> = value.split('/').collect();
     match parts.as_slice() {
         [owner, name] => repository(&HostKind::Gitea.authority(host).ok()?, owner, name),
@@ -104,49 +94,24 @@ pub(super) fn selector(known: &[String], value: &str, host: &str) -> Option<Repo
 }
 
 pub(super) fn remote(known: &[String], value: &str) -> Option<Repository> {
-    let value = value.trim();
-    if let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    {
-        let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-        let mut parts = rest.split('/');
-        let host_port = parts.next()?.to_ascii_lowercase();
-        let path: Vec<_> = parts.filter(|part| !part.is_empty()).collect();
-        let (authority, depth) = authority_of(known, &host_port, &path)?;
-        let [owner, name] = &path[depth..] else {
-            return None;
-        };
-        return repository(&authority, owner, name);
+    match parse_remote(value)? {
+        RemoteLocation::Http { host_port, path } => {
+            let (authority, depth) = authority_of(known, &host_port, &path)?;
+            let [owner, name] = &path[depth..] else {
+                return None;
+            };
+            repository(&authority, owner, name)
+        }
+        RemoteLocation::Ssh { host, path } => {
+            let [.., owner, name] = path.as_slice() else {
+                return None;
+            };
+            let authority = resolve_ssh_authority(known, &host, |h| {
+                HostKind::detect(h).is_some_and(|k| k != HostKind::Github)
+            })?;
+            repository(&authority, owner, name)
+        }
     }
-    let rest = value.strip_prefix("ssh://").unwrap_or(value);
-    let rest = rest.rsplit_once('@').map_or(rest, |(_, rest)| rest);
-    let (host, path) = if value.starts_with("ssh://") {
-        let (host_port, path) = rest.split_once('/')?;
-        (host_port.split(':').next()?, path)
-    } else {
-        rest.split_once(':')?
-    };
-    let host = host.to_ascii_lowercase();
-    if !tcode_core::pull_request::dns_name(&host) {
-        return None;
-    }
-    let segments: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    let [.., owner, name] = segments.as_slice() else {
-        return None;
-    };
-    let named: Vec<_> = known
-        .iter()
-        .filter(|authority| tcode_core::pull_request::host_name(authority) == host)
-        .collect();
-    let authority = match named.as_slice() {
-        [authority] => (*authority).clone(),
-        [] => HostKind::detect(&host)
-            .filter(|kind| *kind != HostKind::Github)
-            .map(|_| host.clone())?,
-        _ => return None,
-    };
-    repository(&authority, owner, name)
 }
 
 /// The checkout's repository: `upstream`, then `origin`, then the first remote here.

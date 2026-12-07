@@ -5,7 +5,7 @@ use super::{
     api::{Request, Response},
     reads::{Mr, PULL_REQUEST, award_name, merge_methods, nodes, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -214,10 +214,6 @@ pub(super) fn undrafted(title: &str) -> &str {
         };
         rest = rest[prefix.len()..].trim_start();
     }
-}
-
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
 }
 
 fn discussion(id: &str) -> Result<&str, Rejection> {

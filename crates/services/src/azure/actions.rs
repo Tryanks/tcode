@@ -5,7 +5,7 @@ use super::{
     api::{PREVIEW, Request, Response},
     reads::{PULL_REQUEST, Pr, head, merge_strategy, text, votes},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -253,10 +253,6 @@ fn identity(id: &str) -> Result<&str, Rejection> {
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .then_some(id)
         .ok_or(Rejection::Invalid)
-}
-
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
 }
 
 fn comment_id(id: &str) -> Result<(u64, u64), Rejection> {

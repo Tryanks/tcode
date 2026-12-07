@@ -911,47 +911,7 @@ fn io_error(error: std::io::Error) -> WorktreeError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn run(root: &Path, args: &[&str]) {
-        let output = crate::process::command("git")
-            .args(args)
-            .current_dir(root)
-            .env("GIT_AUTHOR_NAME", "tcode")
-            .env("GIT_AUTHOR_EMAIL", "tcode@localhost")
-            .env("GIT_COMMITTER_NAME", "tcode")
-            .env("GIT_COMMITTER_EMAIL", "tcode@localhost")
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-
-    fn scratch_repo(prefix: &str) -> (PathBuf, PathBuf) {
-        let temp = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
-        let root = temp.join("repo");
-        std::fs::create_dir_all(&root).unwrap();
-        run(&root, &["-c", "init.templateDir=", "init", "-b", "main"]);
-        run(&root, &["config", "commit.gpgSign", "false"]);
-        run(
-            &root,
-            &[
-                "config",
-                "core.hooksPath",
-                temp.join("no-hooks").to_str().unwrap(),
-            ],
-        );
-        run(&root, &["config", "core.autocrlf", "false"]);
-        run(&root, &["config", "user.name", "tcode"]);
-        run(&root, &["config", "user.email", "tcode@localhost"]);
-        std::fs::write(root.join("tracked.txt"), "initial\n").unwrap();
-        run(&root, &["add", "tracked.txt"]);
-        run(&root, &["commit", "-m", "initial"]);
-        (temp, root)
-    }
+    use crate::git::tests::{run, scratch_repo};
 
     fn provision_for_test(root: &Path, name: &str, data_dir: &Path) -> ProvisionedWorktree {
         provision(root, name, Some("main"), data_dir).unwrap()

@@ -106,9 +106,7 @@ pub(super) fn head_branch(pr: &Value) -> Option<String> {
     }
 }
 
-pub(super) fn text(raw: &Value, field: &str) -> Option<String> {
-    raw[field].as_str().map(str::to_owned)
-}
+pub(super) use crate::forge::rest::text;
 
 pub(super) fn checks(combined: &Value) -> Vec<PullRequestCheck> {
     combined["statuses"]

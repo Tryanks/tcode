@@ -5,8 +5,13 @@ mod repository;
 
 use crate::{
     forge::{
-        Anchoring, Forge, ForgeError, ForgeErrorKind, Held, Moved, Repository, Summary, Tails,
-        ViewedMarks, held,
+        Anchoring, Forge, ForgeError, ForgeErrorKind, Moved, Repository, Summary, Tails,
+        ViewedMarks, account,
+        rest::{
+            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, TEXT_TTL, build_host_status,
+            conversation_names_url, empty_thread_replies, file_text_response, media_expiry,
+            no_native_stacks, validate_revision_path,
+        },
     },
     settings::SettingsStore,
 };
@@ -16,7 +21,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime},
 };
 use tcode_core::{
     pull_request::{
@@ -25,22 +30,16 @@ use tcode_core::{
     },
     pull_request_watch::{CheckStatus, PullRequestRemark, PullRequestWatchRead},
     session::ReviewSide,
-    settings::{CredentialSource, HostProblem, HostSettings, HostStatus, TokenCheck},
+    settings::{HostSettings, HostStatus, TokenCheck},
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
     PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
     PullRequestMedia, PullRequestRead, PullRequestReadResponse, PullRequestReviewVerdict,
-    PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestThreadReplies,
-    PullRequestViewedFiles,
+    PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestViewedFiles,
 };
 
-const READ_TTL: Duration = Duration::from_secs(60);
 const ANONYMOUS_TTL: Duration = Duration::from_secs(600);
-/// Text at a commit never changes; the bound is only on how long it holds memory.
-const TEXT_TTL: Duration = Duration::from_secs(600);
-const FILE_BYTES: usize = 1024 * 1024;
-const ANONYMOUS: &str = "anonymous";
 
 type Diffs = HashMap<PullRequestKey, (Instant, String, String)>;
 type Revisions = (PullRequestFiles, BTreeMap<String, String>);
@@ -48,8 +47,7 @@ type Revisions = (PullRequestFiles, BTreeMap<String, String>);
 pub struct Bitbucket {
     api: Arc<Api>,
     viewed: Arc<ViewedMarks>,
-    reads: Held<(PullRequestKey, String), PullRequestReadResponse>,
-    conversations: Held<PullRequestKey, PullRequestConversation>,
+    cache: ReadCache,
     diffs: Mutex<Diffs>,
     summaries: Mutex<HashMap<PullRequestKey, (Instant, Summary)>>,
 }
@@ -63,8 +61,7 @@ impl Bitbucket {
         Arc::new(Self {
             viewed,
             api: Api::new(store, environment),
-            reads: Mutex::default(),
-            conversations: Mutex::default(),
+            cache: ReadCache::default(),
             diffs: Mutex::default(),
             summaries: Mutex::default(),
         })
@@ -82,23 +79,6 @@ impl Bitbucket {
             Ok(None) => ANONYMOUS_TTL,
             _ => READ_TTL,
         }
-    }
-
-    fn now() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs()
-    }
-
-    fn cached(
-        &self,
-        key: &PullRequestKey,
-        name: String,
-        ttl: Duration,
-        read: impl FnOnce() -> Result<PullRequestReadResponse, ForgeError>,
-    ) -> Result<(PullRequestReadResponse, SystemTime), ForgeError> {
-        held(&self.reads, (key.clone(), name), ttl, TEXT_TTL, read)
     }
 
     /// The reading account's uuid and nickname, `None` anonymously or with an access token
@@ -189,15 +169,7 @@ impl Bitbucket {
         revision: &str,
         path: &str,
     ) -> Result<PullRequestFileText, ForgeError> {
-        if !revision.bytes().all(|b| b.is_ascii_hexdigit())
-            || revision.is_empty()
-            || path.split('/').any(|part| part.is_empty() || part == "..")
-        {
-            return Err(error(
-                ForgeErrorKind::InvalidInput,
-                "invalid revision or path",
-            ));
-        }
+        validate_revision_path(revision, path)?;
         let encoded: Vec<_> = path
             .split('/')
             .map(crate::github::pull_request_reads::percent_encode)
@@ -211,17 +183,7 @@ impl Bitbucket {
                 "FileText",
             )
         });
-        Ok(match answer {
-            Ok(response) if response.truncated => PullRequestFileText::Oversized,
-            Ok(response) if response.body.contains(&0) => PullRequestFileText::Binary,
-            Ok(response) => String::from_utf8(response.body)
-                .map_or(PullRequestFileText::Binary, PullRequestFileText::Text),
-            Err(ForgeError {
-                kind: ForgeErrorKind::NotFound,
-                ..
-            }) => PullRequestFileText::Missing,
-            Err(error) => return Err(error),
-        })
+        file_text_response(answer)
     }
 
     fn conversation(&self, key: &PullRequestKey) -> Result<PullRequestConversation, ForgeError> {
@@ -376,40 +338,13 @@ impl Bitbucket {
         if !own {
             return Ok(PullRequestMedia::Unsupported);
         }
-        let (conversation, _) = self.conversation_read(key)?;
-        let named = std::iter::once(&conversation.description)
-            .chain(&conversation.comments)
-            .chain(
-                conversation
-                    .threads
-                    .iter()
-                    .flat_map(|thread| &thread.comments),
-            )
-            .any(|comment| comment.body.contains(url));
-        if !named {
-            return Err(error(
-                ForgeErrorKind::InvalidInput,
-                "media not in the conversation",
-            ));
-        }
+        let (conversation, _) = self.cache.conversation(key, || self.conversation(key))?;
+        conversation_names_url(&conversation, url, false)?;
         self.api.media(&parsed, validator)
     }
 
-    fn conversation_read(
-        &self,
-        key: &PullRequestKey,
-    ) -> Result<(PullRequestConversation, SystemTime), ForgeError> {
-        held(&self.conversations, key.clone(), READ_TTL, TEXT_TTL, || {
-            self.conversation(key)
-        })
-    }
-
     fn drop_reads(&self, key: &PullRequestKey) {
-        self.reads
-            .lock()
-            .unwrap()
-            .retain(|(held, name), _| held != key || name.starts_with("text:"));
-        self.conversations.lock().unwrap().remove(key);
+        self.cache.drop(key);
         self.diffs.lock().unwrap().remove(key);
         self.summaries.lock().unwrap().remove(key);
     }
@@ -447,38 +382,24 @@ impl Forge for Bitbucket {
             .as_ref()
             .map(|credential| self.api.assessed(credential))
             .unwrap_or_default();
-        let problem = match &credential {
-            None => enabled.then(|| HostProblem::NoCredential {
-                tools_missing: Vec::new(),
-            }),
-            Some(_) if !enabled => None,
-            Some(_) => assessed,
-        };
         BTreeMap::from([(
             HOST.to_owned(),
-            HostStatus {
-                kind: HostKind::Bitbucket,
-                added: !self.api.environment_names_host(),
-                token_set: self.api.token_saved(),
+            build_host_status(
+                HostKind::Bitbucket,
+                !self.api.environment_names_host(),
+                enabled,
+                self.api.token_saved(),
                 source,
-                accounts: Vec::new(),
-                env_overrides_account: false,
-                order: vec![
-                    CredentialSource::Saved,
-                    CredentialSource::Env {
-                        name: api::ENV_TOKEN.into(),
-                    },
-                ],
-                problem,
-                token_url: Some(
-                    "https://id.atlassian.com/manage-profile/security/api-tokens".into(),
-                ),
-                access_token_url: Some(
-                    "https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/".into(),
-                ),
-                token_scopes: Vec::new(),
+                None,
+                None,
+                assessed,
                 login,
-            },
+                api::ENV_TOKEN,
+                None,
+                Some("https://id.atlassian.com/manage-profile/security/api-tokens".into()),
+                Some("https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/".into()),
+                Vec::new(),
+            ),
         )])
     }
 
@@ -534,12 +455,14 @@ impl Forge for Bitbucket {
                 pr.ended_at(&read)?
             };
         let summary = Summary {
-            snapshot: reads::snapshot(&read, &checks, ended_at, Self::now()).ok_or_else(|| {
-                error(
-                    ForgeErrorKind::Uncertain,
-                    "Bitbucket pull request unreadable",
-                )
-            })?,
+            snapshot: reads::snapshot(&read, &checks, ended_at, account::now()).ok_or_else(
+                || {
+                    error(
+                        ForgeErrorKind::Uncertain,
+                        "Bitbucket pull request unreadable",
+                    )
+                },
+            )?,
             stack_number: None,
         };
         let mut summaries = self.summaries.lock().unwrap();
@@ -563,31 +486,27 @@ impl Forge for Bitbucket {
                 Err(error(ForgeErrorKind::InvalidInput, "invalid cursor"))
             }
             PullRequestRead::Files { cursor: None } => {
-                self.cached(key, "files".into(), READ_TTL, || {
+                self.cache.cached(key, "files".into(), READ_TTL, || {
                     self.files(key).map(PullRequestReadResponse::Files)
                 })
             }
             PullRequestRead::FileText { revision, path } => {
-                self.cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
-                    self.file_text(key, &revision, &path)
-                        .map(PullRequestReadResponse::FileText)
-                })
+                self.cache
+                    .cached(key, format!("text:{revision}:{path}"), TEXT_TTL, || {
+                        self.file_text(key, &revision, &path)
+                            .map(PullRequestReadResponse::FileText)
+                    })
             }
-            PullRequestRead::Conversation => {
-                self.conversation_read(key).map(|(conversation, fresh)| {
+            PullRequestRead::Conversation => self
+                .cache
+                .conversation(key, || self.conversation(key))
+                .map(|(conversation, fresh)| {
                     (
                         PullRequestReadResponse::Conversation(Box::new(conversation)),
                         fresh,
                     )
-                })
-            }
-            PullRequestRead::ThreadReplies { .. } => Ok((
-                PullRequestReadResponse::ThreadReplies(PullRequestThreadReplies {
-                    comments: Vec::new(),
-                    after: None,
                 }),
-                SystemTime::now(),
-            )),
+            PullRequestRead::ThreadReplies { .. } => empty_thread_replies(),
             PullRequestRead::ViewedFiles => Ok((
                 PullRequestReadResponse::ViewedFiles(self.viewed_files(key)?),
                 SystemTime::now(),
@@ -596,7 +515,7 @@ impl Forge for Bitbucket {
                 Err(error(ForgeErrorKind::NotFound, "no labels on this host"))
             }
             PullRequestRead::ReviewerCandidates => {
-                self.cached(key, "reviewers".into(), READ_TTL, || {
+                self.cache.cached(key, "reviewers".into(), READ_TTL, || {
                     self.reviewer_candidates(key)
                         .map(PullRequestReadResponse::ReviewerCandidates)
                 })
@@ -605,19 +524,10 @@ impl Forge for Bitbucket {
                 PullRequestReadResponse::ActionState(self.action_state(key)?),
                 SystemTime::now(),
             )),
-            PullRequestRead::StackState { .. } => Err(error(
-                ForgeErrorKind::NotFound,
-                "no native stacks on this host",
-            )),
+            PullRequestRead::StackState { .. } => no_native_stacks(),
             PullRequestRead::Media { url, validator } => {
                 let media = self.media(key, &url, validator.as_deref())?;
-                let expires_at = match &media {
-                    PullRequestMedia::Image { expires_at, .. }
-                    | PullRequestMedia::NotModified { expires_at } => {
-                        UNIX_EPOCH + Duration::from_secs(*expires_at)
-                    }
-                    _ => SystemTime::now(),
-                };
+                let expires_at = media_expiry(&media);
                 Ok((PullRequestReadResponse::Media(media), expires_at))
             }
         }

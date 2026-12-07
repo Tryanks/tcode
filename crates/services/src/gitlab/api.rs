@@ -1,28 +1,26 @@
 //! GitLab REST v4 and GraphQL, each server reached directly with its own token. Reads of a
 //! public project need none; writes do.
 
+pub(super) use crate::forge::rest::{
+    Auth, Redirects, Request, Response, RestCore, TokenCache, cached_lookup, error, find_program,
+    git_credential_password, nonempty,
+};
 use crate::{
-    forge::{ForgeError, ForgeErrorKind, account},
+    forge::{ForgeError, ForgeErrorKind, account, unparsed},
     settings::SettingsStore,
 };
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
-    io::Read as _,
+    collections::BTreeMap,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex},
 };
 use tcode_core::{
     pull_request::HostKind,
     settings::{CredentialSource, HostProblem, HostSettings},
 };
 
-const DEADLINE: Duration = Duration::from_secs(60);
-/// The environment token glab itself reads, for the server its host variables name, else
-/// gitlab.com.
 pub(super) const ENV_TOKEN: &str = "GITLAB_TOKEN";
-/// The variables glab reads its server from, first set first (glab's `internal/config/schema.go`).
 const ENV_HOSTS: [&str; 3] = ["GITLAB_HOST", "GITLAB_URI", "GL_HOST"];
 const GLAB_ENVIRONMENT: &[&str] = &[
     ENV_TOKEN,
@@ -32,13 +30,7 @@ const GLAB_ENVIRONMENT: &[&str] = &[
     "GITLAB_URI",
     "GL_HOST",
 ];
-
-pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
-    ForgeError {
-        kind,
-        description: description.into(),
-    }
-}
+pub(super) const PAGE_LIMIT: usize = 100;
 
 #[derive(Clone)]
 pub(super) struct Credential {
@@ -47,76 +39,19 @@ pub(super) struct Credential {
     pub(super) source: CredentialSource,
 }
 
-#[derive(Debug)]
-pub(super) struct Response {
-    pub(super) body: Vec<u8>,
-    pub(super) truncated: bool,
-    /// The page after this one, as `X-Next-Page` names it.
-    pub(super) next_page: Option<u32>,
-}
-
-impl Response {
-    pub(super) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ForgeError> {
-        if self.truncated {
-            return Err(error(ForgeErrorKind::TooLarge, "GitLab response too large"));
-        }
-        serde_json::from_slice(&self.body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "GitLab response unreadable"))
-    }
-}
-
-pub(super) struct Request<'a> {
-    pub(super) method: &'a str,
-    pub(super) path: String,
-    pub(super) body: Option<Value>,
-    pub(super) accept: &'a str,
-    pub(super) operation: &'static str,
-    /// A write goes only with a credential.
-    pub(super) write: bool,
-    pub(super) limit: Option<usize>,
-}
-
-impl<'a> Request<'a> {
-    pub(super) fn get(path: impl Into<String>, operation: &'static str) -> Self {
+impl Credential {
+    fn new(token: String, source: CredentialSource) -> Self {
         Self {
-            method: "GET",
-            path: path.into(),
-            body: None,
-            accept: "application/json",
-            operation,
-            write: false,
-            limit: None,
+            verification: crate::settings::credential_fingerprint(&token, None),
+            token,
+            source,
         }
     }
-    pub(super) fn write(
-        method: &'a str,
-        path: impl Into<String>,
-        body: Option<Value>,
-        operation: &'static str,
-    ) -> Self {
-        Self {
-            method,
-            body,
-            write: true,
-            ..Self::get(path, operation)
-        }
-    }
-}
-
-type CredentialRead = Result<Option<Credential>, ForgeError>;
-
-struct Cached<V> {
-    value: V,
-    expires: Instant,
 }
 
 pub(super) struct Api {
-    store: SettingsStore,
-    environment: BTreeMap<String, String>,
-    hosts: RwLock<BTreeMap<String, HostSettings>>,
-    agent: ureq::Agent,
-    tokens: Mutex<HashMap<String, Cached<CredentialRead>>>,
-    rate_limits: Mutex<crate::forge::RateLimits>,
+    core: RestCore,
+    tokens: TokenCache<Credential>,
 }
 
 impl Api {
@@ -125,34 +60,23 @@ impl Api {
         environment: impl IntoIterator<Item = (String, String)>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            store,
-            environment: environment.into_iter().collect(),
-            hosts: RwLock::default(),
-            agent: crate::forge::http::agent(),
+            core: RestCore::new(HostKind::Gitlab, "GitLab", "gitlab", store, environment),
             tokens: Mutex::default(),
-            rate_limits: Mutex::default(),
         })
     }
 
     pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        *self.hosts.write().unwrap() = hosts;
+        self.core.configure(hosts);
     }
 
     pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.hosts.read().unwrap().clone()
+        self.core.configured()
     }
 
     pub(super) fn enabled(&self, authority: &str) -> bool {
-        self.hosts
-            .read()
-            .unwrap()
-            .get(authority)
-            .is_none_or(|choice| choice.enabled)
+        self.core.enabled(authority)
     }
 
-    /// The token saved for the server, then `GITLAB_TOKEN` when the server is the one
-    /// `GITLAB_HOST` names (gitlab.com without it), then the one glab stored for it. `None`
-    /// reads anonymously.
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
         if !self.enabled(authority) {
             return Err(error(
@@ -161,54 +85,45 @@ impl Api {
             ));
         }
         if let Some(token) = self
+            .core
             .store
             .token(HostKind::Gitlab, authority)
             .map_err(ForgeError::credentials_unreadable)?
             .and_then(nonempty)
         {
-            return Ok(Some(Credential {
-                verification: crate::settings::credential_fingerprint(&token, None),
-                token,
-                source: CredentialSource::Saved,
-            }));
+            return Ok(Some(Credential::new(token, CredentialSource::Saved)));
         }
         if let Some(token) = self.environment_token(authority) {
-            return Ok(Some(Credential {
-                verification: crate::settings::credential_fingerprint(&token, None),
+            return Ok(Some(Credential::new(
                 token,
-                source: CredentialSource::Env {
+                CredentialSource::Env {
                     name: ENV_TOKEN.into(),
                 },
-            }));
+            )));
         }
-        let mut tokens = self.tokens.lock().unwrap();
-        tokens.retain(|_, cached| cached.expires > Instant::now());
-        if let Some(cached) = tokens.get(authority) {
-            return cached.value.clone();
-        }
-        let found = self.glab_token(authority);
-        let ttl = if matches!(found, Ok(Some(_))) {
-            300
-        } else {
-            10
-        };
-        let value = found.map(|found| {
-            found.map(|token| Credential {
-                verification: crate::settings::credential_fingerprint(&token, None),
-                token,
-                source: CredentialSource::Cli {
-                    tool: "glab".into(),
-                },
-            })
-        });
-        tokens.insert(
+        cached_lookup(
+            &self.tokens,
             authority.to_owned(),
-            Cached {
-                value: value.clone(),
-                expires: Instant::now() + Duration::from_secs(ttl),
+            |value| {
+                if matches!(value, Ok(Some(_))) {
+                    300
+                } else {
+                    10
+                }
             },
-        );
-        value
+            || {
+                self.glab_token(authority).map(|found| {
+                    found.map(|token| {
+                        Credential::new(
+                            token,
+                            CredentialSource::Cli {
+                                tool: "glab".into(),
+                            },
+                        )
+                    })
+                })
+            },
+        )
     }
 
     pub(super) fn forget(&self, authority: &str) {
@@ -216,9 +131,7 @@ impl Api {
     }
 
     pub(super) fn token_saved(&self, authority: &str) -> bool {
-        self.store
-            .token(HostKind::Gitlab, authority)
-            .is_ok_and(|token| token.and_then(nonempty).is_some())
+        self.core.token_saved(HostKind::Gitlab, authority)
     }
 
     pub(super) fn assessed(
@@ -226,30 +139,21 @@ impl Api {
         authority: &str,
         credential: &Credential,
     ) -> (Option<HostProblem>, Option<String>) {
-        account::assessed(
-            &self.store,
-            HostKind::Gitlab,
-            authority,
-            &credential.source,
-            &credential.verification,
-        )
+        self.core
+            .assessed(authority, &credential.source, &credential.verification)
     }
 
-    /// Whose `token` is on the server, and whether it has the `api` scope where the server
-    /// says.
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
         let authorization = format!("Bearer {token}");
         let body = account::ask(
-            &self.agent,
+            &self.core.agent,
             &format!("https://{authority}/api/v4/user"),
             &authorization,
             &[],
         )?
         .accepted()?;
-        // Only a personal, group or project access token answers this; an OAuth token's
-        // scopes go unread.
         let scopes = account::ask(
-            &self.agent,
+            &self.core.agent,
             &format!("https://{authority}/api/v4/personal_access_tokens/self"),
             &authorization,
             &[],
@@ -264,12 +168,9 @@ impl Api {
         Ok((account::account(&body, "username", "name"), missing))
     }
 
-    /// Learns whose the token in use is, when that is not yet known.
     pub(super) fn identify(&self, authority: &str) {
         if let Ok(Some(credential)) = self.credential(authority) {
-            account::identify(
-                &self.store,
-                HostKind::Gitlab,
+            self.core.identify(
                 authority,
                 &credential.source,
                 &credential.verification,
@@ -280,17 +181,14 @@ impl Api {
 
     fn environment_token(&self, authority: &str) -> Option<String> {
         (self.environment_host()? == authority)
-            .then(|| self.environment.get(ENV_TOKEN).cloned().and_then(nonempty))?
+            .then(|| self.core.environment.get(ENV_TOKEN).and_then(nonempty))?
     }
 
-    /// The server `GITLAB_TOKEN` is for, when the variable is set: the one the first of glab's
-    /// host variables names, else gitlab.com. A host variable that names no server sends the
-    /// token nowhere.
     pub(super) fn environment_host(&self) -> Option<String> {
-        self.environment.get(ENV_TOKEN)?;
+        self.core.environment.get(ENV_TOKEN)?;
         match ENV_HOSTS
             .iter()
-            .find_map(|name| self.environment.get(*name))
+            .find_map(|name| self.core.environment.get(*name))
         {
             Some(named) => HostKind::Gitlab.authority(named).ok(),
             None => Some(HostKind::Gitlab.public_host().to_owned()),
@@ -298,54 +196,41 @@ impl Api {
     }
 
     pub(super) fn glab_program(&self) -> Option<PathBuf> {
-        let path = self.environment.get("PATH")?;
-        std::env::split_paths(path)
-            .map(|dir| dir.join(if cfg!(windows) { "glab.exe" } else { "glab" }))
-            .find(|program| program.is_file())
+        find_program(
+            &self.core.environment,
+            &[if cfg!(windows) { "glab.exe" } else { "glab" }],
+        )
     }
 
-    /// glab's git credential helper answers with the stored token of the server named by
-    /// host; `glab auth status` prints one only to a terminal reader. Without a login it exits
-    /// unsuccessfully saying nothing (`cmdutils.SilentError` in
-    /// `internal/commands/auth/login/helper.go`), which is none; anything it says is a failure.
     fn glab_token(&self, authority: &str) -> Result<Option<String>, ForgeError> {
         let Some(program) = self.glab_program() else {
             return Ok(None);
         };
         let input = format!("protocol=https\nhost={authority}\n\n");
-        let output = match self.run_glab(
+        git_credential_password(
             program,
             &["auth", "git-credential", "get"],
-            Some(&input),
-            true,
-        ) {
-            Ok(output) => output,
-            Err(failure) if failure.exited && failure.said.is_empty() => return Ok(None),
-            Err(failure) => return Err(failure.error("glab")),
-        };
-        Ok(output
-            .lines()
-            .find_map(|line| line.strip_prefix("password="))
-            .map(str::to_owned)
-            .and_then(nonempty))
+            &input,
+            &self.core.environment,
+            GLAB_ENVIRONMENT,
+            "glab",
+            |failure| failure.exited && failure.said.is_empty(),
+        )
     }
 
-    /// The servers glab has logins for; none without glab. glab exits with a failure when any
-    /// of them refuses its token, and still lists them all.
     pub(super) fn glab_logins(&self) -> Result<Vec<String>, ForgeError> {
         let Some(program) = self.glab_program() else {
             return Ok(Vec::new());
         };
-        let output = self
-            .run_glab(
-                program,
-                &["auth", "status", "--all", "--output", "json"],
-                None,
-                false,
-            )
-            .map_err(|failure| failure.error("glab"))?;
-        // With no login glab prints nothing and says so on stderr
-        // (`internal/commands/auth/status/status.go`).
+        let output = crate::forge::run_cli(
+            program,
+            &["auth", "status", "--all", "--output", "json"],
+            None,
+            &self.core.environment,
+            GLAB_ENVIRONMENT,
+            false,
+        )
+        .map_err(|failure| failure.error("glab"))?;
         if output.trim().is_empty() {
             return Ok(Vec::new());
         }
@@ -356,23 +241,6 @@ impl Api {
             }
             .error("glab")
         })
-    }
-
-    fn run_glab(
-        &self,
-        program: PathBuf,
-        args: &[&str],
-        input: Option<&str>,
-        success: bool,
-    ) -> Result<String, crate::forge::CliFailure> {
-        crate::forge::run_cli(
-            program,
-            args,
-            input,
-            &self.environment,
-            GLAB_ENVIRONMENT,
-            success,
-        )
     }
 
     pub(super) fn send(
@@ -393,7 +261,6 @@ impl Api {
         self.graphql_request(authority, query, variables, operation, false)
     }
 
-    /// A GraphQL mutation, which goes only with a credential.
     pub(super) fn graphql_write(
         &self,
         authority: &str,
@@ -447,148 +314,28 @@ impl Api {
         request: Request<'_>,
     ) -> Result<Response, ForgeError> {
         let credential = self.credential(authority)?;
-        let fingerprint = credential
+        let header = credential.as_ref().map(|c| format!("Bearer {}", c.token));
+        let auth = credential
             .as_ref()
-            .map_or("anonymous", |credential| &credential.verification);
-        let lease = self
-            .rate_limits
-            .lock()
-            .unwrap()
-            .admit(authority, fingerprint, false)
-            .map_err(|retry_at| {
-                error(ForgeErrorKind::Paused { retry_at }, "GitLab request paused")
-            })?;
-        if request.write && credential.is_none() {
-            return Err(error(
-                ForgeErrorKind::NoCredential,
-                "GitLab credential unavailable",
-            ));
-        }
-        let url = format!("https://{authority}{path}");
-        let started = Instant::now();
-        let mut call = ureq::http::Request::builder()
-            .method(request.method)
-            .uri(&url)
-            .header("Accept", request.accept)
-            .header("User-Agent", "tcode");
-        if let Some(credential) = &credential {
-            // GitLab takes a personal access token and glab's OAuth token alike as a bearer.
-            call = call.header("Authorization", format!("Bearer {}", credential.token));
-        }
-        if request.body.is_some() {
-            call = call.header("Content-Type", "application/json");
-        }
-        let body = request
-            .body
-            .as_ref()
-            .map(|body| serde_json::to_vec(body).unwrap_or_default());
-        let response = match crate::forge::http::send(&self.agent, call, body.as_deref(), DEADLINE)
-        {
-            Ok(response) => response,
-            Err(_) => {
-                return Err(if started.elapsed() >= DEADLINE {
-                    error(ForgeErrorKind::Deadline, "GitLab request deadline")
-                } else {
-                    error(ForgeErrorKind::Uncertain, "GitLab request failed (network)")
-                });
-            }
-        };
-        let status = response.status().as_u16();
-        log::debug!(
-            "gitlab host={} path={} operation={} status={}",
-            authority,
-            request.path.split('?').next().unwrap_or("/"),
-            request.operation,
-            status
-        );
-        let header = |name: &str| crate::forge::http::text(&response, name).map(str::to_owned);
-        let next_page = header("x-next-page").and_then(|page| page.trim().parse().ok());
-        let retry_after = header("retry-after");
-        let reset = header("ratelimit-reset");
-        let mut body = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(request.limit.map_or(u64::MAX, |limit| limit as u64 + 1))
-            .read_to_end(&mut body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "GitLab response cut off"))?;
-        let truncated = request.limit.is_some_and(|limit| body.len() > limit);
-        if let Some(limit) = request.limit {
-            body.truncate(limit);
-        }
-        if status == 429 {
-            let named = retry_after
-                .and_then(|value| value.trim().parse().ok())
-                .map(|seconds| SystemTime::now() + Duration::from_secs(seconds))
-                .or_else(|| {
-                    reset
-                        .and_then(|value| value.trim().parse().ok())
-                        .map(|at| UNIX_EPOCH + Duration::from_secs(at))
-                });
-            let retry_at =
-                self.rate_limits
-                    .lock()
-                    .unwrap()
-                    .refused(authority, fingerprint, lease, named);
-            return Err(error(
-                ForgeErrorKind::RateLimited { retry_at },
-                "GitLab request failed (rate limited)",
-            ));
-        }
-        if (200..300).contains(&status) {
-            self.rate_limits
-                .lock()
-                .unwrap()
-                .succeeded(authority, fingerprint, lease);
-            if let Some(credential) = &credential {
-                account::record(
-                    &self.store,
-                    HostKind::Gitlab,
-                    authority,
-                    &credential.source,
-                    &credential.verification,
-                    true,
-                );
-            }
-            return Ok(Response {
-                body,
-                truncated,
-                next_page,
+            .zip(header.as_deref())
+            .map(|(c, authorization)| Auth {
+                authorization,
+                verification: &c.verification,
+                source: &c.source,
+                record_unauthorized: true,
             });
-        }
-        Err(match status {
-            401 => {
-                if let Some(credential) = &credential {
-                    account::record(
-                        &self.store,
-                        HostKind::Gitlab,
-                        authority,
-                        &credential.source,
-                        &credential.verification,
-                        false,
-                    );
-                }
-                self.forget(authority);
-                error(
-                    ForgeErrorKind::Unauthorized,
-                    "GitLab request failed (unauthorized)",
-                )
-            }
-            404 => error(
-                ForgeErrorKind::NotFound,
-                "GitLab request failed (not found)",
-            ),
-            500.. => error(
-                ForgeErrorKind::Uncertain,
-                format!("GitLab response failed ({status})"),
-            ),
-            _ => error(
-                ForgeErrorKind::Refused {
-                    messages: messages(&body),
-                },
-                format!("GitLab response failed ({status})"),
-            ),
-        })
+        let url = self.core.api_url(authority, path)?;
+        self.core.call(
+            authority,
+            url,
+            &request,
+            auth,
+            Redirects::None,
+            &[],
+            None,
+            || self.forget(authority),
+            messages,
+        )
     }
 
     pub(super) fn list(
@@ -619,7 +366,6 @@ impl Api {
         Ok((rows, false))
     }
 
-    /// An upload or avatar on the server, read with its token.
     pub(super) fn media(
         &self,
         authority: &str,
@@ -631,19 +377,13 @@ impl Api {
             .ok()
             .flatten()
             .map(|credential| format!("Bearer {}", credential.token));
-        crate::forge::media(
-            &self.agent,
-            url,
-            authorization.as_deref(),
-            validator,
-            "GitLab",
-        )
+        self.core.media(url, authorization.as_deref(), validator)
     }
 }
 
 pub(super) fn messages(body: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
-        return crate::forge::unparsed(body);
+        return unparsed(body);
     };
     let said = |field: &str, item: &str| {
         if field == "error" {
@@ -690,17 +430,8 @@ fn logins(output: &str) -> serde_json::Result<Vec<String>> {
         .collect())
 }
 
-pub(super) const PAGE_LIMIT: usize = 100;
-
-fn nonempty(value: String) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
-}
-
 #[cfg(test)]
 mod tests {
-    /// `GITLAB_TOKEN` goes only to the server glab's host variables name (`GITLAB_HOST`, else
-    /// `GL_HOST`), and to gitlab.com without them.
     #[test]
     fn the_environment_token_goes_only_to_the_server_it_is_for() {
         use super::Api;
@@ -748,10 +479,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A refusal carries GitLab's own words in the error shapes its REST API documents (shape:
-    /// GitLab REST API troubleshooting, "Data validation and error reporting": `message` as
-    /// text, or as a property to messages map; GitLab's `lib/api/merge_requests.rb`, a map
-    /// whose only key is `error`; content invented).
     #[test]
     fn a_refusal_carries_gitlabs_words() {
         use super::messages;
@@ -769,10 +496,6 @@ mod tests {
         );
     }
 
-    /// glab's login listing names each server it holds a login for, a failing one included
-    /// (shape: glab's `internal/commands/auth/status/status.go`, `--output json`: a `hosts`
-    /// array of host statuses whose `host`, `state`, `api_endpoint` and `graphql_endpoint` are
-    /// always present; content invented).
     #[test]
     fn glabs_logins_name_their_servers() {
         let output = r#"{"hosts":[

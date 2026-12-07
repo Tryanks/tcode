@@ -5,7 +5,7 @@ use super::{
     api::{Request, Response},
     reads::{PULL_REQUEST, Pr, head, text},
 };
-use crate::forge::{ForgeError, Step, answered, in_order};
+use crate::forge::{ForgeError, Step, answered, in_order, rest::blank};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -121,10 +121,6 @@ pub(super) fn reviewer_change(
             failure: Box::new(failure),
         },
     }
-}
-
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
 }
 
 fn content(body: &str) -> Value {

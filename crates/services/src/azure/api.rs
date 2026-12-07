@@ -2,6 +2,10 @@
 //! credential: a personal access token, or the Entra token of az's signed-in account. Reads of
 //! a public project need neither for the pull request and its threads; writes do.
 
+pub(super) use crate::forge::rest::{
+    Auth, Cached, Redirects, Request as RestRequest, Response, RestCore, error, find_program,
+    message_field,
+};
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account},
     settings::SettingsStore,
@@ -9,34 +13,21 @@ use crate::{
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    io::Read as _,
     path::PathBuf,
-    sync::{Arc, Mutex, RwLock},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 use tcode_core::{
     pull_request::HostKind,
     settings::{CredentialSource, HostProblem, HostSettings, TokenCheck},
 };
 
-/// The API version every request names unless it names its own.
 pub(super) const VERSION: &str = "7.1";
 pub(super) const PREVIEW: &str = "7.1-preview.1";
-const DEADLINE: Duration = Duration::from_secs(60);
-/// The personal access token az's devops extension reads, which Tcode sends only to the
-/// organization `ENV_ORGANIZATION` names; az itself sends it to any.
 pub(super) const ENV_TOKEN: &str = "AZURE_DEVOPS_EXT_PAT";
 pub(super) const ENV_ORGANIZATION: &str = "AZURE_DEVOPS_ORG";
-/// Azure DevOps' resource id, which az mints an Entra token for.
 const RESOURCE: &str = "499b84ac-1321-427f-aa17-267ca6975798";
 pub(super) const PAGE_LIMIT: usize = 100;
-
-pub(super) fn error(kind: ForgeErrorKind, description: impl Into<String>) -> ForgeError {
-    ForgeError {
-        kind,
-        description: description.into(),
-    }
-}
 
 #[derive(Clone)]
 pub(super) struct Credential {
@@ -46,8 +37,6 @@ pub(super) struct Credential {
 }
 
 impl Credential {
-    /// A personal access token goes as Basic with an empty user; az's token as a bearer. An
-    /// empty token is none at all.
     fn new(token: &str, bearer: bool, source: CredentialSource) -> Option<Self> {
         use base64::Engine as _;
         let token = token.trim();
@@ -68,46 +57,15 @@ impl Credential {
             source,
         })
     }
-
-    pub(super) fn fingerprint(&self) -> String {
-        use sha2::Digest as _;
-        let digest = sha2::Sha256::digest(self.authorization.as_bytes());
-        digest[..8].iter().map(|b| format!("{b:02x}")).collect()
-    }
-}
-
-#[derive(Debug)]
-pub(super) struct Response {
-    pub(super) body: Vec<u8>,
-    pub(super) truncated: bool,
-}
-
-impl Response {
-    pub(super) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T, ForgeError> {
-        if self.truncated {
-            return Err(error(
-                ForgeErrorKind::TooLarge,
-                "Azure DevOps response too large",
-            ));
-        }
-        serde_json::from_slice(&self.body).map_err(|_| {
-            error(
-                ForgeErrorKind::Uncertain,
-                "Azure DevOps response unreadable",
-            )
-        })
-    }
 }
 
 pub(super) struct Request<'a> {
     pub(super) method: &'a str,
-    /// Below the organization, query included, without the API version.
     pub(super) path: String,
-    pub(super) version: &'static str,
     pub(super) body: Option<Value>,
     pub(super) accept: &'a str,
+    pub(super) version: &'a str,
     pub(super) operation: &'static str,
-    /// A write goes only with a credential.
     pub(super) write: bool,
     pub(super) limit: Option<usize>,
 }
@@ -117,14 +75,15 @@ impl<'a> Request<'a> {
         Self {
             method: "GET",
             path: path.into(),
-            version: VERSION,
             body: None,
             accept: "application/json",
+            version: VERSION,
             operation,
             write: false,
             limit: None,
         }
     }
+
     pub(super) fn write(
         method: &'a str,
         path: impl Into<String>,
@@ -140,22 +99,11 @@ impl<'a> Request<'a> {
     }
 }
 
-/// az's token, none signed out, or az's failure.
-type TokenRead = Result<Option<String>, ForgeError>;
-
-struct Cached<V> {
-    value: V,
-    expires: Instant,
-}
+type AzCache = Mutex<Option<Cached<Result<Option<String>, ForgeError>>>>;
 
 pub(super) struct Api {
-    store: SettingsStore,
-    environment: BTreeMap<String, String>,
-    hosts: RwLock<BTreeMap<String, HostSettings>>,
-    agent: ureq::Agent,
-    /// az's token, which is its signed-in account's for every organization.
-    az: Mutex<Option<Cached<TokenRead>>>,
-    rate_limits: Mutex<crate::forge::RateLimits>,
+    core: RestCore,
+    az: AzCache,
     viewers: Mutex<HashMap<String, Cached<Value>>>,
 }
 
@@ -165,37 +113,20 @@ impl Api {
         environment: impl IntoIterator<Item = (String, String)>,
     ) -> Arc<Self> {
         Arc::new(Self {
-            store,
-            environment: environment.into_iter().collect(),
-            hosts: RwLock::default(),
-            // It follows no redirect: Azure answers a missing sign-in with one, and the
-            // credential never follows it off dev.azure.com.
-            agent: crate::forge::http::agent(),
+            core: RestCore::new(HostKind::Azure, "Azure DevOps", "azure", store, environment),
             az: Mutex::default(),
-            rate_limits: Mutex::default(),
             viewers: Mutex::default(),
         })
     }
 
     pub(super) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        *self.hosts.write().unwrap() = hosts;
+        self.core.configure(hosts);
     }
 
     pub(super) fn configured(&self) -> BTreeMap<String, HostSettings> {
-        self.hosts.read().unwrap().clone()
+        self.core.configured()
     }
 
-    fn enabled(&self, authority: &str) -> bool {
-        self.hosts
-            .read()
-            .unwrap()
-            .get(authority)
-            .is_none_or(|choice| choice.enabled)
-    }
-
-    /// The token saved for the organization, then `AZURE_DEVOPS_EXT_PAT` when the organization
-    /// is the one `AZURE_DEVOPS_ORG` names, then az's signed-in account. `None` reads
-    /// anonymously. One organization's token never goes to another.
     pub(super) fn credential(&self, authority: &str) -> Result<Option<Credential>, ForgeError> {
         if HostKind::Azure.authority(authority).as_deref() != Ok(authority) {
             return Err(error(
@@ -203,13 +134,14 @@ impl Api {
                 "not an Azure DevOps organization",
             ));
         }
-        if !self.enabled(authority) {
+        if !self.core.enabled(authority) {
             return Err(error(
                 ForgeErrorKind::HostDisabled,
                 "Azure DevOps host turned off",
             ));
         }
         if let Some(token) = self
+            .core
             .store
             .token(HostKind::Azure, authority)
             .map_err(ForgeError::credentials_unreadable)?
@@ -217,7 +149,7 @@ impl Api {
             return Ok(Credential::new(&token, false, CredentialSource::Saved));
         }
         if self.environment_host().as_deref() == Some(authority) {
-            return Ok(self.environment.get(ENV_TOKEN).and_then(|token| {
+            return Ok(self.core.environment.get(ENV_TOKEN).and_then(|token| {
                 Credential::new(
                     token,
                     false,
@@ -237,7 +169,7 @@ impl Api {
     }
 
     pub(super) fn token_saved(&self, authority: &str) -> bool {
-        matches!(self.store.token(HostKind::Azure, authority), Ok(Some(_)))
+        self.core.token_saved(HostKind::Azure, authority)
     }
 
     pub(super) fn assessed(
@@ -245,23 +177,17 @@ impl Api {
         authority: &str,
         credential: &Credential,
     ) -> (Option<HostProblem>, Option<String>) {
-        account::assessed(
-            &self.store,
-            HostKind::Azure,
-            authority,
-            &credential.source,
-            &credential.verification,
-        )
+        self.core
+            .assessed(authority, &credential.source, &credential.verification)
     }
 
     fn whose_credential(&self, authority: &str, credential: &Credential) -> account::Whose {
         let answer = account::ask(
-            &self.agent,
+            &self.core.agent,
             &format!("https://{authority}/_apis/connectionData?api-version={VERSION}"),
             &credential.authorization,
             &[("X-TFS-FedAuthRedirect", "Suppress")],
         )?;
-        // A 203 or a redirect is Azure's sign-in page served in place of the answer.
         if answer.status == 203 || (300..400).contains(&answer.status) {
             return Err(TokenCheck::Rejected { status: 401 });
         }
@@ -280,19 +206,15 @@ impl Api {
         ))
     }
 
-    /// Whose the personal access token `token` is in the organization.
     pub(super) fn whose(&self, authority: &str, token: &str) -> account::Whose {
         let credential = Credential::new(token, false, CredentialSource::Saved)
             .ok_or(TokenCheck::Rejected { status: 401 })?;
         self.whose_credential(authority, &credential)
     }
 
-    /// Learns whose the token in use is, when that is not yet known.
     pub(super) fn identify(&self, authority: &str) {
         if let Ok(Some(credential)) = self.credential(authority) {
-            account::identify(
-                &self.store,
-                HostKind::Azure,
+            self.core.identify(
                 authority,
                 &credential.source,
                 &credential.verification,
@@ -302,32 +224,26 @@ impl Api {
     }
 
     pub(super) fn environment_host(&self) -> Option<String> {
-        self.environment.get(ENV_TOKEN)?;
+        self.core.environment.get(ENV_TOKEN)?;
         HostKind::Azure
-            .authority(self.environment.get(ENV_ORGANIZATION)?)
+            .authority(self.core.environment.get(ENV_ORGANIZATION)?)
             .ok()
     }
 
     pub(super) fn az_program(&self) -> Option<PathBuf> {
-        let path = self.environment.get("PATH")?;
-        std::env::split_paths(path)
-            .flat_map(|dir| {
-                if cfg!(windows) {
-                    vec![dir.join("az.cmd"), dir.join("az.exe")]
-                } else {
-                    vec![dir.join("az")]
-                }
-            })
-            .find(|program| program.is_file())
+        let names: &[&str] = if cfg!(windows) {
+            &["az.cmd", "az.exe"]
+        } else {
+            &["az"]
+        };
+        find_program(&self.core.environment, names)
     }
 
-    /// The Entra token az mints for Azure DevOps while it is signed in, held five minutes, or
-    /// ten seconds when there is none. Signed out, az fails saying "Please run 'az login' to
-    /// setup account." (azure-cli `_profile.py`, `_AZ_LOGIN_MESSAGE`), which is none; any
-    /// other failure is az's.
     fn az_token(&self) -> Result<Option<String>, ForgeError> {
-        let mut held = self.az.lock().unwrap();
-        if let Some(cached) = held
+        if let Some(cached) = self
+            .az
+            .lock()
+            .unwrap()
             .as_ref()
             .filter(|cached| cached.expires > Instant::now())
         {
@@ -347,14 +263,14 @@ impl Api {
                     "tsv",
                 ],
                 None,
-                &self.environment,
+                &self.core.environment,
                 &[],
                 true,
             )
         });
         let token = match token {
             None => Ok(None),
-            Some(Ok(token)) => Ok(Some(token.trim().to_owned()).filter(|token| !token.is_empty())),
+            Some(Ok(token)) => Ok(Some(token.trim().to_owned()).filter(|t| !t.is_empty())),
             Some(Err(failure))
                 if failure.exited
                     && failure
@@ -370,7 +286,7 @@ impl Api {
         } else {
             10
         };
-        *held = Some(Cached {
+        *self.az.lock().unwrap() = Some(Cached {
             value: token.clone(),
             expires: Instant::now() + Duration::from_secs(ttl),
         });
@@ -381,9 +297,13 @@ impl Api {
         let Some(credential) = self.credential(authority)? else {
             return Ok(None);
         };
-        let slot = format!("{authority} {}", credential.fingerprint());
-        if let Some(cached) = self.viewers.lock().unwrap().get(&slot)
-            && cached.expires > Instant::now()
+        let slot = format!("{authority} {}", credential.verification);
+        if let Some(cached) = self
+            .viewers
+            .lock()
+            .unwrap()
+            .get(&slot)
+            .filter(|cached| cached.expires > Instant::now())
         {
             return Ok(Some(cached.value.clone()));
         }
@@ -415,176 +335,40 @@ impl Api {
         request: Request<'_>,
     ) -> Result<Response, ForgeError> {
         let credential = self.credential(authority)?;
-        let fingerprint = credential
-            .as_ref()
-            .map_or("anonymous", |credential| &credential.verification);
-        let lease = self
-            .rate_limits
-            .lock()
-            .unwrap()
-            .admit(authority, fingerprint, false)
-            .map_err(|retry_at| {
-                error(
-                    ForgeErrorKind::Paused { retry_at },
-                    "Azure DevOps request paused",
-                )
-            })?;
-        if request.write && credential.is_none() {
-            return Err(error(
-                ForgeErrorKind::NoCredential,
-                "Azure DevOps credential unavailable",
-            ));
-        }
         let separator = if request.path.contains('?') { '&' } else { '?' };
-        let url = format!(
-            "https://{authority}{}{separator}api-version={}",
-            request.path, request.version
-        );
-        let started = Instant::now();
-        let mut call = ureq::http::Request::builder()
-            .method(request.method)
-            .uri(&url)
-            .header("Accept", request.accept)
-            .header("User-Agent", "tcode")
-            // Without it a missing or refused sign-in answers with a redirect to a sign-in page.
-            .header("X-TFS-FedAuthRedirect", "Suppress");
-        if let Some(credential) = &credential {
-            call = call.header("Authorization", &credential.authorization);
-        }
-        if let Some(body) = &request.body {
-            call = call.header(
-                "Content-Type",
-                if request.method == "PATCH" && body.is_array() {
-                    "application/json-patch+json"
-                } else {
-                    "application/json"
-                },
-            );
-        }
-        let body = request
-            .body
-            .as_ref()
-            .map(|body| serde_json::to_vec(body).unwrap_or_default());
-        let response = match crate::forge::http::send(&self.agent, call, body.as_deref(), DEADLINE)
-        {
-            Ok(response) => response,
-            Err(failure) => {
-                // A header that cannot be sent, which may be the credential, is told by its
-                // kind alone and never quoted.
-                let header = matches!(
-                    &failure,
-                    ureq::Error::Http(http) if http.is::<ureq::http::header::InvalidHeaderValue>()
-                );
-                return Err(if header {
-                    error(
-                        ForgeErrorKind::InvalidInput,
-                        "Azure DevOps request not sent (ureq: invalid header)",
-                    )
-                } else if started.elapsed() >= DEADLINE {
-                    error(ForgeErrorKind::Deadline, "Azure DevOps request deadline")
-                } else {
-                    error(
-                        ForgeErrorKind::Uncertain,
-                        "Azure DevOps request failed (network)",
-                    )
-                });
-            }
-        };
-        let status = response.status().as_u16();
-        log::debug!(
-            "azure host={} path={} operation={} status={}",
+        let url = self.core.api_url(
             authority,
-            request.path.split('?').next().unwrap_or("/"),
-            request.operation,
-            status
-        );
-        let header = |name: &str| crate::forge::http::text(&response, name).map(str::to_owned);
-        let retry_after = header("retry-after");
-        let reset = header("x-ratelimit-reset");
-        let mut body = Vec::new();
-        response
-            .into_body()
-            .into_reader()
-            .take(request.limit.map_or(u64::MAX, |limit| limit as u64 + 1))
-            .read_to_end(&mut body)
-            .map_err(|_| error(ForgeErrorKind::Uncertain, "Azure DevOps response cut off"))?;
-        let truncated = request.limit.is_some_and(|limit| body.len() > limit);
-        if let Some(limit) = request.limit {
-            body.truncate(limit);
-        }
-        if status == 429 {
-            let named = retry_after
-                .and_then(|value| value.trim().parse().ok())
-                .map(|seconds| SystemTime::now() + Duration::from_secs(seconds))
-                .or_else(|| {
-                    reset
-                        .and_then(|value| value.trim().parse().ok())
-                        .map(|at| UNIX_EPOCH + Duration::from_secs(at))
-                });
-            let retry_at =
-                self.rate_limits
-                    .lock()
-                    .unwrap()
-                    .refused(authority, fingerprint, lease, named);
-            return Err(error(
-                ForgeErrorKind::RateLimited { retry_at },
-                "Azure DevOps request failed (rate limited)",
-            ));
-        }
-        if (200..300).contains(&status) && status != 203 {
-            self.rate_limits
-                .lock()
-                .unwrap()
-                .succeeded(authority, fingerprint, lease);
-            if let Some(credential) = &credential {
-                account::record(
-                    &self.store,
-                    HostKind::Azure,
-                    authority,
-                    &credential.source,
-                    &credential.verification,
-                    true,
-                );
-            }
-            return Ok(Response { body, truncated });
-        }
-        Err(match status {
-            203 | 300..=399 | 401 if credential.is_none() => error(
-                ForgeErrorKind::NoCredential,
-                "Azure DevOps request needs a sign-in",
-            ),
-            203 | 300..=399 | 401 => {
-                if let Some(credential) = &credential {
-                    account::record(
-                        &self.store,
-                        HostKind::Azure,
-                        authority,
-                        &credential.source,
-                        &credential.verification,
-                        false,
-                    );
-                }
-                self.forget(authority);
-                error(
-                    ForgeErrorKind::Unauthorized,
-                    "Azure DevOps request failed (unauthorized)",
-                )
-            }
-            404 => error(
-                ForgeErrorKind::NotFound,
-                "Azure DevOps request failed (not found)",
-            ),
-            500.. => error(
-                ForgeErrorKind::Uncertain,
-                format!("Azure DevOps response failed ({status})"),
-            ),
-            _ => error(
-                ForgeErrorKind::Refused {
-                    messages: messages(&body),
-                },
-                format!("Azure DevOps response failed ({status})"),
-            ),
-        })
+            &format!("{}{separator}api-version={}", request.path, request.version),
+        )?;
+        let auth = credential.as_ref().map(|c| Auth {
+            authorization: &c.authorization,
+            verification: &c.verification,
+            source: &c.source,
+            record_unauthorized: true,
+        });
+        let content_type = (request.method == "PATCH"
+            && request.body.as_ref().is_some_and(Value::is_array))
+        .then_some("application/json-patch+json");
+        let rest = RestRequest {
+            method: request.method,
+            path: request.path,
+            body: request.body,
+            accept: request.accept,
+            operation: request.operation,
+            write: request.write,
+            limit: request.limit,
+        };
+        self.core.call(
+            authority,
+            url,
+            &rest,
+            auth,
+            Redirects::SignIn,
+            &[("X-TFS-FedAuthRedirect", "Suppress")],
+            content_type,
+            || self.forget(authority),
+            message_field,
+        )
     }
 
     pub(super) fn media(
@@ -598,32 +382,12 @@ impl Api {
             .ok()
             .flatten()
             .map(|credential| credential.authorization);
-        crate::forge::media(
-            &self.agent,
-            url,
-            authorization.as_deref(),
-            validator,
-            "Azure DevOps",
-        )
-    }
-}
-
-pub(super) fn messages(body: &[u8]) -> Vec<String> {
-    match serde_json::from_slice::<Value>(body) {
-        Ok(value) => value["message"]
-            .as_str()
-            .map(str::to_owned)
-            .into_iter()
-            .collect(),
-        Err(_) => crate::forge::unparsed(body),
+        self.core.media(url, authorization.as_deref(), validator)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    /// A saved token belongs to its organization alone. `AZURE_DEVOPS_EXT_PAT` goes only to the
-    /// organization `AZURE_DEVOPS_ORG` names, however it is written, and nowhere without it. A
-    /// token is sent as Basic with an empty user.
     #[test]
     fn a_token_goes_only_to_the_organization_it_is_for() {
         use super::*;
@@ -676,7 +440,6 @@ mod tests {
         );
         assert_eq!(read(&named, "dev.azure.com/fabrikam"), env);
         assert_eq!(read(&named, "dev.azure.com/tailspin"), None);
-        // A token as saved goes out, for Azure to accept or refuse, whatever it carries.
         store
             .set_token(
                 HostKind::Azure,
@@ -688,7 +451,6 @@ mod tests {
             read(&named, "dev.azure.com/tailspin"),
             Some((CredentialSource::Saved, basic("tailspin\u{200b}secret")))
         );
-        // A host that is no organization's never gets one, whatever the key carries.
         for elsewhere in [
             "dev.azure.com:x@evil.test",
             "evil.test",

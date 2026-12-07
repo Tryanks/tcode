@@ -5,7 +5,7 @@ use super::{
     api::{Request, Response},
     reads::{MAX_PAGES, PULL_REQUEST, Pull, reaction_name, text},
 };
-use crate::forge::{ForgeError, ForgeErrorKind, Step, answered, in_order};
+use crate::forge::{ForgeError, ForgeErrorKind, Step, answered, in_order, rest::blank};
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -127,10 +127,6 @@ impl Pull<'_> {
             "UpdateBranch",
         )))
     }
-}
-
-fn blank(text: &str) -> bool {
-    text.trim().is_empty()
 }
 
 pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {

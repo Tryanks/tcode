@@ -1,3 +1,4 @@
+use crate::forge::checkout::{component, pr_number, strip_http_scheme};
 use std::path::Path;
 use tcode_core::pull_request::PullRequestKey;
 
@@ -33,21 +34,9 @@ impl Repository {
     }
 }
 
-fn component(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-}
-
 pub fn selector(value: &str, default_host: &str) -> Option<Repository> {
     let value = value.trim().trim_end_matches('/');
-    let value = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-        .unwrap_or(value);
+    let value = strip_http_scheme(value).unwrap_or(value);
     let value = value.strip_suffix(".git").unwrap_or(value);
     let parts: Vec<_> = value.split('/').collect();
     let (host, owner, name) = match parts.as_slice() {
@@ -64,17 +53,12 @@ pub fn selector(value: &str, default_host: &str) -> Option<Repository> {
 
 pub fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> {
     let value = value.trim().split(['?', '#']).next()?;
-    let rest = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))?;
+    let rest = strip_http_scheme(value)?;
     let parts: Vec<_> = rest.split('/').collect();
     let [host, owner, name, "pull", number, ..] = parts.as_slice() else {
         return None;
     };
-    let number: u64 = number.parse().ok()?;
-    if number == 0 {
-        return None;
-    }
+    let number = pr_number(number)?;
     let repository = selector(&format!("{host}/{owner}/{name}"), host)?;
     Some((repository.key(number), repository.url(number)))
 }

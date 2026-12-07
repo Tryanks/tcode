@@ -448,6 +448,27 @@ impl Mutation {
     }
 }
 
+fn lock_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn wait_recover<'a, T>(condvar: &Condvar, guard: MutexGuard<'a, T>) -> MutexGuard<'a, T> {
+    condvar
+        .wait(guard)
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn catch_store<R>(context: &str, body: impl FnOnce() -> R) -> Result<R, String> {
+    catch_unwind(AssertUnwindSafe(body)).map_err(|panic| {
+        format!(
+            "session store panicked {context}: {}",
+            panic_message(panic.as_ref())
+        )
+    })
+}
+
 impl SessionStore {
     /// A host's store: in `root` when one is given (`tcode-headless
     /// --data-dir`), else in [`data_dir`]. An older build's data dir moves in
@@ -472,9 +493,7 @@ impl SessionStore {
     pub fn open_at(root: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&root)?;
         let key = fs::canonicalize(&root)?;
-        let mut stores = STORES
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut stores = lock_recover(&STORES);
         stores.retain(|_, shared| shared.strong_count() > 0);
         let shared = match stores.get(&key).and_then(Weak::upgrade) {
             Some(shared) if !shared.finished() => shared,
@@ -568,24 +587,22 @@ impl SessionStore {
                 }
             }
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            match relocate::run(&self.root, self.previous.as_deref(), &mut progress, cancel)? {
-                Migration::Cancelled => Ok(Migration::Cancelled),
-                Migration::Completed => migrate::run(&self.root, &mut progress, cancel),
-            }
-        }));
+        let outcome =
+            catch_store(
+                &format!("while migrating {}", self.root.display()),
+                || match relocate::run(&self.root, self.previous.as_deref(), &mut progress, cancel)?
+                {
+                    Migration::Cancelled => Ok(Migration::Cancelled),
+                    Migration::Completed => migrate::run(&self.root, &mut progress, cancel),
+                },
+            );
         let mut state = self.shared.lock_state()?;
         let result = match outcome {
             Ok(result) => {
                 *state = State::Owned(ownership);
                 result
             }
-            Err(panic) => {
-                let reason = format!(
-                    "session store panicked while migrating {}: {}",
-                    self.root.display(),
-                    panic_message(panic.as_ref())
-                );
+            Err(reason) => {
                 log::error!("{reason}");
                 *state = State::Failed {
                     reason: reason.clone(),
@@ -600,14 +617,7 @@ impl SessionStore {
 
     /// Whether the store stopped serving after a panic or a broken connection.
     pub fn is_failed(&self) -> bool {
-        matches!(
-            *self
-                .shared
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            State::Failed { .. }
-        )
+        matches!(*lock_recover(&self.shared.state), State::Failed { .. })
     }
 
     /// Wait for every in-flight operation and a running migration, checkpoint
@@ -622,11 +632,7 @@ impl SessionStore {
                 State::Owned(ownership) => return ownership.unlock(),
                 State::Migrating => {
                     *state = State::Migrating;
-                    state = self
-                        .shared
-                        .idle
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state = wait_recover(&self.shared.idle, state);
                 }
                 State::Open(live) => {
                     live.db.cancel_reads();
@@ -634,25 +640,16 @@ impl SessionStore {
                 }
                 State::Closing(live) if live.in_flight > 0 => {
                     *state = State::Closing(live);
-                    state = self
-                        .shared
-                        .idle
-                        .wait(state)
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    state = wait_recover(&self.shared.idle, state);
                 }
                 State::Closing(live) => {
                     let Live { db, ownership, .. } = live;
                     db.close_readers();
                     let result = match Arc::try_unwrap(db) {
-                        Ok(storage) => {
-                            catch_unwind(AssertUnwindSafe(|| storage.into_db().checkpoint()))
-                                .unwrap_or_else(|panic| {
-                                    Err(io::Error::other(format!(
-                                        "session store panicked during the closing checkpoint: {}",
-                                        panic_message(panic.as_ref())
-                                    )))
-                                })
-                        }
+                        Ok(storage) => catch_store("during the closing checkpoint", || {
+                            storage.into_db().checkpoint()
+                        })
+                        .unwrap_or_else(|reason| Err(io::Error::other(reason))),
                         Err(_) => Err(io::Error::other(
                             "session store is still referenced after its last operation",
                         )),
@@ -681,7 +678,7 @@ impl SessionStore {
         body: impl FnOnce(&Storage) -> io::Result<R>,
     ) -> io::Result<R> {
         let db = self.acquire(operation)?;
-        let outcome = catch_unwind(AssertUnwindSafe(|| body(&db)));
+        let outcome = catch_store(&format!("during {operation}"), || body(&db));
         drop(db);
         let result = match outcome {
             Ok(Err(error)) if is_broken(&error) => {
@@ -689,11 +686,7 @@ impl SessionStore {
                 Err(error)
             }
             Ok(result) => result,
-            Err(panic) => {
-                let reason = format!(
-                    "session store panicked during {operation}: {}",
-                    panic_message(panic.as_ref())
-                );
+            Err(reason) => {
                 log::error!("{reason}");
                 self.shared.fail(reason.clone());
                 Err(io::Error::other(reason))
@@ -714,17 +707,12 @@ impl SessionStore {
             }
         };
         if let Some(ownership) = ownership {
-            match catch_unwind(AssertUnwindSafe(|| {
+            match catch_store(&format!("while opening {}", self.root.display()), || {
                 open_live(&self.root, self.previous.as_deref(), ownership)
-            })) {
+            }) {
                 Ok(Ok(live)) => *state = State::Open(live),
                 Ok(Err(error)) => return Err(error),
-                Err(panic) => {
-                    let reason = format!(
-                        "session store panicked while opening {}: {}",
-                        self.root.display(),
-                        panic_message(panic.as_ref())
-                    );
+                Err(reason) => {
                     log::error!("{reason}");
                     *state = State::Failed {
                         reason: reason.clone(),
@@ -779,11 +767,7 @@ impl SessionStore {
     }
 
     fn advance_event_generations<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
-        let mut generations = self
-            .shared
-            .generations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut generations = lock_recover(&self.shared.generations);
         for id in ids {
             let generation = self.shared.next_generation.fetch_add(1, Ordering::Relaxed);
             generations.insert(id.to_owned(), generation);
@@ -791,10 +775,7 @@ impl SessionStore {
     }
 
     pub fn event_generation(&self, id: &str) -> u64 {
-        self.shared
-            .generations
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        lock_recover(&self.shared.generations)
             .get(id)
             .copied()
             .unwrap_or(0)
@@ -1060,27 +1041,18 @@ fn canonical(
 
 impl Shared {
     fn lock_state(&self) -> io::Result<MutexGuard<'_, State>> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()))
+        Ok(lock_recover(&self.state))
     }
 
     fn finished(&self) -> bool {
         matches!(
-            *self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            *lock_recover(&self.state),
             State::Closed | State::Failed { .. }
         )
     }
 
     fn release(&self) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock_recover(&self.state);
         if let State::Open(live) | State::Closing(live) = &mut *state {
             live.in_flight -= 1;
         }
@@ -1088,10 +1060,7 @@ impl Shared {
     }
 
     fn fail(&self, reason: String) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = lock_recover(&self.state);
         let ownership = match std::mem::replace(&mut *state, State::Closed) {
             State::Open(live) | State::Closing(live) => Some(live.ownership),
             State::Owned(ownership) => Some(ownership),
