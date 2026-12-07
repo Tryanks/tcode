@@ -207,37 +207,26 @@ pub struct PullRequestCapabilities {
     pub merge_message: bool,
 }
 impl PullRequestCapabilities {
-    pub const ALL: Self = Self {
-        reply: true,
-        resolve: true,
-        reactions: true,
-        labels: true,
-        request_changes: true,
-        draft: true,
-        reopen: true,
-        auto_merge: true,
-        update_branch: true,
-        update_merge: true,
-        revert: true,
-        host_viewed_marks: true,
-        merge_message: true,
-    };
+    pub const ALL: Self = Self::all(true);
+    pub const NONE: Self = Self::all(false);
 
-    pub const NONE: Self = Self {
-        reply: false,
-        resolve: false,
-        reactions: false,
-        labels: false,
-        request_changes: false,
-        draft: false,
-        reopen: false,
-        auto_merge: false,
-        update_branch: false,
-        update_merge: false,
-        revert: false,
-        host_viewed_marks: false,
-        merge_message: false,
-    };
+    const fn all(v: bool) -> Self {
+        Self {
+            reply: v,
+            resolve: v,
+            reactions: v,
+            labels: v,
+            request_changes: v,
+            draft: v,
+            reopen: v,
+            auto_merge: v,
+            update_branch: v,
+            update_merge: v,
+            revert: v,
+            host_viewed_marks: v,
+            merge_message: v,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

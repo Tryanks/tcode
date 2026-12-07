@@ -662,84 +662,32 @@ pub struct SettleChildrenResult {
 
 impl Command {
     pub fn session_id(&self) -> Option<&str> {
-        match self {
-            Self::LinkPullRequest { session_id, .. }
-            | Self::UnlinkPullRequest { session_id, .. }
-            | Self::WatchPullRequest { session_id, .. }
-            | Self::SetPullRequestWatchesPaused { session_id, .. }
-            | Self::SetPullRequestFilesViewed { session_id, .. }
-            | Self::RefreshPullRequest { session_id, .. }
-            | Self::RunPullRequestAction { session_id, .. }
-            | Self::StopStackRebase { session_id, .. }
-            | Self::EditPullRequestReviewDraft { session_id, .. }
-            | Self::RunGitAction { session_id, .. }
-            | Self::SetActiveAcpAgent { session_id, .. }
-            | Self::SetTerminalHeight { session_id, .. }
-            | Self::ToggleTerminalPanel { session_id, .. }
-            | Self::CloseTerminalPanel { session_id, .. }
-            | Self::RestartTerminal { session_id, .. }
-            | Self::NewTerminal { session_id, .. }
-            | Self::SplitTerminal { session_id, .. }
-            | Self::ActivateTerminal { session_id, .. }
-            | Self::CloseTerminal { session_id, .. }
-            | Self::CaptureTerminalSelection { session_id, .. }
-            | Self::RemoveTerminalContext { session_id, .. }
-            | Self::AddReviewComment { session_id, .. }
-            | Self::RemoveReviewComment { session_id, .. }
-            | Self::SettleChildren { session_id }
-            | Self::SettleSession { session_id, .. }
-            | Self::SetFollowUp { session_id, .. }
-            | Self::SetParked { session_id, .. }
-            | Self::DismissSettleSuggestion { session_id }
-            | Self::RevokeSelfSettle { session_id }
-            | Self::StopWatchingThreads { session_id, .. }
-            | Self::CancelAgent { session_id }
-            | Self::ControlRemoteChild { session_id, .. }
-            | Self::UnsettleSession { session_id, .. }
-            | Self::PinSession { session_id, .. }
-            | Self::UnpinSession { session_id }
-            | Self::ReorderPinned { session_id, .. }
-            | Self::SetAutoSettle { session_id, .. }
-            | Self::ArchiveSession { session_id, .. }
-            | Self::MoveSession { session_id, .. }
-            | Self::UnarchiveSession { session_id, .. }
-            | Self::RenameSession { session_id, .. }
-            | Self::RegenerateSessionTitle { session_id }
-            | Self::CancelTitleGeneration { session_id }
-            | Self::DeleteSession { session_id, .. }
-            | Self::MergeWorktree { session_id, .. }
-            | Self::MarkSessionUnread { session_id, .. }
-            | Self::MarkSessionRead { session_id, .. }
-            | Self::SetDraftWorkspace { session_id, .. }
-            | Self::SetDraftText { session_id, .. }
-            | Self::SendTurn { session_id, .. }
-            | Self::ScheduleTurn { session_id, .. }
-            | Self::ConfirmRelayAndSend { session_id, .. }
-            | Self::Steer { session_id, .. }
-            | Self::SteerQueued { session_id, .. }
-            | Self::DropQueued { session_id, .. }
-            | Self::MoveQueued { session_id, .. }
-            | Self::RetryTurn { session_id, .. }
-            | Self::Interrupt { session_id, .. }
-            | Self::StopBackgroundTask { session_id, .. }
-            | Self::MoveToBackground { session_id, .. }
-            | Self::ForceTerminate { session_id }
-            | Self::CompactContext { session_id, .. }
-            | Self::SetGoal { session_id, .. }
-            | Self::ClearGoal { session_id, .. }
-            | Self::RespondApproval { session_id, .. }
-            | Self::RespondUserInput { session_id, .. }
-            | Self::SetActiveModel { session_id, .. }
-            | Self::SetActiveCollaboration { session_id, .. }
-            | Self::SetActiveOption { session_id, .. }
-            | Self::LoadBranches { session_id, .. }
-            | Self::CheckoutBranch { session_id, .. }
-            | Self::RewindTurn { session_id, .. }
-            | Self::PreviewRewind { session_id, .. }
-            | Self::UndoRewind { session_id, .. }
-            | Self::OpenRewoundBranch { session_id, .. } => Some(session_id),
-            Self::ForkThread { id, .. } => Some(id),
-            _ => None,
+        macro_rules! match_session_id {
+            ($($variant:ident)*) => {
+                match self {
+                    $(Self::$variant { session_id, .. } => Some(session_id),)*
+                    Self::ForkThread { id, .. } => Some(id),
+                    _ => None,
+                }
+            };
+        }
+        match_session_id! {
+            LinkPullRequest UnlinkPullRequest WatchPullRequest SetPullRequestWatchesPaused
+            SetPullRequestFilesViewed RefreshPullRequest RunPullRequestAction StopStackRebase
+            EditPullRequestReviewDraft RunGitAction SetActiveAcpAgent SetTerminalHeight
+            ToggleTerminalPanel CloseTerminalPanel RestartTerminal NewTerminal SplitTerminal
+            ActivateTerminal CloseTerminal CaptureTerminalSelection RemoveTerminalContext
+            AddReviewComment RemoveReviewComment SettleChildren SettleSession SetFollowUp
+            SetParked DismissSettleSuggestion RevokeSelfSettle StopWatchingThreads CancelAgent
+            ControlRemoteChild UnsettleSession PinSession UnpinSession ReorderPinned
+            SetAutoSettle ArchiveSession MoveSession UnarchiveSession RenameSession
+            RegenerateSessionTitle CancelTitleGeneration DeleteSession MergeWorktree
+            MarkSessionUnread MarkSessionRead SetDraftWorkspace SetDraftText SendTurn
+            ScheduleTurn ConfirmRelayAndSend Steer SteerQueued DropQueued MoveQueued
+            RetryTurn Interrupt StopBackgroundTask MoveToBackground ForceTerminate
+            CompactContext SetGoal ClearGoal RespondApproval RespondUserInput SetActiveModel
+            SetActiveCollaboration SetActiveOption LoadBranches CheckoutBranch RewindTurn
+            PreviewRewind UndoRewind OpenRewoundBranch
         }
     }
 

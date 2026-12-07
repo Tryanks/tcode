@@ -102,52 +102,7 @@ fn approval_option_refusal(provider: ProviderKind, id: &str) -> Option<String> {
 }
 
 pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
-    match patch {
-        SettingsPatch::Language(_)
-        | SettingsPatch::ThemeMode(_)
-        | SettingsPatch::WordWrapDiffs(_)
-        | SettingsPatch::LiveCommandPanelDisabled(_)
-        | SettingsPatch::InactiveFrameThrottleDisabled(_)
-        | SettingsPatch::ScrollToLatestOnSend(_)
-        | SettingsPatch::ShortenLongCommands(_) => false,
-        SettingsPatch::SourceControlHost { .. }
-        | SettingsPatch::RemoveSourceControlHost { .. }
-        | SettingsPatch::SkipDeleteConfirmation(_)
-        | SettingsPatch::ProviderUpdateChecksDisabled(_)
-        | SettingsPatch::ResumeOnLimitReset(_)
-        | SettingsPatch::BackgroundCommandsOnSteer(_)
-        | SettingsPatch::AutoSettleAfterDays(_)
-        | SettingsPatch::AutoSettleOnMerge(_)
-        | SettingsPatch::ProjectSettlement { .. }
-        | SettingsPatch::ProjectMergeMethod { .. }
-        | SettingsPatch::RemoveAgentCreditsOnMerge(_)
-        | SettingsPatch::OrchestrateChildApproval(_)
-        | SettingsPatch::OrchestrateChildWorktrees(_)
-        | SettingsPatch::ComputerUseEnabled(_)
-        | SettingsPatch::ComputerUseImageMode(_)
-        | SettingsPatch::ComputerUseAllowInput(_)
-        | SettingsPatch::ComputerUseShowAgentCursor(_)
-        | SettingsPatch::BrowserEnabled(_)
-        | SettingsPatch::BrowserHomeUrl(_)
-        | SettingsPatch::BrowserAllowEvaluate(_)
-        | SettingsPatch::ControlEnabled(_)
-        | SettingsPatch::ControlMachines(_)
-        | SettingsPatch::ControlAgents(_)
-        | SettingsPatch::VisualizeEnabled(_)
-        | SettingsPatch::ModelGuide(_)
-        | SettingsPatch::SaveCollaboration(_)
-        | SettingsPatch::RemoveCollaboration { .. }
-        | SettingsPatch::SettlementAutomation(_)
-        | SettingsPatch::TitleGeneration(_)
-        | SettingsPatch::SidebarLayout(_)
-        | SettingsPatch::RemoteHostingEnabled(_)
-        | SettingsPatch::Traverse(_)
-        | SettingsPatch::RemoteHostName(_)
-        | SettingsPatch::LastProject(_)
-        | SettingsPatch::NewProjectDir(_)
-        | SettingsPatch::ProjectStart(_)
-        | SettingsPatch::ProjectStartCustom(_) => true,
-    }
+    !patch.is_display_preference()
 }
 
 #[derive(Serialize)]

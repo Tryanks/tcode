@@ -843,53 +843,28 @@ fn deserialize_days_override<'de, D: serde::Deserializer<'de>>(
 
 impl Default for Settings {
     fn default() -> Self {
-        Self {
-            source_control: SourceControlSettings::default(),
-            github: None,
-            language: None,
-            providers: BTreeMap::new(),
-            profiles: BTreeMap::new(),
-            codex_binary: None,
-            claude_binary: None,
-            theme_mode: ThemeMode::default(),
-            sidebar_collapsed: false,
-            word_wrap_diffs: false,
-            skip_delete_confirmation: false,
-            live_command_panel_disabled: false,
-            provider_update_checks_disabled: false,
-            inactive_frame_throttle_disabled: false,
-            scroll_to_latest_on_send: true,
-            shorten_long_commands: true,
-            resume_on_limit_reset: true,
-            background_commands_on_steer: false,
-            auto_settle_after_days: default_auto_settle_after_days(),
-            auto_settle_on_merge: false,
-            project_settlement_overrides: BTreeMap::new(),
-            project_merge_methods: BTreeMap::new(),
-            remove_agent_credits_on_merge: false,
-            subagents: SubagentSettings::default(),
-            computer_use: ComputerUseSettings::default(),
-            browser: BrowserSettings::default(),
-            control: crate::control::ControlSettings::default(),
-            visualize: VisualizeSettings::default(),
-            collaborations: Vec::new(),
-            model_guides: Vec::new(),
-            settlement_automation: crate::control::SettlementAutomation::default(),
-            title_generation: None,
-            collapsed_projects: Vec::new(),
-            favorite_models: Vec::new(),
-            project_sort: ProjectSort::default(),
-            sidebar_layout: SidebarLayout::default(),
-            remote_hosting_enabled: false,
-            traverse: TraverseSetting::default(),
-            remote_host_name: None,
-            last_visited: HashMap::new(),
-            last_project_id: None,
-            new_project_dir: None,
-            project_start: ProjectStart::default(),
-            project_start_custom: None,
-            acp_agents: BTreeMap::new(),
-            unknown: serde_json::Map::new(),
+        macro_rules! default_zero {
+            ($($field:ident)*) => {
+                Self {
+                    $($field: Default::default(),)*
+                    scroll_to_latest_on_send: true,
+                    shorten_long_commands: true,
+                    resume_on_limit_reset: true,
+                    auto_settle_after_days: default_auto_settle_after_days(),
+                }
+            };
+        }
+        default_zero! {
+            source_control github language providers profiles codex_binary claude_binary
+            theme_mode sidebar_collapsed word_wrap_diffs skip_delete_confirmation
+            live_command_panel_disabled provider_update_checks_disabled
+            inactive_frame_throttle_disabled background_commands_on_steer auto_settle_on_merge
+            project_settlement_overrides project_merge_methods remove_agent_credits_on_merge
+            subagents computer_use browser control visualize collaborations model_guides
+            settlement_automation title_generation collapsed_projects favorite_models
+            project_sort sidebar_layout remote_hosting_enabled traverse remote_host_name
+            last_visited last_project_id new_project_dir project_start project_start_custom
+            acp_agents unknown
         }
     }
 }
@@ -1052,6 +1027,41 @@ impl Settings {
             }
         }
         Ok(())
+    }
+}
+
+impl SettingsPatch {
+    pub fn is_display_preference(&self) -> bool {
+        macro_rules! classify {
+            (display: [$($d:ident),*]; restricted_tuple: [$($t:ident),*]; restricted_struct: [$($s:ident),*]) => {
+                match self {
+                    $(Self::$d(_) => true,)*
+                    $(Self::$t(_) => false,)*
+                    $(Self::$s { .. } => false,)*
+                }
+            };
+        }
+        classify!(
+            display: [
+                Language, ThemeMode, WordWrapDiffs, LiveCommandPanelDisabled,
+                InactiveFrameThrottleDisabled, ScrollToLatestOnSend, ShortenLongCommands
+            ];
+            restricted_tuple: [
+                SkipDeleteConfirmation, ProviderUpdateChecksDisabled, ResumeOnLimitReset,
+                BackgroundCommandsOnSteer, AutoSettleAfterDays, AutoSettleOnMerge,
+                RemoveAgentCreditsOnMerge, OrchestrateChildApproval, OrchestrateChildWorktrees,
+                ComputerUseEnabled, ComputerUseImageMode, ComputerUseAllowInput,
+                ComputerUseShowAgentCursor, BrowserEnabled, BrowserHomeUrl, BrowserAllowEvaluate,
+                ControlEnabled, ControlMachines, ControlAgents, VisualizeEnabled,
+                SaveCollaboration, ModelGuide, SettlementAutomation, TitleGeneration, SidebarLayout,
+                RemoteHostingEnabled, Traverse, RemoteHostName, LastProject, NewProjectDir,
+                ProjectStart, ProjectStartCustom
+            ];
+            restricted_struct: [
+                SourceControlHost, RemoveSourceControlHost, ProjectSettlement, ProjectMergeMethod,
+                RemoveCollaboration
+            ]
+        )
     }
 }
 

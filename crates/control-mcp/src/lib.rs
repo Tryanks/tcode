@@ -9,44 +9,196 @@ pub use tools::{instructions, tool_descriptions};
 
 pub const OWN_THREAD: &str = "self";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ControlOp {
-    ListProjects(ListProjectsParams),
-    ListThreads(ListThreadsParams),
-    GetThread(GetThreadParams),
-    Search(SearchParams),
-    Outline(OutlineParams),
-    Read(ReadParams),
-    SearchInItem(SearchInItemParams),
-    FileHistory(FileHistoryParams),
-    GetGit(GetGitParams),
-    GetPullRequest(GetPullRequestParams),
-    ListProviders(ListProvidersParams),
-    GetSettings(GetSettingsParams),
-    ReadTerminal(ReadTerminalParams),
-    ReviewCandidates(ReviewCandidatesParams),
-    UpdateThreads(UpdateThreadsParams),
-    SettleSelf(SettleSelfParams),
-    StartThread(StartThreadParams),
-    SendMessage(SendMessageParams),
-    ControlThread(ControlThreadParams),
-    PullRequest(PullRequestParams),
-    Git(GitParams),
-    CreateProject(CreateProjectParams),
-    MoveThread(MoveThreadParams),
-    NotifyWhen(NotifyWhenParams),
-    CancelNotify(CancelNotifyParams),
-    RespondInput(RespondInputParams),
-    RespondApproval(RespondApprovalParams),
-    ReportResult(ReportResultParams),
-    Terminal(TerminalParams),
-    DeleteThreads(DeleteThreadsParams),
-    Rewind(RewindParams),
-    PatchSettings(PatchSettingsParams),
-    SetModelGuide(SetModelGuideParams),
-    ListMachines(ListMachinesParams),
-    StartThreadOnMachine(StartThreadOnMachineParams),
+macro_rules! define_control_ops {
+    ($(($var:ident, $name:expr, $params:ty, $target:tt)),* $(,)?) => {
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        pub enum ControlOp {
+            $($var($params),)*
+        }
+
+        impl ControlOp {
+            pub fn parse(tool: &str, args: serde_json::Value) -> Result<Self, String> {
+                $(
+                    if tool == $name {
+                        return serde_json::from_value(args)
+                            .map(Self::$var)
+                            .map_err(|error| format!("invalid arguments: {error}"));
+                    }
+                )*
+                Err(format!("unknown tool: {tool}"))
+            }
+
+            pub fn args(&self) -> serde_json::Value {
+                let args = match self {
+                    $(Self::$var(p) => serde_json::to_value(p),)*
+                };
+                args.expect("tool parameters serialize")
+            }
+
+            pub fn tool_name(&self) -> &'static str {
+                match self {
+                    $(Self::$var(_) => $name,)*
+                }
+            }
+
+            pub fn answers_per_target(&self) -> bool {
+                matches!(
+                    self,
+                    Self::UpdateThreads(_)
+                        | Self::SendMessage(_)
+                        | Self::ControlThread(_)
+                        | Self::DeleteThreads(_)
+                        | Self::NotifyWhen(_)
+                )
+            }
+
+            pub fn target_thread_ids(&self) -> Vec<&str> {
+                match self {
+                    $(Self::$var(p) => define_control_ops!(@targets $target p),)*
+                }
+            }
+
+            pub fn name_caller(&mut self, caller: &str) {
+                let ids: Vec<&mut String> = match self {
+                    $(Self::$var(p) => define_control_ops!(@caller $target p),)*
+                };
+                for id in ids {
+                    if id == OWN_THREAD {
+                        *id = caller.to_owned();
+                    }
+                }
+            }
+        }
+    };
+    (@targets none $p:ident) => {
+        {
+            let _ = $p;
+            Vec::new()
+        }
+    };
+    (@targets single $p:ident) => { vec![$p.thread_id.as_str()] };
+    (@targets ids $p:ident) => { $p.thread_ids.iter().map(String::as_str).collect() };
+    (@targets changes $p:ident) => { $p.changes.iter().map(|c| c.thread_id.as_str()).collect() };
+    (@targets search $p:ident) => { $p.thread_ids.iter().flatten().map(String::as_str).collect() };
+    (@targets get_git $p:ident) => { $p.thread_id.iter().map(String::as_str).collect() };
+    (@targets read $p:ident) => {
+        $p.anchors
+            .iter()
+            .flatten()
+            .map(String::as_str)
+            .chain($p.from.as_deref())
+            .chain($p.to.as_deref())
+            .filter_map(|anchor| parse_anchor(anchor).map(|(thread, _)| thread))
+            .chain(
+                $p.cursor
+                    .as_deref()
+                    .and_then(|cursor| cursor.rsplit_once('#'))
+                    .map(|(thread, _)| thread),
+            )
+            .collect()
+    };
+    (@targets search_item $p:ident) => {
+        parse_anchor(&$p.anchor)
+            .map(|(thread, _)| vec![thread])
+            .unwrap_or_default()
+    };
+    (@caller none $p:ident) => {
+        {
+            let _ = $p;
+            Vec::new()
+        }
+    };
+    (@caller read $p:ident) => {
+        {
+            let _ = $p;
+            Vec::new()
+        }
+    };
+    (@caller search_item $p:ident) => {
+        {
+            let _ = $p;
+            Vec::new()
+        }
+    };
+    (@caller single $p:ident) => { vec![&mut $p.thread_id] };
+    (@caller ids $p:ident) => { $p.thread_ids.iter_mut().collect() };
+    (@caller changes $p:ident) => { $p.changes.iter_mut().map(|c| &mut c.thread_id).collect() };
+    (@caller search $p:ident) => { $p.thread_ids.iter_mut().flatten().collect() };
+    (@caller get_git $p:ident) => { $p.thread_id.iter_mut().collect() };
 }
+
+define_control_ops!(
+    (ListProjects, "list_projects", ListProjectsParams, none),
+    (ListThreads, "list_threads", ListThreadsParams, none),
+    (GetThread, "get_thread", GetThreadParams, single),
+    (Search, "search", SearchParams, search),
+    (Outline, "outline", OutlineParams, single),
+    (Read, "read", ReadParams, read),
+    (
+        SearchInItem,
+        "search_in_item",
+        SearchInItemParams,
+        search_item
+    ),
+    (FileHistory, "file_history", FileHistoryParams, single),
+    (GetGit, "get_git", GetGitParams, get_git),
+    (
+        GetPullRequest,
+        "get_pull_request",
+        GetPullRequestParams,
+        single
+    ),
+    (ListProviders, "list_providers", ListProvidersParams, none),
+    (GetSettings, "get_settings", GetSettingsParams, none),
+    (ReadTerminal, "read_terminal", ReadTerminalParams, none),
+    (
+        ReviewCandidates,
+        "review_candidates",
+        ReviewCandidatesParams,
+        none
+    ),
+    (
+        UpdateThreads,
+        "update_threads",
+        UpdateThreadsParams,
+        changes
+    ),
+    (SettleSelf, "settle_self", SettleSelfParams, none),
+    (StartThread, "start_thread", StartThreadParams, none),
+    (SendMessage, "send_message", SendMessageParams, ids),
+    (
+        ControlThread,
+        "control_thread",
+        ControlThreadParams,
+        changes
+    ),
+    (PullRequest, "pull_request", PullRequestParams, single),
+    (Git, "git", GitParams, single),
+    (CreateProject, "create_project", CreateProjectParams, none),
+    (MoveThread, "move_thread", MoveThreadParams, single),
+    (NotifyWhen, "notify_when", NotifyWhenParams, ids),
+    (CancelNotify, "cancel_notify", CancelNotifyParams, none),
+    (RespondInput, "respond_input", RespondInputParams, single),
+    (
+        RespondApproval,
+        "respond_approval",
+        RespondApprovalParams,
+        single
+    ),
+    (ReportResult, REPORT_RESULT, ReportResultParams, none),
+    (Terminal, "terminal", TerminalParams, single),
+    (DeleteThreads, "delete_threads", DeleteThreadsParams, ids),
+    (Rewind, "rewind", RewindParams, single),
+    (PatchSettings, "patch_settings", PatchSettingsParams, none),
+    (SetModelGuide, SET_MODEL_GUIDE, SetModelGuideParams, none),
+    (ListMachines, LIST_MACHINES, ListMachinesParams, none),
+    (
+        StartThreadOnMachine,
+        START_THREAD_ON_MACHINE,
+        StartThreadOnMachineParams,
+        none
+    ),
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThreadAccess {
@@ -81,245 +233,6 @@ const REPORT_RESULT: &str = "report_result";
 const SET_MODEL_GUIDE: &str = "set_model_guide";
 const LIST_MACHINES: &str = "list_machines";
 const START_THREAD_ON_MACHINE: &str = "start_thread_on_machine";
-
-impl ControlOp {
-    pub fn parse(tool: &str, args: serde_json::Value) -> Result<Self, String> {
-        fn read<P: serde::de::DeserializeOwned>(args: serde_json::Value) -> Result<P, String> {
-            serde_json::from_value(args).map_err(|error| format!("invalid arguments: {error}"))
-        }
-        Ok(match tool {
-            "list_projects" => Self::ListProjects(read(args)?),
-            "list_threads" => Self::ListThreads(read(args)?),
-            "get_thread" => Self::GetThread(read(args)?),
-            "search" => Self::Search(read(args)?),
-            "outline" => Self::Outline(read(args)?),
-            "read" => Self::Read(read(args)?),
-            "search_in_item" => Self::SearchInItem(read(args)?),
-            "file_history" => Self::FileHistory(read(args)?),
-            "get_git" => Self::GetGit(read(args)?),
-            "get_pull_request" => Self::GetPullRequest(read(args)?),
-            "list_providers" => Self::ListProviders(read(args)?),
-            "get_settings" => Self::GetSettings(read(args)?),
-            "read_terminal" => Self::ReadTerminal(read(args)?),
-            "review_candidates" => Self::ReviewCandidates(read(args)?),
-            "update_threads" => Self::UpdateThreads(read(args)?),
-            "settle_self" => Self::SettleSelf(read(args)?),
-            "start_thread" => Self::StartThread(read(args)?),
-            "send_message" => Self::SendMessage(read(args)?),
-            "control_thread" => Self::ControlThread(read(args)?),
-            "pull_request" => Self::PullRequest(read(args)?),
-            "git" => Self::Git(read(args)?),
-            "create_project" => Self::CreateProject(read(args)?),
-            "move_thread" => Self::MoveThread(read(args)?),
-            "notify_when" => Self::NotifyWhen(read(args)?),
-            "cancel_notify" => Self::CancelNotify(read(args)?),
-            "respond_input" => Self::RespondInput(read(args)?),
-            "respond_approval" => Self::RespondApproval(read(args)?),
-            REPORT_RESULT => Self::ReportResult(read(args)?),
-            "terminal" => Self::Terminal(read(args)?),
-            "delete_threads" => Self::DeleteThreads(read(args)?),
-            "rewind" => Self::Rewind(read(args)?),
-            "patch_settings" => Self::PatchSettings(read(args)?),
-            SET_MODEL_GUIDE => Self::SetModelGuide(read(args)?),
-            LIST_MACHINES => Self::ListMachines(read(args)?),
-            START_THREAD_ON_MACHINE => Self::StartThreadOnMachine(read(args)?),
-            other => return Err(format!("unknown tool: {other}")),
-        })
-    }
-
-    pub fn args(&self) -> serde_json::Value {
-        let args = match self {
-            Self::ListProjects(p) => serde_json::to_value(p),
-            Self::ListThreads(p) => serde_json::to_value(p),
-            Self::GetThread(p) => serde_json::to_value(p),
-            Self::Search(p) => serde_json::to_value(p),
-            Self::Outline(p) => serde_json::to_value(p),
-            Self::Read(p) => serde_json::to_value(p),
-            Self::SearchInItem(p) => serde_json::to_value(p),
-            Self::FileHistory(p) => serde_json::to_value(p),
-            Self::GetGit(p) => serde_json::to_value(p),
-            Self::GetPullRequest(p) => serde_json::to_value(p),
-            Self::ListProviders(p) => serde_json::to_value(p),
-            Self::GetSettings(p) => serde_json::to_value(p),
-            Self::ReadTerminal(p) => serde_json::to_value(p),
-            Self::ReviewCandidates(p) => serde_json::to_value(p),
-            Self::UpdateThreads(p) => serde_json::to_value(p),
-            Self::SettleSelf(p) => serde_json::to_value(p),
-            Self::StartThread(p) => serde_json::to_value(p),
-            Self::SendMessage(p) => serde_json::to_value(p),
-            Self::ControlThread(p) => serde_json::to_value(p),
-            Self::PullRequest(p) => serde_json::to_value(p),
-            Self::Git(p) => serde_json::to_value(p),
-            Self::CreateProject(p) => serde_json::to_value(p),
-            Self::MoveThread(p) => serde_json::to_value(p),
-            Self::NotifyWhen(p) => serde_json::to_value(p),
-            Self::CancelNotify(p) => serde_json::to_value(p),
-            Self::RespondInput(p) => serde_json::to_value(p),
-            Self::RespondApproval(p) => serde_json::to_value(p),
-            Self::ReportResult(p) => serde_json::to_value(p),
-            Self::Terminal(p) => serde_json::to_value(p),
-            Self::DeleteThreads(p) => serde_json::to_value(p),
-            Self::Rewind(p) => serde_json::to_value(p),
-            Self::PatchSettings(p) => serde_json::to_value(p),
-            Self::SetModelGuide(p) => serde_json::to_value(p),
-            Self::ListMachines(p) => serde_json::to_value(p),
-            Self::StartThreadOnMachine(p) => serde_json::to_value(p),
-        };
-        args.expect("tool parameters serialize")
-    }
-
-    pub fn tool_name(&self) -> &'static str {
-        match self {
-            Self::ListProjects(_) => "list_projects",
-            Self::ListThreads(_) => "list_threads",
-            Self::GetThread(_) => "get_thread",
-            Self::Search(_) => "search",
-            Self::Outline(_) => "outline",
-            Self::Read(_) => "read",
-            Self::SearchInItem(_) => "search_in_item",
-            Self::FileHistory(_) => "file_history",
-            Self::GetGit(_) => "get_git",
-            Self::GetPullRequest(_) => "get_pull_request",
-            Self::ListProviders(_) => "list_providers",
-            Self::GetSettings(_) => "get_settings",
-            Self::ReadTerminal(_) => "read_terminal",
-            Self::ReviewCandidates(_) => "review_candidates",
-            Self::UpdateThreads(_) => "update_threads",
-            Self::SettleSelf(_) => "settle_self",
-            Self::StartThread(_) => "start_thread",
-            Self::SendMessage(_) => "send_message",
-            Self::ControlThread(_) => "control_thread",
-            Self::PullRequest(_) => "pull_request",
-            Self::Git(_) => "git",
-            Self::CreateProject(_) => "create_project",
-            Self::MoveThread(_) => "move_thread",
-            Self::NotifyWhen(_) => "notify_when",
-            Self::CancelNotify(_) => "cancel_notify",
-            Self::RespondInput(_) => "respond_input",
-            Self::RespondApproval(_) => "respond_approval",
-            Self::ReportResult(_) => REPORT_RESULT,
-            Self::Terminal(_) => "terminal",
-            Self::DeleteThreads(_) => "delete_threads",
-            Self::Rewind(_) => "rewind",
-            Self::PatchSettings(_) => "patch_settings",
-            Self::SetModelGuide(_) => SET_MODEL_GUIDE,
-            Self::ListMachines(_) => LIST_MACHINES,
-            Self::StartThreadOnMachine(_) => START_THREAD_ON_MACHINE,
-        }
-    }
-
-    pub fn answers_per_target(&self) -> bool {
-        matches!(
-            self,
-            Self::UpdateThreads(_)
-                | Self::SendMessage(_)
-                | Self::ControlThread(_)
-                | Self::DeleteThreads(_)
-                | Self::NotifyWhen(_)
-        )
-    }
-
-    pub fn target_thread_ids(&self) -> Vec<&str> {
-        match self {
-            Self::GetThread(p) => vec![p.thread_id.as_str()],
-            Self::Search(p) => p.thread_ids.iter().flatten().map(String::as_str).collect(),
-            Self::Outline(p) => vec![p.thread_id.as_str()],
-            Self::Read(p) => p
-                .anchors
-                .iter()
-                .flatten()
-                .map(String::as_str)
-                .chain(p.from.as_deref())
-                .chain(p.to.as_deref())
-                .filter_map(|anchor| parse_anchor(anchor).map(|(thread, _)| thread))
-                .chain(
-                    p.cursor
-                        .as_deref()
-                        .and_then(|cursor| cursor.rsplit_once('#'))
-                        .map(|(thread, _)| thread),
-                )
-                .collect(),
-            Self::SearchInItem(p) => parse_anchor(&p.anchor)
-                .map(|(thread, _)| vec![thread])
-                .unwrap_or_default(),
-            Self::FileHistory(p) => vec![p.thread_id.as_str()],
-            Self::GetGit(p) => p.thread_id.iter().map(String::as_str).collect(),
-            Self::GetPullRequest(p) => vec![p.thread_id.as_str()],
-            Self::UpdateThreads(p) => p.changes.iter().map(|c| c.thread_id.as_str()).collect(),
-            Self::SendMessage(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::ControlThread(p) => p.changes.iter().map(|c| c.thread_id.as_str()).collect(),
-            Self::PullRequest(p) => vec![p.thread_id.as_str()],
-            Self::Git(p) => vec![p.thread_id.as_str()],
-            Self::MoveThread(p) => vec![p.thread_id.as_str()],
-            Self::NotifyWhen(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::RespondInput(p) => vec![p.thread_id.as_str()],
-            Self::RespondApproval(p) => vec![p.thread_id.as_str()],
-            Self::Terminal(p) => vec![p.thread_id.as_str()],
-            Self::DeleteThreads(p) => p.thread_ids.iter().map(String::as_str).collect(),
-            Self::Rewind(p) => vec![p.thread_id.as_str()],
-            Self::ListProjects(_)
-            | Self::ListThreads(_)
-            | Self::ListProviders(_)
-            | Self::GetSettings(_)
-            | Self::ReadTerminal(_)
-            | Self::ReviewCandidates(_)
-            | Self::SettleSelf(_)
-            | Self::StartThread(_)
-            | Self::CreateProject(_)
-            | Self::CancelNotify(_)
-            | Self::PatchSettings(_)
-            | Self::SetModelGuide(_)
-            | Self::ReportResult(_)
-            | Self::ListMachines(_)
-            | Self::StartThreadOnMachine(_) => Vec::new(),
-        }
-    }
-
-    pub fn name_caller(&mut self, caller: &str) {
-        let ids: Vec<&mut String> = match self {
-            Self::GetThread(p) => vec![&mut p.thread_id],
-            Self::Search(p) => p.thread_ids.iter_mut().flatten().collect(),
-            Self::Outline(p) => vec![&mut p.thread_id],
-            Self::FileHistory(p) => vec![&mut p.thread_id],
-            Self::GetGit(p) => p.thread_id.iter_mut().collect(),
-            Self::GetPullRequest(p) => vec![&mut p.thread_id],
-            Self::UpdateThreads(p) => p.changes.iter_mut().map(|c| &mut c.thread_id).collect(),
-            Self::SendMessage(p) => p.thread_ids.iter_mut().collect(),
-            Self::ControlThread(p) => p.changes.iter_mut().map(|c| &mut c.thread_id).collect(),
-            Self::PullRequest(p) => vec![&mut p.thread_id],
-            Self::Git(p) => vec![&mut p.thread_id],
-            Self::MoveThread(p) => vec![&mut p.thread_id],
-            Self::NotifyWhen(p) => p.thread_ids.iter_mut().collect(),
-            Self::RespondInput(p) => vec![&mut p.thread_id],
-            Self::RespondApproval(p) => vec![&mut p.thread_id],
-            Self::Terminal(p) => vec![&mut p.thread_id],
-            Self::DeleteThreads(p) => p.thread_ids.iter_mut().collect(),
-            Self::Rewind(p) => vec![&mut p.thread_id],
-            Self::Read(_)
-            | Self::SearchInItem(_)
-            | Self::ListProjects(_)
-            | Self::ListThreads(_)
-            | Self::ListProviders(_)
-            | Self::GetSettings(_)
-            | Self::ReadTerminal(_)
-            | Self::ReviewCandidates(_)
-            | Self::SettleSelf(_)
-            | Self::StartThread(_)
-            | Self::CreateProject(_)
-            | Self::CancelNotify(_)
-            | Self::PatchSettings(_)
-            | Self::SetModelGuide(_)
-            | Self::ReportResult(_)
-            | Self::ListMachines(_)
-            | Self::StartThreadOnMachine(_) => Vec::new(),
-        };
-        for id in ids {
-            if id == OWN_THREAD {
-                *id = caller.to_owned();
-            }
-        }
-    }
-}
 
 #[derive(Debug)]
 pub struct BrokerRequest {

@@ -341,21 +341,14 @@ enum ToolState {
 }
 
 fn tool_item_state(content: &ItemContent) -> Option<ToolState> {
-    let status = match content {
-        ItemContent::CommandExecution { status, .. }
-        | ItemContent::FileChange { status, .. }
-        | ItemContent::ToolCall { status, .. }
-        | ItemContent::Subagent { status, .. } => *status,
-        ItemContent::ImageRead { .. }
-        | ItemContent::WebSearch { .. }
-        | ItemContent::Other { .. } => {
-            return Some(ToolState::Unknown);
-        }
-        ItemContent::UserMessage { .. }
-        | ItemContent::AssistantMessage { .. }
-        | ItemContent::Plan { .. }
-        | ItemContent::PlanModeEntered { .. }
-        | ItemContent::Reasoning { .. } => return None,
+    let Some(status) = content.status() else {
+        return matches!(
+            content,
+            ItemContent::ImageRead { .. }
+                | ItemContent::WebSearch { .. }
+                | ItemContent::Other { .. }
+        )
+        .then_some(ToolState::Unknown);
     };
     Some(match status {
         ItemStatus::InProgress => ToolState::Active,
@@ -493,6 +486,28 @@ pub struct Rewound {
     cut_steers: Option<(usize, Vec<(String, String)>)>,
 }
 
+impl Rewound {
+    fn new(
+        checkpoint_id: String,
+        mode: agent::RewindMode,
+        later_history: agent::LaterHistory,
+    ) -> Self {
+        Self {
+            checkpoint_id,
+            mode,
+            later_history,
+            removed: Vec::new(),
+            removed_turns: 0,
+            files: None,
+            incomplete: None,
+            undo_token: None,
+            branch: None,
+            removed_meta: Vec::new(),
+            cut_steers: None,
+        }
+    }
+}
+
 fn relay_left_session(
     from: agent::ProviderKind,
     to: agent::ProviderKind,
@@ -623,22 +638,7 @@ impl LatestActivity {
 }
 
 fn item_is_in_progress(item: &ItemContent) -> bool {
-    matches!(
-        item,
-        ItemContent::CommandExecution {
-            status: ItemStatus::InProgress,
-            ..
-        } | ItemContent::FileChange {
-            status: ItemStatus::InProgress,
-            ..
-        } | ItemContent::ToolCall {
-            status: ItemStatus::InProgress,
-            ..
-        } | ItemContent::Subagent {
-            status: ItemStatus::InProgress,
-            ..
-        }
-    )
+    item.status() == Some(ItemStatus::InProgress)
 }
 
 pub fn other_argument(summary: &str) -> Option<String> {
@@ -872,14 +872,8 @@ impl Timeline {
             let EntryContent::Item(content) = &entry.content else {
                 return None;
             };
-            let (ItemContent::CommandExecution { status, .. }
-            | ItemContent::FileChange { status, .. }
-            | ItemContent::ToolCall { status, .. }
-            | ItemContent::Subagent { status, .. }) = content
-            else {
-                return None;
-            };
-            (entry.background && *status == ItemStatus::InProgress).then_some((&**entry, content))
+            (entry.background && content.status() == Some(ItemStatus::InProgress))
+                .then_some((&**entry, content))
         })
     }
 
@@ -887,13 +881,7 @@ impl Timeline {
         self.running_background_items()
             .map(|(entry, content)| {
                 let mut content = content.clone();
-                if let ItemContent::CommandExecution { status, .. }
-                | ItemContent::FileChange { status, .. }
-                | ItemContent::ToolCall { status, .. }
-                | ItemContent::Subagent { status, .. } = &mut content
-                {
-                    *status = ItemStatus::Interrupted;
-                }
+                content.set_status(ItemStatus::Interrupted);
                 ThreadItem {
                     id: entry.id.clone(),
                     parent_item_id: None,
@@ -1064,13 +1052,14 @@ impl Timeline {
                 left,
             } => {
                 let turn = self.begin_user_turn();
-                let id = self.synthetic_id("relay", ts);
                 if relay_left_session(*from_provider, *to_provider, moved_from, left) {
                     self.relays += 1;
                 }
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ProviderRelay {
+                self.push_synthetic_in_turn(
+                    "relay",
+                    turn,
+                    ts,
+                    EntryContent::ProviderRelay {
                         from_provider: *from_provider,
                         from_model: from_model.clone(),
                         to_provider: *to_provider,
@@ -1079,11 +1068,7 @@ impl Timeline {
                         moved_from: moved_from.clone(),
                         left: left.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::SessionStarted {
                 provider_session_id,
@@ -1110,19 +1095,16 @@ impl Timeline {
                     .map(agent::claude::strip_context_window_suffix)
                     == Some(agent::claude::strip_context_window_suffix(model));
                 if !same_model {
-                    let id = self.synthetic_id("model", ts);
-                    self.entries.push(Arc::new(TimelineEntry {
-                        id,
-                        content: EntryContent::ModelChanged {
+                    self.push_synthetic_in_turn(
+                        "model",
+                        turn,
+                        ts,
+                        EntryContent::ModelChanged {
                             from: from.clone(),
                             to: model.clone(),
                             reason: reason.clone(),
                         },
-                        ts,
-                        finished_ts: None,
-                        background: false,
-                        turn,
-                    }));
+                    );
                 }
                 self.last_served_model = Some(model.clone());
             }
@@ -1212,19 +1194,12 @@ impl Timeline {
                 ..
             } => {
                 let mut rewound = Rewound {
-                    checkpoint_id: checkpoint_id.clone(),
-                    mode: *mode,
-                    later_history: *later_history,
-                    removed: Vec::new(),
-                    removed_turns: 0,
                     files: files.clone(),
                     incomplete: incomplete.clone(),
-                    undo_token: None,
                     branch: undo_token
                         .clone()
                         .filter(|_| *later_history == agent::LaterHistory::Branch),
-                    removed_meta: Vec::new(),
-                    cut_steers: None,
+                    ..Rewound::new(checkpoint_id.clone(), *mode, *later_history)
                 };
                 if let Some(cut) = &boundary.rewind {
                     self.close_undo();
@@ -1240,19 +1215,11 @@ impl Timeline {
                 self.push_rewound(ts, rewound);
             }
             AgentEvent::RelayUndone { relay } => {
-                let mut rewound = Rewound {
-                    checkpoint_id: relay.clone(),
-                    mode: RewindReturn::MODE,
-                    later_history: agent::LaterHistory::Truncated,
-                    removed: Vec::new(),
-                    removed_turns: 0,
-                    files: None,
-                    incomplete: None,
-                    undo_token: None,
-                    branch: None,
-                    removed_meta: Vec::new(),
-                    cut_steers: None,
-                };
+                let mut rewound = Rewound::new(
+                    relay.clone(),
+                    RewindReturn::MODE,
+                    agent::LaterHistory::Truncated,
+                );
                 if let Some(cut) = &boundary.rewind {
                     self.close_undo();
                     self.rewind_conversation(cut, &mut rewound);
@@ -1388,16 +1355,11 @@ impl Timeline {
             } => {
                 self.pending_approvals.retain(|r| r.id != *request_id);
                 if let agent::ApprovalDecision::Feedback(text) = decision {
-                    let turn = self.ensure_turn();
-                    let id = self.synthetic_id("feedback", ts);
-                    self.entries.push(Arc::new(TimelineEntry {
-                        id,
-                        content: EntryContent::Feedback { text: text.clone() },
+                    self.push_synthetic(
+                        "feedback",
                         ts,
-                        finished_ts: None,
-                        background: false,
-                        turn,
-                    }));
+                        EntryContent::Feedback { text: text.clone() },
+                    );
                 }
             }
             AgentEvent::UserInputRequested {
@@ -1436,7 +1398,6 @@ impl Timeline {
                 self.usage = Some(usage);
             }
             AgentEvent::RequestRetry { message } => {
-                let turn = self.ensure_turn();
                 let content = EntryContent::RequestRetry {
                     message: message.clone(),
                 };
@@ -1447,61 +1408,36 @@ impl Timeline {
                             ..(**last).clone()
                         });
                     }
-                    _ => {
-                        let id = self.synthetic_id("retry", ts);
-                        self.entries.push(Arc::new(TimelineEntry {
-                            id,
-                            content,
-                            ts,
-                            finished_ts: None,
-                            background: false,
-                            turn,
-                        }));
-                    }
+                    _ => self.push_synthetic("retry", ts, content),
                 }
             }
             AgentEvent::Warning { message } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("warning", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::Warning {
+                self.push_synthetic(
+                    "warning",
+                    ts,
+                    EntryContent::Warning {
                         message: message.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::ProviderStartFailed { error } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("error", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ProviderStartError {
+                self.push_synthetic(
+                    "error",
+                    ts,
+                    EntryContent::ProviderStartError {
                         error: error.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::Error { message, .. } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("error", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::Error {
+                self.push_synthetic(
+                    "error",
+                    ts,
+                    EntryContent::Error {
                         message: message.clone(),
                         limit_resets_at: None,
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::UsageLimitReached { resets_at } => {
                 let Some((index, entry)) = self
@@ -1531,19 +1467,14 @@ impl Timeline {
             AgentEvent::SessionClosed { reason } => {
                 self.turn_retry = None;
                 if let Some(reason) = reason {
-                    let turn = self.ensure_turn();
-                    let id = self.synthetic_id("error", ts);
-                    self.entries.push(Arc::new(TimelineEntry {
-                        id,
-                        content: EntryContent::Error {
+                    self.push_synthetic(
+                        "error",
+                        ts,
+                        EntryContent::Error {
                             message: reason.clone(),
                             limit_resets_at: None,
                         },
-                        ts,
-                        finished_ts: None,
-                        background: false,
-                        turn,
-                    }));
+                    );
                 }
                 self.turn_running = false;
                 self.pending_approvals.clear();
@@ -1568,16 +1499,7 @@ impl Timeline {
                     .insert((child_id.clone(), request_id.clone()), answer.clone());
             }
             AgentEvent::ControlAction(action) => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("control", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ControlAction(action.clone()),
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                self.push_synthetic("control", ts, EntryContent::ControlAction(action.clone()));
             }
             AgentEvent::ContextCompacted(compaction) => {
                 let in_progress = compaction.in_progress;
@@ -1596,113 +1518,69 @@ impl Timeline {
                     usage.cached_input_tokens = None;
                     usage.output_tokens = None;
                 }
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("compacted", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ContextCompacted(compaction.clone()),
+                self.push_synthetic(
+                    "compacted",
                     ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                    EntryContent::ContextCompacted(compaction.clone()),
+                );
             }
             AgentEvent::ContextWindowChanged { window } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("context-window", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ContextWindowChanged { window: *window },
+                self.push_synthetic(
+                    "context-window",
                     ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                    EntryContent::ContextWindowChanged { window: *window },
+                );
             }
             AgentEvent::SettingsKept => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("settings-kept", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::SettingsKept,
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                self.push_synthetic("settings-kept", ts, EntryContent::SettingsKept);
             }
             AgentEvent::SessionMoved { from, to, .. } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("moved", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::SessionMoved {
+                self.push_synthetic(
+                    "moved",
+                    ts,
+                    EntryContent::SessionMoved {
                         from: from.clone(),
                         to: to.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::ThreadMoved { from_machine_name } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("thread-moved", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::ThreadMoved {
+                self.push_synthetic(
+                    "thread-moved",
+                    ts,
+                    EntryContent::ThreadMoved {
                         from_machine_name: from_machine_name.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::WorktreeResolved {
                 request, answer, ..
             } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("worktree", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::Worktree {
+                self.push_synthetic(
+                    "worktree",
+                    ts,
+                    EntryContent::Worktree {
                         request: request.clone(),
                         answer: answer.clone(),
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::UnreadableRecord { line } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("unreadable", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::Unreadable { line: line.clone() },
+                self.push_synthetic(
+                    "unreadable",
                     ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                    EntryContent::Unreadable { line: line.clone() },
+                );
             }
             AgentEvent::RecordWithheld { bytes, row } => {
-                let turn = self.ensure_turn();
-                let id = self.synthetic_id("withheld", ts);
-                self.entries.push(Arc::new(TimelineEntry {
-                    id,
-                    content: EntryContent::Withheld {
+                self.push_synthetic(
+                    "withheld",
+                    ts,
+                    EntryContent::Withheld {
                         bytes: *bytes,
                         row: *row,
                     },
-                    ts,
-                    finished_ts: None,
-                    background: false,
-                    turn,
-                }));
+                );
             }
             AgentEvent::ProviderCommands { .. }
             | AgentEvent::ProviderModels { .. }
@@ -1735,34 +1613,54 @@ impl Timeline {
     fn push_turn(&mut self, start_ts: Option<u64>) {
         self.tool_clock = ToolClock::default();
         self.turns.push(TurnMeta {
-            provider_turn_id: None,
-            provider_checkpoint_id: None,
-            steer_checkpoints: Vec::new(),
             start_ts,
-            end_ts: None,
-            status: None,
-            running: false,
-            changes: None,
-            timing: None,
-            served_model: None,
-            cost_usd: None,
-            provider_duration_ms: None,
+            ..TurnMeta::default()
         });
+    }
+
+    fn push_entry(
+        &mut self,
+        id: impl Into<String>,
+        turn: usize,
+        ts: Option<u64>,
+        content: EntryContent,
+    ) {
+        self.entries.push(Arc::new(TimelineEntry {
+            id: id.into(),
+            content,
+            ts,
+            finished_ts: None,
+            background: false,
+            turn,
+        }));
+    }
+
+    fn push_synthetic(&mut self, prefix: &str, ts: Option<u64>, content: EntryContent) {
+        let turn = self.ensure_turn();
+        self.push_synthetic_in_turn(prefix, turn, ts, content);
+    }
+
+    fn push_synthetic_in_turn(
+        &mut self,
+        prefix: &str,
+        turn: usize,
+        ts: Option<u64>,
+        content: EntryContent,
+    ) {
+        let id = self.synthetic_id(prefix, ts);
+        self.push_entry(id, turn, ts, content);
     }
 
     fn push_rewound(&mut self, ts: Option<u64>, rewound: Rewound) {
         let Some(turn) = self.boundaries.current() else {
             return;
         };
-        let id = self.synthetic_id("rewound", ts);
-        self.entries.push(Arc::new(TimelineEntry {
-            id,
-            content: EntryContent::Rewound(Box::new(rewound)),
-            ts,
-            finished_ts: None,
-            background: false,
+        self.push_synthetic_in_turn(
+            "rewound",
             turn,
-        }));
+            ts,
+            EntryContent::Rewound(Box::new(rewound)),
+        );
     }
 
     fn rewind_conversation(&mut self, cut: &RewindCut, rewound: &mut Rewound) {
@@ -1864,19 +1762,16 @@ impl Timeline {
         let Some(turn) = self.boundaries.current() else {
             return;
         };
-        let id = self.synthetic_id("rewind-failed", ts);
-        self.entries.push(Arc::new(TimelineEntry {
-            id,
-            content: EntryContent::RewindFailed {
+        self.push_synthetic_in_turn(
+            "rewind-failed",
+            turn,
+            ts,
+            EntryContent::RewindFailed {
                 checkpoint_id: checkpoint_id.to_owned(),
                 mode,
                 failure: failure.clone(),
             },
-            ts,
-            finished_ts: None,
-            background: false,
-            turn,
-        }));
+        );
     }
 
     fn ensure_turn(&self) -> usize {
@@ -1949,14 +1844,7 @@ impl Timeline {
             } else {
                 self.ensure_turn()
             };
-            self.entries.push(Arc::new(TimelineEntry {
-                id: item.id.clone(),
-                content: incoming,
-                ts,
-                finished_ts: None,
-                background: false,
-                turn,
-            }));
+            self.push_entry(item.id.clone(), turn, ts, incoming);
         }
     }
 
@@ -1972,18 +1860,16 @@ impl Timeline {
         }
         self.close_undo();
         let turn = self.ensure_turn();
-        self.entries.push(Arc::new(TimelineEntry {
-            id: request_id.to_owned(),
-            content: EntryContent::Steer {
+        self.push_entry(
+            request_id,
+            turn,
+            ts,
+            EntryContent::Steer {
                 text: text.to_owned(),
                 status: SteeringStatus::Pending,
                 attachments: attachments.to_vec(),
             },
-            ts,
-            finished_ts: None,
-            background: false,
-            turn,
-        }));
+        );
     }
 
     fn accept_steer(&mut self, request_id: &str, target: Option<usize>) {
@@ -2078,14 +1964,7 @@ impl Timeline {
             }),
         };
         let turn = self.ensure_turn();
-        self.entries.push(Arc::new(TimelineEntry {
-            id: item_id.to_string(),
-            content,
-            ts,
-            finished_ts: None,
-            background: false,
-            turn,
-        }));
+        self.push_entry(item_id, turn, ts, content);
     }
 }
 
