@@ -239,6 +239,8 @@ impl WorkspaceStore {
                 }
                 (Topic::Index, ServerEvent::IndexUpsertSession(meta)) => {
                     title_draft(meta);
+                    self.family_tasks.remove(&meta.id);
+                    self.family_unread.remove(&meta.id);
                     if let Some(archived) = &mut self.archived_replica {
                         archived.sessions.retain(|archived| archived.id != meta.id);
                     }
