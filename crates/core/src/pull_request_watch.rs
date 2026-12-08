@@ -1,31 +1,27 @@
-use serde::{Deserialize, Serialize};
-
 use crate::pull_request::{Mergeability, PullRequestState};
 
 pub const WAKE_LIMIT: u32 = 10;
 pub const READ_FAILURE_LIMIT: u32 = 8;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestWatch {
-    pub started_at: String,
-    pub head_sha: Option<String>,
-    pub failed_checks: Vec<String>,
-    pub passed: bool,
-    pub passed_checks: Vec<String>,
-    pub remarks_through: String,
-    pub remark_ids: Vec<String>,
-    pub conflicting: bool,
-    pub wakes: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending_wake: Option<PendingWake>,
-}
+crate::serde_types! {
+    pub struct PullRequestWatch @eq {
+        started_at: String,
+        head_sha: Option<String>,
+        failed_checks: Vec<String>,
+        passed: bool,
+        passed_checks: Vec<String>,
+        remarks_through: String,
+        remark_ids: Vec<String>,
+        conflicting: bool,
+        wakes: u32,
+        ? pending_wake: Option<PendingWake>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingWake {
-    pub id: String,
-    pub text: String,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub last: bool,
+    pub struct PendingWake @eq {
+        id: String,
+        text: String,
+        ? last: bool,
+    }
 }
 
 impl PullRequestWatch {
@@ -52,16 +48,16 @@ impl PullRequestWatch {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CheckStatus {
-    Pending,
-    ActionRequired,
-    Success,
-    Failure,
-    Skipped,
-    Neutral,
-    Cancelled,
+crate::serde_types! {
+    pub enum CheckStatus @copy @eq @snake {
+        Pending,
+        ActionRequired,
+        Success,
+        Failure,
+        Skipped,
+        Neutral,
+        Cancelled,
+    }
 }
 
 impl CheckStatus {
@@ -115,13 +111,13 @@ pub enum WatchChange {
     Conflicting,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum WatchChangeKind {
-    ChecksFailed,
-    ChecksPassed,
-    NewComments,
-    MergeConflict,
+crate::serde_types! {
+    pub enum WatchChangeKind @copy @eq @snake {
+        ChecksFailed,
+        ChecksPassed,
+        NewComments,
+        MergeConflict,
+    }
 }
 
 impl WatchChange {
@@ -418,16 +414,13 @@ pub fn unreadable_message(number: u64, url: &str) -> String {
     )
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum WatchNotice {
-    Update {
-        kinds: Vec<WatchChangeKind>,
-        stopped: bool,
-    },
-    Closed,
-    Merged,
-    Unreadable,
+crate::serde_types! {
+    pub enum WatchNotice @eq @tag("type") {
+        Update { kinds: Vec<WatchChangeKind>, stopped: bool },
+        Closed,
+        Merged,
+        Unreadable,
+    }
 }
 
 pub fn parse_message(text: &str) -> Option<(u64, WatchNotice)> {

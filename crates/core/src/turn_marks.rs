@@ -1,28 +1,19 @@
 use agent::{ItemContent, TurnStatus};
-use serde::{Deserialize, Serialize};
 
 use crate::session::{EntryContent, Timeline};
 
 const HEAD_CHARS: usize = 200;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TurnMark {
-    pub turn: usize,
-    pub message: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<TurnStatus>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub running: bool,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub work: u32,
-}
-
-fn is_zero(count: &u32) -> bool {
-    *count == 0
+crate::serde_types! {
+    pub struct TurnMark @default @eq {
+        turn: usize,
+        message: String,
+        ? started_at: Option<u64>,
+        ? ended_at: Option<u64>,
+        ? status: Option<TurnStatus>,
+        ? running: bool,
+        ? work: u32,
+    }
 }
 
 impl TurnMark {

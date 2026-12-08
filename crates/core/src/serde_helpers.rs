@@ -50,6 +50,12 @@ macro_rules! serde_types {
         crate::serde_types!(@struct_fields $a $sa $d $v $n [] [$($out)* $(#[$fattr])* pub $field: $ty,]);
     };
 
+    (@flags struct [$($a:meta)*] [$($sa:meta)*] [$($d:path),*] $vis:vis $name:ident @copy $($rest:tt)*) => {
+        crate::serde_types!(@flags struct [$($a)*] [$($sa)*] [$($d,)* Copy] $vis $name $($rest)*);
+    };
+    (@flags struct [$($a:meta)*] [$($sa:meta)*] [$($d:path),*] $vis:vis $name:ident @camel $($rest:tt)*) => {
+        crate::serde_types!(@flags struct [$($a)*] [$($sa)* serde(rename_all = "camelCase")] [$($d),*] $vis $name $($rest)*);
+    };
     (@flags struct [$($a:meta)*] [$($sa:meta)*] [$($d:path),*] $vis:vis $name:ident @eq $($rest:tt)*) => {
         crate::serde_types!(@flags struct [$($a)*] [$($sa)*] [$($d,)* Eq] $vis $name $($rest)*);
     };

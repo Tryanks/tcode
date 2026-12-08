@@ -1,11 +1,7 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsageWindowKind {
-    FiveHour,
-    Weekly,
-    Other { minutes: u32 },
+crate::serde_types! {
+    pub enum UsageWindowKind @copy @eq @hash @snake { FiveHour, Weekly, Other { minutes: u32 } }
+    pub struct UsageWindow { kind: UsageWindowKind, scope: Option<String>, used_percent: f32, resets_at: Option<u64> }
+    pub struct ProviderUsage @default { fetched_at: u64, plan: Option<String>, windows: Vec<UsageWindow>, error: Option<String> }
 }
 
 impl UsageWindowKind {
@@ -16,20 +12,4 @@ impl UsageWindowKind {
             other => Self::Other { minutes: other },
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UsageWindow {
-    pub kind: UsageWindowKind,
-    pub scope: Option<String>,
-    pub used_percent: f32,
-    pub resets_at: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ProviderUsage {
-    pub fetched_at: u64,
-    pub plan: Option<String>,
-    pub windows: Vec<UsageWindow>,
-    pub error: Option<String>,
 }

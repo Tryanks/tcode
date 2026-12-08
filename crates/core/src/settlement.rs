@@ -1,5 +1,4 @@
 use agent::{AgentEvent, ItemContent, ThreadItem, TurnStatus};
-use serde::{Deserialize, Serialize};
 
 use crate::project::SessionMeta;
 use crate::pull_request::{PullRequestSnapshot, PullRequestState};
@@ -7,14 +6,15 @@ use crate::session::{MessageOrigin, StoredEvent};
 
 const QUEUED_TURN_START_GRACE_MS: u64 = 2 * 60 * 1000;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadActivity {
-    pub last_message_at: Option<u64>,
-    pub last_human_message_at: Option<u64>,
-    pub last_run_started_at: Option<u64>,
-    pub last_run_completed_at: Option<u64>,
-    pub failed: bool,
-    pub interrupted: bool,
+crate::serde_types! {
+    pub struct ThreadActivity @default @eq {
+        last_message_at: Option<u64>,
+        last_human_message_at: Option<u64>,
+        last_run_started_at: Option<u64>,
+        last_run_completed_at: Option<u64>,
+        failed: bool,
+        interrupted: bool,
+    }
 }
 
 pub const THREAD_ACTIVITY_FOLD_VERSION: u32 = 2;
@@ -103,16 +103,16 @@ impl ThreadActivity {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentExecution {
-    Working,
-    Waiting,
-    Background,
-    Finished,
-    Failed,
-    Cancelled,
-    Interrupted,
+crate::serde_types! {
+    pub enum AgentExecution @copy @eq @snake {
+        Working,
+        Waiting,
+        Background,
+        Finished,
+        Failed,
+        Cancelled,
+        Interrupted,
+    }
 }
 
 impl AgentExecution {
@@ -121,15 +121,15 @@ impl AgentExecution {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentReport {
-    #[default]
-    None,
-    Expected,
-    Reported,
-    Unreported,
-    Failed,
+crate::serde_types! {
+    pub enum AgentReport @copy @default @eq @snake {
+        #[default]
+        None,
+        Expected,
+        Reported,
+        Unreported,
+        Failed,
+    }
 }
 
 impl AgentReport {
@@ -138,13 +138,13 @@ impl AgentReport {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentDelivery {
-    Running,
-    AwaitingSettle,
-    Settled,
-    NotDelivered,
+crate::serde_types! {
+    pub enum AgentDelivery @copy @eq @snake {
+        Running,
+        AwaitingSettle,
+        Settled,
+        NotDelivered,
+    }
 }
 
 impl AgentDelivery {

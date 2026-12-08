@@ -1,14 +1,13 @@
 use agent::{EFFORT_OPTION_ID, ProviderKind};
-use serde::{Deserialize, Serialize};
 
 use crate::settings::{Settings, provider_key};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ModelRef {
-    pub provider: ProviderKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_id: Option<String>,
-    pub model: String,
+crate::serde_types! {
+    pub struct ModelRef @eq @hash {
+        provider: ProviderKind,
+        ? profile_id: Option<String>,
+        model: String,
+    }
 }
 
 impl ModelRef {
@@ -26,15 +25,14 @@ impl ModelRef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CollaborationMember {
-    pub id: String,
-    #[serde(flatten)]
-    pub model: ModelRef,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub mandate: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub efforts: Vec<String>,
+crate::serde_types! {
+    pub struct CollaborationMember @eq {
+        id: String,
+        #[serde(flatten)]
+        model: ModelRef,
+        ? mandate: String,
+        ? efforts: Vec<String>,
+    }
 }
 
 impl CollaborationMember {
@@ -50,44 +48,35 @@ impl CollaborationMember {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Collaboration {
-    pub id: String,
-    pub name: String,
-    pub lead: ModelRef,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub lead_mandate: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub members: Vec<CollaborationMember>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub favorite: bool,
-}
+crate::serde_types! {
+    pub struct Collaboration @eq {
+        id: String,
+        name: String,
+        lead: ModelRef,
+        ? lead_mandate: String,
+        ? members: Vec<CollaborationMember>,
+        ? favorite: bool,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ModelGuide {
-    #[serde(flatten)]
-    pub model: ModelRef,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub researched_at: Option<u64>,
-}
+    pub struct ModelGuide @eq {
+        #[serde(flatten)]
+        model: ModelRef,
+        ? text: String,
+        ? thread_id: Option<String>,
+        ? researched_at: Option<u64>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Templates {
-    pub version: u64,
-    pub updated_at: String,
-    pub lead: String,
-    pub roles: Vec<RoleTemplate>,
-}
+    pub struct Templates @eq @camel {
+        version: u64,
+        updated_at: String,
+        lead: String,
+        roles: Vec<RoleTemplate>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RoleTemplate {
-    pub name: String,
-    pub mandate: String,
+    pub struct RoleTemplate @eq {
+        name: String,
+        mandate: String,
+    }
 }
 
 const BUNDLED_TEMPLATES: &str = include_str!("../../../assets/collaborations/templates.json");

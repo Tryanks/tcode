@@ -116,17 +116,16 @@ pub struct Config {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct HttpConfig {
-    #[serde(default = "default_http_bind")]
     pub bind: SocketAddr,
-    #[serde(default)]
     pub trust_forwarded_for: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TlsMode {
+    #[default]
     LetsEncrypt,
     Manual,
     Reloading,
@@ -134,72 +133,49 @@ pub enum TlsMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct TlsConfig {
-    #[serde(default = "default_tls_mode")]
     pub mode: TlsMode,
-    #[serde(default = "default_tls_bind")]
     pub bind: SocketAddr,
-    #[serde(default)]
     pub cert: String,
-    #[serde(default)]
     pub key: String,
-    #[serde(default)]
     pub acme_directory: Option<String>,
-    #[serde(default)]
     pub public_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct RelayConfig {
-    #[serde(default = "default_true")]
     pub quic_addr_discovery: bool,
-    #[serde(default = "default_quic_bind")]
     pub quic_bind: SocketAddr,
-    #[serde(default = "default_rx_bytes_per_second")]
     pub rx_bytes_per_second: u32,
-    #[serde(default = "default_rx_max_burst_bytes")]
     pub rx_max_burst_bytes: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct PkarrConfig {
-    #[serde(default = "default_put_per_second")]
     pub put_per_second: u32,
-    #[serde(default = "default_put_burst")]
     pub put_burst: u32,
-    #[serde(default = "default_get_per_second")]
     pub get_per_second: u32,
-    #[serde(default = "default_get_burst")]
     pub get_burst: u32,
-    #[serde(
-        default = "default_eviction",
-        deserialize_with = "deserialize_duration"
-    )]
+    #[serde(deserialize_with = "deserialize_duration")]
     pub eviction: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct LockConfig {
-    #[serde(default)]
     pub enabled: bool,
-    #[serde(default)]
     pub trust_proxy_headers: bool,
-    #[serde(default = "default_home_rtt_max_ms")]
     pub home_rtt_max_ms: u32,
-    #[serde(default = "default_far_connection_quota")]
     pub far_connection_quota: usize,
-    #[serde(default)]
     pub allow_cidrs: Vec<IpNet>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct MetricsConfig {
-    #[serde(default)]
     pub bind: Option<SocketAddr>,
 }
 
@@ -213,56 +189,14 @@ pub struct Peer {
     pub region: Option<String>,
 }
 
-fn default_true() -> bool {
-    true
-}
 fn default_data_dir() -> PathBuf {
     PathBuf::from("/var/lib/tcode-traverse")
-}
-fn default_http_bind() -> SocketAddr {
-    SocketAddr::from((Ipv6Addr::UNSPECIFIED, 80))
-}
-fn default_tls_mode() -> TlsMode {
-    TlsMode::LetsEncrypt
-}
-fn default_tls_bind() -> SocketAddr {
-    SocketAddr::from((Ipv6Addr::UNSPECIFIED, 443))
-}
-fn default_quic_bind() -> SocketAddr {
-    SocketAddr::from((Ipv6Addr::UNSPECIFIED, 7842))
-}
-fn default_put_per_second() -> u32 {
-    4
-}
-fn default_put_burst() -> u32 {
-    8
-}
-fn default_get_per_second() -> u32 {
-    20
-}
-fn default_get_burst() -> u32 {
-    40
-}
-fn default_rx_bytes_per_second() -> u32 {
-    2_000_000
-}
-fn default_rx_max_burst_bytes() -> u32 {
-    4_000_000
-}
-fn default_eviction() -> Duration {
-    Duration::from_secs(7 * 24 * 60 * 60)
-}
-fn default_home_rtt_max_ms() -> u32 {
-    80
-}
-fn default_far_connection_quota() -> usize {
-    64
 }
 
 impl Default for HttpConfig {
     fn default() -> Self {
         Self {
-            bind: default_http_bind(),
+            bind: SocketAddr::from((Ipv6Addr::UNSPECIFIED, 80)),
             trust_forwarded_for: false,
         }
     }
@@ -271,8 +205,8 @@ impl Default for HttpConfig {
 impl Default for TlsConfig {
     fn default() -> Self {
         Self {
-            mode: default_tls_mode(),
-            bind: default_tls_bind(),
+            mode: TlsMode::LetsEncrypt,
+            bind: SocketAddr::from((Ipv6Addr::UNSPECIFIED, 443)),
             cert: String::new(),
             key: String::new(),
             acme_directory: None,
@@ -285,9 +219,9 @@ impl Default for RelayConfig {
     fn default() -> Self {
         Self {
             quic_addr_discovery: true,
-            quic_bind: default_quic_bind(),
-            rx_bytes_per_second: default_rx_bytes_per_second(),
-            rx_max_burst_bytes: default_rx_max_burst_bytes(),
+            quic_bind: SocketAddr::from((Ipv6Addr::UNSPECIFIED, 7842)),
+            rx_bytes_per_second: 2_000_000,
+            rx_max_burst_bytes: 4_000_000,
         }
     }
 }
@@ -295,11 +229,11 @@ impl Default for RelayConfig {
 impl Default for PkarrConfig {
     fn default() -> Self {
         Self {
-            put_per_second: default_put_per_second(),
-            put_burst: default_put_burst(),
-            get_per_second: default_get_per_second(),
-            get_burst: default_get_burst(),
-            eviction: default_eviction(),
+            put_per_second: 4,
+            put_burst: 8,
+            get_per_second: 20,
+            get_burst: 40,
+            eviction: Duration::from_secs(7 * 24 * 60 * 60),
         }
     }
 }
@@ -309,8 +243,8 @@ impl Default for LockConfig {
         Self {
             enabled: false,
             trust_proxy_headers: false,
-            home_rtt_max_ms: default_home_rtt_max_ms(),
-            far_connection_quota: default_far_connection_quota(),
+            home_rtt_max_ms: 80,
+            far_connection_quota: 64,
             allow_cidrs: Vec::new(),
         }
     }

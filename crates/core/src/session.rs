@@ -57,11 +57,8 @@ pub struct ReviewComment {
     pub(crate) end_index: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewSide {
-    Old,
-    New,
+crate::serde_types! {
+    pub enum ReviewSide @copy @eq @snake { Old, New }
 }
 
 impl ReviewComment {
@@ -152,30 +149,10 @@ pub fn append_review_comments_to_prompt(prompt: &str, comments: &[ReviewComment]
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Author {
-    pub device_id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StoredEvent {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub origin: Option<MessageOrigin>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub author: Option<Author>,
-    pub ts: Option<u64>,
-    pub event: AgentEvent,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub elided: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MessageOrigin {
-    Human,
-    Agent,
-    Server,
+crate::serde_types! {
+    pub struct Author @eq { device_id: String, name: String }
+    pub struct StoredEvent { ? origin: Option<MessageOrigin>, ? author: Option<Author>, ts: Option<u64>, event: AgentEvent, ? elided: Option<u64> }
+    pub enum MessageOrigin @copy @eq @snake { Human, Agent, Server }
 }
 
 impl MessageOrigin {
@@ -550,43 +527,19 @@ pub enum SteeringStatus {
     Accepted,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PendingUserInput {
-    pub request_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_item_id: Option<String>,
-    pub questions: Vec<UserInputQuestion>,
-    pub delivery: UserInputDelivery,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum LatestActivity {
-    Thinking,
-    Writing,
-    Command {
-        text: String,
-    },
-    Edit {
-        path: Option<String>,
-    },
-    Read {
-        path: String,
-    },
-    WebSearch {
-        query: String,
-    },
-    Tool {
-        name: String,
-        target: Option<String>,
-    },
-    Subagent {
-        description: String,
-    },
-    Other {
-        kind: String,
-        summary: Option<String>,
-    },
+crate::serde_types! {
+    pub struct PendingUserInput { request_id: String, ? parent_item_id: Option<String>, questions: Vec<UserInputQuestion>, delivery: UserInputDelivery }
+    pub enum LatestActivity @eq @tag("type", "content") {
+        Thinking,
+        Writing,
+        Command { text: String },
+        Edit { path: Option<String> },
+        Read { path: String },
+        WebSearch { query: String },
+        Tool { name: String, target: Option<String> },
+        Subagent { description: String },
+        Other { kind: String, summary: Option<String> },
+    }
 }
 
 impl LatestActivity {
@@ -673,10 +626,8 @@ pub fn identifying_argument(input: &serde_json::Value) -> Option<String> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RunningTurn {
-    pub turn: u64,
-    pub started_at: Option<u64>,
+crate::serde_types! {
+    pub struct RunningTurn @copy @eq { turn: u64, started_at: Option<u64> }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
