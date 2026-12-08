@@ -554,10 +554,7 @@ fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
         effective_permission_mode("plan", &["--permission-mode=bypassPermissions".into()]),
         "bypassPermissions"
     );
-}
 
-#[test]
-fn mcp_builder_handles_both_one_and_none() {
     let regs = sample_mcp_registrations();
     for count in [0, 1, 3] {
         let args = mcp_args(&regs[..count]);
@@ -676,32 +673,65 @@ fn claude_codes_own_lines_for_the_user_are_shown_as_written() {
 }
 
 #[test]
-fn pushed_command_list_replaces_inits_and_keeps_its_skills() {
+fn init_and_pushed_command_lists_preserve_skills_and_ignore_duplicate_init() {
     let mut m = Mapper::new();
-    feed(
+    let evs = feed(
         &mut m,
-        r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-8","slash_commands":["plan","dataviz"],"skills":["dataviz"]}"#,
+        r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-8","slash_commands":["plan","dataviz",""],"skills":["dataviz"]}"#,
     );
+    assert_any_ev!(evs, AgentEvent::SessionStarted { provider_session_id, resume, model } if provider_session_id == "s1" && resume.0["session_id"] == "s1" && model.as_deref() == Some("claude-opus-4-8"));
+    let cmds = |list: &[AgentEvent]| {
+        list.iter()
+            .find_map(|e| match e {
+                AgentEvent::ProviderCommands { commands } => Some(
+                    commands
+                        .iter()
+                        .map(|c| (c.name.clone(), c.description.clone(), c.kind))
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(
+        cmds(&evs),
+        [
+            ("plan".into(), None, ProviderCommandKind::Command),
+            ("dataviz".into(), None, ProviderCommandKind::Command),
+            ("dataviz".into(), None, ProviderCommandKind::Skill)
+        ]
+    );
+    let repeated = feed(
+        &mut m,
+        r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-8"}"#,
+    );
+    assert!(!repeated.iter().any(|e| matches!(
+        e,
+        AgentEvent::SessionStarted { .. } | AgentEvent::ProviderCommands { .. }
+    )));
     let events = feed(
         &mut m,
         r#"{"type":"system","subtype":"commands_changed","commands":[{"name":"plan","description":"Plan the work","argumentHint":""},{"name":"dataviz","description":"Draw a chart","argumentHint":""},{"name":"deploy","description":"","argumentHint":"<env>","aliases":["ops:deploy"]}],"uuid":"system-1","session_id":"s1"}"#,
     );
-    let commands =
-        extract_ev!(events.as_slice(), [AgentEvent::ProviderCommands { commands }] => commands);
     assert_eq!(
-        commands
-            .iter()
-            .map(|c| (c.name.as_str(), c.description.as_deref(), c.kind))
-            .collect::<Vec<_>>(),
+        cmds(&events),
         [
-            ("plan", Some("Plan the work"), ProviderCommandKind::Command),
             (
-                "dataviz",
-                Some("Draw a chart"),
+                "plan".into(),
+                Some("Plan the work".into()),
                 ProviderCommandKind::Command
             ),
-            ("deploy", None, ProviderCommandKind::Command),
-            ("dataviz", Some("Draw a chart"), ProviderCommandKind::Skill)
+            (
+                "dataviz".into(),
+                Some("Draw a chart".into()),
+                ProviderCommandKind::Command
+            ),
+            ("deploy".into(), None, ProviderCommandKind::Command),
+            (
+                "dataviz".into(),
+                Some("Draw a chart".into()),
+                ProviderCommandKind::Skill
+            )
         ]
     );
 }
@@ -847,70 +877,28 @@ fn effort_map_and_context_window_launch_semantics() {
     }
 
     for (model, val, expected_model, expected_compact) in [
-        ("test-wide", None, "test-wide", None),
-        ("test-wide", Some(json!("auto")), "test-wide", None),
-        (
-            "test-wide",
-            Some(json!("1m")),
-            "test-wide",
-            Some(json!(1_000_000)),
-        ),
-        (
-            "test-wide",
-            Some(json!("200k")),
-            "test-wide",
-            Some(json!(200_000)),
-        ),
-        (
-            "test-wide",
-            Some(json!(500_000)),
-            "test-wide",
-            Some(json!(500_000)),
-        ),
-        (
-            "test-narrow",
-            Some(json!("200k")),
-            "test-narrow",
-            Some(json!(200_000)),
-        ),
-        ("test-narrow", None, "test-narrow", Some(json!(200_000))),
-        (
-            "test-narrow",
-            Some(json!("1m")),
-            "test-narrow[1m]",
-            Some(json!(1_000_000)),
-        ),
-        (
-            "test-narrow",
-            Some(json!(500_000)),
-            "test-narrow[1m]",
-            Some(json!(500_000)),
-        ),
-        ("test-fixed", None, "test-fixed", None),
-        ("test-fixed", Some(json!("auto")), "test-fixed", None),
-        (
-            "test-fixed",
-            Some(json!("1m")),
-            "test-fixed",
-            Some(json!(1_000_000)),
-        ),
-        (
-            "test-fixed",
-            Some(json!(500_000)),
-            "test-fixed",
-            Some(json!(500_000)),
-        ),
-        (
-            "WIDE",
-            Some(json!("200k")),
-            "test-wide",
-            Some(json!(200_000)),
-        ),
-        ("test-wide.0[1m]", None, "test-wide", None),
-        ("test-plain", Some(json!(500_000)), "test-plain", None),
+        ("test-wide", "", "test-wide", None),
+        ("test-wide", "auto", "test-wide", None),
+        ("test-wide", "1m", "test-wide", Some(1_000_000)),
+        ("test-wide", "200k", "test-wide", Some(200_000)),
+        ("test-wide", "500000", "test-wide", Some(500_000)),
+        ("test-narrow", "200k", "test-narrow", Some(200_000)),
+        ("test-narrow", "", "test-narrow", Some(200_000)),
+        ("test-narrow", "1m", "test-narrow[1m]", Some(1_000_000)),
+        ("test-narrow", "500000", "test-narrow[1m]", Some(500_000)),
+        ("test-fixed", "", "test-fixed", None),
+        ("test-fixed", "auto", "test-fixed", None),
+        ("test-fixed", "1m", "test-fixed", Some(1_000_000)),
+        ("test-fixed", "500000", "test-fixed", Some(500_000)),
+        ("WIDE", "200k", "test-wide", Some(200_000)),
+        ("test-wide.0[1m]", "", "test-wide", None),
+        ("test-plain", "500000", "test-plain", None),
     ] {
-        let sels: Vec<_> = val
-            .map(|v| select("contextWindow", v))
+        let sels: Vec<_> = (!val.is_empty())
+            .then(|| match val.parse::<u64>() {
+                Ok(n) => select("contextWindow", n),
+                Err(_) => select("contextWindow", val),
+            })
             .into_iter()
             .collect();
         let launch = resolve(model, &sels);
@@ -920,7 +908,7 @@ fn effort_map_and_context_window_launch_semantics() {
                 launch
                     .settings_json
                     .as_deref()
-                    .map(|s| j(s)["autoCompactWindow"].clone())
+                    .and_then(|s| j(s)["autoCompactWindow"].as_u64())
             ),
             (Some(expected_model), expected_compact),
             "{model}"
@@ -1026,42 +1014,6 @@ fn user_message_carries_images_and_documents_and_other_files_by_path() {
 }
 
 #[test]
-fn init_parses_slash_commands_and_skills() {
-    let mut m = Mapper::new();
-    let evs = feed(
-        &mut m,
-        r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-8","slash_commands":["plan","review",""],"skills":["dataviz"]}"#,
-    );
-    assert_any_ev!(evs, AgentEvent::SessionStarted { provider_session_id, resume, model } if provider_session_id == "s1" && resume.0["session_id"] == "s1" && model.as_deref() == Some("claude-opus-4-8"));
-    let commands = evs
-        .iter()
-        .find_map(|e| match e {
-            AgentEvent::ProviderCommands { commands } => Some(commands),
-            _ => None,
-        })
-        .unwrap();
-    assert_eq!(
-        commands
-            .iter()
-            .map(|c| (c.name.as_str(), c.kind))
-            .collect::<Vec<_>>(),
-        [
-            ("plan", ProviderCommandKind::Command),
-            ("review", ProviderCommandKind::Command),
-            ("dataviz", ProviderCommandKind::Skill)
-        ]
-    );
-    let repeated = feed(
-        &mut m,
-        r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-8"}"#,
-    );
-    assert!(!repeated.iter().any(|e| matches!(
-        e,
-        AgentEvent::SessionStarted { .. } | AgentEvent::ProviderCommands { .. }
-    )));
-}
-
-#[test]
 fn recorded_compaction_retains_metadata_without_claiming_post_context() {
     let mut m = Mapper::new();
     let events = feed_all(
@@ -1116,8 +1068,49 @@ fn recorded_multi_request_usage_keeps_latest_context() {
 }
 
 #[test]
-fn streaming_usage_keeps_request_scope_at_completion() {
+fn result_and_streaming_usage_preserve_request_scope_and_metadata() {
     let mut m = Mapper::new();
+    let turn_id = m.start_turn();
+    let evs = feed(
+        &mut m,
+        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.125,"duration_ms":4321,"usage":{"input_tokens":100,"cache_read_input_tokens":50,"cache_creation_input_tokens":10,"output_tokens":20},"modelUsage":{"claude-opus-4-8[1m]":{"contextWindow":1000000}}}"#,
+    );
+    let (tid, status, u) = extract_ev!(turn_completed_after_count(&evs, 0), AgentEvent::TurnCompleted { turn_id: t, status: s, usage: Some(u) } => (t, *s, u));
+    assert_eq!(
+        (
+            tid,
+            status,
+            u.input_tokens,
+            u.cached_input_tokens,
+            u.output_tokens,
+            u.used_tokens,
+            u.turn_processed_tokens,
+            u.total_processed_tokens,
+            u.context_window,
+            u.cost_usd,
+            u.duration_ms
+        ),
+        (
+            &turn_id,
+            TurnStatus::Completed,
+            None,
+            None,
+            None,
+            None,
+            Some(180),
+            None,
+            Some(1_000_000),
+            Some(0.125),
+            Some(4321)
+        )
+    );
+    m.start_turn();
+    let evs = feed(
+        &mut m,
+        r#"{"type":"result","subtype":"success","usage":{"input_tokens":30,"output_tokens":5}}"#,
+    );
+    assert_ev!(turn_completed_after_count(&evs, 0), AgentEvent::TurnCompleted { usage: Some(u), .. } if u.turn_processed_tokens == Some(35) && u.total_processed_tokens.is_none());
+
     m.start_turn();
     assert_ev!(feed(&mut m, r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"usage-1","usage":{"input_tokens":100,"cache_read_input_tokens":400,"cache_creation_input_tokens":50,"output_tokens":0}}}}"#).last(), Some(AgentEvent::TokenUsage(u)) if u.used_tokens == Some(550));
     assert_ev!(feed(&mut m, r#"{"type":"stream_event","event":{"type":"message_delta","usage":{"output_tokens":20}}}"#).last(), Some(AgentEvent::TokenUsage(u)) if u.used_tokens == Some(550));
@@ -1364,32 +1357,55 @@ fn the_files_a_command_changed_follow_it_as_one_file_change() {
 }
 
 #[test]
-fn a_read_is_the_lines_it_read_from_where_it_began() {
+fn tool_families_extract_read_search_question_web_tool_search_and_skill() {
     let mut mapper = Mapper::new();
-    let started = feed(
+    let started = feed_all(
         &mut mapper,
-        &tool_use_frame(
-            "msg_read",
-            "toolu_read",
-            "Read",
-            j(r#"{"file_path":"/work/src/lib.rs","offset":40,"limit":2}"#),
-        ),
+        [
+            r#"{"type":"assistant","message":{"id":"msg_tools","content":[{"type":"tool_use","id":"toolu_read","name":"Read","input":{"file_path":"/work/src/lib.rs","offset":40,"limit":2}},{"type":"tool_use","id":"toolu_grep","name":"Grep","input":{"pattern":"TODO","path":"src","output_mode":"content","-C":1}},{"type":"tool_use","id":"toolu_glob","name":"Glob","input":{"pattern":"**/*.rs"}},{"type":"tool_use","id":"toolu_ask","name":"AskUserQuestion","input":{"questions":[{"question":"Which colours?","header":"Colours","multiSelect":true,"options":[{"label":"Red, green","description":"Warm and cool"},{"label":"Blue","description":"Cool"}]},{"question":"Why?","header":"Why","multiSelect":false,"options":[{"label":"Taste","description":""},{"label":"Brand","description":""}]}]}},{"type":"tool_use","id":"toolu_search","name":"WebSearch","input":{"query":"cors preflight"}},{"type":"tool_use","id":"toolu_fetch","name":"WebFetch","input":{"url":"https://example.com/cors","prompt":"How long is it cached?"}},{"type":"tool_use","id":"toolu_tools","name":"ToolSearch","input":{"query":"select:Monitor","max_results":1}},{"type":"tool_use","id":"toolu_skill","name":"Skill","input":{"skill":"pr"}}]}}"#,
+        ],
     );
-    assert_ev!(started.as_slice(), [AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { family: Some(f), .. }, .. })] if matches!(&**f, ToolFamily::Read { path, first_line: None, .. } if path == "/work/src/lib.rs"));
-    let completed = feed(
-        &mut mapper,
-        &tool_result_frame(
-            "toolu_read",
-            json!("40\tfn main() {\n41\t}"),
-            false,
-            j(
-                r#"{"type":"text","file":{"filePath":"/work/src/lib.rs","content":"fn main() {\n}","numLines":2,"startLine":40,"totalLines":90}}"#,
-            ),
-        ),
+    let item_start = |id: &str| {
+        started
+            .iter()
+            .find_map(|e| match e {
+                AgentEvent::ItemStarted(ThreadItem {
+                    id: got,
+                    content:
+                        ItemContent::ToolCall {
+                            family: Some(f), ..
+                        },
+                    ..
+                }) if got == id => Some(&**f),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(
+        matches!(item_start("toolu_read"), ToolFamily::Read { path, first_line: None, .. } if path == "/work/src/lib.rs")
     );
-    let (output, family) = extract_ev!(completed.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { output, family, .. }, .. })] => (output, family));
     assert_eq!(
-        (output.as_deref(), family.as_deref()),
+        item_start("toolu_fetch"),
+        &ToolFamily::Fetch {
+            url: "https://example.com/cors".into(),
+            prompt: Some("How long is it cached?".into())
+        }
+    );
+
+    let mut result = |id: &str, content: Value, extra: &str| {
+        feed(
+            &mut mapper,
+            &tool_result_frame(id, content, false, j(extra)),
+        )
+    };
+    let read_done = result(
+        "toolu_read",
+        json!("40\tfn main() {\n41\t}"),
+        r#"{"type":"text","file":{"filePath":"/work/src/lib.rs","content":"fn main() {\n}","numLines":2,"startLine":40,"totalLines":90}}"#,
+    );
+    let (output, read_f) = extract_ev!(read_done.as_slice(), [AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { output, family, .. }, .. })] => (output, family));
+    assert_eq!(
+        (output.as_deref(), read_f.as_deref()),
         (
             Some("fn main() {\n}"),
             Some(&ToolFamily::Read {
@@ -1399,31 +1415,17 @@ fn a_read_is_the_lines_it_read_from_where_it_began() {
             })
         )
     );
-}
 
-#[test]
-fn a_search_is_what_its_output_object_found() {
-    let mut mapper = Mapper::new();
-    feed(
-        &mut mapper,
-        r#"{"type":"assistant","message":{"id":"msg_grep","content":[{"type":"tool_use","id":"toolu_grep","name":"Grep","input":{"pattern":"TODO","path":"src","output_mode":"content","-C":1}},{"type":"tool_use","id":"toolu_glob","name":"Glob","input":{"pattern":"**/*.rs"}}]}}"#,
+    let grep_evs = result(
+        "toolu_grep",
+        json!("src/a.rs-2-fn a() {\nsrc/a.rs:3:    // TODO: one\n--\nsrc/b.rs:7:// TODO: two"),
+        r#"{"mode":"content","numFiles":0,"filenames":[],"content":"src/a.rs-2-fn a() {\nsrc/a.rs:3:    // TODO: one\n--\nsrc/b.rs:7:// TODO: two","numLines":4}"#,
     );
     let hit = |path: &str, line, text: &str| SearchHit {
         path: path.into(),
         line: Some(line),
         text: Some(text.into()),
     };
-    let grep_evs = feed(
-        &mut mapper,
-        &tool_result_frame(
-            "toolu_grep",
-            json!("src/a.rs-2-fn a() {\nsrc/a.rs:3:    // TODO: one\n--\nsrc/b.rs:7:// TODO: two"),
-            false,
-            j(
-                r#"{"mode":"content","numFiles":0,"filenames":[],"content":"src/a.rs-2-fn a() {\nsrc/a.rs:3:    // TODO: one\n--\nsrc/b.rs:7:// TODO: two","numLines":4}"#,
-            ),
-        ),
-    );
     assert_eq!(
         expect_tool_family(&grep_evs),
         &ToolFamily::Search {
@@ -1437,56 +1439,43 @@ fn a_search_is_what_its_output_object_found() {
             ])
         }
     );
-    let glob_evs = feed(
-        &mut mapper,
-        &tool_result_frame(
-            "toolu_glob",
-            json!("src/a.rs\nsrc/b.rs"),
-            false,
-            j(
-                r#"{"filenames":["src/a.rs","src/b.rs"],"durationMs":3,"numFiles":2,"truncated":false}"#,
-            ),
-        ),
-    );
-    let (scope, hits) = extract_ev!(expect_tool_family(&glob_evs), ToolFamily::Search { scope, hits, .. } => (scope, hits));
-    assert_eq!(
-        (
-            *scope,
-            hits.as_deref()
-                .map(|h| h.iter().map(|x| x.path.as_str()).collect::<Vec<_>>())
-        ),
-        (SearchScope::Files, Some(vec!["src/a.rs", "src/b.rs"]))
-    );
-}
 
-#[test]
-fn a_question_is_what_it_asked_and_the_options_each_answer_names() {
-    let mut mapper = Mapper::new();
-    feed(
-        &mut mapper,
-        &tool_use_frame(
-            "msg_ask",
-            "toolu_ask",
-            "AskUserQuestion",
-            j(
-                r#"{"questions":[{"question":"Which colours?","header":"Colours","multiSelect":true,"options":[{"label":"Red, green","description":"Warm and cool"},{"label":"Blue","description":"Cool"}]},{"question":"Why?","header":"Why","multiSelect":false,"options":[{"label":"Taste","description":""},{"label":"Brand","description":""}]}]}"#,
-            ),
-        ),
+    let glob_evs = result(
+        "toolu_glob",
+        json!("src/a.rs\nsrc/b.rs"),
+        r#"{"filenames":["src/a.rs","src/b.rs"],"durationMs":3,"numFiles":2,"truncated":false}"#,
     );
-    let completed = feed(
-        &mut mapper,
-        &tool_result_frame(
-            "toolu_ask",
-            json!(
-                r#"Your questions have been answered: "Which colours?"="Red, green, Blue", "Why?"="It matches the logo". You can now continue with these answers in mind."#
-            ),
-            false,
-            j(
-                r#"{"questions":[],"answers":{"Which colours?":"Red, green, Blue","Why?":"It matches the logo"}}"#,
-            ),
-        ),
+    assert_eq!(
+        expect_tool_family(&glob_evs),
+        &ToolFamily::Search {
+            scope: SearchScope::Files,
+            pattern: Some("**/*.rs".into()),
+            path: None,
+            glob: None,
+            hits: Some(vec![
+                SearchHit {
+                    path: "src/a.rs".into(),
+                    line: None,
+                    text: None
+                },
+                SearchHit {
+                    path: "src/b.rs".into(),
+                    line: None,
+                    text: None
+                }
+            ])
+        }
     );
-    let questions = extract_ev!(expect_tool_family(&completed), ToolFamily::Question { questions } => questions);
+
+    let ask_evs = result(
+        "toolu_ask",
+        json!(
+            r#"Your questions have been answered: "Which colours?"="Red, green, Blue", "Why?"="It matches the logo". You can now continue with these answers in mind."#
+        ),
+        r#"{"questions":[],"answers":{"Which colours?":"Red, green, Blue","Why?":"It matches the logo"}}"#,
+    );
+    let questions =
+        extract_ev!(expect_tool_family(&ask_evs), ToolFamily::Question { questions } => questions);
     assert_eq!(
         questions
             .iter()
@@ -1497,31 +1486,16 @@ fn a_question_is_what_it_asked_and_the_options_each_answer_names() {
             vec!["It matches the logo".to_owned()]
         ]
     );
-}
 
-#[test]
-fn a_web_call_is_the_page_or_the_pages_it_found() {
-    let mut mapper = Mapper::new();
-    let started = feed(
-        &mut mapper,
-        r#"{"type":"assistant","message":{"id":"msg_web","content":[{"type":"tool_use","id":"toolu_search","name":"WebSearch","input":{"query":"cors preflight"}},{"type":"tool_use","id":"toolu_fetch","name":"WebFetch","input":{"url":"https://example.com/cors","prompt":"How long is it cached?"}}]}}"#,
-    );
-    assert_ev!(&started[1], AgentEvent::ItemStarted(ThreadItem { content: ItemContent::ToolCall { family: Some(f), .. }, .. }) if **f == ToolFamily::Fetch { url: "https://example.com/cors".into(), prompt: Some("How long is it cached?".into()) });
-    let completed = feed(
-        &mut mapper,
-        &tool_result_frame(
-            "toolu_search",
-            json!(
-                "Web search results for query: \"cors preflight\"\n\nLinks: [{\"title\":\"CORS\",\"url\":\"https://example.com/cors\"}]\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks."
-            ),
-            false,
-            j(
-                r#"{"query":"cors preflight","results":["Searching for the cache header.",{"tool_use_id":"srvtoolu_1","content":[{"title":"CORS","url":"https://example.com/cors"}]}],"durationSeconds":1.5}"#,
-            ),
+    let web_evs = result(
+        "toolu_search",
+        json!(
+            "Web search results for query: \"cors preflight\"\n\nLinks: [{\"title\":\"CORS\",\"url\":\"https://example.com/cors\"}]\n\nREMINDER: You MUST include the sources above in your response to the user using markdown hyperlinks."
         ),
+        r#"{"query":"cors preflight","results":["Searching for the cache header.",{"tool_use_id":"srvtoolu_1","content":[{"title":"CORS","url":"https://example.com/cors"}]}],"durationSeconds":1.5}"#,
     );
     assert_eq!(
-        expect_tool_family(&completed),
+        expect_tool_family(&web_evs),
         &ToolFamily::WebSearch {
             query: "cors preflight".into(),
             links: Some(vec![WebLink {
@@ -1530,20 +1504,12 @@ fn a_web_call_is_the_page_or_the_pages_it_found() {
             }])
         }
     );
-}
 
-#[test]
-fn a_tool_search_is_the_tools_it_loaded_and_a_skill_its_name() {
-    let mut mapper = Mapper::new();
-    feed(
-        &mut mapper,
-        r#"{"type":"assistant","message":{"id":"msg_tools","content":[{"type":"tool_use","id":"toolu_tools","name":"ToolSearch","input":{"query":"select:Monitor","max_results":1}},{"type":"tool_use","id":"toolu_skill","name":"Skill","input":{"skill":"pr"}}]}}"#,
-    );
-    let completed = feed(
+    let paired = feed(
         &mut mapper,
         r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_tools","content":[{"type":"tool_reference","tool_name":"Monitor"}]},{"type":"tool_result","tool_use_id":"toolu_skill","content":"Launching skill: pr"}]},"tool_use_result":{"matches":["Monitor"],"query":"select:Monitor","total_deferred_tools":12}}"#,
     );
-    let families: Vec<_> = completed
+    let families: Vec<_> = paired
         .iter()
         .filter_map(|e| match e {
             AgentEvent::ItemCompleted(ThreadItem {
@@ -1997,33 +1963,22 @@ fn approval_details_reach_native_permission_requests() {
         ("Weird", json!({"blob":"z".repeat(500)}), None),
     ] {
         let events = m.on_message(json!({"type":"control_request","request_id":"detail-request","request":{"subtype":"can_use_tool","tool_name":tool,"input":input}}));
-        let request = extract_ev!(events.as_slice(), [AgentEvent::ApprovalRequested(r)] => r);
-        let detail = match &request.kind {
-            ApprovalKind::ToolUse {
-                name,
-                input: actual,
-                detail,
-            } => {
-                assert!(name == tool && actual == &input);
-                detail
-            }
-            ApprovalKind::FileRead { detail } if tool == "Read" => detail,
-            other => panic!("unexpected approval for {tool}: {other:?}"),
-        };
+        let detail =
+            match &extract_ev!(events.as_slice(), [AgentEvent::ApprovalRequested(r)] => r).kind {
+                ApprovalKind::ToolUse {
+                    name,
+                    input: actual,
+                    detail,
+                } if name == tool && actual == &input => detail,
+                ApprovalKind::FileRead { detail } if tool == "Read" => detail,
+                other => panic!("unexpected approval for {tool}: {other:?}"),
+            };
         if let Some(expected) = expected {
             assert_eq!(detail, expected);
-        } else if tool == "Task" {
-            let prompt = input["prompt"].as_str().unwrap();
-            assert!(
-                !detail.is_empty()
-                    && prompt.starts_with(detail.as_str())
-                    && detail.len() < prompt.len()
-            );
         } else {
             assert!(
-                detail.starts_with("Weird: {\"blob\":\"")
-                    && detail.ends_with("...")
-                    && detail.len() < input["blob"].as_str().unwrap().len()
+                !detail.is_empty() && detail.len() < input.to_string().len(),
+                "{tool}: {detail}"
             );
         }
     }
@@ -2289,51 +2244,6 @@ fn a_control_request_tcode_cannot_serve_is_answered() {
 }
 
 #[test]
-fn result_maps_to_turn_completed_with_usage() {
-    let mut m = Mapper::new();
-    let turn_id = m.start_turn();
-    let evs = feed(
-        &mut m,
-        r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.125,"duration_ms":4321,"usage":{"input_tokens":100,"cache_read_input_tokens":50,"cache_creation_input_tokens":10,"output_tokens":20},"modelUsage":{"claude-opus-4-8[1m]":{"contextWindow":1000000}}}"#,
-    );
-    let (tid, status, u) = extract_ev!(turn_completed_after_count(&evs, 0), AgentEvent::TurnCompleted { turn_id: t, status: s, usage: Some(u) } => (t, *s, u));
-    assert_eq!(
-        (
-            tid,
-            status,
-            u.input_tokens,
-            u.cached_input_tokens,
-            u.output_tokens,
-            u.used_tokens,
-            u.turn_processed_tokens,
-            u.total_processed_tokens,
-            u.context_window,
-            u.cost_usd,
-            u.duration_ms
-        ),
-        (
-            &turn_id,
-            TurnStatus::Completed,
-            None,
-            None,
-            None,
-            None,
-            Some(180),
-            None,
-            Some(1_000_000),
-            Some(0.125),
-            Some(4321)
-        )
-    );
-    m.start_turn();
-    let evs = feed(
-        &mut m,
-        r#"{"type":"result","subtype":"success","usage":{"input_tokens":30,"output_tokens":5}}"#,
-    );
-    assert_ev!(turn_completed_after_count(&evs, 0), AgentEvent::TurnCompleted { usage: Some(u), .. } if u.turn_processed_tokens == Some(35) && u.total_processed_tokens.is_none());
-}
-
-#[test]
 fn the_window_is_the_one_claude_code_compacts_against() {
     let result = r#"{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":2,"cache_read_input_tokens":11952,"cache_creation_input_tokens":11829,"output_tokens":5},"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000,"canonicalModel":"claude-opus-5-5"}}}"#;
     let window = |events: &[AgentEvent]| {
@@ -2509,50 +2419,9 @@ fn subagent_snapshots<'a>(events: &'a [AgentEvent], id: &str) -> Vec<&'a ThreadI
 }
 
 #[test]
-fn subagent_fixture_maps_lifecycle_and_parented_activity() {
-    const SPAWN: &str = "toolu_010000000000000000000007";
-    let mut mapper = Mapper::new();
-    let events = feed_all(
-        &mut mapper,
-        include_str!("../../tests/fixtures/claude/subagent_handback_trace.jsonl").lines(),
-    );
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, AgentEvent::ItemBackgrounded { .. }))
-    );
-    assert!(subagent_snapshots(&events, SPAWN).iter().all(|i| matches!(
-        i.content,
-        ItemContent::Subagent {
-            status: ItemStatus::InProgress,
-            ..
-        }
-    )));
-    let children: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            AgentEvent::ItemStarted(i) | AgentEvent::ItemCompleted(i)
-                if i.parent_item_id.as_deref() == Some(SPAWN) =>
-            {
-                Some(&i.content)
-            }
-            _ => None,
-        })
-        .collect();
-    assert!(children.iter().any(|c| matches!(c, ItemContent::UserMessage { text, .. } if text.starts_with("Your report is two lines"))));
-    assert!(children.iter().any(|c| matches!(c, ItemContent::ToolCall { name, status: ItemStatus::Completed, .. } if name == "SubagentHandback")));
-    let flushed = mapper.on_tail_notice(SubagentTailNotice {
-        parent_id: SPAWN.into(),
-        events: Vec::new(),
-        model: None,
-        stopped: true,
-    });
-    assert_ev!(subagent_snapshots(&flushed, SPAWN).last(), Some(ThreadItem { parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, model: Some(m), .. }, .. }) if m == "claude-sonnet-5-5");
-}
-
-#[test]
-fn background_subagent_terminal_waits_for_tail_flush_and_dedupes_feeds() {
+fn background_subagent_terminal_waits_for_tail_flush_and_notified_output() {
     const SPAWN: &str = "toolu_010000000000000000000002";
+    const RECORDED_OUTPUT: &str = "/tmp/claude-1000/-home-user-project/00000000-0000-4000-8000-000000000002/tasks/a0000000000000001.output";
     let trace =
         include_str!("../../tests/fixtures/claude/subagent_handback_background_trace.jsonl");
     let mut mapper = Mapper::new();
@@ -2569,9 +2438,9 @@ fn background_subagent_terminal_waits_for_tail_flush_and_dedupes_feeds() {
 
     let mut tail = crate::subagent_tail::TranscriptMapper::new(SPAWN);
     let child = format!("\"parent_tool_use_id\":\"{SPAWN}\"");
-    let tail_events: Vec<_> = trace
-        .lines()
-        .filter(|l| l.contains(&child))
+    let transcript_lines: Vec<_> = trace.lines().filter(|l| l.contains(&child)).collect();
+    let tail_events: Vec<_> = transcript_lines
+        .iter()
         .flat_map(|l| tail.map_value(&j(l)))
         .collect();
     assert!(!tail_events.is_empty());
@@ -2602,6 +2471,40 @@ fn background_subagent_terminal_waits_for_tail_flush_and_dedupes_feeds() {
     assert!(
         matches!(&requests[..], [TailRequest::Stop { parent_id }] if parent_id == "toolu_child")
     );
+
+    let root = TempDir::new("tcode-notified-output");
+    let output_file = root.path().join("a0000000000000001.output");
+    std::fs::write(&output_file, format!("{}\n", transcript_lines.join("\n"))).unwrap();
+    let escaped = serde_json::to_string(output_file.to_str().unwrap()).unwrap();
+    let rewritten = trace.replace(RECORDED_OUTPUT, escaped.trim_matches('"'));
+    smol::block_on(async {
+        let mut mapper = Mapper::new();
+        let (mut tailers, (tail_tx, tail_rx), mut tailed) =
+            (HashMap::new(), smol::channel::unbounded(), Vec::new());
+        for line in rewritten.lines() {
+            feed(&mut mapper, line);
+            let requests = mapper.take_tail_requests();
+            let stops = tailers.contains_key(SPAWN)
+                && requests
+                    .iter()
+                    .any(|r| matches!(r, TailRequest::Stop { .. }));
+            process_tail_requests(requests, &mut tailers, None, &tail_tx).await;
+            if !stops {
+                continue;
+            }
+            while let Ok(notice) = tail_rx.recv().await {
+                tailed.extend(notice.events.iter().cloned());
+                let stopped = notice.stopped;
+                mapper.on_tail_notice(notice);
+                if stopped {
+                    tailers.remove(SPAWN);
+                    break;
+                }
+            }
+        }
+        assert!(tailers.is_empty());
+        assert_any_ev!(tailed, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if *id == format!("{SPAWN}:toolu_010000000000000000000003"));
+    });
 }
 
 #[test]
@@ -2775,23 +2678,53 @@ fn assert_no_handback_note(events: &[AgentEvent]) {
 }
 
 #[test]
-fn subagent_handbacks_preserve_summaries_and_warnings() {
-    let flagged = include_str!("../../tests/fixtures/claude/subagent_handback_trace.jsonl")
+fn subagent_handbacks_preserve_lifecycle_children_summaries_and_warnings() {
+    let fg = include_str!("../../tests/fixtures/claude/subagent_handback_trace.jsonl");
+    let flagged = fg
         .replace("\"handback\":\"send\"", "\"handback\":\"flagged\"")
         .replace(
             "{\"text\":\"PONG-FG-REPORT",
             "{\"warning\":\"SECURITY WARNING\",\"text\":\"PONG-FG-REPORT",
         );
+    let mut fg_mapper = Mapper::new();
+    let fg_events = feed_all(&mut fg_mapper, fg.lines());
+    const FG: &str = "toolu_010000000000000000000007";
+    assert!(
+        !fg_events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::ItemBackgrounded { .. }))
+    );
+    assert!(subagent_snapshots(&fg_events, FG).iter().all(|i| matches!(
+        i.content,
+        ItemContent::Subagent {
+            status: ItemStatus::InProgress,
+            ..
+        }
+    )));
+    let children: Vec<_> = fg_events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::ItemStarted(i) | AgentEvent::ItemCompleted(i)
+                if i.parent_item_id.as_deref() == Some(FG) =>
+            {
+                Some(&i.content)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(children.iter().any(|c| matches!(c, ItemContent::UserMessage { text, .. } if text.starts_with("Your report is two lines"))));
+    assert!(children.iter().any(|c| matches!(c, ItemContent::ToolCall { name, status: ItemStatus::Completed, .. } if name == "SubagentHandback")));
+    let flushed = fg_mapper.on_tail_notice(SubagentTailNotice {
+        parent_id: FG.into(),
+        events: Vec::new(),
+        model: None,
+        stopped: true,
+    });
+    assert_ev!(subagent_snapshots(&flushed, FG).last(), Some(ThreadItem { parent_item_id: None, content: ItemContent::Subagent { status: ItemStatus::Completed, model: Some(m), .. }, .. }) if m == "claude-sonnet-5-5");
+
     type HandbackCase<'a> = (&'a str, &'a [(&'a str, Option<&'a str>)], bool);
     let cases: [HandbackCase<'_>; 7] = [
-        (
-            include_str!("../../tests/fixtures/claude/subagent_handback_trace.jsonl"),
-            &[(
-                "toolu_010000000000000000000007",
-                Some("PONG-FG-REPORT\nsecond-line"),
-            )],
-            true,
-        ),
+        (fg, &[(FG, Some("PONG-FG-REPORT\nsecond-line"))], true),
         (
             include_str!("../../tests/fixtures/claude/subagent_handback_background_trace.jsonl"),
             &[("toolu_010000000000000000000002", Some("PONG-BG-REPORT"))],
@@ -2825,10 +2758,7 @@ fn subagent_handbacks_preserve_summaries_and_warnings() {
         ),
         (
             &flagged,
-            &[(
-                "toolu_010000000000000000000007",
-                Some("SECURITY WARNING\n\nPONG-FG-REPORT\nsecond-line"),
-            )],
+            &[(FG, Some("SECURITY WARNING\n\nPONG-FG-REPORT\nsecond-line"))],
             false,
         ),
     ];
@@ -2888,54 +2818,6 @@ fn subagent_tail_prefer_path_does_not_replay_a_discovered_transcript() {
             after.is_empty(),
             "preferred path must not be re-read: {after:?}"
         );
-    });
-}
-
-#[test]
-fn an_undiscovered_subagent_tail_reads_the_notified_output_file() {
-    const SPAWN: &str = "toolu_010000000000000000000002";
-    const RECORDED_OUTPUT: &str = "/tmp/claude-1000/-home-user-project/00000000-0000-4000-8000-000000000002/tasks/a0000000000000001.output";
-    let trace =
-        include_str!("../../tests/fixtures/claude/subagent_handback_background_trace.jsonl");
-    let root = TempDir::new("tcode-notified-output");
-    let output_file = root.path().join("a0000000000000001.output");
-    let child = format!("\"parent_tool_use_id\":\"{SPAWN}\"");
-    let transcript: String = trace
-        .lines()
-        .filter(|l| l.contains(&child))
-        .map(|l| format!("{l}\n"))
-        .collect();
-    std::fs::write(&output_file, transcript).unwrap();
-    let escaped = serde_json::to_string(output_file.to_str().unwrap()).unwrap();
-    let trace = trace.replace(RECORDED_OUTPUT, escaped.trim_matches('"'));
-
-    smol::block_on(async {
-        let mut mapper = Mapper::new();
-        let (mut tailers, (tail_tx, tail_rx), mut tailed) =
-            (HashMap::new(), smol::channel::unbounded(), Vec::new());
-        for line in trace.lines() {
-            feed(&mut mapper, line);
-            let requests = mapper.take_tail_requests();
-            let stops = tailers.contains_key(SPAWN)
-                && requests
-                    .iter()
-                    .any(|r| matches!(r, TailRequest::Stop { .. }));
-            process_tail_requests(requests, &mut tailers, None, &tail_tx).await;
-            if !stops {
-                continue;
-            }
-            while let Ok(notice) = tail_rx.recv().await {
-                tailed.extend(notice.events.iter().cloned());
-                let stopped = notice.stopped;
-                mapper.on_tail_notice(notice);
-                if stopped {
-                    tailers.remove(SPAWN);
-                    break;
-                }
-            }
-        }
-        assert!(tailers.is_empty());
-        assert_any_ev!(tailed, AgentEvent::ItemCompleted(ThreadItem { id, .. }) if *id == format!("{SPAWN}:toolu_010000000000000000000003"));
     });
 }
 

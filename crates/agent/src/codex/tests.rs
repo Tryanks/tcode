@@ -42,6 +42,22 @@ impl TestActor {
         self.notify(method, j(params)).await;
     }
 
+    async fn turn_started(&mut self, id: &str) {
+        self.notify(
+            "turn/started",
+            json!({"threadId":"thread-1","turn":{"id":id}}),
+        )
+        .await;
+    }
+
+    async fn turn_completed(&mut self, id: &str) {
+        self.notify(
+            "turn/completed",
+            json!({"threadId":"thread-1","turn":{"id":id,"status":"completed"}}),
+        )
+        .await;
+    }
+
     async fn cmd(&mut self, command: SessionCommand) {
         self.0.handle_command(command).await.unwrap();
     }
@@ -180,6 +196,13 @@ async fn sent(actor: &mut Actor) -> Value {
         .clone()
 }
 
+fn with_actor<F: std::future::Future<Output = ()>>(
+    f: impl FnOnce(TestActor, Receiver<AgentEvent>) -> F,
+) {
+    let (actor, events) = test_actor();
+    smol::block_on(f(actor, events));
+}
+
 #[test]
 fn a_question_is_what_it_asked_and_the_answers_by_its_id() {
     let questions = extract_ev!(
@@ -286,8 +309,7 @@ fn native_permissions_apply_and_confirm_on_next_turn() {
 
 #[test]
 fn permission_profile_list_uses_cwd_and_preserves_availability() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let (tx, rx) = smol::channel::unbounded();
         tx.send(ChildOutput::Line(r#"{"id":3,"result":{"data":[{"id":":workspace","description":null,"allowed":true},{"id":"restricted","description":"Only this workspace","allowed":true},{"id":"blocked","description":null,"allowed":false}],"nextCursor":null}}"#.into())).await.unwrap();
         let profiles = request_permission_profiles(
@@ -403,8 +425,7 @@ fn permission_profile_list_uses_cwd_and_preserves_availability() {
 
 #[test]
 fn requests_codex_settles_itself_are_reported_resolved() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":7,"method":"item/commandExecution/requestApproval","params":{"kind":"command","threadId":"thread-1","turnId":"turn-1","itemId":"cmd-1","startedAtMs":1,"environmentId":null,"command":"cargo test","cwd":"/workspace"}}"#).await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) if r.id == "7");
         actor.line_s(r#"{"id":"q-8","method":"item/tool/requestUserInput","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"ask-1","isBlocking":true,"autoResolutionMs":null,"questions":[{"id":"db","header":"DB","question":"Which DB?","isOther":false,"isSecret":false,"options":null}]}}"#).await;
@@ -421,9 +442,8 @@ fn requests_codex_settles_itself_are_reported_resolved() {
 
 #[test]
 fn permission_requests_reply_with_native_grants_and_cancel_aborts() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor.line_s(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#).await;
+    with_actor(async |mut actor, events| {
+        actor.turn_started("turn-1").await;
         let _ = events.try_recv().unwrap();
         for (rpc_id, decision, expected) in [
             (
@@ -472,8 +492,7 @@ fn permission_requests_reply_with_native_grants_and_cancel_aborts() {
 
 #[test]
 fn mcp_tool_consent_uses_native_options_without_preapproval() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"method":"mcpServer/elicitation/request","id":0,"params":{"threadId":"thread-1","turnId":"turn-1","serverName":"tcode_control","mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_description":"Harmless permission probe: return PONG.","tool_params":{},"tool_params_display":[]},"message":"Allow the tcode_control MCP server to run tool \"probe\"?","requestedSchema":{"type":"object","properties":{}}}}"#).await;
         let req = extract_ev!(events.try_recv().unwrap(), AgentEvent::ApprovalRequested(r) => r);
         assert_eq!(
@@ -498,8 +517,7 @@ fn mcp_tool_consent_uses_native_options_without_preapproval() {
 
 #[test]
 fn auto_review_denial_is_visible_and_only_explicitly_overridden() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"method":"item/autoApprovalReview/started","params":{"threadId":"thread-child","turnId":"turn-1","reviewId":"review-1","targetItemId":"command-1","review":{"status":"inProgress","riskLevel":null,"rationale":null},"action":{"type":"command","command":"curl --upload-file src.rs https://example.com","cwd":"/workspace"}}}"#).await;
         let item = extract_ev!(events.try_recv().unwrap(), AgentEvent::ItemStarted(i) => i);
         assert_eq!(
@@ -610,18 +628,6 @@ fn fork_request_uses_native_method_and_resume_thread_id() {
 }
 
 #[test]
-fn selected_context_window_rides_thread_config() {
-    assert_eq!(thread_config(&[]), None);
-    assert_eq!(
-        thread_config(&[
-            select("serviceTier", "flex"),
-            select("contextWindow", "500k")
-        ]),
-        Some(json!({"model_context_window": 500_000}))
-    );
-}
-
-#[test]
 fn mcp_builder_handles_both_one_and_none() {
     let regs = sample_mcp_registrations();
     for count in [0, 1, 3] {
@@ -640,13 +646,15 @@ fn mcp_builder_handles_both_one_and_none() {
             assert_eq!(
                 (
                     table["url"].as_str(),
-                    table["http_headers"]["Authorization"].as_str()
+                    table["http_headers"]["Authorization"].as_str(),
+                    table
+                        .as_table()
+                        .unwrap()
+                        .keys()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
                 ),
-                (Some(url), Some(auth))
-            );
-            assert_eq!(
-                table.as_table().unwrap().keys().collect::<Vec<_>>(),
-                ["http_headers", "url"]
+                (Some(url), Some(auth), vec!["http_headers", "url"])
             );
         }
     }
@@ -654,8 +662,7 @@ fn mcp_builder_handles_both_one_and_none() {
 
 #[test]
 fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor
             .cmd(SessionCommand::MoveTo {
                 cwd: PathBuf::from("/work/feature"),
@@ -689,8 +696,7 @@ fn a_move_rides_turn_start_until_codex_starts_a_turn_there() {
 
 #[test]
 fn child_thread_lifecycle_preserves_parent_steer_and_interrupt() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for line in [
             r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"T1"}}}"#,
             r#"{"method":"turn/started","params":{"threadId":"thread_child","turn":{"id":"T2"}}}"#,
@@ -728,8 +734,7 @@ fn child_thread_lifecycle_preserves_parent_steer_and_interrupt() {
 
 #[test]
 fn goal_commands_and_notifications_use_the_thread_goal_wire() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for (command, expected) in [
             (
                 SessionCommand::SetGoal {
@@ -818,8 +823,7 @@ fn child_thread_items_route_to_known_or_synthetic_parent() {
 
 #[test]
 fn child_thread_deltas_and_parent_only_updates_are_ignored() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for method in [
             "item/agentMessage/delta",
             "item/reasoning/summaryTextDelta",
@@ -843,8 +847,7 @@ fn child_thread_deltas_and_parent_only_updates_are_ignored() {
 
 #[test]
 fn instructions_ride_additional_context_and_return_after_a_mid_turn_compaction() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.instructions =
             Some("<pull_request_linking>\nLink every PR.\n</pull_request_linking>\n\n".into());
         for delivery_id in [1, 2] {
@@ -894,9 +897,8 @@ fn instructions_ride_additional_context_and_return_after_a_mid_turn_compaction()
 
 #[test]
 fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor.line_s(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-1"}}}"#).await;
+    with_actor(async |mut actor, events| {
+        actor.turn_started("turn-1").await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnStarted { .. });
         actor.line_s(r#"{"method":"item/completed","params":{"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","id":"call_q","text":"Which DB?\n- Postgres\n- SQLite","phase":"final_answer","delivery":"async","questions":[{"title":"Which DB?","options":["Postgres","SQLite"]},{"title":"  ","options":null}]}}}"#).await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { name, input, .. }, .. }) if name == "request_user_input_async" && input["questions"][0]["title"] == "Which DB?");
@@ -953,7 +955,7 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
         actor.line_s(r#"{"method":"item/completed","params":{"threadId":"thread-1","item":{"type":"agentMessage","id":"call_r","text":"Later?","questions":[{"title":"Later?"}]}}}"#).await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::ItemCompleted(_));
         assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, .. } if request_id == "call_r");
-        actor.line_s(r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}}"#).await;
+        actor.turn_completed("turn-1").await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::UserInputResolved { request_id, answers } if request_id == "call_r" && answers.is_empty());
         assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnCompleted { .. });
         assert_ev!(
@@ -973,14 +975,8 @@ fn async_question_answers_steer_the_running_turn_with_codex_reply_envelope() {
 
 #[test]
 fn steer_acceptance_waits_for_consumed_echo_and_rejects_after_turn_end() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor
-            .notify_s(
-                "turn/started",
-                r#"{"threadId":"thread-1","turn":{"id":"turn-1"}}"#,
-            )
-            .await;
+    with_actor(async |mut actor, events| {
+        actor.turn_started("turn-1").await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnStarted { .. });
         actor.steer("steer-ok", "redirect").await;
         let id = sent(&mut actor).await["id"].as_i64().unwrap();
@@ -1011,12 +1007,7 @@ fn steer_acceptance_waits_for_consumed_echo_and_rejects_after_turn_end() {
             .await;
         assert!(events.try_recv().is_err());
 
-        actor
-            .notify_s(
-                "turn/completed",
-                r#"{"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}"#,
-            )
-            .await;
+        actor.turn_completed("turn-1").await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnCompleted { .. });
         assert_ev!(
             events.try_recv().unwrap(),
@@ -1030,8 +1021,7 @@ fn steer_acceptance_waits_for_consumed_echo_and_rejects_after_turn_end() {
 
 #[test]
 fn rejected_turn_start_synthesizes_failed_completion() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.send_turn(7, "hello").await;
         assert_ev!(
             events.try_recv().unwrap(),
@@ -1056,7 +1046,7 @@ fn rejected_turn_start_synthesizes_failed_completion() {
         actor.send_turn(8, "again").await;
         let _ = events.try_recv().unwrap();
         let id = sent(&mut actor).await["id"].as_i64().unwrap();
-        actor.line_s(r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"turn-live"}}}"#).await;
+        actor.turn_started("turn-live").await;
         assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnStarted { .. });
         actor
             .line(json!({"id": id, "error": {"code": -32000, "message": "late duplicate"}}))
@@ -1120,6 +1110,14 @@ fn maps_model_list_entries_skips_hidden_and_marks_tier_speeds() {
     );
     let (id, def, _, opts) = select_opt(&tiers, 1);
     assert_eq!((id, opts.is_empty(), def), ("contextWindow", true, None));
+    assert_eq!(thread_config(&[]), None);
+    assert_eq!(
+        thread_config(&[
+            select("serviceTier", "flex"),
+            select("contextWindow", "500k")
+        ]),
+        Some(json!({"model_context_window": 500_000}))
+    );
 }
 
 #[test]
@@ -1187,23 +1185,42 @@ fn startup_failure_reports_exit_status_and_stderr_tail() {
 }
 
 #[test]
-fn a_usage_read_asks_the_running_app_server() {
-    smol::block_on(async {
-        let (mut actor, _events) = test_actor();
+fn notification_mappers_and_usage_read_preserve_wire_contracts() {
+    with_actor(async |mut actor, events| {
         let (reply, answer) = smol::channel::bounded(1);
         actor.cmd(SessionCommand::ReadAccountUsage { reply }).await;
         let req = sent(&mut actor).await;
         assert_eq!(req["method"], "account/rateLimits/read");
-        let result = j(r#"{"rateLimits":{"planType":"pro"}}"#);
-        actor.line(json!({"id": req["id"], "result": result})).await;
-        assert_eq!(answer.try_recv().unwrap().unwrap(), result);
+        let usage = j(r#"{"rateLimits":{"planType":"pro"}}"#);
+        actor.line(json!({"id": req["id"], "result": usage})).await;
+        assert_eq!(answer.try_recv().unwrap().unwrap(), usage);
+
+        actor.notify_s("model/rerouted", r#"{"threadId":"thread-1","turnId":"turn-1","fromModel":"gpt-5.5","toModel":"gpt-5.4","reason":"highRiskCyberActivity"}"#).await;
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::ServedModel { model, from, reason } if model == "gpt-5.4" && from.as_deref() == Some("gpt-5.5") && reason.as_deref() == Some("highRiskCyberActivity"));
+
+        actor.notify_s("turn/diff/updated", r#"{"threadId":"thread-1","turnId":"turn-9","diff":"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"}"#).await;
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnChangesUpdated { turn_id, completeness: ChangeCompleteness::Exact, changes } if turn_id == "turn-9" && changes.len() == 1 && changes[0].path == "src/lib.rs" && changes[0].kind == FileChangeKind::Modify);
+
+        let root_act = json!({"threadId":"thread-1","turnId":"turn-1","item":{"type":"subAgentActivity","id":"act-root","agentThreadId":actor.thread_id,"agentPath":"/root","kind":"interacted"}});
+        actor.notify("item/started", root_act.clone()).await;
+        actor.notify("item/completed", root_act).await;
+
+        actor.line_s(r#"{"id":85,"method":"mcpServer/elicitation/request","params":{"serverName":"opaque","threadId":"thread-1","mode":"openai/form","message":"Unsupported","requestedSchema":{"anything":true}}}"#).await;
+        assert_ev!(events.try_recv().unwrap(), AgentEvent::Warning { message } if message.contains("opaque") && message.contains("openai/form"));
+        let resp = sent(&mut actor).await;
+        assert!(
+            (resp["result"]["action"] == "decline")
+                && resp.get("result").is_some()
+                && resp.get("error").is_none()
+                && !resp.to_string().contains("-32601")
+        );
+        assert!(events.try_recv().is_err());
     });
 }
 
 #[test]
 fn the_lines_typed_into_a_command_are_part_of_it() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let item = |status: &str| json!({"threadId":"thread-1","turnId":"T1","item":{"type":"commandExecution","id":"call_repl","command":"python3 -i","cwd":"/work/example","processId":"7","status":status,"commandActions":[],"aggregatedOutput":null,"exitCode":null,"durationMs":null}});
         actor.notify("item/started", item("inProgress")).await;
         while events.try_recv().is_ok() {}
@@ -1226,8 +1243,7 @@ fn the_lines_typed_into_a_command_are_part_of_it() {
 
 #[test]
 fn background_terminals_are_listed_read_again_and_stopped() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let answer = async |actor: &mut TestActor, req: &Value, res: &str| {
             actor.line(json!({"id": req["id"], "result": j(res)})).await;
         };
@@ -1318,8 +1334,7 @@ fn background_terminals_are_listed_read_again_and_stopped() {
 
 #[test]
 fn a_new_model_and_effort_go_out_with_the_next_turn() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor
             .cmd(SessionCommand::ApplySettings {
                 model: Some("gpt-5.5".into()),
@@ -1362,14 +1377,8 @@ fn a_new_model_and_effort_go_out_with_the_next_turn() {
 
 #[test]
 fn capacity_failure_retry_and_cancellation() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor
-            .notify_s(
-                "turn/started",
-                r#"{"threadId":"thread-1","turn":{"id":"overloaded"}}"#,
-            )
-            .await;
+    with_actor(async |mut actor, events| {
+        actor.turn_started("overloaded").await;
         actor.notify_s("turn/completed", r#"{"threadId":"thread-1","turn":{"id":"overloaded","rootTurnId":null,"items":[],"itemsView":"summary","status":"failed","error":{"message":"Selected model is at capacity.","codexErrorInfo":"serverOverloaded","additionalDetails":null,"misalignment":null},"startedAt":1767225600,"completedAt":1767225601,"durationMs":1000}}"#).await;
         let offered: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|e| match e {
@@ -1451,27 +1460,8 @@ fn capacity_failure_retry_and_cancellation() {
 }
 
 #[test]
-fn model_rerouted_notification_maps_served_model_with_reason() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor.notify_s("model/rerouted", r#"{"threadId":"thread-1","turnId":"turn-1","fromModel":"gpt-5.5","toModel":"gpt-5.4","reason":"highRiskCyberActivity"}"#).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::ServedModel { model, from, reason } if model == "gpt-5.4" && from.as_deref() == Some("gpt-5.5") && reason.as_deref() == Some("highRiskCyberActivity"));
-    });
-}
-
-#[test]
-fn turn_diff_notification_maps_to_exact_replacement_snapshot() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor.notify_s("turn/diff/updated", r#"{"threadId":"thread-1","turnId":"turn-9","diff":"diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-old\n+new\n"}"#).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::TurnChangesUpdated { turn_id, completeness: ChangeCompleteness::Exact, changes } if turn_id == "turn-9" && changes.len() == 1 && changes[0].path == "src/lib.rs" && changes[0].kind == FileChangeKind::Modify);
-    });
-}
-
-#[test]
 fn native_plan_items_and_notifications_stream_as_plans() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.notify_s("item/started", r#"{"threadId":"thread-1","turnId":"turn-1","startedAtMs":1,"item":{"type":"plan","id":"native-plan","text":""}}"#).await;
         assert_ev!(
             events.try_recv().unwrap(),
@@ -1506,8 +1496,7 @@ fn native_plan_items_and_notifications_stream_as_plans() {
 
 #[test]
 fn subagent_interaction_preserves_completion_until_work_restarts() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for (index, (kind, expected)) in [
             ("started", ItemStatus::InProgress),
             ("interacted", ItemStatus::InProgress),
@@ -1533,8 +1522,7 @@ fn subagent_interaction_preserves_completion_until_work_restarts() {
 
 #[test]
 fn a_subagent_a_completed_turn_left_running_goes_on_in_the_background() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for (id, child, kind) in [
             ("running", "child-a", "started"),
             ("done", "child-b", "started"),
@@ -1629,20 +1617,8 @@ fn subagent_labels_use_child_metadata_without_changing_lifecycle() {
 }
 
 #[test]
-fn root_thread_activity_is_not_a_subagent() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        let activity = json!({"threadId":"thread-1","turnId":"turn-1","item":{"type":"subAgentActivity","id":"act-root","agentThreadId":actor.thread_id,"agentPath":"/root","kind":"interacted"}});
-        actor.notify("item/started", activity.clone()).await;
-        actor.notify("item/completed", activity).await;
-        assert!(events.try_recv().is_err() && written(&mut actor).await.is_empty());
-    });
-}
-
-#[test]
 fn mcp_results_keep_their_text_and_move_images_into_image_reads() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for line in include_str!("../../tests/fixtures/codex/mcp_tool_results.jsonl").lines() {
             actor.line_s(line).await;
         }
@@ -1823,8 +1799,7 @@ fn file_change_contents_become_unified_patches() {
 
 #[test]
 fn request_user_input_maps_questions_and_answer_wire_shape() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":55,"method":"item/tool/requestUserInput","params":{"threadId":"thread-1","turnId":"turn-1","itemId":"item-1","isBlocking":true,"autoResolutionMs":null,"questions":[{"id":"os","header":"Target","question":"macOS or Linux?","options":[{"label":"macOS","description":"apple"}],"isOther":true,"isSecret":false},{"id":"free","header":"","question":"Any notes?","isOther":false,"isSecret":false,"options":null}]}}"#).await;
         let (request_id, questions) = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, questions, .. } => (request_id, questions));
         assert_eq!(
@@ -1869,8 +1844,7 @@ fn request_user_input_maps_questions_and_answer_wire_shape() {
 
 #[test]
 fn elicitation_form_maps_fields_and_accepts_typed_content() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":81,"method":"mcpServer/elicitation/request","params":{"serverName":"calendar","threadId":"thread-1","mode":"form","message":"Fill this in","requestedSchema":{"type":"object","properties":{"name":{"type":"string","title":"Name"},"age":{"type":"integer","description":"Your age?"},"active":{"type":"boolean"},"choice":{"type":"string","oneOf":[{"const":"wire-a","title":"Choice A"},{"const":"wire-b","title":"Choice B"}]},"tags":{"type":"array","items":{"anyOf":[{"const":"red-wire","title":"Red"},{"const":"blue-wire","title":"Blue"}]}},"named":{"type":"string","enum":["wire-1","wire-2"],"enumNames":["First","Second"]},"bare":{"type":"string","enum":["x","y"]}}}}}"#).await;
         let (request_id, questions) = extract_ev!(events.try_recv().unwrap(), AgentEvent::UserInputRequested { request_id, questions, .. } => (request_id, questions));
         assert_eq!(
@@ -1941,8 +1915,7 @@ fn elicitation_form_maps_fields_and_accepts_typed_content() {
 
 #[test]
 fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         actor.line_s(r#"{"id":82,"method":"mcpServer/elicitation/request","params":{"threadId":"thread-1","turnId":"turn-1","serverName":"numbers","mode":"form","_meta":null,"message":"How many?","requestedSchema":{"type":"object","properties":{"count":{"type":"integer","title":"Count"},"note":{"type":"string","title":"Note"}},"required":["count"]}}}"#).await;
         let _ = events.try_recv().unwrap();
         let respond = async |actor: &mut TestActor, count: &str| {
@@ -1977,8 +1950,7 @@ fn elicitation_answer_that_does_not_fit_goes_back_to_the_user() {
 
 #[test]
 fn elicitation_url_cancels_or_accepts_without_content() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         for (id, answer, action) in [
             (83, "Cancel", "cancel"),
             (84, "I've opened the link", "accept"),
@@ -2008,25 +1980,8 @@ fn elicitation_url_cancels_or_accepts_without_content() {
 }
 
 #[test]
-fn openai_form_elicitation_declines_with_result_and_warning() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
-        actor.line_s(r#"{"id":85,"method":"mcpServer/elicitation/request","params":{"serverName":"opaque","threadId":"thread-1","mode":"openai/form","message":"Unsupported","requestedSchema":{"anything":true}}}"#).await;
-        assert_ev!(events.try_recv().unwrap(), AgentEvent::Warning { message } if message.contains("opaque") && message.contains("openai/form"));
-        let resp = sent(&mut actor).await;
-        assert!(
-            (resp["result"]["action"] == "decline")
-                && resp.get("result").is_some()
-                && resp.get("error").is_none()
-                && !resp.to_string().contains("-32601")
-        );
-    });
-}
-
-#[test]
 fn notices_outside_a_turn_reach_the_user_as_codex_gave_them() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let ignored = "Codex is ignoring 1 unrecognized configuration setting.\n  user (/home/user/.codex/config.toml): `quux` is ignored.";
         for line in [
             json!({"method":"configWarning","params":{"summary":ignored,"details":null}}),
@@ -2060,8 +2015,7 @@ fn notices_outside_a_turn_reach_the_user_as_codex_gave_them() {
 
 #[test]
 fn maps_fixture_approval_response() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let approval_line = include_str!("../../tests/fixtures/codex/v2_messages.jsonl")
             .lines()
             .find(|l| {
@@ -2090,15 +2044,10 @@ fn maps_fixture_approval_response() {
 
 #[test]
 fn a_rewind_reverts_the_thread_before_a_finished_turn() {
-    smol::block_on(async {
-        let (mut actor, events) = test_actor();
+    with_actor(async |mut actor, events| {
         let next = || events.try_recv().unwrap();
-        actor
-            .line_s(
-                r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"T1"}}}"#,
-            )
-            .await;
-        actor.line_s(r#"{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"T1","status":"completed"}}}"#).await;
+        actor.turn_started("T1").await;
+        actor.turn_completed("T1").await;
         assert_ev!(next(), AgentEvent::TurnStarted { .. });
         assert_ev!(next(), AgentEvent::TurnCompleted { .. });
         assert_eq!(
@@ -2106,11 +2055,7 @@ fn a_rewind_reverts_the_thread_before_a_finished_turn() {
             j(r#"{"type":"turn_checkpoint","turn_id":"T1","checkpoint_id":"T1"}"#)
         );
 
-        actor
-            .line_s(
-                r#"{"method":"turn/started","params":{"threadId":"thread-1","turn":{"id":"T2"}}}"#,
-            )
-            .await;
+        actor.turn_started("T2").await;
         assert_ev!(next(), AgentEvent::TurnStarted { .. });
         async fn revert(actor: &mut TestActor) -> Value {
             actor

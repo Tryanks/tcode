@@ -899,11 +899,11 @@ fn antigravity_mode_appends_full_access_and_honors_launch_override() {
     assert_eq!(launched.value("mode"), Some(&json!("full-access")));
 }
 
-struct WireDialect(&'static str);
+struct WireDialect;
 
 impl Dialect for WireDialect {
     fn name(&self) -> &str {
-        self.0
+        "wire"
     }
     fn launch(&self, _: &SessionOptions) -> Result<Launch, AgentError> {
         unreachable!()
@@ -968,45 +968,35 @@ async fn run_wire_agent(mode: &'static str, mut io: smol::net::TcpStream, reqs: 
         let id = msg["id"].clone();
         let reply = match method {
             "initialize" => {
-                let (caps, info) = match mode {
-                    "agy" => (
-                        json!({}),
-                        json!({"name":"Antigravity ACP Server","version":"1.5.13"}),
-                    ),
-                    "http" => (
-                        json!({"mcpCapabilities":{"http":true}}),
-                        json!({"name":"Other","version":"1.0"}),
-                    ),
-                    _ => (json!({}), json!({"name":"Other","version":"1.0"})),
+                let (caps, name) = match mode {
+                    "agy" => (json!({}), "Antigravity ACP Server"),
+                    "http" => (json!({"mcpCapabilities":{"http":true}}), "Other"),
+                    _ => (json!({}), "Other"),
                 };
-                json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":1,"agentCapabilities":caps,"agentInfo":info}})
+                json!({"jsonrpc":"2.0","id":id,"result":{"protocolVersion":1,"agentCapabilities":caps,"agentInfo":{"name":name,"version":"1.0"}}})
             }
             "session/new" if mode == "settings" => {
                 json!({"jsonrpc":"2.0","id":id,"result":{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"auto","name":"Auto"}]},"configOptions":wire_config(&model, &effort, web_search)}})
             }
             "session/new" => json!({"jsonrpc":"2.0","id":id,"result":{"sessionId":"s1"}}),
             "session/set_config_option" => {
-                let err = match (msg["params"]["configId"].as_str(), &msg["params"]["value"]) {
+                match (msg["params"]["configId"].as_str(), &msg["params"]["value"]) {
                     (Some("selected_model"), Value::String(v))
                         if v == "model-a" || v == "model-b" =>
                     {
                         model = v.clone();
-                        None
+                        json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
                     }
                     (Some("thought_level"), Value::String(v)) if v == "low" || v == "high" => {
                         effort = v.clone();
-                        None
+                        json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
                     }
                     (Some("web_search"), Value::Bool(v)) => {
                         web_search = *v;
-                        None
-                    }
-                    _ => Some("invalid"),
-                };
-                match err {
-                    Some(m) => json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":m}}),
-                    None => {
                         json!({"jsonrpc":"2.0","id":id,"result":{"configOptions":wire_config(&model, &effort, web_search)}})
+                    }
+                    _ => {
+                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"invalid"}})
                     }
                 }
             }
@@ -1035,11 +1025,12 @@ fn with_wire_actor(
         let (agent_io, _) = listener.accept().await.unwrap();
         let (reqs_tx, reqs_rx) = smol::channel::unbounded();
         let _srv = exec.spawn(run_wire_agent(mode, agent_io, reqs_tx));
-
-        let (cmd_tx, cmd_rx) = smol::channel::unbounded();
-        let (ev_tx, ev_rx) = smol::channel::unbounded();
-        let (ready_tx, ready_rx) = smol::channel::bounded(1);
-        let dialect = Arc::new(WireDialect(mode));
+        let ((cmd_tx, cmd_rx), (ev_tx, ev_rx), (ready_tx, ready_rx)) = (
+            smol::channel::unbounded(),
+            smol::channel::unbounded(),
+            smol::channel::bounded(1),
+        );
+        let dialect = Arc::new(WireDialect);
         let mut opts = SessionOptions::for_query(
             std::env::temp_dir(),
             None,
@@ -1071,9 +1062,11 @@ fn with_wire_actor(
                 env: vec![],
                 client_meta: None,
             };
-            let tail = Default::default();
-            let started = AtomicBool::new(false);
-            let (_ttx, tdone) = smol::channel::unbounded();
+            let (tail, started, (_ttx, tdone)) = (
+                Default::default(),
+                AtomicBool::new(false),
+                smol::channel::unbounded(),
+            );
             let _ = sdk::Client
                 .v1()
                 .name("wire-test")
@@ -1111,20 +1104,9 @@ fn with_wire_actor(
 
 #[test]
 fn session_new_sends_http_mcp_servers_by_capability_or_agent_info() {
-    let regs = vec![
-        McpRegistration {
-            name: McpRegistration::SERVER_NAME_PREVIEW.into(),
-            url: "http://127.0.0.1:5321/mcp".into(),
-            bearer_token: "tok".into(),
-        },
-        McpRegistration {
-            name: McpRegistration::SERVER_NAME_CONTROL.into(),
-            url: "http://127.0.0.1:5322/mcp".into(),
-            bearer_token: "other".into(),
-        },
-    ];
+    let regs: Vec<_> = crate::test_support::sample_mcp_registrations()[..2].to_vec();
     let offered = j(
-        r#"[{"type":"http","name":"tcode_preview","url":"http://127.0.0.1:5321/mcp","headers":[{"name":"Authorization","value":"Bearer tok"}]},{"type":"http","name":"tcode_control","url":"http://127.0.0.1:5322/mcp","headers":[{"name":"Authorization","value":"Bearer other"}]}]"#,
+        r#"[{"type":"http","name":"tcode_preview","url":"http://p","headers":[{"name":"Authorization","value":"Bearer p"}]},{"type":"http","name":"tcode_control","url":"http://o","headers":[{"name":"Authorization","value":"Bearer o"}]}]"#,
     );
     for (mode, expected) in [
         ("plain", json!([])),
