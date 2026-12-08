@@ -7,9 +7,9 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, READ_TTL, ReadCache, RestBackend, RestForge, checks_summary,
-            conversation_names_url, file_text_response, host_port_of, merge_reviewers,
-            validate_revision_path,
+            KnownHosts, READ_TTL, ReadCache, RestBackend, RestCore, RestForge, RestHostSpec,
+            checks_summary, conversation_names_url, file_text_response, host_port_of,
+            merge_reviewers, rest_host_methods, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -18,11 +18,7 @@ use agent::JsonValueExt as _;
 use api::{Api, Request, error};
 use reads::{MAX_PAGES, Mr, text};
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, RwLock},
-    time::SystemTime,
-};
+use std::{collections::BTreeMap, sync::Arc, time::SystemTime};
 use tcode_core::{
     pull_request::{
         GITLAB, HostKind, HostTerms, PullRequestKey, PullRequestMergeMethod,
@@ -41,9 +37,20 @@ use tcode_protocol::{
 
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
+const STATUS_SPEC: RestHostSpec = RestHostSpec {
+    env_token: api::ENV_TOKEN,
+    cli_tool: Some("glab"),
+    cli_login: |host| format!("glab auth login --hostname {host}"),
+    token_url: |host| {
+        format!("https://{host}/-/user_settings/personal_access_tokens?name=Tcode&scopes=api")
+    },
+    access_token_url: None,
+    token_scopes: &["api"],
+};
+
 pub(crate) struct GitLabBackend {
     api: Arc<Api>,
-    known: RwLock<Vec<String>>,
+    known: KnownHosts,
 }
 
 pub(crate) type GitLab = RestForge<GitLabBackend>;
@@ -57,7 +64,7 @@ impl GitLab {
         RestForge::connect(
             GitLabBackend {
                 api: Api::new(store, environment),
-                known: RwLock::default(),
+                known: KnownHosts::default(),
             },
             viewed,
         )
@@ -65,19 +72,11 @@ impl GitLab {
 }
 
 impl GitLabBackend {
-    fn known(&self) -> Vec<String> {
-        self.known.read().unwrap().clone()
-    }
-
     fn mr<'a>(&'a self, key: &'a PullRequestKey) -> Mr<'a> {
         Mr {
             api: &self.api,
             key,
         }
-    }
-
-    fn account_of(&self, viewer: Option<&str>, key: &PullRequestKey) -> String {
-        format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
     fn files(
@@ -147,7 +146,7 @@ impl RestBackend for GitLabBackend {
             mr.authority(),
             Request::file_text(mr.project_path(&format!(
                 "/repository/files/{}/raw?ref={revision}",
-                crate::github::pull_request_reads::percent_encode(path)
+                crate::forge::percent_encode(path)
             ))),
         ))
     }
@@ -167,7 +166,7 @@ impl RestBackend for GitLabBackend {
             comments: conversation.comments,
             threads: conversation.threads,
             complete,
-            account: self.account_of(viewer.as_deref(), key),
+            account: RestCore::account_id(&key.host, viewer.as_deref()),
             permissions: conversation.permissions,
             labels: conversation.labels,
             reviewers: conversation.reviewers,
@@ -298,101 +297,23 @@ impl RestBackend for GitLabBackend {
         reads::capabilities()
     }
 
-    fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        let own: BTreeMap<_, _> = hosts
-            .into_iter()
-            .filter(|(_, choice)| choice.kind == HostKind::Gitlab)
-            .collect();
-        {
-            let mut known = self.known.write().unwrap();
-            for host in own.keys() {
-                if !known.contains(host) {
-                    known.push(host.clone());
-                }
-            }
-        }
-        self.api.configure(own);
-    }
+    rest_host_methods!(known, |kind| kind == HostKind::Gitlab);
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
-        let configured = self.api.configured();
         let glab = self.api.glab_program().is_some();
-        let mut hosts: BTreeMap<String, bool> =
-            configured.keys().map(|host| (host.clone(), true)).collect();
         let (logins, listing) = match self.api.glab_logins() {
             Ok(logins) => (logins, None),
             Err(error) => (Vec::new(), error.cli_problem()),
         };
-        let detected = logins.into_iter().chain(self.api.environment_host());
-        for host in detected {
-            hosts.insert(host, false);
-        }
-        {
-            let mut known = self.known.write().unwrap();
-            for host in hosts.keys() {
-                if !known.contains(host) {
-                    known.push(host.clone());
-                }
-            }
-        }
-        hosts
-            .into_iter()
-            .map(|(host, added)| {
-                let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let status = self.api.status_entry(
-                    &host,
-                    HostKind::Gitlab,
-                    added,
-                    enabled,
-                    self.api.credential(&host),
-                    listing.clone(),
-                    Some((
-                        "glab",
-                        glab.then(|| format!("glab auth login --hostname {host}")),
-                    )),
-                    api::ENV_TOKEN,
-                    Some("glab"),
-                    Some(format!(
-                        "https://{host}/-/user_settings/personal_access_tokens?name=Tcode&scopes=api"
-                    )),
-                    None,
-                    vec!["api".into()],
-                );
-                (host, status)
-            })
-            .collect()
-    }
-
-    fn forget_credential(&self, host: &str) {
-        self.api.forget(host);
-    }
-
-    fn check_token(&self, host: &str, token: &str, _: Option<&str>) -> TokenCheck {
-        account::check(self.api.whose(host, token.trim()))
-    }
-
-    fn identify(&self, host: &str) {
-        self.api.identify(host);
-    }
-
-    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)> {
-        repository::pull_request_url(&self.known(), url)
-    }
-
-    fn checkout_repository(&self, checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
-        repository::resolve(&self.known(), checkout)
-    }
-
-    fn repository(&self, name: &str, host: &str) -> Option<Repository> {
-        repository::selector(&self.known(), name, host)
-    }
-
-    fn url(&self, key: &PullRequestKey) -> String {
-        repository::url(key)
-    }
-
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
-        repository::file_url(key, revision, path)
+        self.api.collect_statuses(
+            &STATUS_SPEC,
+            logins.into_iter().chain(self.api.environment_host()),
+            listing,
+            glab,
+            |_| HostKind::Gitlab,
+            |host| self.api.credential(host),
+            Some(&self.known),
+        )
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -496,7 +417,10 @@ impl RestBackend for GitLabBackend {
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
-        Ok(self.account_of(self.mr(key).viewer()?.as_deref(), key))
+        Ok(RestCore::account_id(
+            &key.host,
+            self.mr(key).viewer()?.as_deref(),
+        ))
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {

@@ -1,6 +1,6 @@
 pub(super) use crate::forge::rest::{
     Cached, Redirects, Request, Response, RestCore, RestCredential, TokenCache, cached_lookup,
-    find_program, git_credential_password, message_field, nonempty,
+    find_program, git_credential_password, message_field, nonempty, parse_cli_json,
 };
 use crate::{
     forge::{ForgeError, account},
@@ -172,13 +172,7 @@ impl Api {
             true,
         )
         .map_err(|failure| failure.error("tea"))?;
-        let logins: Vec<serde_json::Value> = serde_json::from_str(&output).map_err(|error| {
-            crate::forge::CliFailure {
-                exited: false,
-                said: format!("tea logins list answered with what is not its JSON: {error}"),
-            }
-            .error("tea")
-        })?;
+        let logins: Vec<serde_json::Value> = parse_cli_json("tea", "logins list", &output)?;
         Ok(logins
             .iter()
             .filter_map(|login| login["url"].as_str())
@@ -236,8 +230,7 @@ impl Api {
         pages: usize,
     ) -> Result<(Vec<serde_json::Value>, bool), ForgeError> {
         let separator = if path.contains('?') { '&' } else { '?' };
-        let mut rows = Vec::new();
-        let mut size = None;
+        let (mut rows, mut size) = (Vec::new(), None);
         for page in 1..=pages {
             let batch: Vec<serde_json::Value> = self
                 .send(
@@ -250,9 +243,8 @@ impl Api {
                 .json()?;
             let n = batch.len();
             let first = *size.get_or_insert(n);
-            let full = n > 0 && n >= first;
             rows.extend(batch);
-            if !full {
+            if n == 0 || n < first {
                 return Ok((rows, true));
             }
         }

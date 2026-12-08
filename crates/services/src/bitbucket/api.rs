@@ -1,16 +1,13 @@
 pub(super) use crate::forge::rest::{
-    Redirects, Request, Response, RestCore, RestCredential, error,
+    Redirects, Request, Response, RestCore, RestCredential, ViewerCache, cached_result, error,
+    field_messages,
 };
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account, unparsed},
     settings::SettingsStore,
 };
 use serde_json::Value;
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
-};
+use std::sync::{Arc, Mutex};
 use tcode_core::{
     pull_request::HostKind,
     settings::{CredentialSource, TokenCheck},
@@ -40,7 +37,7 @@ fn credential(
 
 pub(super) struct Api {
     core: RestCore,
-    viewers: Mutex<HashMap<String, (Instant, Option<Value>)>>,
+    viewers: ViewerCache<Option<Value>>,
 }
 
 impl std::ops::Deref for Api {
@@ -147,30 +144,23 @@ impl Api {
             return Ok(None);
         };
         let fingerprint = credential.verification.clone();
-        if let Some((at, viewer)) = self.viewers.lock().unwrap().get(&fingerprint)
-            && at.elapsed() < Duration::from_secs(300)
-        {
-            return Ok(viewer.clone());
-        }
-        let viewer = match self.send(Request::get(
-            "/user?fields=uuid,nickname,display_name",
-            "Viewer",
-        )) {
-            Ok(response) => Some(response.json::<Value>()?),
-            Err(ForgeError {
-                kind: ForgeErrorKind::Refused { .. },
-                ..
-            }) => None,
-            Err(ForgeError {
-                kind: ForgeErrorKind::Unauthorized,
-                ..
-            }) if credential.bearer() => None,
-            Err(failure) => return Err(failure),
-        };
-        let mut viewers = self.viewers.lock().unwrap();
-        viewers.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
-        viewers.insert(fingerprint, (Instant::now(), viewer.clone()));
-        Ok(viewer)
+        cached_result(&self.viewers, fingerprint, 300, || {
+            match self.send(Request::get(
+                "/user?fields=uuid,nickname,display_name",
+                "Viewer",
+            )) {
+                Ok(response) => Ok(Some(response.json::<Value>()?)),
+                Err(ForgeError {
+                    kind: ForgeErrorKind::Refused { .. },
+                    ..
+                }) => Ok(None),
+                Err(ForgeError {
+                    kind: ForgeErrorKind::Unauthorized,
+                    ..
+                }) if credential.bearer() => Ok(None),
+                Err(failure) => Err(failure),
+            }
+        })
     }
 
     fn url(path: &str) -> Result<url::Url, ForgeError> {
@@ -243,17 +233,11 @@ pub(super) fn messages(body: &[u8]) -> Vec<String> {
         .map(str::to_owned)
         .into_iter()
         .chain(
-            error["fields"].as_object().into_iter().flatten().flat_map(
-                |(field, said)| match said {
-                    Value::Array(items) => items
-                        .iter()
-                        .filter_map(|item| item.as_str())
-                        .map(|item| format!("{field}: {item}"))
-                        .collect(),
-                    Value::String(item) => vec![format!("{field}: {item}")],
-                    _ => Vec::new(),
-                },
-            ),
+            error["fields"]
+                .as_object()
+                .map(|fields| field_messages(fields, |field, item| format!("{field}: {item}")))
+                .into_iter()
+                .flatten(),
         )
         .collect()
 }

@@ -2,12 +2,10 @@ use super::{
     Fresh, GitHubError, RequestOptions, RestRequest,
     graphql::Document,
     merge_message::remove_agent_credits,
-    pull_request_reads::{
-        PullRequestReads, READ_TTL, Reader, is_revision, percent_encode, reaction_name,
-    },
+    pull_request_reads::{PullRequestReads, READ_TTL, Reader, is_revision, reaction_name},
     pull_request_watch,
 };
-use crate::forge::{Anchoring, Moved, Step, in_order};
+use crate::forge::{Anchoring, Moved, Step, in_order, percent_encode};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::{

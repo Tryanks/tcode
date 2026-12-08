@@ -47,16 +47,13 @@ impl Pr<'_> {
     }
     pub(super) fn project_path(&self, rest: &str) -> String {
         let (project, _) = repository::names(self.key);
-        format!(
-            "/{}{rest}",
-            crate::github::pull_request_reads::percent_encode(project)
-        )
+        format!("/{}{rest}", crate::forge::percent_encode(project))
     }
     pub(super) fn repository_path(&self, rest: &str) -> String {
         let (_, name) = repository::names(self.key);
         self.project_path(&format!(
             "/_apis/git/repositories/{}{rest}",
-            crate::github::pull_request_reads::percent_encode(name)
+            crate::forge::percent_encode(name)
         ))
     }
     pub(super) fn path(&self, rest: &str) -> String {
@@ -132,7 +129,7 @@ impl Pr<'_> {
         let Some(project) = pr["repository"]["project"]["id"].as_str() else {
             return Ok(checks);
         };
-        let artifact = crate::github::pull_request_reads::percent_encode(&format!(
+        let artifact = crate::forge::percent_encode(&format!(
             "vstfs:///CodeReview/CodeReviewId/{project}/{}",
             self.key.number
         ));

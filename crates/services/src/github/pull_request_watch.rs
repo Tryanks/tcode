@@ -2,10 +2,9 @@ use super::{
     GitHubApi, GitHubError, RequestOptions,
     api::{Authentication, RestRequest},
     graphql::{self, Document, next_cursor, nodes},
-    pull_request_reads::percent_encode,
     repository::Repository,
 };
-use crate::forge::{Fingerprint, Tail, Tails};
+use crate::forge::{Fingerprint, Tail, Tails, percent_encode};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::{

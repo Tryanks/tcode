@@ -1,6 +1,6 @@
 use super::{
-    Anchoring, Checkout, Forge, ForgeError, ForgeErrorKind, Held, Moved, RateLimits, Repository,
-    Summary, Tails, ViewedMarks, account, held, http, media, same_origin, unparsed,
+    Anchoring, Checkout, CliFailure, Forge, ForgeError, ForgeErrorKind, Held, Moved, RateLimits,
+    Repository, Summary, Tails, ViewedMarks, account, held, http, media, same_origin, unparsed,
 };
 use crate::settings::SettingsStore;
 use std::{
@@ -171,6 +171,90 @@ where
     value
 }
 
+pub(crate) type ViewerCache<V = serde_json::Value> = Mutex<HashMap<String, Cached<V>>>;
+
+pub(crate) fn cached_result<K, V, E>(
+    cache: &Mutex<HashMap<K, Cached<V>>>,
+    key: K,
+    ttl_secs: u64,
+    compute: impl FnOnce() -> Result<V, E>,
+) -> Result<V, E>
+where
+    K: Eq + Hash,
+    V: Clone,
+{
+    if let Some(cached) = cache
+        .lock()
+        .unwrap()
+        .get(&key)
+        .filter(|cached| cached.expires > Instant::now())
+    {
+        return Ok(cached.value.clone());
+    }
+    let value = compute()?;
+    let mut locked = cache.lock().unwrap();
+    locked.retain(|_, cached| cached.expires > Instant::now());
+    locked.insert(
+        key,
+        Cached {
+            value: value.clone(),
+            expires: Instant::now() + Duration::from_secs(ttl_secs),
+        },
+    );
+    Ok(value)
+}
+
+#[derive(Default)]
+pub(crate) struct KnownHosts {
+    inner: RwLock<BTreeMap<String, HostKind>>,
+}
+
+impl KnownHosts {
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.inner.read().unwrap().keys().cloned().collect()
+    }
+
+    pub(crate) fn kind(&self, host: &str) -> Option<HostKind> {
+        self.inner.read().unwrap().get(host).copied()
+    }
+
+    pub(crate) fn insert_configured(&self, hosts: &BTreeMap<String, HostSettings>) {
+        let mut known = self.inner.write().unwrap();
+        known.retain(|host, _| !hosts.contains_key(host));
+        known.extend(hosts.iter().map(|(h, c)| (h.clone(), c.kind)));
+    }
+
+    pub(crate) fn ensure(&self, hosts: impl IntoIterator<Item = (String, HostKind)>) {
+        let mut known = self.inner.write().unwrap();
+        for (host, kind) in hosts {
+            known.entry(host).or_insert(kind);
+        }
+    }
+}
+
+pub(crate) struct RestHostSpec {
+    pub(crate) env_token: &'static str,
+    pub(crate) cli_tool: Option<&'static str>,
+    pub(crate) cli_login: fn(&str) -> String,
+    pub(crate) token_url: fn(&str) -> String,
+    pub(crate) access_token_url: Option<&'static str>,
+    pub(crate) token_scopes: &'static [&'static str],
+}
+
+pub(crate) fn parse_cli_json<T: serde::de::DeserializeOwned>(
+    tool: &str,
+    subcommand: &str,
+    output: &str,
+) -> Result<T, ForgeError> {
+    serde_json::from_str(output).map_err(|error| {
+        CliFailure {
+            exited: false,
+            said: format!("{tool} {subcommand} answered with what is not its JSON: {error}"),
+        }
+        .error(tool)
+    })
+}
+
 #[derive(Debug)]
 pub(crate) struct Response {
     pub(crate) status: u16,
@@ -290,8 +374,80 @@ impl RestCore {
         }
     }
 
+    pub(crate) fn account_id(host: &str, viewer: Option<&str>) -> String {
+        format!("{host}:{}", viewer.unwrap_or(ANONYMOUS))
+    }
+
     pub(crate) fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
         *self.hosts.write().unwrap() = hosts;
+    }
+
+    pub(crate) fn configure_kind(
+        &self,
+        hosts: BTreeMap<String, HostSettings>,
+        accept: impl Fn(HostKind) -> bool,
+        known: Option<&KnownHosts>,
+    ) {
+        let own: BTreeMap<_, _> = hosts
+            .into_iter()
+            .filter(|(_, choice)| accept(choice.kind))
+            .collect();
+        if let Some(known) = known {
+            known.insert_configured(&own);
+        }
+        self.configure(own);
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    pub(crate) fn collect_statuses(
+        &self,
+        spec: &RestHostSpec,
+        detected: impl IntoIterator<Item = String>,
+        listing_problem: Option<HostProblem>,
+        cli_available: bool,
+        kind_for: impl Fn(&str) -> HostKind,
+        credential: impl Fn(&str) -> Result<Option<RestCredential>, ForgeError>,
+        known: Option<&KnownHosts>,
+    ) -> BTreeMap<String, HostStatus> {
+        let configured = self.configured();
+        let mut hosts: BTreeMap<String, (HostKind, bool)> = configured
+            .iter()
+            .map(|(host, choice)| (host.clone(), (choice.kind, true)))
+            .collect();
+        for host in detected {
+            let kind = kind_for(&host);
+            hosts
+                .entry(host)
+                .and_modify(|(_, added)| *added = false)
+                .or_insert((kind, false));
+        }
+        if let Some(known) = known {
+            known.ensure(hosts.iter().map(|(h, (k, _))| (h.clone(), *k)));
+        }
+        hosts
+            .into_iter()
+            .map(|(host, (kind, added))| {
+                let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
+                let cli = spec
+                    .cli_tool
+                    .map(|tool| (tool, cli_available.then(|| (spec.cli_login)(&host))));
+                let status = self.status_entry(
+                    &host,
+                    kind,
+                    added,
+                    enabled,
+                    credential(&host),
+                    listing_problem.clone(),
+                    cli,
+                    spec.env_token,
+                    spec.cli_tool,
+                    Some((spec.token_url)(&host)),
+                    spec.access_token_url.map(str::to_owned),
+                    spec.token_scopes.iter().map(|s| (*s).to_owned()).collect(),
+                );
+                (host, status)
+            })
+            .collect()
     }
 
     pub(crate) fn configured(&self) -> BTreeMap<String, HostSettings> {
@@ -734,6 +890,24 @@ pub(crate) fn message_field(body: &[u8]) -> Vec<String> {
             .collect(),
         Err(_) => unparsed(body),
     }
+}
+
+pub(crate) fn field_messages(
+    fields: &serde_json::Map<String, serde_json::Value>,
+    format_item: impl Fn(&str, &str) -> String,
+) -> Vec<String> {
+    fields
+        .iter()
+        .flat_map(|(field, items)| match items {
+            serde_json::Value::Array(items) => items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|item| format_item(field, item))
+                .collect(),
+            serde_json::Value::String(item) => vec![format_item(field, item)],
+            _ => Vec::new(),
+        })
+        .collect()
 }
 
 pub(crate) fn text(raw: &serde_json::Value, field: &str) -> Option<String> {
@@ -1218,6 +1392,57 @@ macro_rules! delegate_backend {
         )*
     };
 }
+
+macro_rules! rest_host_methods {
+    (known, $accept:expr) => {
+        fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
+            self.api.configure_kind(hosts, $accept, Some(&self.known));
+        }
+        rest_host_methods!(common);
+        fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)> {
+            repository::pull_request_url(&self.known.names(), url)
+        }
+        fn checkout_repository(&self, checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
+            repository::resolve(&self.known.names(), checkout)
+        }
+        fn repository(&self, name: &str, host: &str) -> Option<Repository> {
+            repository::selector(&self.known.names(), name, host)
+        }
+    };
+    (direct, $accept:expr) => {
+        fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
+            self.api.configure_kind(hosts, $accept, None);
+        }
+        rest_host_methods!(common);
+        fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)> {
+            repository::pull_request_url(url)
+        }
+        fn checkout_repository(&self, checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
+            repository::resolve(checkout)
+        }
+        fn repository(&self, name: &str, host: &str) -> Option<Repository> {
+            repository::selector(name, host)
+        }
+    };
+    (common) => {
+        fn forget_credential(&self, host: &str) {
+            self.api.forget(host);
+        }
+        fn check_token(&self, host: &str, token: &str, _: Option<&str>) -> TokenCheck {
+            crate::forge::account::check(self.api.whose(host, token.trim()))
+        }
+        fn identify(&self, host: &str) {
+            self.api.identify(host);
+        }
+        fn url(&self, key: &PullRequestKey) -> String {
+            repository::url(key)
+        }
+        fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
+            repository::file_url(key, revision, path)
+        }
+    };
+}
+pub(crate) use rest_host_methods;
 
 impl<B: RestBackend> Forge for RestForge<B> {
     delegate_backend! {

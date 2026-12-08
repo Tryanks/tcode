@@ -8,8 +8,9 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestForge, TEXT_TTL,
-            checks_summary, file_text_response, merge_reviewers, validate_revision_path,
+            FILE_BYTES, READ_TTL, ReadCache, RestBackend, RestCore, RestForge, RestHostSpec,
+            TEXT_TTL, checks_summary, file_text_response, merge_reviewers, rest_host_methods,
+            validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -46,6 +47,18 @@ const CONCURRENCY: usize = 6;
 const DELETED: &str = "0000000000000000000000000000000000000000";
 
 type Changes = HashMap<(PullRequestKey, u64), (Instant, Arc<(Vec<Change>, bool)>)>;
+
+const STATUS_SPEC: RestHostSpec = RestHostSpec {
+    env_token: api::ENV_TOKEN,
+    cli_tool: Some("az"),
+    cli_login: |_| "az login".to_owned(),
+    token_url: |host| format!("https://{host}/_usersSettings/tokens"),
+    access_token_url: None,
+    token_scopes: &[
+        "Code (Read & write)",
+        "Pull Request Threads (Read & manage)",
+    ],
+};
 
 pub(crate) struct AzureBackend {
     api: Arc<Api>,
@@ -96,10 +109,6 @@ impl AzureBackend {
             .pr(key)
             .viewer()?
             .and_then(|viewer| text(&viewer, "id")))
-    }
-
-    fn account_of(key: &PullRequestKey, viewer: Option<&str>) -> String {
-        format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
     fn iterations(&self, key: &PullRequestKey) -> Result<Vec<Iteration>, ForgeError> {
@@ -283,7 +292,7 @@ impl RestBackend for AzureBackend {
                 ..Request::get(
                     pr.repository_path(&format!(
                         "/items?path={}&versionDescriptor.version={revision}&versionDescriptor.versionType=commit&$format=octetStream",
-                        crate::github::pull_request_reads::percent_encode(&format!("/{path}"))
+                        crate::forge::percent_encode(&format!("/{path}"))
                     )),
                     "FileText",
                 )
@@ -317,7 +326,7 @@ impl RestBackend for AzureBackend {
             comments: conversation.comments,
             threads: conversation.threads,
             complete: true,
-            account: Self::account_of(key, viewer.as_deref()),
+            account: RestCore::account_id(&key.host, viewer.as_deref()),
             permissions: conversation.permissions,
             labels,
             reviewers: conversation.reviewers,
@@ -386,7 +395,7 @@ impl RestBackend for AzureBackend {
         let project = pr.get(
             format!(
                 "/_apis/projects/{}",
-                crate::github::pull_request_reads::percent_encode(repository::names(key).0)
+                crate::forge::percent_encode(repository::names(key).0)
             ),
             "Project",
         )?;
@@ -473,79 +482,19 @@ impl RestBackend for AzureBackend {
         reads::capabilities()
     }
 
-    fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.api.configure(
-            hosts
-                .into_iter()
-                .filter(|(_, choice)| choice.kind == HostKind::Azure)
-                .collect(),
-        );
-    }
+    rest_host_methods!(direct, |kind| kind == HostKind::Azure);
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
-        let configured = self.api.configured();
         let az = self.api.az_program().is_some();
-        let mut hosts: BTreeMap<String, bool> =
-            configured.keys().map(|host| (host.clone(), true)).collect();
-        if let Some(host) = self.api.environment_host() {
-            hosts.insert(host, false);
-        }
-        hosts
-            .into_iter()
-            .map(|(host, added)| {
-                let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let status = self.api.status_entry(
-                    &host,
-                    HostKind::Azure,
-                    added,
-                    enabled,
-                    self.api.credential(&host),
-                    None,
-                    Some(("az", az.then(|| "az login".to_owned()))),
-                    api::ENV_TOKEN,
-                    Some("az"),
-                    Some(format!("https://{host}/_usersSettings/tokens")),
-                    None,
-                    vec![
-                        "Code (Read & write)".into(),
-                        "Pull Request Threads (Read & manage)".into(),
-                    ],
-                );
-                (host, status)
-            })
-            .collect()
-    }
-
-    fn forget_credential(&self, host: &str) {
-        self.api.forget(host);
-    }
-
-    fn check_token(&self, host: &str, token: &str, _: Option<&str>) -> TokenCheck {
-        crate::forge::account::check(self.api.whose(host, token))
-    }
-
-    fn identify(&self, host: &str) {
-        self.api.identify(host);
-    }
-
-    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)> {
-        repository::pull_request_url(url)
-    }
-
-    fn checkout_repository(&self, checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
-        repository::resolve(checkout)
-    }
-
-    fn repository(&self, name: &str, host: &str) -> Option<Repository> {
-        repository::selector(name, host)
-    }
-
-    fn url(&self, key: &PullRequestKey) -> String {
-        repository::url(key)
-    }
-
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
-        repository::file_url(key, revision, path)
+        self.api.collect_statuses(
+            &STATUS_SPEC,
+            self.api.environment_host(),
+            None,
+            az,
+            |_| HostKind::Azure,
+            |host| self.api.credential(host),
+            None,
+        )
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -630,7 +579,10 @@ impl RestBackend for AzureBackend {
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
-        Ok(Self::account_of(key, self.viewer_id(key)?.as_deref()))
+        Ok(RestCore::account_id(
+            &key.host,
+            self.viewer_id(key)?.as_deref(),
+        ))
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {

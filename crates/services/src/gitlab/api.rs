@@ -1,6 +1,6 @@
 pub(super) use crate::forge::rest::{
-    Redirects, Request, Response, RestCore, RestCredential, TokenCache, error, find_program,
-    git_credential_password, nonempty,
+    Redirects, Request, Response, RestCore, RestCredential, TokenCache, error, field_messages,
+    find_program, git_credential_password, nonempty, parse_cli_json,
 };
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account, unparsed},
@@ -155,13 +155,7 @@ impl Api {
         if output.trim().is_empty() {
             return Ok(Vec::new());
         }
-        logins(&output).map_err(|error| {
-            crate::forge::CliFailure {
-                exited: false,
-                said: format!("glab auth status answered with what is not its JSON: {error}"),
-            }
-            .error("glab")
-        })
+        logins(&output)
     }
 
     pub(super) fn send(
@@ -258,8 +252,7 @@ impl Api {
         pages: usize,
     ) -> Result<(Vec<Value>, bool), ForgeError> {
         let separator = if path.contains('?') { '&' } else { '?' };
-        let mut rows = Vec::new();
-        let mut page = 1;
+        let (mut rows, mut page) = (Vec::new(), 1);
         for _ in 0..pages {
             let response = self.send(
                 authority,
@@ -268,8 +261,7 @@ impl Api {
                     operation,
                 ),
             )?;
-            let batch: Vec<Value> = response.json()?;
-            rows.extend(batch);
+            rows.extend(response.json::<Vec<Value>>()?);
             match response.next_page {
                 Some(next) if next > page => page = next,
                 _ => return Ok((rows, true)),
@@ -293,27 +285,15 @@ pub(super) fn messages(body: &[u8]) -> Vec<String> {
     let Ok(value) = serde_json::from_slice::<Value>(body) else {
         return unparsed(body);
     };
-    let said = |field: &str, item: &str| {
-        if field == "error" {
-            item.to_owned()
-        } else {
-            format!("{field} {item}")
-        }
-    };
     match &value["message"] {
         Value::String(message) => vec![message.clone()],
-        Value::Object(fields) => fields
-            .iter()
-            .flat_map(|(field, items)| match items {
-                Value::Array(items) => items
-                    .iter()
-                    .filter_map(|item| item.as_str())
-                    .map(|item| said(field, item))
-                    .collect(),
-                Value::String(item) => vec![said(field, item)],
-                _ => Vec::new(),
-            })
-            .collect(),
+        Value::Object(fields) => field_messages(fields, |field, item| {
+            if field == "error" {
+                item.to_owned()
+            } else {
+                format!("{field} {item}")
+            }
+        }),
         Value::Array(items) => items
             .iter()
             .filter_map(|item| item.as_str().map(str::to_owned))
@@ -326,8 +306,8 @@ pub(super) fn messages(body: &[u8]) -> Vec<String> {
     }
 }
 
-fn logins(output: &str) -> serde_json::Result<Vec<String>> {
-    let status: Value = serde_json::from_str(output)?;
+fn logins(output: &str) -> Result<Vec<String>, ForgeError> {
+    let status: Value = parse_cli_json("glab", "auth status", output)?;
     Ok(status["hosts"]
         .as_array()
         .into_iter()

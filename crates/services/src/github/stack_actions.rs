@@ -3,10 +3,11 @@ use super::{
     api::Authentication,
     graphql::Document,
     pull_request_actions::rejection,
-    pull_request_reads::{PullRequestReads, Reader, is_revision, percent_encode},
+    pull_request_reads::{PullRequestReads, Reader, is_revision},
     pull_requests::decode_stack,
     stack_rebase::{self, Identity, RebaseLayer},
 };
+use crate::forge::percent_encode;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::pull_request::{

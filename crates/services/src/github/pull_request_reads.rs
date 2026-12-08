@@ -6,6 +6,7 @@ use super::{
     read_cache::{Fresh, ReadCache, ReadKey},
     repository::Repository,
 };
+use crate::forge::{diff_files, percent_encode};
 use agent::{FileChangeKind, JsonValueExt as _};
 use serde_json::{Value, json};
 use std::{
@@ -863,19 +864,6 @@ fn is_repository_path(path: &str) -> bool {
             .all(|segment| !matches!(segment, "" | "." | ".."))
 }
 
-pub(crate) fn percent_encode(segment: &str) -> String {
-    segment
-        .bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-                (byte as char).to_string()
-            } else {
-                format!("%{byte:02X}")
-            }
-        })
-        .collect()
-}
-
 pub(super) fn reaction_name(content: PullRequestReactionContent) -> &'static str {
     match content {
         PullRequestReactionContent::ThumbsUp => "THUMBS_UP",
@@ -1083,57 +1071,6 @@ fn listed_file(row: &Value) -> Option<PullRequestFile> {
         patch,
         url: None,
     })
-}
-
-pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
-    let read = agent::file_changes_from_unified_diff(diff);
-    if !read.unread.is_empty() {
-        return None;
-    }
-    read.changes
-        .into_iter()
-        .map(|change| {
-            let section = change.diff.unwrap_or_default();
-            let mut previous_path = None;
-            let mut binary = false;
-            let mut hunks_at = None;
-            let mut offset = 0;
-            for raw in section.split_inclusive('\n') {
-                if raw.starts_with("@@") {
-                    hunks_at = Some(offset);
-                    break;
-                }
-                offset += raw.len();
-                let line = raw.trim_end_matches('\n');
-                if let Some(path) = line.strip_prefix("rename from ") {
-                    previous_path = Some(path.to_owned());
-                }
-                binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
-            }
-            let hunks = hunks_at.map_or("", |at| &section[at..]);
-            let count = |sign: char| {
-                (!binary).then(|| {
-                    hunks
-                        .lines()
-                        .filter(|line| line.starts_with(sign) && !line.starts_with("@@"))
-                        .count() as u64
-                })
-            };
-            Some(PullRequestFile {
-                previous_path: previous_path.filter(|_| change.kind == FileChangeKind::Rename),
-                path: change.path,
-                kind: change.kind,
-                additions: count('+'),
-                deletions: count('-'),
-                patch: if binary {
-                    PullRequestPatch::Binary
-                } else {
-                    PullRequestPatch::Hunks(hunks.to_owned())
-                },
-                url: None,
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]

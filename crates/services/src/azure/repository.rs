@@ -1,4 +1,7 @@
-use crate::forge::Repository;
+use crate::forge::{
+    Repository,
+    checkout::{RemoteLocation, parse_remote},
+};
 use tcode_core::pull_request::{AZURE_HOST, HostKind, PullRequestKey, azure_pull_request};
 
 fn name(raw: &str) -> Option<String> {
@@ -49,7 +52,7 @@ pub(super) fn names(key: &PullRequestKey) -> (&str, &str) {
 
 pub(super) fn url(key: &PullRequestKey) -> String {
     let (project, repository) = names(key);
-    let encode = crate::github::pull_request_reads::percent_encode;
+    let encode = crate::forge::percent_encode;
     format!(
         "https://{}/{}/_git/{}/pullrequest/{}",
         key.host,
@@ -61,7 +64,7 @@ pub(super) fn url(key: &PullRequestKey) -> String {
 
 pub(super) fn file_url(key: &PullRequestKey, revision: &str, path: &str) -> String {
     let (project, repository) = names(key);
-    let encode = crate::github::pull_request_reads::percent_encode;
+    let encode = crate::forge::percent_encode;
     format!(
         "https://{}/{}/_git/{}?path={}&version=GC{revision}",
         key.host,
@@ -79,22 +82,10 @@ pub(super) fn pull_request_url(value: &str) -> Option<(PullRequestKey, String)> 
 }
 
 pub(super) fn remote(value: &str) -> Option<Repository> {
-    let value = value.trim();
-    let (host, path) = match value.split_once("://") {
-        Some((_, rest)) => {
-            let (authority, path) = rest.split_once('/')?;
-            let host = authority
-                .rsplit_once('@')
-                .map_or(authority, |(_, host)| host);
-            (host.split(':').next()?, path)
-        }
-        None => {
-            let rest = value.rsplit_once('@').map_or(value, |(_, rest)| rest);
-            rest.split_once(':')?
-        }
+    let (host, parts) = match parse_remote(value)? {
+        RemoteLocation::Http { host_port, path } => (host_port.split(':').next()?.to_owned(), path),
+        RemoteLocation::Ssh { host, path } => (host, path),
     };
-    let host = host.to_ascii_lowercase();
-    let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
     if host == "ssh.dev.azure.com" || host == "vs-ssh.visualstudio.com" {
         let [version, organization, project, name] = parts.as_slice() else {
             return None;

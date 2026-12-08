@@ -8,6 +8,7 @@ pub(crate) mod rest;
 mod viewed;
 
 use crate::settings::SettingsStore;
+use agent::FileChangeKind;
 pub(crate) use http::{CliFailure, Step, answered, in_order, media, run_cli, same_origin};
 pub(crate) use rate_limit::RateLimits;
 use std::{
@@ -27,8 +28,8 @@ use tcode_core::{
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestCapabilities,
-    PullRequestRead, PullRequestReadResponse, PullRequestRejection as Rejection,
-    PullRequestReviewVerdict, PullRequestStackHead,
+    PullRequestFile, PullRequestPatch, PullRequestRead, PullRequestReadResponse,
+    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestStackHead,
 };
 pub(crate) use viewed::{ViewedMarks, revisions};
 
@@ -274,11 +275,75 @@ pub(crate) fn held<K: Eq + Hash, T: Clone>(
     Ok((answer, SystemTime::now() + ttl))
 }
 
+pub(crate) fn percent_encode(segment: &str) -> String {
+    segment
+        .bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                (byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
 pub(crate) fn url_path(path: &str) -> String {
     path.split('/')
-        .map(crate::github::pull_request_reads::percent_encode)
+        .map(percent_encode)
         .collect::<Vec<_>>()
         .join("/")
+}
+
+pub(crate) fn diff_files(diff: &str) -> Option<Vec<PullRequestFile>> {
+    let read = agent::file_changes_from_unified_diff(diff);
+    if !read.unread.is_empty() {
+        return None;
+    }
+    read.changes
+        .into_iter()
+        .map(|change| {
+            let section = change.diff.unwrap_or_default();
+            let mut previous_path = None;
+            let mut binary = false;
+            let mut hunks_at = None;
+            let mut offset = 0;
+            for raw in section.split_inclusive('\n') {
+                if raw.starts_with("@@") {
+                    hunks_at = Some(offset);
+                    break;
+                }
+                offset += raw.len();
+                let line = raw.trim_end_matches('\n');
+                if let Some(path) = line.strip_prefix("rename from ") {
+                    previous_path = Some(path.to_owned());
+                }
+                binary |= line.starts_with("Binary files ") || line == "GIT binary patch";
+            }
+            let hunks = hunks_at.map_or("", |at| &section[at..]);
+            let count = |sign: char| {
+                (!binary).then(|| {
+                    hunks
+                        .lines()
+                        .filter(|line| line.starts_with(sign) && !line.starts_with("@@"))
+                        .count() as u64
+                })
+            };
+            Some(PullRequestFile {
+                previous_path: previous_path.filter(|_| change.kind == FileChangeKind::Rename),
+                path: change.path,
+                kind: change.kind,
+                additions: count('+'),
+                deletions: count('-'),
+                patch: if binary {
+                    PullRequestPatch::Binary
+                } else {
+                    PullRequestPatch::Hunks(hunks.to_owned())
+                },
+                url: None,
+            })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -574,19 +639,15 @@ impl Forge for Hosts {
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let mut status = self.forgejo.credential_status();
-        for (host, gitlab) in self.gitlab.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Gitlab) {
-                status.insert(host, gitlab);
-            }
-        }
-        for (host, bitbucket) in self.bitbucket.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Bitbucket) {
-                status.insert(host, bitbucket);
-            }
-        }
-        for (host, azure) in self.azure.credential_status() {
-            if !status.contains_key(&host) || self.kind(&host) == Some(HostKind::Azure) {
-                status.insert(host, azure);
+        for (forge, kind) in [
+            (&self.gitlab, HostKind::Gitlab),
+            (&self.bitbucket, HostKind::Bitbucket),
+            (&self.azure, HostKind::Azure),
+        ] {
+            for (host, entry) in forge.credential_status() {
+                if !status.contains_key(&host) || self.kind(&host) == Some(kind) {
+                    status.insert(host, entry);
+                }
             }
         }
         for (host, github) in self.github.credential_status() {

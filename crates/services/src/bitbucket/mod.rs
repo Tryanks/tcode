@@ -7,8 +7,8 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, READ_TTL, RestBackend, RestForge, checks_summary, file_text_response,
-            merge_reviewers, validate_revision_path,
+            ANONYMOUS, READ_TTL, RestBackend, RestForge, RestHostSpec, checks_summary,
+            file_text_response, merge_reviewers, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -38,6 +38,15 @@ use tcode_protocol::{
 const ANONYMOUS_TTL: Duration = Duration::from_secs(600);
 
 type Diffs = HashMap<PullRequestKey, (Instant, String, String)>;
+
+const STATUS_SPEC: RestHostSpec = RestHostSpec {
+    env_token: api::ENV_TOKEN,
+    cli_tool: None,
+    cli_login: |_| String::new(),
+    token_url: |_| "https://id.atlassian.com/manage-profile/security/api-tokens".to_owned(),
+    access_token_url: Some("https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/"),
+    token_scopes: &[],
+};
 
 pub(crate) struct BitbucketBackend {
     api: Arc<Api>,
@@ -147,7 +156,7 @@ impl BitbucketBackend {
         let head = reads::head(&pr).unwrap_or_default();
         let base = self.merge_base(key, &pr)?;
         let diff = self.diff(key, &head)?;
-        let files = crate::github::pull_request_reads::diff_files(&diff)
+        let files = crate::forge::diff_files(&diff)
             .ok_or_else(|| error(ForgeErrorKind::Uncertain, "Bitbucket diff unreadable"))?;
         Ok(PullRequestFiles {
             base,
@@ -286,37 +295,25 @@ impl RestBackend for BitbucketBackend {
     }
 
     fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        self.api.configure(
-            hosts
-                .into_iter()
-                .filter(|(_, choice)| choice.kind == HostKind::Bitbucket)
-                .collect(),
-        );
+        self.api
+            .configure_kind(hosts, |kind| kind == HostKind::Bitbucket, None);
     }
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
         let configured = self.api.configured();
-        if !configured.contains_key(HOST) && !self.api.environment_names_host() {
+        let from_env = self.api.environment_names_host();
+        if !configured.contains_key(HOST) && !from_env {
             return BTreeMap::new();
         }
-        let enabled = configured.get(HOST).is_none_or(|choice| choice.enabled);
-        BTreeMap::from([(
-            HOST.to_owned(),
-            self.api.status_entry(
-                HOST,
-                HostKind::Bitbucket,
-                !self.api.environment_names_host(),
-                enabled,
-                self.api.credential(HOST),
-                None,
-                None,
-                api::ENV_TOKEN,
-                None,
-                Some("https://id.atlassian.com/manage-profile/security/api-tokens".into()),
-                Some("https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/".into()),
-                Vec::new(),
-            ),
-        )])
+        self.api.collect_statuses(
+            &STATUS_SPEC,
+            from_env.then(|| HOST.to_owned()),
+            None,
+            false,
+            |_| HostKind::Bitbucket,
+            |host| self.api.credential(host),
+            None,
+        )
     }
 
     fn forget_credential(&self, _: &str) {

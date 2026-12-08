@@ -1,6 +1,6 @@
 pub(super) use crate::forge::rest::{
-    Cached, Redirects, Request as RestRequest, Response, RestCore, RestCredential, error,
-    find_program, message_field,
+    Cached, Redirects, Request as RestRequest, Response, RestCore, RestCredential, ViewerCache,
+    cached_result, error, find_program, message_field,
 };
 use crate::{
     forge::{ForgeError, ForgeErrorKind, account},
@@ -8,7 +8,6 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -82,7 +81,7 @@ type AzCache = Mutex<Option<Cached<Result<Option<String>, ForgeError>>>>;
 pub(super) struct Api {
     core: RestCore,
     az: AzCache,
-    viewers: Mutex<HashMap<String, Cached<Value>>>,
+    viewers: ViewerCache,
 }
 
 impl std::ops::Deref for Api {
@@ -258,35 +257,20 @@ impl Api {
             return Ok(None);
         };
         let slot = format!("{authority} {}", credential.verification);
-        if let Some(cached) = self
-            .viewers
-            .lock()
-            .unwrap()
-            .get(&slot)
-            .filter(|cached| cached.expires > Instant::now())
-        {
-            return Ok(Some(cached.value.clone()));
-        }
-        let data: Value = self
-            .send(authority, Request::get("/_apis/connectionData", "Viewer"))?
-            .json()?;
-        let user = data["authenticatedUser"].clone();
-        if user["id"].as_str().is_none() {
-            return Err(error(
-                ForgeErrorKind::Uncertain,
-                "Azure DevOps account unreadable",
-            ));
-        }
-        let mut viewers = self.viewers.lock().unwrap();
-        viewers.retain(|_, cached| cached.expires > Instant::now());
-        viewers.insert(
-            slot,
-            Cached {
-                value: user.clone(),
-                expires: Instant::now() + Duration::from_secs(300),
-            },
-        );
-        Ok(Some(user))
+        cached_result(&self.viewers, slot, 300, || {
+            let data: Value = self
+                .send(authority, Request::get("/_apis/connectionData", "Viewer"))?
+                .json()?;
+            let user = data["authenticatedUser"].clone();
+            if user["id"].as_str().is_none() {
+                return Err(error(
+                    ForgeErrorKind::Uncertain,
+                    "Azure DevOps account unreadable",
+                ));
+            }
+            Ok(user)
+        })
+        .map(Some)
     }
 
     pub(super) fn send(

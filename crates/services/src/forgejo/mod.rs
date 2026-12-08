@@ -7,9 +7,9 @@ use crate::{
     forge::{
         ForgeError, ForgeErrorKind, Repository, Summary, Tails, ViewedMarks, account,
         rest::{
-            ANONYMOUS, RestBackend, RestForge, checks_state, checks_summary, error,
-            file_text_response, host_port_of, merge_reviewers, simple_merge_state,
-            validate_revision_path,
+            KnownHosts, RestBackend, RestCore, RestForge, RestHostSpec, checks_state,
+            checks_summary, error, file_text_response, host_port_of, merge_reviewers,
+            rest_host_methods, simple_merge_state, validate_revision_path,
         },
     },
     settings::SettingsStore,
@@ -20,7 +20,7 @@ use reads::{MAX_PAGES, Pull, text};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, RwLock},
+    sync::Arc,
 };
 use tcode_core::{
     pull_request::{
@@ -37,9 +37,18 @@ use tcode_protocol::{
     PullRequestReviewerCandidates,
 };
 
+const STATUS_SPEC: RestHostSpec = RestHostSpec {
+    env_token: api::ENV_TOKEN,
+    cli_tool: Some("tea"),
+    cli_login: |host| format!("tea login add --url https://{host}"),
+    token_url: |host| format!("https://{host}/user/settings/applications"),
+    access_token_url: None,
+    token_scopes: &["write:repository", "write:issue", "read:user"],
+};
+
 pub(crate) struct ForgejoBackend {
     api: Arc<Api>,
-    known: RwLock<BTreeMap<String, HostKind>>,
+    known: KnownHosts,
 }
 
 pub(crate) type Forgejo = RestForge<ForgejoBackend>;
@@ -53,7 +62,7 @@ impl Forgejo {
         RestForge::connect(
             ForgejoBackend {
                 api: Api::new(store, environment),
-                known: RwLock::default(),
+                known: KnownHosts::default(),
             },
             viewed,
         )
@@ -61,19 +70,11 @@ impl Forgejo {
 }
 
 impl ForgejoBackend {
-    fn known(&self) -> Vec<String> {
-        self.known.read().unwrap().keys().cloned().collect()
-    }
-
     fn pull<'a>(&'a self, key: &'a PullRequestKey) -> Pull<'a> {
         Pull {
             api: &self.api,
             key,
         }
-    }
-
-    fn account_of(&self, viewer: Option<&str>, key: &PullRequestKey) -> String {
-        format!("{}:{}", key.host, viewer.unwrap_or(ANONYMOUS))
     }
 
     fn diff(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
@@ -99,7 +100,7 @@ impl ForgejoBackend {
         Ok(PullRequestFiles {
             base,
             head,
-            files: reads::files(&diff)
+            files: crate::forge::diff_files(&diff)
                 .ok_or_else(|| error(ForgeErrorKind::Uncertain, "Forgejo diff unreadable"))?,
             next_cursor: None,
             complete: true,
@@ -117,13 +118,12 @@ impl RestBackend for ForgejoBackend {
     ) -> Result<PullRequestFileText, ForgeError> {
         validate_revision_path(revision, path)?;
         let pull = self.pull(key);
-        let encoded: Vec<_> = path
-            .split('/')
-            .map(crate::github::pull_request_reads::percent_encode)
-            .collect();
         file_text_response(self.api.send(
             pull.authority(),
-            Request::file_text(pull.path(&format!("raw/{}?ref={revision}", encoded.join("/")))),
+            Request::file_text(pull.path(&format!(
+                "raw/{}?ref={revision}",
+                crate::forge::url_path(path)
+            ))),
         ))
     }
 
@@ -246,7 +246,7 @@ impl RestBackend for ForgejoBackend {
             comments,
             threads,
             complete: reviews_complete,
-            account: self.account_of(viewing, key),
+            account: RestCore::account_id(&key.host, viewing),
             permissions: PullRequestPermissions {
                 update: signed_in && (is_author || writes),
                 verdicts: crate::forge::rest::review_verdicts(signed_in, is_author),
@@ -395,10 +395,7 @@ impl RestBackend for ForgejoBackend {
     fn terms(&self, key: &PullRequestKey) -> &'static HostTerms {
         match self
             .known
-            .read()
-            .unwrap()
-            .get(&key.host)
-            .copied()
+            .kind(&key.host)
             .or_else(|| HostKind::detect(&key.host))
         {
             Some(HostKind::Gitea) => &GITEA,
@@ -410,106 +407,27 @@ impl RestBackend for ForgejoBackend {
         reads::capabilities(self.api.server(&key.host))
     }
 
-    fn configure(&self, hosts: BTreeMap<String, HostSettings>) {
-        let own: BTreeMap<_, _> = hosts
-            .into_iter()
-            .filter(|(_, choice)| choice.kind != HostKind::Github)
-            .collect();
-        {
-            let mut known = self.known.write().unwrap();
-            known.retain(|host, _| !own.contains_key(host));
-            known.extend(own.iter().map(|(host, choice)| (host.clone(), choice.kind)));
-        }
-        self.api.configure(own);
-    }
+    rest_host_methods!(known, |kind| kind != HostKind::Github);
 
     fn credential_status(&self) -> BTreeMap<String, HostStatus> {
-        let configured = self.api.configured();
         let tea = self.api.tea_program().is_some();
-        let mut hosts: BTreeMap<String, (HostKind, bool)> = configured
-            .iter()
-            .map(|(host, choice)| (host.clone(), (choice.kind, true)))
-            .collect();
         let (logins, listing) = match self.api.tea_logins() {
             Ok(logins) => (logins, None),
             Err(error) => (Vec::new(), error.cli_problem()),
         };
-        let detected = logins.into_iter().chain(self.api.environment_host());
-        for host in detected {
-            let kind = HostKind::detect(&host)
-                .filter(|kind| *kind != HostKind::Github)
-                .unwrap_or(HostKind::Gitea);
-            hosts
-                .entry(host)
-                .and_modify(|(_, added)| *added = false)
-                .or_insert((kind, false));
-        }
-        {
-            let mut known = self.known.write().unwrap();
-            for (host, (kind, _)) in &hosts {
-                known.entry(host.clone()).or_insert(*kind);
-            }
-        }
-        hosts
-            .into_iter()
-            .map(|(host, (kind, added))| {
-                let enabled = configured.get(&host).is_none_or(|choice| choice.enabled);
-                let status = self.api.status_entry(
-                    &host,
-                    kind,
-                    added,
-                    enabled,
-                    self.api.credential(&host),
-                    listing.clone(),
-                    Some((
-                        "tea",
-                        tea.then(|| format!("tea login add --url https://{host}")),
-                    )),
-                    api::ENV_TOKEN,
-                    Some("tea"),
-                    Some(format!("https://{host}/user/settings/applications")),
-                    None,
-                    vec![
-                        "write:repository".into(),
-                        "write:issue".into(),
-                        "read:user".into(),
-                    ],
-                );
-                (host, status)
-            })
-            .collect()
-    }
-
-    fn forget_credential(&self, host: &str) {
-        self.api.forget(host);
-    }
-
-    fn check_token(&self, host: &str, token: &str, _: Option<&str>) -> TokenCheck {
-        crate::forge::account::check(self.api.whose(host, token.trim()))
-    }
-
-    fn identify(&self, host: &str) {
-        self.api.identify(host);
-    }
-
-    fn pull_request_url(&self, url: &str) -> Option<(PullRequestKey, String)> {
-        repository::pull_request_url(&self.known(), url)
-    }
-
-    fn checkout_repository(&self, checkout: &crate::forge::Checkout<'_>) -> Option<Repository> {
-        repository::resolve(&self.known(), checkout)
-    }
-
-    fn repository(&self, name: &str, host: &str) -> Option<Repository> {
-        repository::selector(&self.known(), name, host)
-    }
-
-    fn url(&self, key: &PullRequestKey) -> String {
-        repository::url(key)
-    }
-
-    fn file_url(&self, key: &PullRequestKey, revision: &str, path: &str) -> String {
-        repository::file_url(key, revision, path)
+        self.api.collect_statuses(
+            &STATUS_SPEC,
+            logins.into_iter().chain(self.api.environment_host()),
+            listing,
+            tea,
+            |host| {
+                HostKind::detect(host)
+                    .filter(|kind| *kind != HostKind::Github)
+                    .unwrap_or(HostKind::Gitea)
+            },
+            |host| self.api.credential(host),
+            Some(&self.known),
+        )
     }
 
     fn summary(&self, key: &PullRequestKey) -> Result<Summary, ForgeError> {
@@ -569,7 +487,10 @@ impl RestBackend for ForgejoBackend {
     }
 
     fn account(&self, key: &PullRequestKey) -> Result<String, ForgeError> {
-        Ok(self.account_of(self.pull(key).viewer()?.as_deref(), key))
+        Ok(RestCore::account_id(
+            &key.host,
+            self.pull(key).viewer()?.as_deref(),
+        ))
     }
 
     fn act(&self, key: &PullRequestKey, action: &PullRequestAction) -> Outcome {

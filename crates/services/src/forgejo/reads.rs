@@ -11,8 +11,8 @@ use tcode_core::{
     session::ReviewSide,
 };
 use tcode_protocol::{
-    PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestFile,
-    PullRequestLabel, PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
+    PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestLabel,
+    PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
     PullRequestReviewState, PullRequestReviewThread, PullRequestReviewer, PullRequestReviewerKind,
     PullRequestReviewerState,
 };
@@ -382,10 +382,6 @@ pub(super) fn reviewer_states(pr: &Value, reviews: &[Value]) -> Vec<PullRequestR
         });
     }
     states
-}
-
-pub(super) fn files(diff: &str) -> Option<Vec<PullRequestFile>> {
-    crate::github::pull_request_reads::diff_files(diff)
 }
 
 pub(super) fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemark> {

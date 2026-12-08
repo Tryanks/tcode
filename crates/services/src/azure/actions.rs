@@ -158,10 +158,7 @@ impl Pr<'_> {
             ));
         }
         for name in remove {
-            let path = self.path(&format!(
-                "/labels/{}",
-                crate::github::pull_request_reads::percent_encode(name)
-            ));
+            let path = self.path(&format!("/labels/{}", crate::forge::percent_encode(name)));
             steps.push((
                 vec![name.clone()],
                 Box::new(move || {
