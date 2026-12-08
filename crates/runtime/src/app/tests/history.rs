@@ -1,10 +1,5 @@
 use super::*;
-
-fn warn(message: &str) -> AgentEvent {
-    AgentEvent::Warning {
-        message: message.into(),
-    }
-}
+use tcode_protocol::test_support::cmd;
 
 fn sub_session(id: &str, after: Option<u64>) -> Subscription {
     Subscription {
@@ -183,7 +178,7 @@ fn mux_clients_target_independent_drafts_and_receive_only_their_session_tail() {
     }
     for events in &provider_events {
         for text in ["first", "second", "third"] {
-            events.try_send(warn(text)).unwrap();
+            events.try_send(ev::warn(text)).unwrap();
         }
     }
     let mut received = [Vec::new(), Vec::new()];
@@ -317,7 +312,7 @@ fn usage_projection_survives_a_partial_history_window() {
     ]);
     state.send(cx, id, "again");
     provider.start_turn(cx, "second");
-    provider.play((0..401).map(|i| warn(&format!("later record {i}"))));
+    provider.play((0..401).map(|i| ev::warn(&format!("later record {i}"))));
     provider.fence(cx, id);
     state.leave(cx, id);
     state.open(cx, id);
@@ -344,14 +339,7 @@ fn interrupt_reports_stopping_until_the_turn_completes() {
     let (_store, state, _providers, provider) =
         played_thread(cx, "interrupt-stopping", "thread", ProviderKind::ClaudeCode);
     assert!(!cx.seen().status("thread").stopping);
-    state
-        .command(
-            cx,
-            Command::Interrupt {
-                session_id: "thread".into(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(cx, cmd::interrupt("thread"));
     assert!(cx.seen().status("thread").stopping);
     assert!(matches!(
         provider.next_command(cx),
@@ -375,12 +363,7 @@ fn status_carries_the_running_turn_while_in_flight_and_open_requests_while_live(
     provider.play([completed_turn("turn")]);
     state.send(cx, "thread", "again");
     provider.start_turn(cx, "turn-2");
-    provider.play([AgentEvent::UserInputRequested {
-        request_id: "ask".into(),
-        parent_item_id: None,
-        questions: Vec::new(),
-        delivery: agent::UserInputDelivery::Blocking,
-    }]);
+    provider.play([ev::ask("ask", None, agent::UserInputDelivery::Blocking)]);
     provider.fence(cx, "thread");
     let started_at = cx.seen().timeline("thread").turns[1].start_ts;
     assert!(started_at.is_some());
@@ -635,13 +618,7 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
             })
             .collect()
     };
-    state.dispatch_command(
-        cx,
-        1,
-        Command::ArchiveSession {
-            session_id: "archived".into(),
-        },
-    );
+    state.dispatch_command(cx, 1, cmd::archive("archived"));
     cx.run_until_parked();
     let events = topic_events(cx, &Topic::Index);
     assert!(events.iter().any(
@@ -1189,7 +1166,7 @@ fn history_windows_are_byte_budgeted() {
     let store = TestStore::new("history-window-bytes");
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     let records: Vec<StoredEvent> = (0..200)
-        .map(|i| stored(i, warn(&"w".repeat(10 * 1024))))
+        .map(|i| stored(i, ev::warn(&"w".repeat(10 * 1024))))
         .collect();
     state.update(cx, |state, _| {
         state
@@ -1206,7 +1183,7 @@ fn history_windows_are_byte_budgeted() {
         assert!(truncated && end == 200 && sent.len() > 40);
         assert_eq!(sent, records[from as usize..]);
         let mut huge = records;
-        huge[199].event = warn(&"w".repeat(2 * tcode_protocol::SESSION_WINDOW_BYTES));
+        huge[199].event = ev::warn(&"w".repeat(2 * tcode_protocol::SESSION_WINDOW_BYTES));
         state
             .event_records
             .insert("wide".into(), session_log(huge.clone()));
@@ -1288,7 +1265,7 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
     let root = TestStore::new("cold-open-mux");
     open_stored_session(&root, "cold");
     for index in 0..3 {
-        root.append_event("cold", index, &warn(&format!("persisted {index}")))
+        root.append_event("cold", index, &ev::warn(&format!("persisted {index}")))
             .unwrap();
     }
     let persisted = root.read_events("cold").unwrap();
@@ -1308,11 +1285,7 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
             session_id: "cold".into(),
         }))
         .unwrap();
-    let turn = Command::SendTurn {
-        session_id: "cold".into(),
-        text: "go".into(),
-        attachment_paths: Vec::new(),
-    };
+    let turn = cmd::send("cold", "go");
     clients[0].command_blocking(turn).unwrap();
     assert!(matches!(
         crate::app::next_command_blocking(&provider.commands),
@@ -1321,7 +1294,7 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
     for link in &clients {
         link.subscribe(sub_session("cold", None)).unwrap();
     }
-    provider.events.try_send(warn("first live")).unwrap();
+    provider.events.try_send(ev::warn("first live")).unwrap();
     for link in &clients {
         let mut received = Vec::new();
         let events = link.events();

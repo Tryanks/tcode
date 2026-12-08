@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use super::p4b_tests::{fixture_on, linked, next, observed_events};
+use super::p4b_tests::{fixture_on, next};
 use super::tests::PipeHost;
 use super::*;
 use crate::clock::ManualClock;
@@ -270,8 +270,7 @@ impl Session {
     }
 
     fn attach_client(&self) -> (HostLink, Replica) {
-        let link = linked(&self.pipe.mux);
-        let events = observed_events(&link);
+        let (link, events) = self.pipe.attach(tcode_protocol::Principal::Full);
         let replica = Replica::attach(&link, events, self.terminal_id, &self.clock);
         (link, replica)
     }
@@ -390,8 +389,7 @@ fn two_mux_clients_share_one_grid_and_one_pty() {
     rejoined.settle(&session.terminal);
     assert_eq!(difference(&session.watch.frame, &rejoined.frame), None);
 
-    let watcher = linked(&session.pipe.mux);
-    let watcher_events = observed_events(&watcher);
+    let (watcher, watcher_events) = session.pipe.attach(tcode_protocol::Principal::Full);
     watcher
         .subscribe(Subscription::new(status_topic(&session.session_id)))
         .unwrap();

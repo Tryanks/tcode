@@ -176,27 +176,13 @@ struct Pair {
 }
 
 fn pair(tag: &str) -> Pair {
-    use tcode_protocol::GroupAction;
     let desk_dir = super::real_group::TestDir::new(&format!("{tag}-desk"));
     let laptop_dir = super::real_group::TestDir::new(&format!("{tag}-laptop"));
     seed_real(&desk_dir, "desk-project", Some("lead"));
     seed_real(&laptop_dir, LAPTOP_PROJECT, Some("laptop-own"));
     let mut desk = site(&desk_dir, "Desk");
     let laptop = site(&laptop_dir, "Laptop");
-    desk.machine.group(GroupAction::Create {
-        name: "Home".into(),
-    });
-    let url = desk
-        .machine
-        .endpoint
-        .as_ref()
-        .unwrap()
-        .new_invitation()
-        .url();
-    laptop.machine.group(GroupAction::Join {
-        link: url,
-        address: Some("127.0.0.1".into()),
-    });
+    super::real_group::pair_group(&desk.machine, &laptop.machine);
     let laptop_id = laptop.machine.id();
     desk.index.show("lead");
     let turn = Command::SendTurn {

@@ -888,8 +888,7 @@ pub(crate) mod tests {
         pub(crate) fn over(dir: TempDir, store: SessionStore, services: HostServices) -> Self {
             let host = spawn_host(store.clone(), services).expect("spawn host");
             let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
-            let link = p4b_tests::linked(&mux);
-            let events = p4b_tests::observed_events(&link);
+            let (link, events) = Self::attach_mux(&mux, Principal::Full);
             Self {
                 dir,
                 store,
@@ -898,6 +897,22 @@ pub(crate) mod tests {
                 link,
                 events,
             }
+        }
+
+        pub(crate) fn attach(
+            &self,
+            principal: Principal,
+        ) -> (HostLink, async_channel::Receiver<EventEnvelope>) {
+            Self::attach_mux(&self.mux, principal)
+        }
+
+        fn attach_mux(
+            mux: &HostMux,
+            principal: Principal,
+        ) -> (HostLink, async_channel::Receiver<EventEnvelope>) {
+            let link = p4b_tests::linked(mux, principal);
+            let events = p4b_tests::observed_events(&link);
+            (link, events)
         }
 
         pub(crate) fn from_store(
@@ -923,6 +938,7 @@ pub(crate) mod tests {
 
         pub(crate) fn sub(&self, topic: Topic) {
             self.link.subscribe(Subscription::new(topic)).unwrap();
+            self.query(Query::Ping).unwrap();
         }
 
         pub(super) fn next(&self, predicate: impl Fn(&ServerEvent) -> bool) -> ServerEvent {
@@ -961,6 +977,57 @@ pub(crate) mod tests {
 
         pub(super) fn query(&self, query: Query) -> Result<QueryResponse, ProtocolError> {
             smol::block_on(self.link.query(query))
+        }
+
+        pub(super) fn cmd_as(
+            &self,
+            principal: Principal,
+            command: Command,
+        ) -> Result<CommandResponse, ProtocolError> {
+            let (link, _) = self.attach(principal);
+            let result = link.command_blocking(command);
+            link.close();
+            result
+        }
+
+        pub(super) fn query_as(
+            &self,
+            principal: Principal,
+            query: Query,
+        ) -> Result<QueryResponse, ProtocolError> {
+            let (link, _) = self.attach(principal);
+            let result = smol::block_on(link.query(query));
+            link.close();
+            result
+        }
+
+        pub(super) fn sub_as(
+            &self,
+            principal: Principal,
+            topic: Topic,
+        ) -> Result<(), ProtocolError> {
+            let conn = self.mux.attach(
+                principal,
+                tcode_client::attachment::AttachmentPolicy::network(),
+            );
+            let msg = ClientMessage {
+                principal: None,
+                key: None,
+                id: 1,
+                payload: ClientPayload::Subscribe(Subscription::new(topic)),
+            };
+            conn.to_host
+                .send_blocking(tcode_protocol::encode_line(&msg).unwrap())
+                .unwrap();
+            loop {
+                let line = conn.from_host.recv_blocking().unwrap();
+                if let HostMessage::Ack { id: 1, result } =
+                    tcode_protocol::decode_host_line(&line).unwrap()
+                {
+                    conn.to_host.close();
+                    return result.map(|_| ());
+                }
+            }
         }
 
         pub(crate) fn shutdown(self) -> TempDir {

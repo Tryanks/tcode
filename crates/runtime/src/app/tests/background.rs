@@ -1,7 +1,19 @@
 use super::*;
 
 #[test]
-fn settings_restart_waits_for_background_follow_up() {
+fn settings_updates_apply_live_when_supported_and_restart_after_background_work() {
+    let cx = &mut TestAppContext::default();
+    let test_store = TestStore::new("tcode-refused-settings-test");
+    let (state, _providers, actor) =
+        settings_scene(cx, &test_store, "refused-settings", 0, "claude-sonnet-4-6");
+    state.send(cx, "refused-settings", "go");
+    assert!(matches!(
+        actor.next_command(cx),
+        SessionCommand::ApplySettings { .. }
+    ));
+    actor.play([AgentEvent::SettingsApplied { applied: false }]);
+    assert!(matches!(actor.next_command(cx), SessionCommand::Shutdown));
+
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-background-restart-test");
     let (state, providers, actor) = settings_scene(
@@ -11,6 +23,53 @@ fn settings_restart_waits_for_background_follow_up() {
         1,
         "claude-sonnet-4-6",
     );
+    let effort = ev::select("reasoningEffort", "low");
+    set_option(
+        &state,
+        cx,
+        "background-restart",
+        &effort.id,
+        effort.value.clone(),
+    );
+    state.send(cx, "background-restart", "on the new model");
+    let SessionCommand::ApplySettings {
+        model,
+        option_selections,
+    } = actor.next_command(cx)
+    else {
+        panic!("expected settings first");
+    };
+    assert_eq!(model.as_deref(), Some("claude-sonnet-4-6"));
+    assert!(option_selections.contains(&effort), "{option_selections:?}");
+    assert!(next_command(&actor.commands).is_err());
+    actor.play([AgentEvent::SettingsApplied { applied: true }]);
+    let (delivery_id, _) = actor.next_turn(cx);
+    actor.play([AgentEvent::TurnAccepted { delivery_id }]);
+    actor.fence(cx, "background-restart");
+    assert!(
+        !cx.seen()
+            .timeline("background-restart")
+            .entries
+            .iter()
+            .any(|e| matches!(e.content, EntryContent::SettingsKept))
+    );
+    let status = cx.seen().status("background-restart");
+    assert!(!status.model_pending_restart && !status.options_pending_restart);
+    actor.play([
+        ev::turn_started("on-the-new-model"),
+        completed_turn("on-the-new-model"),
+    ]);
+    actor.fence(cx, "background-restart");
+
+    state
+        .set_model(
+            cx,
+            "background-restart",
+            ProviderKind::ClaudeCode,
+            Some("claude-opus-4-8"),
+            None,
+        )
+        .unwrap();
     state.send(cx, "background-restart", "goes out beside the task");
     assert!(matches!(
         actor.next_command(cx),
@@ -54,61 +113,6 @@ fn settings_restart_waits_for_background_follow_up() {
         ["takes the new model"]
     );
     providers.let_go();
-}
-
-#[test]
-fn a_new_model_is_taken_on_the_running_process() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-live-settings-test");
-    let (state, _providers, actor) =
-        settings_scene(cx, &test_store, "live-settings", 1, "claude-sonnet-4-6");
-    let effort = ev::select("reasoningEffort", "low");
-    set_option(
-        &state,
-        cx,
-        "live-settings",
-        &effort.id,
-        effort.value.clone(),
-    );
-    state.send(cx, "live-settings", "on the new model");
-    let SessionCommand::ApplySettings {
-        model,
-        option_selections,
-    } = actor.next_command(cx)
-    else {
-        panic!("expected settings first");
-    };
-    assert_eq!(model.as_deref(), Some("claude-sonnet-4-6"));
-    assert!(option_selections.contains(&effort), "{option_selections:?}");
-    assert!(next_command(&actor.commands).is_err());
-    actor.play([AgentEvent::SettingsApplied { applied: true }]);
-    let (delivery_id, _) = actor.next_turn(cx);
-    actor.play([AgentEvent::TurnAccepted { delivery_id }]);
-    actor.fence(cx, "live-settings");
-    assert!(
-        !cx.seen()
-            .timeline("live-settings")
-            .entries
-            .iter()
-            .any(|e| matches!(e.content, EntryContent::SettingsKept))
-    );
-    let status = cx.seen().status("live-settings");
-    assert!(!status.model_pending_restart && !status.options_pending_restart);
-}
-
-#[test]
-fn a_refused_settings_change_falls_back_to_the_restart() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-refused-settings-test");
-    let (state, _providers, actor) =
-        settings_scene(cx, &test_store, "refused-settings", 0, "claude-sonnet-4-6");
-    state.send(cx, "refused-settings", "go");
-    assert!(matches!(
-        actor.next_command(cx),
-        SessionCommand::ApplySettings { .. }
-    ));
-    actor.play([AgentEvent::SettingsApplied { applied: false }]);
-    assert!(matches!(actor.next_command(cx), SessionCommand::Shutdown));
 }
 
 #[test]
@@ -255,6 +259,18 @@ fn background_tasks_are_listed_and_stopped_where_the_harness_can() {
         "{sleep:?}"
     );
     assert_eq!(unlisted(&now).map(|(_, ended, ..)| ended), Some(false));
+
+    // Interrupting a thread with only background work does not stop it.
+    actor.play([completed_turn("turn")]);
+    cx.run_until_seen(|v| v.status("lists").running_turn.is_none());
+    let _ = state.command(
+        cx,
+        Command::Interrupt {
+            session_id: "lists".into(),
+        },
+    );
+    assert!(next_command(&actor.commands).is_err());
+    assert!(!cx.seen().status("lists").stopping);
 }
 
 #[test]
@@ -384,34 +400,6 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
         let s = v.status(&session_id);
         !s.preparing_turn && !s.stopping && !s.activity.working
     });
-}
-
-#[test]
-fn an_interrupt_leaves_a_thread_with_only_background_work_alone() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-background-interrupt-test");
-    stored_thread(
-        &test_store,
-        "only-background",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    let actor = first_turn(&state, cx, &providers, "only-background", 0);
-    actor.play([
-        AgentEvent::BackgroundTasksChanged { count: 1 },
-        completed_turn("turn"),
-    ]);
-    cx.run_until_seen(|v| v.status("only-background").running_turn.is_none());
-    let _ = state.command(
-        cx,
-        Command::Interrupt {
-            session_id: "only-background".into(),
-        },
-    );
-    assert!(next_command(&actor.commands).is_err());
-    assert!(!cx.seen().status("only-background").stopping);
 }
 
 #[test]
@@ -564,28 +552,6 @@ fn background_work_no_process_can_finish_ends_as_interrupted_on_load() {
 }
 
 #[test]
-fn a_rejected_steer_of_a_report_goes_out_as_a_turn() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-rejected-report-test");
-    let fleet = Fleet::new(cx, &test_store, ProviderKind::Codex, &["child"], |_| {});
-    fleet.child("child").play([
-        report_result_event("rep-1", "the report"),
-        completed_turn("turn-1"),
-    ]);
-    let SessionCommand::Steer {
-        request_id, text, ..
-    } = fleet.lead.next_command(cx)
-    else {
-        panic!("running turn takes report as steer");
-    };
-    fleet.lead.play([
-        completed_turn("turn"),
-        AgentEvent::SteerRejected { request_id },
-    ]);
-    assert_eq!(fleet.lead.next_turn(cx).1, text);
-}
-
-#[test]
 fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-lost-steer-test");
@@ -596,11 +562,26 @@ fn a_steer_lost_with_its_process_goes_back_on_the_queue() {
         &["child"],
         |_| {},
     );
+    fleet.state.leave(cx, "parent");
     fleet.child("child").play([
         report_result_event("rep-1", "the report"),
         completed_turn("turn-1"),
     ]);
-    let report = fleet.lead.next_steer(cx);
+    let SessionCommand::Steer {
+        request_id,
+        text: report,
+        ..
+    } = fleet.lead.next_command(cx)
+    else {
+        panic!("callback did not steer");
+    };
+    assert!(report.contains("the report"));
+    fleet.state.open(cx, "parent");
+    assert!(cx.seen().timeline("parent").entries.iter().any(|e| matches!(
+        &e.content,
+        EntryContent::Steer { text, status: tcode_core::session::SteeringStatus::Pending, .. }
+            if e.id == request_id && text.contains("thread child")
+    )));
     fleet.lead.play([AgentEvent::SessionClosed {
         reason: Some("claude exited".into()),
     }]);

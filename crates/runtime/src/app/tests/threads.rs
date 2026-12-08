@@ -135,6 +135,28 @@ fn deleting_a_thread_deletes_every_descendant_in_one_command() {
 }
 
 #[test]
+fn sanitize_generated_title_strips_decorations_and_bounds_length() {
+    use crate::app::events::sanitize_generated_title;
+    for (raw, expected) in [
+        (
+            "  **Title: Fix sidebar rename.**  ",
+            Some("Fix sidebar rename"),
+        ),
+        (
+            "# 「标题：为对话生成简洁标题。」",
+            Some("为对话生成简洁标题"),
+        ),
+        ("  ` `  ", None),
+        (
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"),
+        ),
+    ] {
+        assert_eq!(sanitize_generated_title(raw).as_deref(), expected, "{raw}");
+    }
+}
+
+#[test]
 fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
     let cases = [
         (
@@ -166,34 +188,6 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             None,
         ),
         ("failed", "", TurnStatus::Failed, None, Some("Old title")),
-        (
-            "formatted",
-            "  **Title: Fix sidebar rename.**  ",
-            TurnStatus::Completed,
-            None,
-            Some("Fix sidebar rename"),
-        ),
-        (
-            "chinese",
-            "# 「标题：为对话生成简洁标题。」",
-            TurnStatus::Completed,
-            None,
-            Some("为对话生成简洁标题"),
-        ),
-        (
-            "empty",
-            "  ` `  ",
-            TurnStatus::Completed,
-            None,
-            Some("Old title"),
-        ),
-        (
-            "bounded",
-            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            TurnStatus::Completed,
-            None,
-            Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…"),
-        ),
         (
             "zero-output",
             "Provider diagnostic",
@@ -260,6 +254,11 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
         }
         meta.id
     });
+    let empty_id = {
+        let meta = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
+        store.upsert_meta(&meta).unwrap();
+        meta.id
+    };
     let cx = &mut TestAppContext::default();
     let providers = Providers::default();
     let state = cx.new_entity({
@@ -270,6 +269,27 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
     });
     state.subscribe(cx, Topic::Index);
     cx.drain_outgoing();
+    state.dispatch_command(
+        cx,
+        0,
+        Command::RegenerateSessionTitle {
+            session_id: empty_id.clone(),
+        },
+    );
+    cx.run_until(|s| {
+        !s.index_snapshot()
+            .summary
+            .title_generating
+            .contains(&empty_id)
+    });
+    assert_eq!(providers.count(), 0);
+    assert!(cx.drain_outgoing().iter().any(|m| matches!(
+        m,
+        HostMessage::Event(EventEnvelope {
+            event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::TitleGenerationEmpty)),
+            ..
+        })
+    )));
     let account_thread = ids[0].clone();
     let mut launches = 0;
     for ((outcome, raw_title, status, output_tokens, expected), id) in cases.into_iter().zip(ids) {
@@ -515,42 +535,6 @@ fn a_thread_with_no_title_model_chosen_is_named_on_its_own_account() {
             (provider, Some(names))
         );
     }
-}
-
-#[test]
-fn title_regeneration_rejects_empty_history_without_calling_the_provider() {
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("tcode-empty-title");
-    let meta = SessionMeta::new(ProviderKind::Codex, store.root().clone(), None);
-    let id = meta.id.clone();
-    store.upsert_meta(&meta).unwrap();
-    let scripted = scripted_provider(ProviderKind::Codex);
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*store).clone());
-        s.ai_title_generation_enabled = true;
-        s.set_provider_launcher(scripted.launcher);
-        s
-    });
-    state.dispatch_command(
-        cx,
-        1,
-        Command::RegenerateSessionTitle {
-            session_id: id.clone(),
-        },
-    );
-    cx.run_until(|s| !s.index_snapshot().summary.title_generating.contains(&id));
-    assert!(scripted.commands.try_recv().is_err());
-    state.read(|s| {
-        assert!(!s.index_snapshot().summary.title_generating.contains(&id));
-        assert_eq!(s.sessions[0].title, meta.title);
-    });
-    assert!(cx.drain_outgoing().iter().any(|m| matches!(
-        m,
-        HostMessage::Event(EventEnvelope {
-            event: ServerEvent::Runtime(RuntimeEvent::Error(RuntimeError::TitleGenerationEmpty)),
-            ..
-        })
-    )));
 }
 
 #[test]

@@ -105,9 +105,11 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     let project = tcode_core::project::Project::from_root(cwd.clone());
     test_store.upsert_project(&project).unwrap();
     stored_thread(&test_store, "a", ProviderKind::ClaudeCode, &cwd, |m| {
-        m.project_id = Some(project.id.clone())
+        m.project_id = Some(project.id.clone());
+        m.updated_at = 100;
     });
     let (state, providers) = played_host(cx, &test_store);
+    state.subscribe(cx, Topic::Index);
     let a = first_turn(&state, cx, &providers, "a", 0);
     state.cmd_ok(
         cx,
@@ -136,11 +138,27 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
     };
     assert_ne!(b, "a");
     state.open(cx, &b);
+    cx.clock.advance(Duration::from_secs(60));
+    let accepted_at = cx.now_secs();
+    let before = cx.seen().session(&b).unwrap().updated_at;
     state.send(cx, &b, "second message");
     let second = providers.started(cx, 1);
     let (delivery_id, _) = second.next_turn(cx);
+    assert_eq!(cx.seen().session(&b).unwrap().updated_at, before);
     second.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|v| !v.timeline(&b).entries.is_empty());
+    cx.run_until_seen(|v| {
+        !v.timeline(&b).entries.is_empty() && v.session(&b).unwrap().updated_at == accepted_at
+    });
+    assert_eq!(
+        test_store
+            .load_index()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == b)
+            .unwrap()
+            .updated_at,
+        accepted_at
+    );
     let timeline = cx.seen().timeline(&b);
     let users: Vec<&str> = timeline
         .entries
@@ -163,33 +181,6 @@ fn stop_then_new_thread_keeps_the_first_message_visible() {
         &e.content,
         EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "second message"
     )));
-}
-
-#[test]
-fn an_accepted_user_message_moves_the_thread_updated_time() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-message-activity-data");
-    stored_thread(
-        &test_store,
-        "thread",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("thread"),
-        |m| {
-            m.title = "Tidy the parser".into();
-            m.updated_at = 100;
-        },
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    state.subscribe(cx, Topic::Index);
-    state.open(cx, "thread");
-    state.send(cx, "thread", "one more change");
-    let provider = providers.started(cx, 0);
-    let (delivery_id, _) = provider.next_turn(cx);
-    assert_eq!(cx.seen().session("thread").unwrap().updated_at, 100);
-    provider.play([AgentEvent::TurnAccepted { delivery_id }]);
-    let now = cx.now_secs();
-    cx.run_until_seen(|v| v.session("thread").unwrap().updated_at == now);
-    assert_eq!(test_store.load_index().unwrap()[0].updated_at, now);
 }
 
 #[test]
@@ -332,9 +323,17 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
             |_| {},
         );
     }
-    test_store
-        .append_event("stale-timeline", 1, &ev::turn_started("stale"))
-        .unwrap();
+    for (ts, event) in [
+        ev::turn_started("stale"),
+        ev::started(item::reasoning("thought", "")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        test_store
+            .append_event("stale-timeline", ts as u64, &event)
+            .unwrap();
+    }
     let (state, providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
     let mut launches = 0;
@@ -383,6 +382,9 @@ fn a_threads_activity_reads_the_same_viewed_or_parked() {
             (a.working, a.background.tasks > 0)
         };
         assert_eq!(read(cx), (working, background), "{id}");
+        if id == "stale-timeline" {
+            assert_eq!(cx.seen().activity(id).unwrap().latest_activity, None);
+        }
         assert_eq!(cx.seen().status(id).activity.working, working, "{id}");
         state.leave(cx, id);
         assert_eq!(read(cx), (working, background), "{id} parked");

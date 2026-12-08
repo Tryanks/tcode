@@ -89,6 +89,52 @@ pub mod cmd {
     pub fn create_project(root: impl Into<PathBuf>) -> Command {
         Command::CreateProject { root: root.into() }
     }
+
+    pub fn start_draft(project_id: &str, cwd: PathBuf) -> Command {
+        Command::StartDraft {
+            project_id: project_id.into(),
+            cwd,
+        }
+    }
+
+    pub fn interrupt(id: &str) -> Command {
+        Command::Interrupt {
+            session_id: id.into(),
+        }
+    }
+
+    pub fn archive(id: &str) -> Command {
+        Command::ArchiveSession {
+            session_id: id.into(),
+        }
+    }
+
+    pub fn delete(id: &str) -> Command {
+        Command::DeleteSession {
+            session_id: id.into(),
+            remove_worktree: false,
+        }
+    }
+
+    pub fn settle(id: &str) -> Command {
+        Command::SettleSession {
+            session_id: id.into(),
+        }
+    }
+
+    pub fn drop_queued(id: &str, qid: u64) -> Command {
+        Command::DropQueued {
+            session_id: id.into(),
+            id: qid,
+        }
+    }
+
+    pub fn steer_queued(id: &str, qid: u64) -> Command {
+        Command::SteerQueued {
+            session_id: id.into(),
+            id: qid,
+        }
+    }
 }
 
 pub fn envelope(topic: Topic, event: ServerEvent) -> EventEnvelope {

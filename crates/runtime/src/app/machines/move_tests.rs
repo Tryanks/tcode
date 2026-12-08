@@ -188,14 +188,7 @@ fn desk_and_laptop(desk_dir: &TestDir, laptop_dir: &TestDir) -> (Machine, Machin
         Machine::start(&desk_dir.0, "Desk"),
         Machine::start(&laptop_dir.0, "Laptop"),
     );
-    desk.group(GroupAction::Create {
-        name: "Home".into(),
-    });
-    let link = desk.endpoint.as_ref().unwrap().new_invitation().url();
-    laptop.group(GroupAction::Join {
-        link,
-        address: Some("127.0.0.1".into()),
-    });
+    super::real_group::pair_group(&desk, &laptop);
     laptop.group(GroupAction::SetAcceptProjects(true));
     desk.subscribe(Topic::ProjectMoves);
     desk.moves_until(|m| m.is_empty());

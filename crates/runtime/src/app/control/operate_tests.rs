@@ -5,7 +5,7 @@ use crate::app::test_support::*;
 use agent::test_support::ev;
 use control_mcp::{ControlOp, GetThreadParams, MoveThreadParams, Workspace};
 use serde_json::json;
-use tcode_protocol::TurnDue;
+use tcode_protocol::{TurnDue, test_support::cmd};
 
 const MESSAGE: &str = "Find out why the sync test flakes";
 
@@ -15,21 +15,6 @@ fn stored_project(store: &TestStore, id: &str, root: &Path, edit: impl FnOnce(&m
     project.id = id.into();
     edit(&mut project);
     store.upsert_project(&project).unwrap();
-}
-
-fn stored(
-    store: &TestStore,
-    id: &str,
-    provider: ProviderKind,
-    project: &str,
-    cwd: &Path,
-    edit: impl FnOnce(&mut SessionMeta),
-) {
-    stored_thread(store, id, provider, cwd, |meta| {
-        meta.project_id = Some(project.into());
-        meta.title = format!("Thread {id}");
-        edit(meta);
-    });
 }
 
 fn start_with(project_id: &str, edit: impl FnOnce(&mut StartThreadParams)) -> ControlOp {
@@ -73,14 +58,7 @@ fn host_with_caller(
 ) -> (PathBuf, TestEntity, Providers) {
     let root = store.root().join("project");
     stored_project(store, "a", &root, |_| {});
-    stored(
-        store,
-        "caller",
-        ProviderKind::ClaudeCode,
-        "a",
-        &root,
-        |_| {},
-    );
+    store.thread_in("caller", ProviderKind::ClaudeCode, "a", &root, |_| {});
     let (state, providers) = indexed_host(cx, store);
     (root, state, providers)
 }
@@ -95,26 +73,13 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
         p.permission_defaults
             .insert("codex".into(), "read_only".into());
     });
-    stored(
-        &store,
-        "caller",
-        ProviderKind::ClaudeCode,
-        "a",
-        &root,
-        |_| {},
-    );
+    store.thread_in("caller", ProviderKind::ClaudeCode, "a", &root, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
     state.open(cx, "caller");
     let draft = crate::app::extract!(
-        state.cmd_ok(
-            cx,
-            Command::StartDraft {
-                project_id: "a".into(),
-                cwd: root.clone(),
-            },
-        ),
+        state.cmd_ok(cx, cmd::start_draft("a", root.clone())),
         CommandResponse::SessionId(Some(draft)) => draft
     );
     state.open(cx, &draft);
@@ -199,6 +164,29 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     assert_eq!(after["thread_id"], id.as_str());
     cx.run_until_parked();
     assert_eq!(started(cx).len(), 1);
+
+    // An untitled started thread gets its title from its first message.
+    let untitled = restarted
+        .control_op(
+            cx,
+            "caller",
+            start_with("a", |p| {
+                p.request_id = "untitled-1".into();
+                p.title = None;
+            }),
+        )
+        .unwrap()["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let provider = _providers.started(cx, 0);
+    let (delivery_id, _) = provider.next_turn(cx);
+    provider.play([AgentEvent::TurnAccepted { delivery_id }]);
+    cx.run_until_seen(|v| {
+        v.session(&untitled)
+            .is_some_and(|m| !m.title.starts_with("New "))
+    });
+    assert_eq!(cx.seen().session(&untitled).unwrap().title, MESSAGE);
 }
 
 #[test]
@@ -213,14 +201,7 @@ fn a_subagent_is_a_child_that_owes_its_caller_a_report() {
             .insert("codex".into(), "read_only".into());
     });
     let cwd = root.join("sub");
-    stored(
-        &store,
-        "caller",
-        ProviderKind::ClaudeCode,
-        "a",
-        &cwd,
-        |_| {},
-    );
+    store.thread_in("caller", ProviderKind::ClaudeCode, "a", &cwd, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
@@ -479,29 +460,10 @@ fn acp_subagent_without_attached_mcp_falls_back_without_a_reminder() {
 }
 
 #[test]
-fn an_untitled_started_thread_is_titled_from_its_first_message() {
-    let store = TestStore::new("tcode-control-start-title");
-    let cx = &mut TestAppContext::default();
-    let (_root, state, providers) = host_with_caller(&store, cx);
-    let id = state
-        .control_op(cx, "caller", start_with("a", |p| p.title = None))
-        .unwrap()["thread_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let provider = providers.started(cx, 0);
-    let (delivery_id, _) = provider.next_turn(cx);
-    provider.play([AgentEvent::TurnAccepted { delivery_id }]);
-    cx.run_until_seen(|v| v.session(&id).is_some_and(|m| !m.title.starts_with("New ")));
-    assert_eq!(cx.seen().session(&id).unwrap().title, MESSAGE);
-}
-
-#[test]
 fn send_message_queues_steers_and_schedules_as_the_agent() {
     let store = TestStore::new("tcode-control-send");
     let root = store.root().clone();
-    stored(
-        &store,
+    store.thread_in(
         "caller",
         ProviderKind::ClaudeCode,
         "p",
@@ -509,7 +471,7 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
         |_| {},
     );
     for id in ["settled", "running", "later"] {
-        stored(&store, id, ProviderKind::Codex, "p", &root.join(id), |m| {
+        store.thread_in(id, ProviderKind::Codex, "p", &root.join(id), |m| {
             if id == "settled" {
                 m.settled_at = Some(1);
             }
@@ -615,16 +577,14 @@ fn send_message_queues_steers_and_schedules_as_the_agent() {
 fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
     let store = TestStore::new("tcode-control-thread");
     let root = store.root().clone();
-    stored(
-        &store,
+    store.thread_in(
         "caller",
         ProviderKind::ClaudeCode,
         "p",
         &root.join("caller"),
         |_| {},
     );
-    stored(
-        &store,
+    store.thread_in(
         "queued",
         ProviderKind::Codex,
         "p",
@@ -632,7 +592,7 @@ fn control_thread_drops_a_queued_message_keeps_the_permission_mode_and_forks() {
         |_| {},
     );
     for id in ["source", "history"] {
-        stored(&store, id, ProviderKind::Codex, "p", &root.join(id), |m| {
+        store.thread_in(id, ProviderKind::Codex, "p", &root.join(id), |m| {
             m.resume_cursor = Some(agent::ResumeCursor(json!({"thread_id": "t"})));
         });
     }
@@ -782,15 +742,14 @@ fn git_answers_with_the_outcome_and_refuses_unsafe_checkouts() {
     run_git(&root, &["branch", "topic"]).unwrap();
     std::fs::write(root.join("tracked.txt"), "changed\n").unwrap();
 
-    stored(
-        &store,
+    store.thread_in(
         "caller",
         ProviderKind::ClaudeCode,
         "p",
         &store.root().join("caller"),
         |_| {},
     );
-    stored(&store, "target", ProviderKind::Codex, "p", &root, |_| {});
+    store.thread_in("target", ProviderKind::Codex, "p", &root, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &store);
     let git = |cx: &mut TestAppContext, op: GitOp| {
@@ -845,14 +804,7 @@ fn move_thread_moves_the_caller_and_keeps_its_turn() {
     let (quick, demo) = (store.root().join("quick"), store.root().join("demo"));
     stored_project(&store, "quick", &quick, |_| {});
     stored_project(&store, "demo", &demo, |_| {});
-    stored(
-        &store,
-        "caller",
-        ProviderKind::ClaudeCode,
-        "quick",
-        &quick,
-        |_| {},
-    );
+    store.thread_in("caller", ProviderKind::ClaudeCode, "quick", &quick, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
@@ -911,7 +863,7 @@ fn a_thread_under_a_collaboration_is_told_it_and_starts_its_collaborators_only()
     let store = TestStore::new("tcode-control-collaboration");
     let root = store.root().join("project");
     stored_project(&store, "a", &root, |_| {});
-    stored(&store, "lead", ProviderKind::Codex, "a", &root, |_| {});
+    store.thread_in("lead", ProviderKind::Codex, "a", &root, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, providers) = controlled_host(cx, &store);
     state.subscribe(cx, Topic::Index);
@@ -1062,10 +1014,10 @@ fn only_the_thread_researching_a_guide_is_given_the_tool_that_writes_it() {
         profile_id: None,
         model: "executor".into(),
     };
-    stored(&store, "research", ProviderKind::Codex, "a", &root, |m| {
+    store.thread_in("research", ProviderKind::Codex, "a", &root, |m| {
         m.guide_for = Some(researched.clone())
     });
-    stored(&store, "other", ProviderKind::Codex, "a", &root, |_| {});
+    store.thread_in("other", ProviderKind::Codex, "a", &root, |_| {});
     let cx = &mut TestAppContext::default();
     let (state, _providers) = controlled_host(cx, &store);
     state.open(cx, "research");

@@ -314,11 +314,7 @@ fn set_option(
 ) {
     state.cmd_ok(
         cx,
-        Command::SetActiveOption {
-            session_id: session_id.into(),
-            id: id.into(),
-            value: Some(value),
-        },
+        tcode_protocol::test_support::cmd::set_option(session_id, id, Some(value)),
     );
 }
 
@@ -927,22 +923,6 @@ fn connect_mux_link(mux: &tcode_traverse::HostMux) -> tcode_client::HostLink {
     })
     .detach();
     link
-}
-
-fn seed_family(
-    store: &SessionStore,
-    members: &[(&str, Option<&str>)],
-    ts: u64,
-    events: &[AgentEvent],
-) {
-    for (id, parent) in members {
-        stored_thread(store, id, ProviderKind::Codex, store.root(), |m| {
-            m.parent_session_id = parent.map(str::to_owned);
-        });
-        for event in events {
-            store.append_event(id, ts, event).unwrap();
-        }
-    }
 }
 
 mod acp_catalog;

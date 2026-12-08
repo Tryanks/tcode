@@ -392,52 +392,9 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
 }
 
 #[test]
-fn draft_model_selection_switches_to_the_rows_explicit_provider() {
+fn model_switch_selects_explicit_provider_and_restores_last_effort() {
     let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-draft-provider-selection-test");
-    let state = cx.new_entity(TestClientState::new((*test_store).clone()));
-
-    state.update(cx, |s, cx| {
-        let mut previous = SessionMeta::new(
-            ProviderKind::Codex,
-            PathBuf::from("/tmp/previous"),
-            Some("gpt-5.6-sol".into()),
-        );
-        previous.project_id = Some("project-target".into());
-        previous
-            .option_selections
-            .push(ev::select("reasoningEffort", "high"));
-        s.sessions = vec![previous].into();
-        s.start_draft("project-target".into(), PathBuf::from("/tmp/target"), cx);
-
-        let draft = s.selected_session().unwrap();
-        assert_eq!(draft.meta.provider, ProviderKind::Codex);
-        assert_eq!(draft.meta.model.as_deref(), Some("gpt-5.6-sol"));
-
-        s.host.set_active_model(
-            s.selected.as_deref().unwrap_or_default(),
-            ProviderKind::ClaudeCode,
-            Some("claude-fable-5-1".into()),
-            None,
-            cx,
-        );
-
-        let draft = s.selected_session().unwrap();
-        assert_eq!(draft.meta.provider, ProviderKind::ClaudeCode);
-        assert_eq!(draft.meta.model.as_deref(), Some("claude-fable-5-1"));
-        assert!(draft.meta.acp_agent_id.is_none());
-        assert_eq!(
-            draft.meta.option_selections,
-            vec![ev::select("permissionMode", "auto")]
-        );
-        assert!(s.store.load_index().unwrap().is_empty());
-    });
-}
-
-#[test]
-fn model_switch_restores_last_effort_used_with_that_model() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-model-switch-effort-memory-test");
+    let test_store = TestStore::new("tcode-draft-model-switch-test");
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
 
     state.update(cx, |s, cx| {
@@ -450,6 +407,10 @@ fn model_switch_restores_last_effort_used_with_that_model() {
         sol.updated_at = 10;
         sol.option_selections
             .push(ev::select("reasoningEffort", "max"));
+        let mut other = sol.clone();
+        other.profile_id = Some("second-account".into());
+        other.updated_at = 15;
+        other.option_selections = vec![ev::select("reasoningEffort", "low")];
         let mut fable = SessionMeta::new(
             ProviderKind::ClaudeCode,
             PathBuf::from("/tmp/fable"),
@@ -457,13 +418,6 @@ fn model_switch_restores_last_effort_used_with_that_model() {
         );
         fable.project_id = Some("project-target".into());
         fable.updated_at = 20;
-        let mut other = sol.clone();
-        other.profile_id = Some("second-account".into());
-        other.updated_at = 15;
-        other.option_selections = vec![OptionSelection {
-            id: "reasoningEffort".into(),
-            value: serde_json::json!("low"),
-        }];
         s.sessions = vec![sol, other, fable].into();
         s.start_draft("project-target".into(), PathBuf::from("/tmp/target"), cx);
         let effort = |s: &TestClientState| {
@@ -476,27 +430,48 @@ fn model_switch_restores_last_effort_used_with_that_model() {
                 .map(|o| o.value.clone())
         };
 
-        s.host.set_active_model(
-            s.selected.as_deref().unwrap_or_default(),
-            ProviderKind::Codex,
-            Some("gpt-5.6-sol".into()),
-            None,
-            cx,
-        );
+        let draft = s.selected_session().unwrap();
         assert_eq!(
-            s.selected_session().unwrap().meta.model.as_deref(),
-            Some("gpt-5.6-sol")
+            (draft.meta.provider, draft.meta.model.as_deref()),
+            (ProviderKind::ClaudeCode, Some("claude-fable-5-1"))
         );
-        assert_eq!(effort(s), Some(serde_json::json!("max")));
+
+        for (profile, expected_effort) in [(None, "max"), (Some("second-account"), "low")] {
+            s.host.set_active_model(
+                s.selected.as_deref().unwrap_or_default(),
+                ProviderKind::Codex,
+                Some("gpt-5.6-sol".into()),
+                profile.map(str::to_owned),
+                cx,
+            );
+            assert_eq!(
+                s.selected_session().unwrap().meta.model.as_deref(),
+                Some("gpt-5.6-sol")
+            );
+            assert_eq!(effort(s), Some(serde_json::json!(expected_effort)));
+        }
 
         s.host.set_active_model(
             s.selected.as_deref().unwrap_or_default(),
-            ProviderKind::Codex,
-            Some("gpt-5.6-sol".into()),
-            Some("second-account".into()),
+            ProviderKind::ClaudeCode,
+            Some("claude-fable-5-1".into()),
+            None,
             cx,
         );
-        assert_eq!(effort(s), Some(serde_json::json!("low")));
+        let draft = s.selected_session().unwrap();
+        assert_eq!(
+            (
+                draft.meta.provider,
+                draft.meta.model.as_deref(),
+                draft.meta.acp_agent_id.is_none(),
+            ),
+            (ProviderKind::ClaudeCode, Some("claude-fable-5-1"), true)
+        );
+        assert_eq!(
+            draft.meta.option_selections,
+            vec![ev::select("permissionMode", "auto")]
+        );
+        assert!(s.store.load_index().unwrap().is_empty());
     });
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use tcode_protocol::test_support::cmd;
 
 #[test]
 fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename() {
@@ -32,12 +33,10 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     std::fs::write(store.root().join("settings.json"), r#"{"auto_settle_after_days":null,"project_settlement_overrides":{"inherit":{},"never":{"auto_settle_after_days":null}}}"#).unwrap();
 
     let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
-    host.link
-        .command_blocking(Command::RenameSession {
-            session_id: "aged".into(),
-            title: "Recently renamed".into(),
-        })
-        .unwrap();
+    host.cmd(Command::RenameSession {
+        session_id: "aged".into(),
+        title: "Recently renamed".into(),
+    });
     for patch in [
         SettingsPatch::AutoSettleAfterDays(Some(0.5)),
         SettingsPatch::ProjectSettlement {
@@ -50,17 +49,13 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     ] {
         assert_eq!(
             host.link
-                .command_blocking(Command::PatchSettings { patch })
+                .command_blocking(cmd::patch(patch))
                 .unwrap_err()
                 .code,
             "invalid_settings"
         );
     }
-    host.link
-        .command_blocking(Command::PatchSettings {
-            patch: SettingsPatch::AutoSettleAfterDays(Some(3.0)),
-        })
-        .unwrap();
+    host.cmd(cmd::patch(SettingsPatch::AutoSettleAfterDays(Some(3.0))));
     host.wait_settled("aged", stamp / 1000);
     host.shutdown();
 
@@ -339,7 +334,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     stored_thread(
         &store,
         "parent",
-        ProviderKind::Codex,
+        ProviderKind::ClaudeCode,
         &store.root().join("parent"),
         |m| {
             m.unsettled_at = Some(1);
@@ -348,7 +343,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     stored_thread(
         &store,
         "child",
-        ProviderKind::Codex,
+        ProviderKind::ClaudeCode,
         &store.root().join("child"),
         |m| {
             m.parent_session_id = Some("parent".into());
@@ -363,7 +358,19 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     first_turn(&state, cx, &providers, "child", 0);
     state.leave(cx, "child");
     let parent = first_turn(&state, cx, &providers, "parent", 1);
-    parent.play([completed_turn("turn")]);
+    parent.play([
+        AgentEvent::BackgroundTasksChanged { count: 1 },
+        completed_turn("turn"),
+    ]);
+    parent.fence(cx, "parent");
+    let activity = cx.seen().activity("parent").unwrap();
+    assert!(!activity.working && activity.settle_blocked);
+    assert_eq!(state.cmd_err_code(cx, settle_cmd()), "thread_busy");
+    assert!(
+        !cx.seen().session("parent").unwrap().is_settled()
+            && next_command(&parent.commands).is_err()
+    );
+    parent.play([AgentEvent::BackgroundTasksChanged { count: 0 }]);
     parent.fence(cx, "parent");
 
     state.cmd_ok(
@@ -377,13 +384,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     );
     assert_eq!(state.cmd_err_code(cx, settle_cmd()), "thread_busy");
     let human = cx.seen().status("parent").queued_messages[0].id;
-    state.cmd_ok(
-        cx,
-        Command::DropQueued {
-            session_id: "parent".into(),
-            id: human,
-        },
-    );
+    state.cmd_ok(cx, cmd::drop_queued("parent", human));
     for (req, res) in [
         (
             ev::approval("approval", "shell", &[]),
@@ -393,12 +394,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
             },
         ),
         (
-            AgentEvent::UserInputRequested {
-                request_id: "blocking".into(),
-                parent_item_id: None,
-                questions: vec![],
-                delivery: agent::UserInputDelivery::Blocking,
-            },
+            ev::ask("blocking", None, agent::UserInputDelivery::Blocking),
             AgentEvent::UserInputResolved {
                 request_id: "blocking".into(),
                 answers: Default::default(),
@@ -407,7 +403,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     ] {
         parent.play([req]);
         parent.fence(cx, "parent");
-        assert_eq!(state.cmd_err_code(cx, settle_cmd()), "thread_busy");
+        assert_eq!(state.cmd_err_code(cx, cmd::settle("parent")), "thread_busy");
         parent.play([res]);
         parent.fence(cx, "parent");
     }
@@ -419,22 +415,15 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     assert_eq!(resume.text, tcode_core::session::RESUME_PROMPT);
     let activity = cx.seen().activity("parent").unwrap();
     assert!(activity.settle_blocked && activity.wakes.scheduled_at.is_some());
-    assert_eq!(state.cmd_err_code(cx, settle_cmd()), "thread_busy");
-    state.cmd_ok(
-        cx,
-        Command::DropQueued {
-            session_id: "parent".into(),
-            id: resume.id,
-        },
-    );
-    parent.play([AgentEvent::UserInputRequested {
-        request_id: "asynchronous".into(),
-        parent_item_id: None,
-        questions: vec![],
-        delivery: agent::UserInputDelivery::Async,
-    }]);
+    assert_eq!(state.cmd_err_code(cx, cmd::settle("parent")), "thread_busy");
+    state.cmd_ok(cx, cmd::drop_queued("parent", resume.id));
+    parent.play([ev::ask(
+        "asynchronous",
+        None,
+        agent::UserInputDelivery::Async,
+    )]);
     parent.fence(cx, "parent");
-    state.cmd_ok(cx, settle_cmd());
+    state.cmd_ok(cx, cmd::settle("parent"));
     assert!(matches!(parent.next_command(cx), SessionCommand::Shutdown));
     let settled = |cx: &TestAppContext, id: &str| cx.seen().session(id).unwrap().is_settled();
     assert!(settled(cx, "parent") && cx.seen().session("parent").unwrap().unsettled_at.is_none());
@@ -449,9 +438,7 @@ fn manual_settlement_is_thread_local_and_waits_for_the_queue_and_the_user() {
     );
     assert!(settled(cx, "parent"));
     for cmd in [
-        Command::ArchiveSession {
-            session_id: "parent".into(),
-        },
+        cmd::archive("parent"),
         Command::UnarchiveSession {
             session_id: "parent".into(),
         },
@@ -594,38 +581,6 @@ fn a_report_reopens_only_its_lead_and_never_reaches_an_archived_or_deleted_one()
 }
 
 #[test]
-fn manual_settle_waits_for_the_harness_background_work() {
-    let cx = &mut TestAppContext::default();
-    let (_store, state, _providers, provider) = played_thread(
-        cx,
-        "settle-background-work",
-        "shell",
-        ProviderKind::ClaudeCode,
-    );
-    state.subscribe(cx, Topic::Index);
-    provider.play([
-        AgentEvent::BackgroundTasksChanged { count: 1 },
-        completed_turn("turn"),
-    ]);
-    provider.fence(cx, "shell");
-    let activity = cx.seen().activity("shell").unwrap();
-    assert!(!activity.working && activity.settle_blocked);
-    let settle = || Command::SettleSession {
-        session_id: "shell".into(),
-    };
-    assert_eq!(state.cmd_err_code(cx, settle()), "thread_busy");
-    assert!(
-        !cx.seen().session("shell").unwrap().is_settled()
-            && next_command(&provider.commands).is_err()
-    );
-
-    provider.play([AgentEvent::BackgroundTasksChanged { count: 0 }]);
-    provider.fence(cx, "shell");
-    state.cmd_ok(cx, settle());
-    cx.run_until_seen(|v| v.session("shell").unwrap().is_settled());
-}
-
-#[test]
 fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
     use tcode_protocol::AgentStatus;
@@ -639,6 +594,9 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         ("lead", None),
         ("worker", Some("lead")),
         ("quitter", Some("lead")),
+        ("archiver", Some("lead")),
+        ("lead2", None),
+        ("worker2", Some("lead2")),
     ] {
         stored_thread(&store, id, ProviderKind::Codex, &gone, |m| {
             m.parent_session_id = parent.map(str::to_owned);
@@ -672,21 +630,34 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
     state.update(cx, |s, _| s.settings.auto_settle_after_days = None);
     state.patch(cx, SettingsPatch::AutoSettleAfterDays(Some(3.0)));
     cx.run_until(|s| {
-        ["lead", "worker", "quitter"]
+        ["lead", "worker", "quitter", "archiver", "lead2", "worker2"]
             .iter()
             .all(|id| s.thread_activity.contains_key(*id))
     });
     state.read(|s| {
-        for id in ["lead", "worker", "quitter"] {
+        for id in ["lead", "worker", "quitter", "archiver", "lead2", "worker2"] {
             assert!(!s.find_meta(id).unwrap().is_settled());
         }
     });
     assert!(children_hold(&activity(&state, "lead")));
+    assert!(children_hold(&activity(&state, "lead2")));
     assert_eq!(
         activity(&state, "worker").agent,
         agent(AgentExecution::Finished, AgentDelivery::AwaitingSettle)
     );
     assert_eq!(activity(&state, "lead").agent, None);
+
+    state.cmd_ok(cx, cmd::archive("archiver"));
+    state.cmd_ok(
+        cx,
+        Command::UnarchiveSession {
+            session_id: "archiver".into(),
+        },
+    );
+    assert_eq!(
+        activity(&state, "archiver").agent,
+        agent(AgentExecution::Cancelled, AgentDelivery::NotDelivered)
+    );
 
     applied(state.control_op(
         cx,
@@ -742,10 +713,13 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         agent(AgentExecution::Finished, AgentDelivery::Settled)
     );
     assert!(!children_hold(&activity(&state, "lead")));
+    state.cmd_ok(cx, cmd::delete("worker2"));
     state.patch(cx, SettingsPatch::AutoSettleAfterDays(Some(2.0)));
     cx.run_until(|s| {
-        s.find_meta("lead")
-            .is_some_and(|m| m.settled_at == Some(stamp / 1000))
+        ["lead", "lead2"].iter().all(|id| {
+            s.find_meta(id)
+                .is_some_and(|m| m.settled_at == Some(stamp / 1000))
+        })
     });
 
     applied(state.control_op(
@@ -764,49 +738,6 @@ fn a_finished_child_holds_its_lead_until_settled_and_cancel_never_delivers() {
         activity(&state, "worker").agent.unwrap().delivery,
         AgentDelivery::Settled
     );
-}
-
-#[test]
-fn an_agent_archived_before_settle_stays_not_delivered_when_restored() {
-    use tcode_core::settlement::{AgentDelivery, AgentExecution};
-
-    let cx = &mut TestAppContext::default();
-    let store = TestStore::new("agent-archived-before-settle");
-    let stamp = cx.now_millis();
-    cx.clock.advance(Duration::from_secs(60));
-    seed_family(
-        &store,
-        &[("lead", None), ("worker", Some("lead"))],
-        stamp,
-        &[
-            ev::turn_started("run"),
-            persisted_assistant_event("report"),
-            completed_turn("run"),
-        ],
-    );
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    let activity = |s: &TestEntity| s.read(|s| s.index_snapshot().summary.activity);
-    assert!(children_hold(&activity(&state)["lead"]));
-    state.cmd_ok(
-        cx,
-        Command::ArchiveSession {
-            session_id: "worker".into(),
-        },
-    );
-    assert!(!children_hold(&activity(&state)["lead"]));
-    state.cmd_ok(
-        cx,
-        Command::UnarchiveSession {
-            session_id: "worker".into(),
-        },
-    );
-    let act = activity(&state);
-    let w = act["worker"].agent.unwrap();
-    assert_eq!(
-        (w.execution, w.delivery),
-        (AgentExecution::Cancelled, AgentDelivery::NotDelivered)
-    );
-    assert!(!children_hold(&act["lead"]));
 }
 
 #[test]
@@ -863,12 +794,7 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
 
     state.patch(cx, SettingsPatch::AutoSettleAfterDays(Some(3.0)));
     assert!(!cx.seen().session("lead").unwrap().is_settled());
-    state.cmd_ok(
-        cx,
-        Command::SettleSession {
-            session_id: "worker".into(),
-        },
-    );
+    state.cmd_ok(cx, cmd::settle("worker"));
     assert!(matches!(worker.next_command(cx), SessionCommand::Shutdown));
     let mirror = |s: &str| cx.seen().mirror(s).unwrap().id.clone();
     let (wm, im) = (mirror("spawn-worker"), mirror("spawn-independent"));
@@ -970,12 +896,7 @@ fn pinning_promotes_and_exempts_until_a_settle_unpins() {
             (None, &None, Some(SettledOverride::Active), stamp / 1000)
         );
     });
-    state.cmd_ok(
-        cx,
-        Command::SettleSession {
-            session_id: "idle".into(),
-        },
-    );
+    state.cmd_ok(cx, cmd::settle("idle"));
     state.read(|s| {
         let i = s.find_meta("idle").unwrap();
         assert!(i.is_settled() && i.pinned_at.is_none());
@@ -1062,39 +983,6 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
     assert_eq!(activity.len(), metas.len());
     assert!(activity.values().all(|a| a.failed));
     restarted.shutdown();
-}
-
-#[test]
-fn deleting_the_last_child_releases_its_leads_automatic_settlement() {
-    let store = TestStore::new("deleted-child-settlement");
-    let clock = test_clock();
-    let stamp = clock.host_clock().unix_millis();
-    clock.advance(Duration::from_secs(10 * 86_400));
-    seed_family(
-        &store,
-        &[("lead", None), ("worker", Some("lead"))],
-        stamp,
-        &[completed_turn("finished")],
-    );
-    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
-    let snapshot = host.next_snapshot();
-    assert!(children_hold(&snapshot.summary.activity["lead"]));
-    assert!(
-        !snapshot
-            .sessions
-            .iter()
-            .find(|m| m.id == "lead")
-            .unwrap()
-            .is_settled()
-    );
-    host.link
-        .command_blocking(Command::DeleteSession {
-            session_id: "worker".into(),
-            remove_worktree: false,
-        })
-        .unwrap();
-    host.wait_settled("lead", stamp / 1000);
-    host.shutdown();
 }
 
 #[test]

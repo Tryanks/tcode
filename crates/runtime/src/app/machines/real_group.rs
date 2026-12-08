@@ -140,6 +140,17 @@ impl Drop for Machine {
     }
 }
 
+pub(super) fn pair_group(desk: &Machine, laptop: &Machine) {
+    desk.group(GroupAction::Create {
+        name: "Home".into(),
+    });
+    let link = desk.endpoint.as_ref().unwrap().new_invitation().url();
+    laptop.group(GroupAction::Join {
+        link,
+        address: Some("127.0.0.1".into()),
+    });
+}
+
 pub(super) fn config(dir: &Path, name: &str) -> HostConfig {
     HostConfig {
         host_name: name.into(),

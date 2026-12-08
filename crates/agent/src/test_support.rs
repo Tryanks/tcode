@@ -179,7 +179,8 @@ pub mod ev {
 
     use crate::{
         AgentEvent, ApprovalKind, ApprovalOption, ApprovalOptionKind, ApprovalRequest, DeltaKind,
-        ModelSpec, OptionSelection, ThreadItem, TurnStatus,
+        ModelSpec, OptionDescriptor, OptionRole, OptionSelection, ThreadItem, TurnStatus,
+        UserInputDelivery,
     };
 
     pub fn turn_started(id: &str) -> AgentEvent {
@@ -258,6 +259,38 @@ pub mod ev {
             display_name: id.into(),
             is_default,
             options: Vec::new(),
+        }
+    }
+
+    pub fn warn(message: &str) -> AgentEvent {
+        AgentEvent::Warning {
+            message: message.into(),
+        }
+    }
+
+    pub fn ask(id: &str, parent: Option<&str>, delivery: UserInputDelivery) -> AgentEvent {
+        AgentEvent::UserInputRequested {
+            request_id: id.into(),
+            parent_item_id: parent.map(str::to_owned),
+            questions: Vec::new(),
+            delivery,
+        }
+    }
+
+    pub fn bool_opt(
+        id: &str,
+        label: &str,
+        default_value: bool,
+        role: OptionRole,
+    ) -> OptionDescriptor {
+        OptionDescriptor::Boolean {
+            id: id.into(),
+            label: label.into(),
+            default_value,
+            role,
+            apply: Default::default(),
+            recommended: None,
+            permissive: None,
         }
     }
 }

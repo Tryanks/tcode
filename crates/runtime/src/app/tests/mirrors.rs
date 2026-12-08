@@ -45,60 +45,6 @@ fn only_a_new_item_publishes_a_threads_latest_activity() {
 }
 
 #[test]
-fn a_native_subagents_activity_is_published_on_its_mirror() {
-    use tcode_core::session::LatestActivity;
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-mirror-activity");
-    stored_thread(
-        &test_store,
-        "lead",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("lead"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    state.subscribe(cx, Topic::Index);
-    let provider = first_turn(&state, cx, &providers, "lead", 0);
-    provider.play([ev::started(item::subagent(
-        "spawn",
-        None,
-        "explorer",
-        "Audit",
-        ItemStatus::InProgress,
-    ))]);
-    cx.run_until_seen(|v| v.mirror("spawn").is_some());
-    let mirror = cx.seen().mirror("spawn").unwrap().id.clone();
-    provider.play([ev::started(item::with_parent(
-        item::cmd("child", "ls", ItemStatus::InProgress),
-        "spawn",
-    ))]);
-    let ls = Some(LatestActivity::Command { text: "ls".into() });
-    cx.run_until_seen(|v| v.activity(&mirror).unwrap().latest_activity == ls);
-    assert_eq!(
-        cx.seen().activity("lead").unwrap().latest_activity,
-        Some(LatestActivity::Subagent {
-            description: "Audit".into()
-        })
-    );
-
-    provider.play([ev::completed(item::subagent(
-        "spawn",
-        None,
-        "explorer",
-        "Audit",
-        ItemStatus::Completed,
-    ))]);
-    cx.run_until_seen(|v| {
-        has_record(
-            v,
-            "lead",
-            |e| matches!(e, AgentEvent::ItemCompleted(i) if i.id == "spawn"),
-        )
-    });
-    assert_eq!(cx.seen().activity(&mirror).unwrap().latest_activity, None);
-}
-
-#[test]
 fn a_native_subagents_request_is_named_on_its_lead_until_answered() {
     use tcode_protocol::{AskingKind, SubagentAsking};
     let cx = &mut TestAppContext::default();
@@ -200,33 +146,8 @@ fn a_native_subagents_request_is_named_on_its_lead_until_answered() {
 }
 
 #[test]
-fn a_turn_left_open_in_the_log_reports_no_activity() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-stale-activity");
-    stored_thread(
-        &test_store,
-        "stale",
-        ProviderKind::Codex,
-        &test_store.root().join("stale"),
-        |_| {},
-    );
-    for (ts, event) in [
-        ev::turn_started("turn"),
-        ev::started(item::reasoning("thought", "")),
-    ]
-    .iter()
-    .enumerate()
-    {
-        test_store.append_event("stale", ts as u64, event).unwrap();
-    }
-    let (state, _providers) = played_host(cx, &test_store);
-    state.subscribe(cx, Topic::Index);
-    state.open(cx, "stale");
-    assert_eq!(cx.seen().activity("stale").unwrap().latest_activity, None);
-}
-
-#[test]
 fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
+    use tcode_core::session::LatestActivity;
     let cx = &mut TestAppContext::default();
     let test_store = TestStore::new("tcode-native-subagent-mirror-test");
     stored_thread(
@@ -276,6 +197,21 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
     assert_eq!(mirror.model.as_deref(), Some("gpt-test"));
     state.open(cx, &mirror.id);
 
+    provider.play([ev::started(item::with_parent(
+        item::cmd("child-cmd", "ls", ItemStatus::InProgress),
+        "spawn-1",
+    ))]);
+    cx.run_until_seen(|v| {
+        v.activity(&mirror.id).unwrap().latest_activity
+            == Some(LatestActivity::Command { text: "ls".into() })
+    });
+    assert_eq!(
+        cx.seen().activity("parent").unwrap().latest_activity,
+        Some(LatestActivity::Subagent {
+            description: "Inspect event routing and report".into()
+        })
+    );
+
     provider.play([spawn(
         "Inspect event routing",
         ItemStatus::InProgress,
@@ -315,6 +251,10 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
     };
     assert!(answer(&cx.seen().timeline(&mirror.id)));
     assert!(!cx.seen().status(&mirror.id).activity.turn_running);
+    assert_eq!(
+        cx.seen().activity(&mirror.id).unwrap().latest_activity,
+        None
+    );
     let parent = cx.seen().timeline("parent");
     assert!(!answer(&parent));
     assert!(parent.entries.iter().any(|e| matches!(&e.content, EntryContent::Item(ItemContent::Subagent { status: ItemStatus::Completed, summary: Some(s), .. }) if s == "routing verified")));
@@ -606,6 +546,10 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
             item::assistant("toolu_grandchild_2:msg:0", "Fetching pricing."),
             "toolu_grandchild_2",
         )),
+        ev::completed(item::with_parent(
+            item::assistant("toolu_orphan:msg:0", "working"),
+            "toolu_orphan",
+        )),
         AgentEvent::SessionClosed { reason: None },
     ]);
     cx.run_until_seen(|v| {
@@ -619,7 +563,14 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
         .cloned()
         .expect("second grandchild mirror");
     assert_eq!(second.parent_session_id.as_deref(), Some(child_id.as_str()));
+    let orphan = cx
+        .seen()
+        .mirror("toolu_orphan")
+        .cloned()
+        .expect("unknown-parent mirror");
+    assert_eq!(orphan.title, "subagent");
     state.open(cx, &second.id);
+    state.open(cx, &orphan.id);
     let records = cx.seen().records(&grandchild.id);
     assert!(
         matches!(&records.first().unwrap().event, AgentEvent::TurnStarted { turn_id } if turn_id == "toolu_grandchild")
@@ -634,44 +585,14 @@ fn nested_subagent_items_open_a_titled_mirror_under_the_child_mirror_and_close_i
     assert!(
         matches!(&cx.seen().records(&second.id).last().unwrap().event, AgentEvent::TurnCompleted { turn_id, status: TurnStatus::Interrupted, .. } if turn_id == "toolu_grandchild_2")
     );
+    assert!(
+        matches!(&cx.seen().records(&orphan.id).last().unwrap().event, AgentEvent::TurnCompleted { turn_id, status: TurnStatus::Interrupted, .. } if turn_id == "toolu_orphan")
+    );
     assert!(cx.seen().records(&child_id).iter().all(|s| match &s.event {
         AgentEvent::ItemStarted(i) | AgentEvent::ItemUpdated(i) | AgentEvent::ItemCompleted(i) =>
             i.parent_item_id.is_none(),
         _ => true,
     }));
-}
-
-#[test]
-fn unknown_parent_mirror_closes_when_the_parent_session_closes() {
-    let cx = &mut TestAppContext::default();
-    let test_store = TestStore::new("tcode-unknown-parent-native-mirror");
-    stored_thread(
-        &test_store,
-        "parent",
-        ProviderKind::ClaudeCode,
-        &test_store.root().join("parent"),
-        |_| {},
-    );
-    let (state, providers) = played_host(cx, &test_store);
-    state.subscribe(cx, Topic::Index);
-    let provider = first_turn(&state, cx, &providers, "parent", 0);
-    provider.play([ev::completed(item::with_parent(
-        item::assistant("toolu_orphan:msg:0", "working"),
-        "toolu_orphan",
-    ))]);
-    cx.run_until_seen(|v| v.mirror("toolu_orphan").is_some());
-    let mirror = cx.seen().mirror("toolu_orphan").unwrap().clone();
-    assert_eq!(mirror.title, "subagent");
-    provider.play([AgentEvent::SessionClosed { reason: None }]);
-    cx.run_until_seen(|v| {
-        has_record(v, "parent", |e| {
-            matches!(e, AgentEvent::SessionClosed { .. })
-        })
-    });
-    state.open(cx, &mirror.id);
-    assert!(
-        matches!(&cx.seen().records(&mirror.id).last().unwrap().event, AgentEvent::TurnCompleted { turn_id, status: TurnStatus::Interrupted, .. } if turn_id == "toolu_orphan")
-    );
 }
 
 #[test]

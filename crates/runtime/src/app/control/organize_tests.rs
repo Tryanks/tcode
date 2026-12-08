@@ -186,47 +186,13 @@ fn update_threads_previews_then_settles_with_its_real_side_effects() {
 }
 
 #[test]
-fn follow_up_carries_the_hosts_time_and_keeps_it_when_set_again() {
-    let store = TestStore::new("tcode-control-follow-up-since");
-    store.upsert_meta(&thread("follow", store.root())).unwrap();
-    let cx = &mut TestAppContext::default();
-    let state = cx.new_entity(TestClientState::new((*store).clone()));
-    state.subscribe(cx, Topic::Index);
-    let added = cx.now_secs();
-    let follow_up = |note: Option<&str>| Command::SetFollowUp {
-        session_id: "follow".into(),
-        on: true,
-        note: note.map(Into::into),
-    };
-    state.dispatch_command(cx, 1, follow_up(None));
-    cx.run_until_parked();
-    cx.clock.advance(Duration::from_secs(3600));
-    state.dispatch_command(cx, 2, follow_up(Some("check the deploy")));
-    cx.run_until_parked();
-    assert_eq!(
-        cx.seen().session("follow").unwrap().follow_up,
-        Some(FollowUp {
-            since: added,
-            note: Some("check the deploy".into())
-        })
-    );
-}
-
-#[test]
 fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     let store = TestStore::new("tcode-control-protections");
     let stamp = test_start_millis();
     for id in ["plain", "follow", "parked"] {
         let mut meta = thread(id, store.root());
-        match id {
-            "follow" => {
-                meta.follow_up = Some(FollowUp {
-                    since: 1,
-                    note: None,
-                })
-            }
-            "parked" => meta.parked_at = Some(1),
-            _ => {}
+        if id == "parked" {
+            meta.parked_at = Some(1);
         }
         store.upsert_meta(&meta).unwrap();
         store
@@ -239,11 +205,27 @@ fn follow_up_parked_and_the_suggest_tier_hold_automatic_settlement() {
     )
     .unwrap();
     let cx = &mut TestAppContext::default();
-    cx.clock.advance(Duration::from_secs(10 * 86_400));
+    let follow_since = cx.now_secs();
+    let follow_up = |note: Option<&str>| Command::SetFollowUp {
+        session_id: "follow".into(),
+        on: true,
+        note: note.map(Into::into),
+    };
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     state.subscribe(cx, Topic::Index);
+    state.dispatch_command(cx, 1, follow_up(None));
+    cx.run_until_parked();
+    cx.clock.advance(Duration::from_secs(10 * 86_400));
+    state.dispatch_command(cx, 2, follow_up(Some("check the deploy")));
     state.update(cx, |s, cx| s.start_activity(cx));
     cx.run_until_parked();
+    assert_eq!(
+        cx.seen().session("follow").unwrap().follow_up,
+        Some(FollowUp {
+            since: follow_since,
+            note: Some("check the deploy".into())
+        })
+    );
     let settled = |cx: &TestAppContext| {
         ["plain", "follow", "parked"].map(|id| cx.seen().session(id).unwrap().is_settled())
     };

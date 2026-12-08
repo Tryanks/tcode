@@ -10,15 +10,12 @@ fn provider_config_options_remove_retired_wire_controls() {
         ProviderKind::Grok,
     );
     provider.play([AgentEvent::ProviderOptions {
-        descriptors: vec![OptionDescriptor::Boolean {
-            id: "thinking".into(),
-            label: "Thinking".into(),
-            default_value: true,
-            role: Default::default(),
-            apply: Default::default(),
-            recommended: None,
-            permissive: None,
-        }],
+        descriptors: vec![ev::bool_opt(
+            "thinking",
+            "Thinking",
+            true,
+            Default::default(),
+        )],
         selections: vec![ev::select("thinking", true)],
     }]);
     cx.run_until_seen(|v| {
@@ -147,6 +144,72 @@ fn native_permission_selection_stays_pending_until_provider_confirmation() {
         }
         assert!(next_command(&played.commands).is_err());
     }
+
+    let cx = &mut TestAppContext::default();
+    let (_ag_store, state, _providers, ag) = played_thread(
+        cx,
+        "tcode-antigravity-full-access",
+        "ag",
+        ProviderKind::Antigravity,
+    );
+    let confirmed = |val: &str| AgentEvent::ProviderOptions {
+        descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
+        selections: vec![ev::select("mode", val)],
+    };
+    let mode_of = |sels: &[OptionSelection]| {
+        sels.iter()
+            .find(|s| s.id == "mode")
+            .map(|s| s.value.clone())
+    };
+    ag.play([confirmed("default")]);
+    ag.fence(cx, "ag");
+    while next_command(&ag.commands).is_ok() {}
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
+    assert!(
+        matches!(ag.next_command(cx), SessionCommand::SetOption { id, value } if id == "mode" && value == serde_json::json!("auto"))
+    );
+    ag.play([confirmed("auto")]);
+    ag.fence(cx, "ag");
+    assert!(!cx.seen().status("ag").options_pending_restart);
+
+    set_option(&state, cx, "ag", "mode", serde_json::json!("full-access"));
+    assert!(next_command(&ag.commands).is_err());
+    ag.play([confirmed("auto")]);
+    ag.fence(cx, "ag");
+    let entering = cx.seen().status("ag").clone();
+    assert_eq!(
+        (
+            mode_of(&entering.provider_option_selections),
+            mode_of(&entering.provider_option_requested_selections),
+            entering.options_pending_restart,
+        ),
+        (
+            Some(serde_json::json!("auto")),
+            Some(serde_json::json!("full-access")),
+            true,
+        )
+    );
+    ag.play([confirmed("full-access")]);
+    ag.fence(cx, "ag");
+    assert!(!cx.seen().status("ag").options_pending_restart);
+
+    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
+    assert!(next_command(&ag.commands).is_err());
+    ag.play([confirmed("full-access")]);
+    ag.fence(cx, "ag");
+    let leaving = cx.seen().status("ag").clone();
+    assert_eq!(
+        (
+            mode_of(&leaving.provider_option_selections),
+            mode_of(&leaving.provider_option_requested_selections),
+            leaving.options_pending_restart,
+        ),
+        (
+            Some(serde_json::json!("full-access")),
+            Some(serde_json::json!("auto")),
+            true,
+        )
+    );
 }
 
 #[test]
@@ -559,15 +622,7 @@ fn a_running_harness_options_are_what_it_reported_or_what_was_sent() {
                 permissive: None,
                 minimum: None,
             },
-            OptionDescriptor::Boolean {
-                id: "thinking".into(),
-                label: "Thinking".into(),
-                default_value: false,
-                role: agent::OptionRole::Thinking,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-            },
+            ev::bool_opt("thinking", "Thinking", false, agent::OptionRole::Thinking),
         ],
         selections: Vec::new(),
     }]);
@@ -630,73 +685,6 @@ fn skill_mentions_use_the_providers_native_invocation() {
     for text in ["$HOME is set", "please $review", "$"] {
         assert_eq!(native_skill_invocation(text.into(), &claude), text);
     }
-}
-
-#[test]
-fn antigravity_full_access_restarts_while_wire_modes_switch_live() {
-    let cx = &mut TestAppContext::default();
-    let (_store, state, _providers, played) = played_thread(
-        cx,
-        "tcode-antigravity-full-access",
-        "ag",
-        ProviderKind::Antigravity,
-    );
-    let confirmed = |val: &str| AgentEvent::ProviderOptions {
-        descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
-        selections: vec![ev::select("mode", val)],
-    };
-    let value_of = |sels: &[OptionSelection]| {
-        sels.iter()
-            .find(|s| s.id == "mode")
-            .map(|s| s.value.clone())
-    };
-
-    played.play([confirmed("default")]);
-    played.fence(cx, "ag");
-    while next_command(&played.commands).is_ok() {}
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
-    assert!(
-        matches!(played.next_command(cx), SessionCommand::SetOption { id, value } if id == "mode" && value == serde_json::json!("auto"))
-    );
-    played.play([confirmed("auto")]);
-    played.fence(cx, "ag");
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    set_option(&state, cx, "ag", "mode", serde_json::json!("full-access"));
-    assert!(next_command(&played.commands).is_err());
-    played.play([confirmed("auto")]);
-    played.fence(cx, "ag");
-    let entering = cx.seen().status("ag").clone();
-    assert_eq!(
-        value_of(&entering.provider_option_selections),
-        Some(serde_json::json!("auto"))
-    );
-    assert_eq!(
-        value_of(&entering.provider_option_requested_selections),
-        Some(serde_json::json!("full-access"))
-    );
-    assert!(entering.options_pending_restart);
-
-    played.play([confirmed("full-access")]);
-    played.fence(cx, "ag");
-    assert!(!cx.seen().status("ag").options_pending_restart);
-
-    set_option(&state, cx, "ag", "mode", serde_json::json!("auto"));
-    assert!(next_command(&played.commands).is_err());
-    played.play([confirmed("full-access")]);
-    played.fence(cx, "ag");
-    let leaving = cx.seen().status("ag").clone();
-    assert_eq!(
-        value_of(&leaving.provider_option_selections),
-        Some(serde_json::json!("full-access"))
-    );
-    assert_eq!(
-        value_of(&leaving.provider_option_requested_selections),
-        Some(serde_json::json!("auto"))
-    );
-    assert!(leaving.options_pending_restart);
 }
 
 #[test]

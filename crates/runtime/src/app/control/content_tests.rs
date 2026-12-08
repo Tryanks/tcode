@@ -142,7 +142,28 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
     target.record(AgentEvent::TurnRetry { retry: None });
     target.meta.resume_cursor = Some(ResumeCursor(json!({ "session_id": "native" })));
 
-    let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
+    let mut target2 = StoredThread::new("target2", "p");
+    target2.turn(
+        1,
+        "Why is the sync test flaky?",
+        "Worker 3 poisons the lock.",
+    );
+    let (prompt2, reply2) = target2.turn(2, "Try a mutex", "Switched to a mutex.");
+    target2.record(AgentEvent::RewindCompleted {
+        checkpoint_id: "cp-2".into(),
+        mode: RewindMode::Conversation,
+        prefill: None,
+        prefill_attachments: Vec::new(),
+        later_history: agent::LaterHistory::HiddenUntilNextSend,
+        files: None,
+        incomplete: None,
+        undo_token: Some("revert".into()),
+    });
+    target2.record(AgentEvent::RewindUndone {
+        checkpoint_id: "cp-2".into(),
+    });
+
+    let (mut cx, state) = host(&store, vec![&mut caller, &mut target, &mut target2]);
     let read_four = |cx: &mut TestAppContext, thread: &str| {
         call(
             &state,
@@ -165,6 +186,18 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
     );
     assert!(entries[2].contains("Working on it."));
     assert!(answer["omitted"].is_string());
+
+    for (anchor, text) in [(prompt2, "Try a mutex"), (reply2, "Switched to a mutex.")] {
+        let answer = call(
+            &state,
+            &mut cx,
+            "read",
+            json!({ "anchors": [format!("target2#{anchor}")] }),
+        );
+        let entries = texts(&answer);
+        assert_eq!(entries.len(), 1, "target2#{anchor}: {answer:#}");
+        assert!(entries[0].contains(text), "target2#{anchor}: {answer:#}");
+    }
 
     let outline = call(&state, &mut cx, "outline", json!({ "thread_id": "target" }));
     let turns = outline["turns"].as_array().unwrap();
@@ -197,47 +230,6 @@ fn original_entries_are_read_by_anchor_after_compaction_rewind_retry_and_fork() 
             .collect::<Vec<_>>(),
         entries.iter().map(|t| unfenced(t)).collect::<Vec<_>>()
     );
-}
-
-#[test]
-fn entries_an_undone_rewind_restores_keep_their_anchors() {
-    let store = TestStore::new("tcode-control-content-undo-anchors");
-    let (mut caller, mut target) = (
-        StoredThread::new("caller", "p"),
-        StoredThread::new("target", "p"),
-    );
-    target.turn(
-        1,
-        "Why is the sync test flaky?",
-        "Worker 3 poisons the lock.",
-    );
-    let (prompt, reply) = target.turn(2, "Try a mutex", "Switched to a mutex.");
-    target.record(AgentEvent::RewindCompleted {
-        checkpoint_id: "cp-2".into(),
-        mode: RewindMode::Conversation,
-        prefill: None,
-        prefill_attachments: Vec::new(),
-        later_history: agent::LaterHistory::HiddenUntilNextSend,
-        files: None,
-        incomplete: None,
-        undo_token: Some("revert".into()),
-    });
-    target.record(AgentEvent::RewindUndone {
-        checkpoint_id: "cp-2".into(),
-    });
-
-    let (mut cx, state) = host(&store, vec![&mut caller, &mut target]);
-    for (anchor, text) in [(prompt, "Try a mutex"), (reply, "Switched to a mutex.")] {
-        let answer = call(
-            &state,
-            &mut cx,
-            "read",
-            json!({ "anchors": [format!("target#{anchor}")] }),
-        );
-        let entries = texts(&answer);
-        assert_eq!(entries.len(), 1, "target#{anchor}: {answer:#}");
-        assert!(entries[0].contains(text), "target#{anchor}: {answer:#}");
-    }
 }
 
 #[test]

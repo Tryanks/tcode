@@ -6,9 +6,9 @@ use tcode_protocol::test_support::{cmd, status_topic};
 use tcode_protocol::{ExternalImportState, ExternalImportStatus, ExternalThread, SourceTool};
 use tcode_traverse::HostMux;
 
-pub(super) fn linked(mux: &HostMux) -> HostLink {
+pub(super) fn linked(mux: &HostMux, principal: Principal) -> HostLink {
     let connection = mux.attach(
-        tcode_protocol::Principal::Full,
+        principal,
         tcode_client::attachment::AttachmentPolicy::network(),
     );
     let link = HostLink::new(connection.to_host, connection.from_host);
@@ -209,12 +209,28 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
             .unwrap_err()
             .contains("no connected client has a preview browser")
     );
-    let laptop = linked(&pipe.mux);
-    let laptop_events = observed_events(&laptop);
+    let (laptop, laptop_events) = pipe.attach(Principal::Full);
     let desk_client = preview_client(&pipe.link, "Desk", true);
     preview_client(&laptop, "Laptop", false);
-    show_here(&pipe.link, &session_id, &desk_client, false);
 
+    let fallback = agent_call(&preview, preview_mcp::PreviewOp::Status);
+    let fallback_req = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
+    watch_session(&laptop, &session_id);
+    let seen = next(&laptop_events, |e| {
+        matches!(
+            e,
+            ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
+        )
+    });
+    assert_eq!(
+        session_replaced(&seen).and_then(|s| s.renderer.clone()),
+        Some(desk_client.clone()),
+        "only the rendering client receives the request"
+    );
+    answer(&pipe.link, fallback_req, serde_json::json!({}));
+    assert!(fallback.recv_blocking().unwrap().is_ok());
+
+    show_here(&pipe.link, &session_id, &desk_client, false);
     let answered = agent_call(
         &preview,
         preview_mcp::PreviewOp::Navigate {
@@ -236,24 +252,15 @@ fn an_agent_preview_request_reaches_only_the_client_rendering_its_thread() {
             url: "http://localhost:5173".into()
         }
     );
-    watch_session(&laptop, &session_id);
-    let seen = next(&laptop_events, |e| {
-        matches!(
-            e,
-            ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
-        )
-    });
-    assert_eq!(
-        session_replaced(&seen).and_then(|s| s.renderer.clone()),
-        Some(desk_client),
-        "only the rendering client receives the request"
-    );
     let json = serde_json::json!({"url":"http://host.lan:5173"});
     answer(&pipe.link, request_id, json.clone());
     assert_eq!(
         answered.recv_blocking().unwrap(),
         Ok(preview_mcp::PreviewReply::Json(json))
     );
+    while let Ok(env) = laptop_events.try_recv() {
+        assert!(!matches!(env.event, ServerEvent::PreviewRequest { .. }));
+    }
 
     pipe.cmd(Command::ShutdownAllAndFlush);
 }
@@ -289,8 +296,7 @@ fn a_preview_call_given_up_is_cancelled_on_the_rendering_client() {
 #[test]
 fn show_here_moves_rendering_and_the_page_with_it() {
     let (pipe, session_id, preview) = preview_fixture();
-    let laptop = linked(&pipe.mux);
-    let laptop_events = observed_events(&laptop);
+    let (laptop, laptop_events) = pipe.attach(Principal::Full);
     let desk_client = preview_client(&pipe.link, "Desk", true);
     let laptop_client = preview_client(&laptop, "Laptop", false);
     show_here(&pipe.link, &session_id, &desk_client, false);
@@ -370,37 +376,9 @@ fn show_here_moves_rendering_and_the_page_with_it() {
 }
 
 #[test]
-fn an_agent_preview_nobody_renders_opens_in_the_host_window_before_a_later_device() {
-    let (pipe, session_id, preview) = preview_fixture();
-    let phone = linked(&pipe.mux);
-    let phone_events = observed_events(&phone);
-    let desk_client = preview_client(&pipe.link, "Desk", true);
-    preview_client(&phone, "Phone", false);
-
-    let answered = agent_call(&preview, preview_mcp::PreviewOp::Status);
-    let req = request_id(pipe.next(|e| matches!(e, ServerEvent::PreviewRequest { .. })));
-    watch_session(&phone, &session_id);
-    let seen = next(&phone_events, |e| {
-        matches!(
-            e,
-            ServerEvent::PreviewRequest { .. } | ServerEvent::PreviewSessionReplaced(_)
-        )
-    });
-    assert_eq!(
-        session_replaced(&seen).and_then(|s| s.renderer.clone()),
-        Some(desk_client),
-        "the phone neither renders the thread nor receives the request"
-    );
-    answer(&pipe.link, req, serde_json::json!({}));
-    assert!(answered.recv_blocking().unwrap().is_ok());
-    pipe.cmd(Command::ShutdownAllAndFlush);
-}
-
-#[test]
 fn user_input_on_the_rendering_page_reaches_the_agent_until_it_snapshots() {
     let (pipe, session_id, preview) = preview_fixture();
-    let laptop = linked(&pipe.mux);
-    let laptop_events = observed_events(&laptop);
+    let (laptop, laptop_events) = pipe.attach(Principal::Full);
     let desk_client = preview_client(&pipe.link, "Desk", true);
     let laptop_client = preview_client(&laptop, "Laptop", false);
     show_here(&pipe.link, &session_id, &desk_client, false);
@@ -609,77 +587,7 @@ fn a_running_import_refuses_another_for_its_project() {
 }
 
 #[test]
-fn import_status_survives_clients_and_gates_new_runs_by_lifecycle() {
-    let (pipe, project_id) = project_fixture();
-    let import_topic = Topic::ExternalImport {
-        project_id: project_id.clone(),
-    };
-    pipe.sub(import_topic.clone());
-    assert!(
-        import_status(
-            &pipe.next(|e| matches!(e, ServerEvent::ExternalImportStatusReplaced { .. }))
-        )
-        .is_none()
-    );
-
-    assert_eq!(
-        pipe.cmd(Command::StartExternalImport {
-            project_id: project_id.clone(),
-            threads: Vec::new()
-        }),
-        CommandResponse::ExternalImportStarted(true)
-    );
-    let finished = pipe.next(|e| {
-        matches!(
-            import_status(e).map(|s| &s.state),
-            Some(ExternalImportState::Finished { .. })
-        )
-    });
-    let run_id = import_status(&finished).unwrap().run_id;
-    assert_eq!(
-        import_status(&finished).unwrap().state,
-        ExternalImportState::Finished {
-            imported: 0,
-            skipped: 0,
-            failed: Vec::new()
-        }
-    );
-
-    let late = linked(&pipe.mux);
-    let late_events = observed_events(&late);
-    late.subscribe(Subscription::new(import_topic)).unwrap();
-    let recovered = next(&late_events, |e| {
-        matches!(e, ServerEvent::ExternalImportStatusReplaced { .. })
-    });
-    assert_eq!(import_status(&recovered).unwrap().run_id, run_id);
-    assert_eq!(
-        import_status(&recovered).unwrap().state,
-        ExternalImportState::Finished {
-            imported: 0,
-            skipped: 0,
-            failed: Vec::new()
-        }
-    );
-
-    assert_eq!(
-        pipe.cmd(Command::StartExternalImport {
-            project_id,
-            threads: Vec::new()
-        }),
-        CommandResponse::ExternalImportStarted(true)
-    );
-    assert_eq!(
-        pipe.cmd(Command::StartExternalImport {
-            project_id: "missing".into(),
-            threads: Vec::new()
-        }),
-        CommandResponse::ExternalImportStarted(false)
-    );
-    pipe.cmd(Command::ShutdownAllAndFlush);
-}
-
-#[test]
-fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnects() {
+fn import_finalizes_the_index_before_finished_and_survives_clients() {
     let (pipe, project_id, _) = project_fixture_over(
         "p4b",
         |store, root| {
@@ -713,11 +621,17 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
         },
     ];
 
-    pipe.sub(Topic::Index);
-    pipe.sub(Topic::ExternalImport {
+    let import_topic = Topic::ExternalImport {
         project_id: project_id.clone(),
-    });
-    pipe.next(|e| matches!(e, ServerEvent::ExternalImportStatusReplaced { .. }));
+    };
+    pipe.sub(Topic::Index);
+    pipe.sub(import_topic.clone());
+    assert!(
+        import_status(
+            &pipe.next(|e| matches!(e, ServerEvent::ExternalImportStatusReplaced { .. }))
+        )
+        .is_none()
+    );
 
     let initiator = pipe.mux.attach(
         tcode_protocol::Principal::Full,
@@ -753,7 +667,7 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
 
     let mut imported_ids = std::collections::HashSet::new();
     let mut profiles = std::collections::BTreeMap::new();
-    loop {
+    let run_id = loop {
         let envelope = super::tests::next_event(&pipe.events, |_| true);
         match &envelope.event {
             ServerEvent::IndexUpsertSession(meta)
@@ -776,12 +690,12 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
                         2,
                         "Finished reached a client before the finalized index"
                     );
-                    break;
+                    break status.run_id;
                 }
             }
             _ => {}
         }
-    }
+    };
     assert_eq!(
         profiles,
         [
@@ -789,6 +703,36 @@ fn import_finalizes_the_index_before_finished_even_after_the_initiator_disconnec
             (Some("claude:thread-b".to_owned()), Some("work".to_owned()))
         ]
         .into()
+    );
+
+    let (late, late_events) = pipe.attach(Principal::Full);
+    late.subscribe(Subscription::new(import_topic)).unwrap();
+    let recovered = next(&late_events, |e| {
+        matches!(e, ServerEvent::ExternalImportStatusReplaced { .. })
+    });
+    let recovered = import_status(&recovered).unwrap();
+    assert_eq!(recovered.run_id, run_id);
+    assert_eq!(
+        recovered.state,
+        ExternalImportState::Finished {
+            imported: 2,
+            skipped: 0,
+            failed: Vec::new()
+        }
+    );
+    assert_eq!(
+        pipe.cmd(Command::StartExternalImport {
+            project_id,
+            threads: Vec::new()
+        }),
+        CommandResponse::ExternalImportStarted(true)
+    );
+    assert_eq!(
+        pipe.cmd(Command::StartExternalImport {
+            project_id: "missing".into(),
+            threads: Vec::new()
+        }),
+        CommandResponse::ExternalImportStarted(false)
     );
     let QueryResponse::ArchivedSessions(after) = pipe.query(Query::ArchivedSessions).unwrap()
     else {
@@ -816,8 +760,7 @@ fn dev_server_process() {
 fn a_remote_client_sees_the_dev_servers_the_host_machine_runs() {
     use std::io::BufRead as _;
     let (pipe, session_id, project) = fixture_with_services(HostServices::default());
-    let phone = linked(&pipe.mux);
-    let events = observed_events(&phone);
+    let (phone, events) = pipe.attach(Principal::Full);
     let executable = std::env::current_exe().unwrap();
     let mut server = tcode_services::process::command(&executable)
         .args([
