@@ -8,13 +8,12 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use core_foundation::base::{CFRelease, CFTypeRef};
+use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
 use core_foundation::mach_port::{
-    CFMachPortCreateRunLoopSource, CFMachPortInvalidate, CFMachPortRef,
+    CFMachPort, CFMachPortCreateRunLoopSource, CFMachPortInvalidate, CFMachPortRef,
 };
 use core_foundation::runloop::{
-    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRef, CFRunLoopRun, CFRunLoopStop,
-    kCFRunLoopCommonModes,
+    CFRunLoop, CFRunLoopAddSource, CFRunLoopRun, kCFRunLoopCommonModes,
 };
 use core_graphics::event::CGEvent;
 use core_graphics::geometry::CGPoint;
@@ -289,9 +288,12 @@ impl TapContext {
     }
 }
 
+/// Holds its own reference to the tap thread's run loop and ports: invalidating
+/// the ports can let that thread return from its run loop and exit, which frees
+/// the run loop and ports it owns before `drop` has finished stopping them.
 pub(super) struct TapRuntime {
-    ports: [CFMachPortRef; 2],
-    run_loop: CFRunLoopRef,
+    ports: [CFMachPort; 2],
+    run_loop: CFRunLoop,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -359,8 +361,8 @@ impl BackgroundActivation {
             target_pid,
             window_id: i64::from(root.window_id),
             runtime: TapRuntime {
-                ports: ready.ports.map(|port| port as CFMachPortRef),
-                run_loop: ready.run_loop as CFRunLoopRef,
+                ports: ready.ports.map(|port| port.0),
+                run_loop: ready.run_loop,
                 thread: Some(thread),
             },
             previous_context,
@@ -392,14 +394,12 @@ impl Drop for BackgroundActivation {
         }
         previous_context.armed.store(false, Ordering::Release);
         target_context.armed.store(false, Ordering::Release);
-        for port in runtime.ports {
-            // SAFETY: each port is a live create-rule event tap owned by the
-            // tap thread and remains live until that thread is joined below.
-            unsafe { CFMachPortInvalidate(port) };
+        for port in &runtime.ports {
+            // SAFETY: runtime holds its own reference to each port, so it is
+            // live even if the tap thread has already released its own.
+            unsafe { CFMachPortInvalidate(port.as_concrete_TypeRef()) };
         }
-        // SAFETY: this is the live dedicated run loop returned by the tap
-        // thread; stopping it is thread-safe and causes the thread to exit.
-        unsafe { CFRunLoopStop(runtime.run_loop) };
+        runtime.run_loop.stop();
         if let Some(thread) = runtime.thread.take()
             && thread.join().is_err()
         {
@@ -409,9 +409,15 @@ impl Drop for BackgroundActivation {
 }
 
 struct TapThreadReady {
-    ports: [usize; 2],
-    run_loop: usize,
+    ports: [SendPort; 2],
+    run_loop: CFRunLoop,
 }
+
+struct SendPort(CFMachPort);
+
+// SAFETY: CFMachPort is a thread-safe Core Foundation object; the
+// core-foundation crate does not mark its wrapper Send.
+unsafe impl Send for SendPort {}
 
 fn run_tap_thread(
     previous_pid: Pid,
@@ -438,30 +444,39 @@ fn run_tap_thread(
         }
     };
 
-    // SAFETY: this runs on the dedicated tap thread and returns that thread's
-    // live run loop, to which the two valid sources are added.
-    let run_loop = unsafe { CFRunLoopGetCurrent() };
+    let run_loop = CFRunLoop::get_current();
     // SAFETY: the run loop, sources, and tap ports are live; common-modes is a
     // static Core Foundation mode constant and enabling a new tap is valid.
     unsafe {
-        CFRunLoopAddSource(run_loop, previous.source, kCFRunLoopCommonModes);
-        CFRunLoopAddSource(run_loop, target.source, kCFRunLoopCommonModes);
+        CFRunLoopAddSource(
+            run_loop.as_concrete_TypeRef(),
+            previous.source,
+            kCFRunLoopCommonModes,
+        );
+        CFRunLoopAddSource(
+            run_loop.as_concrete_TypeRef(),
+            target.source,
+            kCFRunLoopCommonModes,
+        );
         CGEventTapEnable(previous.port, true);
         CGEventTapEnable(target.port, true);
     }
-    if ready
-        .send(Ok(TapThreadReady {
-            ports: [previous.port as usize, target.port as usize],
-            run_loop: run_loop as usize,
-        }))
-        .is_err()
-    {
+    // SAFETY: both ports are live create-rule objects owned by this thread;
+    // the get rule takes a separate reference for the receiving guard.
+    let ports = unsafe {
+        [
+            SendPort(CFMachPort::wrap_under_get_rule(previous.port)),
+            SendPort(CFMachPort::wrap_under_get_rule(target.port)),
+        ]
+    };
+    if ready.send(Ok(TapThreadReady { ports, run_loop })).is_err() {
         release_tap(previous);
         release_tap(target);
         return;
     }
     // SAFETY: the current thread owns this dedicated run loop and runs it
-    // until BackgroundActivation::drop calls CFRunLoopStop.
+    // until BackgroundActivation::drop stops it, or until a wake-up finds both
+    // of its ports invalidated.
     unsafe { CFRunLoopRun() };
     release_tap(previous);
     release_tap(target);
