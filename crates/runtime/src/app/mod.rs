@@ -280,7 +280,7 @@ mod terminals;
 mod test_support;
 #[cfg(test)]
 pub(crate) use test_support::{
-    extract, mcp_call, next_command, next_command_blocking, parse_mcp_reply, rpc,
+    McpClient, extract, next_command, next_command_blocking, parse_mcp_reply,
 };
 #[cfg(test)]
 mod tests;

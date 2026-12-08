@@ -428,102 +428,10 @@ fn has_relay(cx: &TestAppContext) -> bool {
         .any(|entry| matches!(entry.content, EntryContent::ProviderRelay { .. }))
 }
 
-type Launch = (
-    SessionOptions,
-    smol::channel::Receiver<SessionCommand>,
-    smol::channel::Sender<AgentEvent>,
-);
-
-type Launches = Arc<std::sync::Mutex<Vec<Launch>>>;
-
-fn recording_launcher() -> (ProviderLauncher, Launches) {
-    let launches = Arc::new(std::sync::Mutex::new(Vec::<Launch>::new()));
-    let recorded = launches.clone();
-    let launcher = ProviderLauncher(Arc::new(move |provider, options: SessionOptions| {
-        let (commands, command_rx) = smol::channel::unbounded();
-        let (event_tx, events) = smol::channel::unbounded();
-        recorded
-            .lock()
-            .unwrap()
-            .push((options, command_rx, event_tx));
-        Box::pin(async move {
-            Ok(SessionHandle {
-                provider,
-                commands,
-                events,
-                started_anew: false,
-            })
-        })
-    }));
-    (launcher, launches)
-}
-
-fn acked(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    command: Command,
-) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-    through_pipe(
-        state,
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Command(command),
-    )
-    .into_iter()
-    .find_map(|message| match message {
-        HostMessage::Ack { id: acked, result } if acked == id => Some(result),
-        _ => None,
-    })
-    .unwrap()
-}
-
-fn next_turn(
-    cx: &mut TestAppContext,
-    launches: &Launches,
-    launch: usize,
-) -> (u64, String, smol::channel::Sender<AgentEvent>) {
-    loop {
-        cx.run_until(|_| {
-            launches
-                .lock()
-                .unwrap()
-                .get(launch)
-                .is_some_and(|launch| !launch.1.is_empty())
-        });
-        let launches = launches.lock().unwrap();
-        let (_, commands, events) = &launches[launch];
-        match next_command(commands) {
-            Ok(SessionCommand::SendTurn {
-                delivery_id, text, ..
-            }) => return (delivery_id, text, events.clone()),
-            Err(smol::channel::TryRecvError::Empty) => {}
-            other => panic!("expected SendTurn, got {other:?}"),
-        }
-    }
-}
-
-fn next_worktree_answer(
-    cx: &mut TestAppContext,
-    launches: &Launches,
-    launch: usize,
-) -> (String, agent::WorktreeAnswer) {
-    loop {
-        cx.run_until(|_| !launches.lock().unwrap()[launch].1.is_empty());
-        match next_command(&launches.lock().unwrap()[launch].1) {
-            Ok(SessionCommand::RespondWorktree { request_id, answer }) => {
-                return (request_id, answer);
-            }
-            Err(smol::channel::TryRecvError::Empty) => {}
-            other => panic!("expected RespondWorktree, got {other:?}"),
-        }
-    }
-}
-
 struct AccountSwitch {
     _store: TestStore,
     state: TestEntity,
-    launches: Launches,
+    providers: Providers,
     session_id: String,
     default_home: PathBuf,
     work_home: PathBuf,
@@ -540,10 +448,10 @@ impl AccountSwitch {
         std::fs::create_dir_all(&cwd).unwrap();
         let project = Project::from_root(cwd.clone());
         store.upsert_project(&project).unwrap();
-        let (launcher, launches) = recording_launcher();
+        let providers = Providers::default();
         let binary = Some(store.root().join("no-claude"));
         let mut host = TestClientState::new((*store).clone());
-        host.set_provider_launcher(launcher);
+        host.set_provider_launcher(providers.launcher());
         let builtin = host.settings.provider_mut(ProviderKind::ClaudeCode);
         builtin.home_path = Some(default_home.clone());
         builtin.binary_path = binary.clone();
@@ -576,28 +484,27 @@ impl AccountSwitch {
         let state = cx.new_entity(host);
 
         let session_id = extract!(
-            acked(
-                &state,
+            state.cmd_ok(
                 cx,
-                1,
                 Command::StartDraft {
                     project_id: project.id.clone(),
                     cwd,
                 },
             ),
-            Ok(CommandResponse::SessionId(Some(session_id))) => session_id
+            CommandResponse::SessionId(Some(session_id)) => session_id
         );
         let switch = Self {
             _store: store,
             state,
-            launches,
+            providers,
             session_id,
             default_home,
             work_home,
         };
-        switch.select(cx, 2, None).unwrap();
-        switch.send(cx, 3, "plan the release").unwrap();
-        let (delivery_id, _, events) = next_turn(cx, &switch.launches, 0);
+        switch.select(cx, None).unwrap();
+        switch.send(cx, "plan the release").unwrap();
+        let p0 = switch.providers.started(cx, 0);
+        let (delivery_id, _) = p0.next_turn(cx);
         if on_disk {
             let p = CLI_PROJECT_DIR;
             write_files(
@@ -639,20 +546,17 @@ impl AccountSwitch {
                 ],
             );
         }
-        switch.run_turn(cx, &events, delivery_id, "Tag v1 on Friday.");
+        switch.run_turn(cx, &p0, delivery_id, "Tag v1 on Friday.");
         switch
     }
 
     fn select(
         &self,
         cx: &mut TestAppContext,
-        id: u64,
         profile_id: Option<&str>,
     ) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-        acked(
-            &self.state,
+        self.state.command(
             cx,
-            id,
             Command::SetActiveModel {
                 session_id: self.session_id.clone(),
                 provider: ProviderKind::ClaudeCode,
@@ -665,54 +569,27 @@ impl AccountSwitch {
     fn send(
         &self,
         cx: &mut TestAppContext,
-        id: u64,
         text: &str,
     ) -> Result<CommandResponse, tcode_protocol::ProtocolError> {
-        acked(
-            &self.state,
+        self.state.command(
             cx,
-            id,
-            Command::SendTurn {
-                session_id: self.session_id.clone(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
+            tcode_protocol::test_support::cmd::send(&self.session_id, text),
         )
     }
 
-    fn run_turn(
-        &self,
-        cx: &mut TestAppContext,
-        events: &smol::channel::Sender<AgentEvent>,
-        delivery_id: u64,
-        answer: &str,
-    ) {
-        for event in [
+    fn run_turn(&self, cx: &mut TestAppContext, provider: &Played, delivery_id: u64, answer: &str) {
+        let turn_id = format!("turn-{delivery_id}");
+        provider.play([
             AgentEvent::SessionStarted {
                 provider_session_id: "native-1".into(),
                 resume: agent::ResumeCursor(serde_json::json!({ "session_id": "native-1" })),
                 model: None,
             },
             AgentEvent::TurnAccepted { delivery_id },
-            AgentEvent::TurnStarted {
-                turn_id: format!("turn-{delivery_id}"),
-            },
-            AgentEvent::ItemCompleted(ThreadItem {
-                id: format!("assistant-{delivery_id}"),
-                parent_item_id: None,
-                content: ItemContent::AssistantMessage {
-                    text: answer.into(),
-                    summarized: false,
-                },
-            }),
-            AgentEvent::TurnCompleted {
-                turn_id: format!("turn-{delivery_id}"),
-                status: TurnStatus::Completed,
-                usage: None,
-            },
-        ] {
-            events.try_send(event).unwrap();
-        }
+            ev::turn_started(&turn_id),
+            ev::assistant(&format!("assistant-{delivery_id}"), answer),
+            ev::turn_done(&turn_id),
+        ]);
         let session_id = self.session_id.clone();
         cx.run_until(|state| {
             state
@@ -721,10 +598,13 @@ impl AccountSwitch {
         });
     }
 
-    fn launched(&self, launch: usize) -> (Option<PathBuf>, Option<agent::ResumeCursor>) {
-        let launches = self.launches.lock().unwrap();
-        let options = &launches[launch].0;
-        (options.launch_env.home.clone(), options.resume.clone())
+    fn launched(
+        &self,
+        cx: &mut TestAppContext,
+        launch: usize,
+    ) -> (Option<PathBuf>, Option<agent::ResumeCursor>) {
+        let opts = self.providers.started(cx, launch).options;
+        (opts.launch_env.home, opts.resume)
     }
 
     fn relays(&self) -> Vec<Option<String>> {
@@ -787,43 +667,6 @@ fn stored_terminal_thread(store: &SessionStore) -> String {
     let meta = SessionMeta::new(ProviderKind::Codex, cwd, None);
     store.upsert_meta(&meta).unwrap();
     meta.id
-}
-
-fn session_status_topic(session_id: &str) -> Subscription {
-    Subscription::new(Topic::SessionStatus {
-        session_id: session_id.to_owned(),
-    })
-}
-
-fn load_conversation(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    session_id: &str,
-) -> SessionStatus {
-    state.deliver(
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Subscribe(session_status_topic(session_id)),
-    );
-    cx.run_until_sent(|message| match message {
-        HostMessage::Event(EventEnvelope {
-            request_id: Some(reply),
-            event: ServerEvent::SessionStatusReplaced(status),
-            ..
-        }) if *reply == id => Some(status.as_ref().clone()),
-        _ => None,
-    })
-    .0
-}
-
-fn leave_conversation(state: &TestEntity, cx: &mut TestAppContext, id: u64, session_id: &str) {
-    state.deliver(
-        cx,
-        id,
-        tcode_protocol::ClientPayload::Unsubscribe(session_status_topic(session_id)),
-    );
-    cx.run_until_parked();
 }
 
 fn open_terminal_drawer(state: &TestEntity, cx: &mut TestAppContext, id: u64, session_id: &str) {
@@ -948,112 +791,6 @@ fn events_reply(state: &AppState, subscription: &Subscription) -> EventEnvelope 
     }
 }
 
-fn send_to_host(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    payload: tcode_protocol::ClientPayload,
-) {
-    state.deliver(cx, id, payload);
-}
-
-fn answered(cx: &mut TestAppContext, id: u64) -> Vec<HostMessage> {
-    cx.run_until_sent(|message| {
-        matches!(message, HostMessage::Ack { id: reply, .. } | HostMessage::QueryResult { id: reply, .. } if *reply == id)
-            .then_some(())
-    })
-    .1
-}
-
-fn through_pipe(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    payload: tcode_protocol::ClientPayload,
-) -> Vec<HostMessage> {
-    send_to_host(state, cx, id, payload);
-    answered(cx, id)
-}
-
-fn subscribe_events(session_id: &str, after: Option<u64>) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Subscribe(Subscription {
-        known_index: None,
-        topic: Topic::SessionEvents {
-            session_id: session_id.into(),
-        },
-        after,
-    })
-}
-
-fn unsubscribe_events(session_id: &str) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Unsubscribe(Subscription::new(Topic::SessionEvents {
-        session_id: session_id.into(),
-    }))
-}
-
-fn history_page(session_id: &str, before: u64) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Query(tcode_protocol::Query::SessionHistoryPage {
-        session_id: session_id.into(),
-        before,
-        limit: 200,
-    })
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Window {
-    from: u64,
-    end: u64,
-    records: Vec<StoredEvent>,
-    total: u64,
-    total_turns: u64,
-}
-
-fn window_of(event: &ServerEvent) -> Option<Window> {
-    match event {
-        ServerEvent::SessionSnapshot {
-            from,
-            end,
-            records,
-            total,
-            total_turns,
-            ..
-        } => Some(Window {
-            from: *from,
-            end: *end,
-            records: records.clone(),
-            total: *total,
-            total_turns: *total_turns,
-        }),
-        _ => None,
-    }
-}
-
-fn window_reply(messages: &[HostMessage], id: u64) -> Window {
-    messages
-        .iter()
-        .find_map(|message| match message {
-            HostMessage::Event(EventEnvelope {
-                request_id: Some(request),
-                event,
-                ..
-            }) if *request == id => window_of(event),
-            _ => None,
-        })
-        .expect("a window answers the subscription")
-}
-
-fn query_reply(messages: &[HostMessage], id: u64) -> QueryResponse {
-    messages
-        .iter()
-        .find_map(|message| match message {
-            HostMessage::QueryResult { id: reply, result } if *reply == id => {
-                Some(result.clone().expect("query succeeds"))
-            }
-            _ => None,
-        })
-        .expect("the query is answered")
-}
-
 fn open_stored_session(store: &SessionStore, id: &str) -> SessionMeta {
     let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, store.root().clone(), None);
     meta.id = id.into();
@@ -1061,109 +798,57 @@ fn open_stored_session(store: &SessionStore, id: &str) -> SessionMeta {
     meta
 }
 
-fn next_host_event(events: &async_channel::Receiver<EventEnvelope>) -> EventEnvelope {
-    events
-        .recv_blocking()
-        .expect("the host publishes the lifecycle change before it stops")
-}
-
 fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: bool) {
     let test_store = TestStore::new("tcode-gone-mid-turn-test");
-    let cwd = test_store.root().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
-    let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, cwd, None);
-    meta.id = "thread".into();
-    let work = [
-        AgentEvent::TurnStarted {
-            turn_id: "turn-1".into(),
-        },
-        AgentEvent::ItemStarted(ThreadItem {
-            id: "build".into(),
-            parent_item_id: None,
-            content: ItemContent::CommandExecution {
-                command: "make".into(),
-                input: Vec::new(),
-                output: String::new(),
-                exit_code: None,
-                status: ItemStatus::InProgress,
-            },
-        }),
-    ];
+    stored_thread(
+        &test_store,
+        "thread",
+        ProviderKind::ClaudeCode,
+        &test_store.root().join("project"),
+        |_| {},
+    );
+    let build = ev::started(item::cmd("build", "make", ItemStatus::InProgress));
     let stopped = test_clock().host_clock().unix_millis();
-    test_store.upsert_meta(&meta).unwrap();
     if restarted {
         let cx = &mut TestAppContext::default();
         let (state, providers) = played_host(cx, &test_store);
         state.open(cx, "thread");
         state.send(cx, "thread", "Do the task");
-        let provider = providers.started(cx, 0);
-        provider.start_turn(cx, "turn-1");
-        provider.play([work[1].clone()]);
-        provider.fence(cx, "thread");
+        let p = providers.started(cx, 0);
+        p.start_turn(cx, "turn-1");
+        p.play([build.clone()]);
+        p.fence(cx, "thread");
         assert_eq!(cx.now_millis(), stopped);
     }
-    let scripted = scripted_provider(ProviderKind::ClaudeCode);
-    let commands = scripted.commands.clone();
     let mut cx = TestAppContext::default();
     cx.clock.advance(Duration::from_secs(3_600));
-    let state = cx.new_entity({
-        let mut state = TestClientState::new((*test_store).clone());
-        state.set_provider_launcher(scripted.launcher);
-        state
-    });
-    state.update(&mut cx, |state, cx| state.select_session("thread", cx));
-    cx.run_until(|state| {
-        !restarted
-            || state
-                .resident("thread")
-                .is_some_and(|session| !session.timeline.turns.is_empty())
-    });
-    let send = |cx: &mut TestAppContext, id, text: &str, turn: usize| {
-        state.dispatch_command(
-            cx,
-            id,
-            Command::SendTurn {
-                session_id: "thread".into(),
-                text: text.into(),
-                attachment_paths: Vec::new(),
-            },
-        );
-        let SessionCommand::SendTurn { delivery_id, .. } = cx.run_until_command(&commands) else {
-            panic!("expected the message to reach the provider")
-        };
-        for event in [
-            AgentEvent::TurnAccepted { delivery_id },
-            AgentEvent::TurnStarted {
-                turn_id: "turn-1".into(),
-            },
-        ] {
-            scripted.events.try_send(event).unwrap();
-        }
-        cx.run_until(|state| {
-            state.resident("thread").is_some_and(|session| {
-                session.timeline.turns.get(turn).is_some_and(|turn| {
-                    turn.running && turn.provider_turn_id.as_deref() == Some("turn-1")
+    let (state, providers) = played_host(&mut cx, &test_store);
+    state.open(&mut cx, "thread");
+    let send =
+        |cx: &mut TestAppContext, text: &str, turn: usize, launch: usize| {
+            state.send(cx, "thread", text);
+            let p = providers.started(cx, launch);
+            p.start_turn(cx, "turn-1");
+            cx.run_until(|state| {
+                state.resident("thread").is_some_and(|session| {
+                    session.timeline.turns.get(turn).is_some_and(|t| {
+                        t.running && t.provider_turn_id.as_deref() == Some("turn-1")
+                    })
                 })
-            })
-        });
-    };
+            });
+            p
+        };
     if !restarted {
-        send(&mut cx, 1, "Do the task", 0);
-        for event in [
-            work[1].clone(),
+        let p = send(&mut cx, "Do the task", 0, 0);
+        p.play([
+            build,
             AgentEvent::SessionClosed {
                 reason: Some("claude exited with exit status: 1".into()),
             },
-        ] {
-            scripted.events.try_send(event).unwrap();
-        }
-        cx.run_until(|state| {
-            state
-                .resident("thread")
-                .is_some_and(|session| matches!(session.runtime, Runtime::Idle))
-        });
+        ]);
+        cx.run_until(|s| matches!(s.resident("thread").unwrap().runtime, Runtime::Idle));
     }
-    send(&mut cx, 2, "continue", 1);
+    let p = send(&mut cx, "continue", 1, usize::from(!restarted));
 
     let turns = |state: &TestEntity| {
         let log = Timeline::fold_stored(&test_store.read_events("thread").unwrap());
@@ -1202,18 +887,11 @@ fn a_message_after_its_process_went_mid_turn_runs_a_turn_of_its_own(restarted: b
             "the abandoned turn ends when its work stopped, not when it was reopened"
         );
     }
-    state.update(&mut cx, |state, cx| state.park_active(cx));
+    state.update(&mut cx, |state, cx| state.host.park_active("thread", cx));
     state.reopen(&mut cx, "thread");
     assert_eq!(turns(&state), running, "coming back ended the turn");
 
-    scripted
-        .events
-        .try_send(AgentEvent::TurnCompleted {
-            turn_id: "turn-1".into(),
-            status: TurnStatus::Completed,
-            usage: None,
-        })
-        .unwrap();
+    p.play([completed_turn("turn-1")]);
     cx.run_until(|state| {
         state
             .resident("thread")
@@ -1264,63 +942,6 @@ fn seed_family(
         for event in events {
             store.append_event(id, ts, event).unwrap();
         }
-    }
-}
-
-struct IndexHost {
-    host: crate::pipe::SpawnedHost,
-    link: tcode_client::HostLink,
-    events: async_channel::Receiver<EventEnvelope>,
-}
-
-impl IndexHost {
-    fn spawn(store: SessionStore, clock: Option<crate::clock::HostClock>) -> Self {
-        let mut services = crate::pipe::HostServices::default();
-        if let Some(c) = clock {
-            services.clock = c;
-        }
-        let host = crate::pipe::spawn_host(store, services).unwrap();
-        let link = host.link();
-        let events = crate::pipe::p4b_tests::observed_events(&link);
-        link.subscribe(Subscription::new(Topic::Index)).unwrap();
-        Self { host, link, events }
-    }
-
-    fn next_snapshot(&self) -> tcode_protocol::IndexSnapshot {
-        loop {
-            if let ServerEvent::IndexSnapshot(snapshot) = next_host_event(&self.events).event {
-                return snapshot;
-            }
-        }
-    }
-
-    fn wait_settled(&self, id: &str, settled_at: u64) {
-        loop {
-            if let ServerEvent::IndexUpsertSession(meta) = next_host_event(&self.events).event
-                && meta.id == id
-                && meta.is_settled()
-            {
-                assert_eq!(meta.settled_at, Some(settled_at));
-                break;
-            }
-        }
-    }
-
-    fn settled_threads(&self) -> tcode_protocol::SessionPage {
-        extract!(
-            smol::block_on(self.link.query(tcode_protocol::Query::SettledSessions {
-                scope: Default::default(),
-                before: None,
-                limit: u32::MAX,
-            })),
-            Ok(QueryResponse::SettledSessions(page)) => page
-        )
-    }
-
-    fn shutdown(self) {
-        self.link.shutdown_blocking().unwrap();
-        self.host.to_host.close();
-        self.host.stopped.recv_blocking().unwrap();
     }
 }
 

@@ -5,6 +5,25 @@ fn start_draft(state: &TestEntity, cx: &mut TestAppContext, name: &str, cwd: Pat
     state.read(|s| s.selected.clone().expect("draft selected"))
 }
 
+fn status_of(state: &TestEntity, cx: &mut TestAppContext, session_id: &str) -> SessionStatus {
+    state.subscribe(
+        cx,
+        Topic::SessionStatus {
+            session_id: session_id.into(),
+        },
+    );
+    cx.seen().status(session_id).clone()
+}
+
+fn leave_status(state: &TestEntity, cx: &mut TestAppContext, session_id: &str) {
+    state.unsubscribe(
+        cx,
+        Topic::SessionStatus {
+            session_id: session_id.into(),
+        },
+    );
+}
+
 #[test]
 fn deleting_a_project_ends_the_terminal_its_draft_left_running() {
     let cx = &mut TestAppContext::default();
@@ -43,11 +62,10 @@ fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
     let id = stored_terminal_thread(&test_store);
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
 
-    load_conversation(&state, cx, 1, &id);
+    status_of(&state, cx, &id);
     open_terminal_drawer(&state, cx, 2, &id);
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        3,
         Command::NewTerminal {
             session_id: id.clone(),
         },
@@ -56,18 +74,17 @@ fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
         s.resident(&id)
             .is_some_and(|t| t.terminal_workspace.terminals.len() == 2)
     });
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        4,
         Command::SetTerminalHeight {
             session_id: id.clone(),
             height: 320.,
         },
     );
-    let left = load_conversation(&state, cx, 5, &id).terminals;
-    leave_conversation(&state, cx, 6, &id);
+    let left = status_of(&state, cx, &id).terminals;
+    leave_status(&state, cx, &id);
 
-    let status = load_conversation(&state, cx, 7, &id);
+    let status = status_of(&state, cx, &id);
     assert!(status.terminal_open);
     assert_eq!(status.terminal_height, 320.);
     assert_eq!(
@@ -86,8 +103,8 @@ fn only_a_running_terminal_reopens_the_drawer_when_its_conversation_loads() {
         left.iter()
             .all(|t| s.terminal_handle(t.id).is_some_and(|h| h.exited()))
     });
-    leave_conversation(&state, cx, 20, &id);
-    let status = load_conversation(&state, cx, 21, &id);
+    leave_status(&state, cx, &id);
+    let status = status_of(&state, cx, &id);
     assert_drawer_closed_without_terminals(&state, &status);
 }
 
@@ -98,30 +115,28 @@ fn closing_the_last_terminal_forgets_the_drawer() {
     let id = stored_terminal_thread(&test_store);
     let state = cx.new_entity(TestClientState::new((*test_store).clone()));
 
-    load_conversation(&state, cx, 1, &id);
+    status_of(&state, cx, &id);
     open_terminal_drawer(&state, cx, 2, &id);
-    state.dispatch_command(
+    state.cmd_ok(
         cx,
-        3,
         Command::SetTerminalHeight {
             session_id: id.clone(),
             height: 320.,
         },
     );
-    let terminal_id = load_conversation(&state, cx, 4, &id).terminals[0].id;
-    state.dispatch_command(
+    let terminal_id = status_of(&state, cx, &id).terminals[0].id;
+    state.cmd_ok(
         cx,
-        5,
         Command::CloseTerminal {
             session_id: id.clone(),
             terminal_id,
         },
     );
-    let status = load_conversation(&state, cx, 6, &id);
+    let status = status_of(&state, cx, &id);
     assert_drawer_closed_without_terminals(&state, &status);
 
-    leave_conversation(&state, cx, 7, &id);
-    let status = load_conversation(&state, cx, 8, &id);
+    leave_status(&state, cx, &id);
+    let status = status_of(&state, cx, &id);
     assert_drawer_closed_without_terminals(&state, &status);
 }
 

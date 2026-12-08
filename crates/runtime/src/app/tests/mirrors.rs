@@ -236,10 +236,7 @@ fn provider_native_subagent_events_create_and_feed_read_only_mirror_session() {
         &test_store.root().join("parent"),
         |m| {
             m.model = Some("gpt-test".into());
-            m.option_selections = vec![OptionSelection {
-                id: "reasoningEffort".into(),
-                value: serde_json::json!("high"),
-            }];
+            m.option_selections = vec![ev::select("reasoningEffort", "high")];
         },
     );
     let (state, providers) = played_host(cx, &test_store);

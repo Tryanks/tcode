@@ -62,10 +62,7 @@ fn a_new_model_is_taken_on_the_running_process() {
     let test_store = TestStore::new("tcode-live-settings-test");
     let (state, _providers, actor) =
         settings_scene(cx, &test_store, "live-settings", 1, "claude-sonnet-4-6");
-    let effort = OptionSelection {
-        id: "reasoningEffort".into(),
-        value: serde_json::json!("low"),
-    };
+    let effort = ev::select("reasoningEffort", "low");
     set_option(
         &state,
         cx,
@@ -362,19 +359,15 @@ fn a_stop_while_the_provider_starts_hands_the_message_back_and_force_quit_ends_t
     );
     cx.run_until_seen(|v| v.status(&session_id).preparing_turn);
 
-    let stopped = through_pipe(
-        &state,
+    let Ok(CommandResponse::Unsent(unsent)) = state.command(
         cx,
-        3,
-        tcode_protocol::ClientPayload::Command(Command::Interrupt {
+        Command::Interrupt {
             session_id: session_id.clone(),
-        }),
-    );
-    assert!(stopped.iter().any(|m| matches!(
-        m,
-        HostMessage::Ack { id: 3, result: Ok(CommandResponse::Unsent(unsent)) }
-            if unsent.len() == 1 && unsent[0].text == "start"
-    )));
+        },
+    ) else {
+        panic!("expected Unsent from interrupt");
+    };
+    assert!(unsent.len() == 1 && unsent[0].text == "start");
     assert!(ended.try_recv().is_err());
     let status = cx.seen().status(&session_id);
     assert!(status.stopping && status.queued_messages.is_empty());

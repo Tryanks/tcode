@@ -254,6 +254,43 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
 }
 
 #[cfg(unix)]
+fn inherited_profile(
+    store: &TestStore,
+    provider: ProviderKind,
+    default_home: PathBuf,
+    binary: &str,
+    name: &str,
+) -> (TestAppContext, TestEntity, PathBuf) {
+    let mut host = TestClientState::new((**store).clone());
+    let cfg = host.settings.provider_mut(provider);
+    cfg.binary_path = Some(store.root().join(binary));
+    cfg.home_path = Some(default_home);
+    let mut cx = TestAppContext::default();
+    let state = cx.new_entity(host);
+    let id = extract!(
+        state.cmd_ok(
+            &mut cx,
+            Command::CreateAccountProfile {
+                provider,
+                name: name.into(),
+                inherit_config: true,
+            },
+        ),
+        CommandResponse::ProfileId(id) => id
+    );
+    let home = store.root().join("profile-homes").join(&id);
+    let profile = state.read(|s| s.settings.resolved_profile(&id).unwrap());
+    assert_eq!(
+        (
+            profile.kind,
+            profile.settings.display_name.as_deref(),
+            profile.settings.home_path.as_ref()
+        ),
+        (provider, Some(name), Some(&home))
+    );
+    (cx, state, home)
+}
+
 #[test]
 fn another_claude_account_inherits_configuration_but_not_the_account() {
     let test_store = TestStore::new("tcode-account-profile-test");
@@ -294,38 +331,23 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
         .unwrap();
     std::os::unix::fs::symlink("..", default.join("skills/review/up")).unwrap();
 
-    let mut host = TestClientState::new((*test_store).clone());
-    let claude = host.settings.provider_mut(ProviderKind::ClaudeCode);
-    claude.binary_path = Some(test_store.root().join("no-claude"));
-    claude.home_path = Some(default);
-    let cx = &mut TestAppContext::default();
-    let state = cx.new_entity(host);
-    let create = |provider| Command::CreateAccountProfile {
-        provider,
-        name: "Claude Personal".into(),
-        inherit_config: true,
-    };
-    assert_eq!(
-        state.cmd_err_code(cx, create(ProviderKind::Pi)),
-        "no_account_login"
+    let (mut cx, state, home) = inherited_profile(
+        &test_store,
+        ProviderKind::ClaudeCode,
+        default,
+        "no-claude",
+        "Claude Personal",
     );
-    let id = extract!(
-        state.cmd_ok(cx, create(ProviderKind::ClaudeCode)),
-        CommandResponse::ProfileId(id) => id
-    );
-    let home = test_store.root().join("profile-homes").join(&id);
-    let profile = state.read(|s| s.settings.resolved_profile(&id).unwrap());
     assert_eq!(
-        (
-            profile.kind,
-            profile.settings.display_name.as_deref(),
-            profile.settings.home_path.as_ref()
+        state.cmd_err_code(
+            &mut cx,
+            Command::CreateAccountProfile {
+                provider: ProviderKind::Pi,
+                name: "Pi".into(),
+                inherit_config: true
+            }
         ),
-        (
-            ProviderKind::ClaudeCode,
-            Some("Claude Personal"),
-            Some(&home)
-        )
+        "no_account_login"
     );
     assert_eq!(
         std::fs::read_to_string(home.join(".claude.json")).unwrap(),
@@ -383,27 +405,12 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
             ("sessions/rollout.jsonl", "{}"),
         ],
     );
-    let mut host = TestClientState::new((*test_store).clone());
-    let codex = host.settings.provider_mut(ProviderKind::Codex);
-    codex.binary_path = Some(test_store.root().join("no-codex"));
-    codex.home_path = Some(default);
-    let cx = &mut TestAppContext::default();
-    let state = cx.new_entity(host);
-    let id = extract!(
-        state.cmd_ok(
-            cx,
-            Command::CreateAccountProfile {
-                provider: ProviderKind::Codex,
-                name: "Codex Work".into(),
-                inherit_config: true,
-            },
-        ),
-        CommandResponse::ProfileId(id) => id
-    );
-    let home = test_store.root().join("profile-homes").join(&id);
-    assert_eq!(
-        state.read(|s| s.settings.resolved_profile(&id).unwrap().settings.home_path),
-        Some(home.clone())
+    let (_, _, home) = inherited_profile(
+        &test_store,
+        ProviderKind::Codex,
+        default,
+        "no-codex",
+        "Codex Work",
     );
     for (copied, contents) in [
         ("config.toml", "model = \"gpt-6\"\n"),

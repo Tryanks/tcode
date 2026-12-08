@@ -1,33 +1,15 @@
 use super::*;
 use crate::app::test_support::*;
-use tcode_protocol::Command;
 
 fn pr_launch_host(
     name: &str,
     provider: ProviderKind,
     cx: &mut TestAppContext,
-) -> (
-    TestStore,
-    mcp_host::Host,
-    crate::app::ScriptedProvider,
-    smol::channel::Receiver<agent::SessionOptions>,
-    TestEntity,
-) {
+) -> (TestStore, mcp_host::Host, Played, TestEntity) {
     let store = TestStore::new(name);
     let mut host = mcp_host::Host::bind().unwrap();
     let server = pull_request_mcp::start(&mut host);
-    let scripted = scripted_provider(provider);
-    let (launched_tx, launched) = smol::channel::unbounded();
-    let inner = scripted.launcher.clone();
-    let launcher = ProviderLauncher(Arc::new(move |kind, options: agent::SessionOptions| {
-        launched_tx.try_send(options.clone()).unwrap();
-        (inner.0)(kind, options)
-    }));
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*store).clone());
-        s.set_provider_launcher(launcher);
-        s
-    });
+    let (state, providers) = played_host(cx, &store);
     state.update(cx, |s, cx| {
         s.pump_pull_request_requests(Some(server), cx);
         let mut meta = SessionMeta::new(provider, PathBuf::from("/tmp/synthetic-checkout"), None);
@@ -36,45 +18,33 @@ fn pr_launch_host(
         s.sessions.push(meta);
         s.select_session("thread", cx);
     });
-    state.dispatch_command(
-        cx,
-        1,
-        Command::SendTurn {
-            session_id: "thread".into(),
-            text: "fix the build".into(),
-            attachment_paths: Vec::new(),
-        },
-    );
-    (store, host, scripted, launched, state)
+    state.send(cx, "thread", "fix the build");
+    let played = providers.started(cx, 0);
+    (store, host, played, state)
 }
 
 #[test]
 fn instructions_reach_the_provider_at_launch_and_no_turn_carries_them() {
     use tcode_protocol::{InjectedChannel, InjectedInstructions};
     let mut cx = TestAppContext::default();
-    let (store, _host, scripted, launched, state) =
+    let (store, _host, played, state) =
         pr_launch_host("tcode-pr-instructions", ProviderKind::ClaudeCode, &mut cx);
-    let SessionCommand::SendTurn {
-        text, delivery_id, ..
-    } = cx.run_until_recv(&scripted.commands)
-    else {
-        panic!("expected a provider delivery")
-    };
+    let (delivery_id, text) = played.next_turn(&mut cx);
     assert_eq!(text, "fix the build");
-    let options = launched.try_recv().unwrap();
     let linking = pull_request::linking_instructions(&pull_request::hosts_in([]));
-    assert_eq!(options.instructions.as_deref(), Some(linking.as_str()));
+    assert_eq!(
+        played.options.instructions.as_deref(),
+        Some(linking.as_str())
+    );
     assert!(
-        options
+        played
+            .options
             .mcp_servers
             .iter()
             .any(|s| s.name == "tcode_pull_requests")
     );
 
-    scripted
-        .events
-        .try_send(AgentEvent::TurnAccepted { delivery_id })
-        .unwrap();
+    played.play([AgentEvent::TurnAccepted { delivery_id }]);
     cx.run_until(|s| {
         s.resident("thread")
             .is_some_and(|t| t.delivery_in_flight.is_none())
@@ -116,10 +86,7 @@ fn instructions_reach_the_provider_at_launch_and_no_turn_carries_them() {
         ]
     );
 
-    scripted
-        .events
-        .try_send(AgentEvent::McpServersNotAttached)
-        .unwrap();
+    played.play([AgentEvent::McpServersNotAttached]);
     cx.run_until(|s| {
         !s.session_status_snapshot("thread")
             .unwrap()
@@ -134,10 +101,10 @@ fn instructions_reach_the_provider_at_launch_and_no_turn_carries_them() {
 #[test]
 fn a_provider_that_keeps_server_instructions_from_its_model_is_given_them() {
     let mut cx = TestAppContext::default();
-    let (_store, _host, scripted, launched, _state) =
+    let (_store, _host, played, _state) =
         pr_launch_host("tcode-pr-server-instructions", ProviderKind::Pi, &mut cx);
-    let _ = cx.run_until_recv(&scripted.commands);
-    let instructions = launched.try_recv().unwrap().instructions.unwrap();
+    let _ = played.next_turn(&mut cx);
+    let instructions = played.options.instructions.unwrap();
     let linking = pull_request::linking_instructions(&pull_request::hosts_in([]));
     assert!(instructions.starts_with(&linking), "{instructions}");
     assert!(
@@ -166,9 +133,11 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     };
     services.start_mcp_servers(false);
     assert_eq!(services.mcp_unavailable, None);
-    let host = crate::pipe::spawn_host((*store).clone(), services).unwrap();
-    let link = host.link();
-    let events = crate::pipe::p4b_tests::observed_events(&link);
+    let pipe = crate::pipe::tests::PipeHost::over(
+        agent::test_support::TempDir::new("pr-tools"),
+        (*store).clone(),
+        services,
+    );
     let mut disclosed_tools: HashMap<String, Option<Vec<(String, String)>>> = HashMap::new();
     let mut disclosed_once = |id: &str, withdrawn: Option<&(String, String)>| loop {
         if let Some(tools) = disclosed_tools.get(id)
@@ -176,7 +145,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
         {
             break tools.clone();
         }
-        let event = events.recv_blocking().unwrap();
+        let event = pipe.events.recv_blocking().unwrap();
         if let Topic::SessionStatus { session_id } = event.topic
             && let tcode_protocol::ServerEvent::SessionStatusReplaced(status) = event.event
         {
@@ -186,22 +155,16 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     let preview = preview_mcp::tool_descriptions().remove(0);
     let visualize = visualize_mcp::tool_descriptions().remove(0);
     for (provider, id) in &threads {
-        link.subscribe(tcode_protocol::Subscription::new(Topic::SessionStatus {
+        pipe.sub(Topic::SessionStatus {
             session_id: id.clone(),
-        }))
-        .unwrap();
+        });
         let tools =
             disclosed_once(id, None).unwrap_or_else(|| panic!("{provider:?}: expected tools"));
         assert!(tools.contains(&preview) && tools.contains(&visualize));
     }
 
     let given = |id: &str| {
-        let cmd = Command::SendTurn {
-            session_id: id.to_owned(),
-            text: "Go".into(),
-            attachment_paths: Vec::new(),
-        };
-        link.command_blocking(cmd).unwrap();
+        pipe.cmd(tcode_protocol::test_support::cmd::send(id, "Go"));
         scripted
             .launches
             .recv_blocking()
@@ -216,10 +179,9 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_PREVIEW.to_owned()));
     assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_VISUALIZE.to_owned()));
 
-    link.command_blocking(Command::PatchSettings {
-        patch: tcode_protocol::SettingsPatch::VisualizeEnabled(false),
-    })
-    .unwrap();
+    pipe.cmd(tcode_protocol::test_support::cmd::patch(
+        tcode_protocol::SettingsPatch::VisualizeEnabled(false),
+    ));
     for id in [first, later] {
         assert!(
             disclosed_once(id, Some(&visualize))
@@ -230,7 +192,7 @@ fn the_agent_tools_are_disclosed_before_the_first_turn_and_follow_their_setting(
     let servers = given(later);
     assert!(servers.contains(&agent::McpRegistration::SERVER_NAME_PREVIEW.to_owned()));
     assert!(!servers.contains(&agent::McpRegistration::SERVER_NAME_VISUALIZE.to_owned()));
-    host.shutdown_blocking().unwrap();
+    pipe.shutdown();
 }
 
 #[test]

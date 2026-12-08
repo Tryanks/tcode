@@ -80,8 +80,9 @@ fn stale_timeline_completion_cannot_land_on_another_session() {
             .unwrap();
     }
     let (state, _providers) = played_host(cx, &test_store);
-    send_to_host(&state, cx, 1, subscribe_events("a", None));
-    send_to_host(&state, cx, 2, unsubscribe_events("a"));
+    let topic = tcode_protocol::test_support::session_topic("a");
+    state.subscribe(cx, topic.clone());
+    state.unsubscribe(cx, topic);
     state.open(cx, "b");
     let texts: Vec<_> = cx
         .seen()

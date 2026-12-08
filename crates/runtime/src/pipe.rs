@@ -845,7 +845,7 @@ fn io_protocol_error(error: std::io::Error) -> ProtocolError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use agent::ProviderKind;
     use agent::test_support::{TempDir, ev, item};
@@ -854,13 +854,13 @@ mod tests {
     use tcode_protocol::test_support::{cmd, session_topic};
     use tcode_traverse::HostMux;
 
-    pub(super) struct PipeHost {
+    pub(crate) struct PipeHost {
         pub(super) dir: TempDir,
         pub(super) store: SessionStore,
         pub(super) host: SpawnedHost,
         pub(super) mux: HostMux,
-        pub(super) link: HostLink,
-        pub(super) events: async_channel::Receiver<EventEnvelope>,
+        pub(crate) link: HostLink,
+        pub(crate) events: async_channel::Receiver<EventEnvelope>,
     }
 
     impl PipeHost {
@@ -882,6 +882,10 @@ mod tests {
         ) -> Self {
             let dir = TempDir::new(prefix);
             let (store, services) = make(dir.path());
+            Self::over(dir, store, services)
+        }
+
+        pub(crate) fn over(dir: TempDir, store: SessionStore, services: HostServices) -> Self {
             let host = spawn_host(store.clone(), services).expect("spawn host");
             let mux = HostMux::new(host.attachments.clone(), host.from_host.clone());
             let link = p4b_tests::linked(&mux);
@@ -896,15 +900,28 @@ mod tests {
             }
         }
 
+        pub(crate) fn from_store(
+            store: SessionStore,
+            clock: Option<crate::clock::HostClock>,
+        ) -> Self {
+            let mut services = HostServices::default();
+            if let Some(clock) = clock {
+                services.clock = clock;
+            }
+            let pipe = Self::over(TempDir::new("index-host"), store, services);
+            pipe.sub(Topic::Index);
+            pipe
+        }
+
         pub(super) fn empty(prefix: &str) -> Self {
             Self::new(prefix, |_, _| {}, HostServices::default())
         }
 
-        pub(super) fn cmd(&self, command: Command) -> CommandResponse {
+        pub(crate) fn cmd(&self, command: Command) -> CommandResponse {
             self.link.command_blocking(command).unwrap()
         }
 
-        pub(super) fn sub(&self, topic: Topic) {
+        pub(crate) fn sub(&self, topic: Topic) {
             self.link.subscribe(Subscription::new(topic)).unwrap();
         }
 
@@ -912,11 +929,41 @@ mod tests {
             next_event(&self.events, |event| predicate(&event.event)).event
         }
 
+        pub(crate) fn next_snapshot(&self) -> tcode_protocol::IndexSnapshot {
+            match self.next(|e| matches!(e, ServerEvent::IndexSnapshot(_))) {
+                ServerEvent::IndexSnapshot(snapshot) => snapshot,
+                _ => unreachable!(),
+            }
+        }
+
+        pub(crate) fn settled_threads(&self) -> tcode_protocol::SessionPage {
+            match self
+                .query(Query::SettledSessions {
+                    scope: Default::default(),
+                    before: None,
+                    limit: u32::MAX,
+                })
+                .unwrap()
+            {
+                QueryResponse::SettledSessions(page) => page,
+                other => panic!("unexpected settled query response: {other:?}"),
+            }
+        }
+
+        pub(crate) fn wait_settled(&self, id: &str, settled_at: u64) {
+            let ServerEvent::IndexUpsertSession(meta) = self.next(
+                |e| matches!(e, ServerEvent::IndexUpsertSession(m) if m.id == id && m.is_settled()),
+            ) else {
+                unreachable!()
+            };
+            assert_eq!(meta.settled_at, Some(settled_at));
+        }
+
         pub(super) fn query(&self, query: Query) -> Result<QueryResponse, ProtocolError> {
             smol::block_on(self.link.query(query))
         }
 
-        pub(super) fn shutdown(self) -> TempDir {
+        pub(crate) fn shutdown(self) -> TempDir {
             self.link.shutdown_blocking().expect("stop host");
             self.host.to_host.close();
             self.host

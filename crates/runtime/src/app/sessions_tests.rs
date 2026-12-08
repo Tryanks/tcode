@@ -6,24 +6,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tcode_core::project::{Project, SessionMeta};
 use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage, ProtocolError,
-    RuntimeError, RuntimeNotification, ServerEvent, Subscription, Topic,
+    ClientPayload, Command, CommandResponse, EventEnvelope, HostMessage, RuntimeError,
+    RuntimeNotification, ServerEvent, Subscription, Topic,
 };
 
 use super::{ProviderLaunchFuture, ProviderLauncher};
-
-fn acked(
-    state: &TestEntity,
-    cx: &mut TestAppContext,
-    id: u64,
-    command: Command,
-) -> (Result<CommandResponse, ProtocolError>, Vec<HostMessage>) {
-    state.dispatch_command(cx, id, command);
-    cx.run_until_sent(|m| match m {
-        HostMessage::Ack { id: acked, result } if *acked == id => Some(result.clone()),
-        _ => None,
-    })
-}
 
 #[test]
 fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
@@ -61,15 +48,19 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
         png,
     };
 
-    let (result, sent) = acked(&state, cx, 1, set(None));
+    let cmd_sent = |cx: &mut TestAppContext, cmd| {
+        cx.drain_outgoing();
+        (state.command(cx, cmd), cx.drain_outgoing())
+    };
+    let (result, sent) = cmd_sent(cx, set(None));
     assert_eq!(
         (result, upserts(&sent), stored()),
         (Ok(CommandResponse::Unit), vec![None], None)
     );
 
     let mut previous = None::<PathBuf>;
-    for id in [2, 3] {
-        let (result, sent) = acked(&state, cx, id, set(Some(png.clone())));
+    for _ in 0..2 {
+        let (result, sent) = cmd_sent(cx, set(Some(png.clone())));
         assert_eq!(result, Ok(CommandResponse::Unit));
         let [Some(ref saved)] = upserts(&sent)[..] else {
             panic!("expected single icon upsert")
@@ -83,7 +74,7 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
         }
     }
 
-    let (result, sent) = acked(&state, cx, 4, set(None));
+    let (result, sent) = cmd_sent(cx, set(None));
     assert_eq!(
         (result, upserts(&sent), stored()),
         (Ok(CommandResponse::Unit), vec![None], None)
@@ -94,18 +85,15 @@ fn set_project_icon_saves_replaces_and_resets_the_managed_override() {
     );
     assert!(source.exists());
 
-    for (id, cmd) in [
-        (
-            5,
-            Command::SetProjectIcon {
-                project_id: "missing".into(),
-                png: Some(png),
-            },
-        ),
-        (6, set(Some(b"broken".to_vec()))),
+    for cmd in [
+        Command::SetProjectIcon {
+            project_id: "missing".into(),
+            png: Some(png),
+        },
+        set(Some(b"broken".to_vec())),
     ] {
-        let (result, sent) = acked(&state, cx, id, cmd);
-        assert!(result.is_err() && upserts(&sent).is_empty(), "{id}");
+        let (result, sent) = cmd_sent(cx, cmd);
+        assert!(result.is_err() && upserts(&sent).is_empty());
     }
     assert!(stored().is_none() && std::fs::read_dir(&icons).unwrap().count() == 0);
 }
@@ -183,7 +171,14 @@ fn a_changed_root_delivers_what_a_missing_directory_left_queued() {
     let moved_to = store.root().join("after");
     std::fs::create_dir_all(&moved_to).unwrap();
 
-    let (result, mut sent) = acked(&state, cx, 1, send("do not lose me"));
+    let (result, sent) = {
+        cx.drain_outgoing();
+        (
+            state.command(cx, send("do not lose me")),
+            cx.drain_outgoing(),
+        )
+    };
+    let mut sent = sent;
     assert_eq!(result, Ok(CommandResponse::Unit));
     cx.run_until(|s| {
         s.resident("thread")

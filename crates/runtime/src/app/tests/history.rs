@@ -16,11 +16,99 @@ fn sub_session(id: &str, after: Option<u64>) -> Subscription {
     }
 }
 
-fn read_item(session_id: &str, item_id: &str) -> tcode_protocol::ClientPayload {
-    tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ReadItemOutput {
+fn raw_msg(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    id: u64,
+    payload: tcode_protocol::ClientPayload,
+    policy: tcode_client::attachment::AttachmentPolicy,
+) {
+    state.update(cx, |s, host_cx| {
+        crate::pipe::handle_client_message(
+            s,
+            host_cx,
+            tcode_protocol::ClientMessage {
+                principal: None,
+                key: None,
+                id,
+                payload,
+            },
+            policy,
+        );
+    });
+}
+
+fn page_q(session_id: &str, before: u64, limit: u32) -> tcode_protocol::Query {
+    tcode_protocol::Query::SessionHistoryPage {
+        session_id: session_id.into(),
+        before,
+        limit,
+    }
+}
+
+fn read_item_q(session_id: &str, item_id: &str) -> tcode_protocol::Query {
+    tcode_protocol::Query::ReadItemOutput {
         session_id: session_id.into(),
         item_id: item_id.into(),
-    })
+    }
+}
+
+fn sub_payload(id: &str, after: Option<u64>) -> tcode_protocol::ClientPayload {
+    tcode_protocol::ClientPayload::Subscribe(sub_session(id, after))
+}
+
+type Window = (u64, u64, Vec<StoredEvent>, u64, u64, bool);
+
+fn window_of(event: &ServerEvent) -> Option<Window> {
+    match event {
+        ServerEvent::SessionSnapshot {
+            from,
+            end,
+            records,
+            total,
+            total_turns,
+            truncated,
+        } => Some((
+            *from,
+            *end,
+            records.clone(),
+            *total,
+            *total_turns,
+            *truncated,
+        )),
+        _ => None,
+    }
+}
+
+fn collect_until_ack(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    id: u64,
+    payload: tcode_protocol::ClientPayload,
+) -> Vec<HostMessage> {
+    state.deliver(cx, id, payload);
+    cx.run_until_sent(|m| matches!(m, HostMessage::Ack { id: a, .. } if *a == id).then_some(()))
+        .1
+}
+
+fn window_reply(
+    state: &TestEntity,
+    cx: &mut TestAppContext,
+    id: u64,
+    session: &str,
+    after: Option<u64>,
+) -> Window {
+    collect_until_ack(state, cx, id, sub_payload(session, after))
+        .iter()
+        .find_map(|m| match m {
+            HostMessage::Event(EventEnvelope {
+                request_id: Some(req),
+                event,
+                ..
+            }) if *req == id => window_of(event),
+            _ => None,
+        })
+        .expect("a window answers the subscription")
 }
 
 #[test]
@@ -212,10 +300,7 @@ fn usage_projection_survives_a_partial_history_window() {
         &store.root().join("thread"),
         |meta| {
             meta.model = Some("claude-sonnet-4-6".into());
-            meta.option_selections = vec![OptionSelection {
-                id: "contextWindow".into(),
-                value: serde_json::json!(500_000),
-            }];
+            meta.option_selections = vec![ev::select("contextWindow", 500_000)];
         },
     );
     let (state, providers) = played_host(cx, &store);
@@ -377,7 +462,7 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
     };
     let rec = |ts: usize| serde_json::json!({"ts": ts, "event": {"type": "session_model", "model": messages[ts]}});
     let behind = reply(
-        &through_pipe(&state, cx, 1, subscribe_events("away", Some(1))),
+        &collect_until_ack(&state, cx, 1, sub_payload("away", Some(1))),
         1,
     );
     assert_eq!(
@@ -391,7 +476,7 @@ fn a_cursor_is_answered_in_one_reply_that_reaches_the_end_of_the_log() {
         }}),
     );
     let near = reply(
-        &through_pipe(&state, cx, 2, subscribe_events("away", Some(3))),
+        &collect_until_ack(&state, cx, 2, sub_payload("away", Some(3))),
         2,
     );
     assert_eq!(
@@ -501,10 +586,7 @@ fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
     open_stored_session(&store, "resident");
     let persisted = persist_streamed_turns(&store, "resident", 2).len() as u64;
     let (state, providers) = played_host(cx, &store);
-    window_reply(
-        &through_pipe(&state, cx, 1, subscribe_events("resident", None)),
-        1,
-    );
+    window_reply(&state, cx, 1, "resident", None);
     state.send(cx, "resident", "one more question");
     let (delivery_id, _) = providers.started(cx, 0).next_turn(cx);
     providers
@@ -512,20 +594,12 @@ fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
         .play([AgentEvent::TurnAccepted { delivery_id }]);
     let asked = |e: &AgentEvent| matches!(e, AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::UserMessage { text, .. }, .. }) if text == "one more question");
     cx.run_until_seen(|view| has_record(view, "resident", asked));
-    let win = window_reply(
-        &through_pipe(&state, cx, 2, subscribe_events("resident", Some(persisted))),
-        2,
-    );
-    assert_eq!((win.total, win.total_turns), (persisted + 1, 3));
-    assert!(matches!(&win.records[..], [record] if asked(&record.event)));
-    let page = tcode_protocol::ClientPayload::Query(tcode_protocol::Query::SessionHistoryPage {
-        session_id: "resident".into(),
-        before: persisted + 1,
-        limit: 1,
-    });
+    let win = window_reply(&state, cx, 2, "resident", Some(persisted));
+    assert_eq!((win.3, win.4), (persisted + 1, 3));
+    assert!(matches!(&win.2[..], [record] if asked(&record.event)));
     let (from, records) = extract!(
-        query_reply(&through_pipe(&state, cx, 3, page), 3),
-        QueryResponse::SessionHistoryPage { from, records, .. } => (from, records)
+        state.query(cx, page_q("resident", persisted + 1, 1)),
+        Ok(QueryResponse::SessionHistoryPage { from, records, .. }) => (from, records)
     );
     assert_eq!((from, records.len()), (persisted, 1));
 }
@@ -771,7 +845,7 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
 #[test]
 fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
     use tcode_client::attachment::AttachmentPolicy;
-    use tcode_protocol::{ClientMessage, MAX_LINE_BYTES};
+    use tcode_protocol::MAX_LINE_BYTES;
 
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("whole-output-line");
@@ -788,22 +862,18 @@ fn a_whole_output_is_sent_when_the_clients_line_holds_it() {
         );
     });
     let mut read = |id: u64, item_id: &str, policy: AttachmentPolicy| {
-        state.update(cx, |state, host_cx| {
-            let msg = ClientMessage {
-                principal: None,
-                key: None,
-                id,
-                payload: read_item("outputs", item_id),
-            };
-            crate::pipe::handle_client_message(state, host_cx, msg, policy);
-        });
-        answered(cx, id)
-            .into_iter()
-            .find_map(|m| match m {
-                HostMessage::QueryResult { id: r, result } if r == id => Some(result),
-                _ => None,
-            })
-            .expect("read answered")
+        raw_msg(
+            &state,
+            cx,
+            id,
+            tcode_protocol::ClientPayload::Query(read_item_q("outputs", item_id)),
+            policy,
+        );
+        cx.run_until_sent(|m| match m {
+            HostMessage::QueryResult { id: r, result } if *r == id => Some(result.clone()),
+            _ => None,
+        })
+        .0
     };
     assert_eq!(
         read(2, "long", AttachmentPolicy::network()),
@@ -1260,8 +1330,8 @@ fn clients_opening_a_cold_thread_through_the_mux_get_each_record_once() {
             while received.len() < persisted.len() + 1 {
                 let event = events.recv().await.expect("host delivers thread").event;
                 if let Some(window) = window_of(&event) {
-                    assert!(!has_window && window.from == 0);
-                    received.extend(window.records);
+                    assert!(!has_window && window.0 == 0);
+                    received.extend(window.2);
                     has_window = true;
                 } else if let ServerEvent::SessionEvent(record) = event {
                     assert!(has_window, "baseline precedes live records");
@@ -1298,10 +1368,16 @@ fn a_cold_thread_left_before_its_log_is_read_sends_no_window() {
     open_stored_session(&store, "left");
     persist_streamed_turns(&store, "left", 2);
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    send_to_host(&state, cx, 1, subscribe_events("left", None));
-    send_to_host(&state, cx, 2, unsubscribe_events("left"));
+    state.deliver(cx, 1, sub_payload("left", None));
+    state.deliver(
+        cx,
+        2,
+        tcode_protocol::ClientPayload::Unsubscribe(sub_session("left", None)),
+    );
     state.read(|s| assert!(s.log_hydrations.contains_key("left")));
-    let mut messages = answered(cx, 1);
+    let mut messages = cx
+        .run_until_sent(|m| matches!(m, HostMessage::Ack { id: 1, .. }).then_some(()))
+        .1;
     cx.run_until(|s| s.log_hydrations.is_empty());
     messages.extend(cx.drain_outgoing());
     assert!(
@@ -1331,13 +1407,13 @@ fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
     let total = records.len() as u64;
     let state = cx.new_entity(TestClientState::new((*store).clone()));
     let (end, page) = extract!(
-        query_reply(&through_pipe(&state, cx, 1, history_page("cold", total)), 1),
-        QueryResponse::SessionHistoryPage { end, records: page, .. } => (end, page)
+        state.query(cx, page_q("cold", total, 200)),
+        Ok(QueryResponse::SessionHistoryPage { end, records: page, .. }) => (end, page)
     );
     assert_eq!(end, total);
     assert!(matches!(&page.last().unwrap().event, AgentEvent::ItemCompleted(i) if i.id == "tool"));
     assert_eq!(
-        query_reply(&through_pipe(&state, cx, 2, read_item("cold", "tool")), 2),
+        state.query(cx, read_item_q("cold", "tool")).unwrap(),
         QueryResponse::ItemOutput(output)
     );
     cx.run_until(|s| s.log_hydrations.is_empty());
@@ -1518,9 +1594,9 @@ fn cold_item_reads_match_folded_streams_and_reused_ids() {
     );
     drop(read);
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    for (id, item) in [(1, "reused"), (2, "cmd")] {
+    for item in ["reused", "cmd"] {
         assert_eq!(
-            query_reply(&through_pipe(&state, cx, id, read_item("items", item)), id),
+            state.query(cx, read_item_q("items", item)).unwrap(),
             whole.item_output("items", item).unwrap()
         );
     }
@@ -1540,18 +1616,12 @@ fn an_unindexed_cold_thread_opens_through_hydration() {
     assert!(store.turn_index("legacy").unwrap().is_none());
     let whole = SessionLog::new(store.read_log("legacy").unwrap());
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    let window = window_reply(
-        &through_pipe(&state, cx, 1, subscribe_events("legacy", None)),
-        1,
-    );
+    let window = window_reply(&state, cx, 1, "legacy", None);
     assert_eq!(
         window,
         window_of(&whole.events_window(&sub_session("legacy", None), None)).unwrap()
     );
-    let page = query_reply(
-        &through_pipe(&state, cx, 2, history_page("legacy", window.end)),
-        2,
-    );
-    assert_eq!(page, whole.history_page(window.end, 200, None));
+    let page = state.query(cx, page_q("legacy", window.1, 200)).unwrap();
+    assert_eq!(page, whole.history_page(window.1, 200, None));
     assert!(store.turn_index("legacy").unwrap().is_none());
 }

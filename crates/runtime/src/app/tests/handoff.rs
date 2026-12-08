@@ -310,40 +310,24 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
             });
         },
     );
-    let (launcher, launches) = recording_launcher();
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*test_store).clone());
-        s.set_provider_launcher(launcher.clone());
-        s
-    });
+    let (state, providers) = played_host(cx, &test_store);
 
     let session_id = extract!(
-        acked(
-            &state,
+        state.cmd_ok(
             cx,
-            1,
             Command::StartDraft {
                 project_id: quick_project.id,
                 cwd: quick.clone(),
             },
         ),
-        Ok(CommandResponse::SessionId(Some(session_id))) => session_id
+        CommandResponse::SessionId(Some(session_id)) => session_id
     );
     state.subscribe(cx, Topic::Index);
     state.open(cx, &session_id);
-    acked(
-        &state,
-        cx,
-        2,
-        Command::SendTurn {
-            session_id: session_id.clone(),
-            text: "let's start the demo".into(),
-            attachment_paths: Vec::new(),
-        },
-    )
-    .unwrap();
-    let (delivery_id, _, events) = next_turn(cx, &launches, 0);
-    for event in [
+    state.send(cx, &session_id, "let's start the demo");
+    let p0 = providers.started(cx, 0);
+    let (delivery_id, _) = p0.next_turn(cx);
+    p0.play([
         AgentEvent::SessionStarted {
             provider_session_id: "native-1".into(),
             resume: agent::ResumeCursor(serde_json::json!("native-1")),
@@ -352,37 +336,29 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         AgentEvent::TurnAccepted { delivery_id },
         ev::turn_started("turn-1"),
         ev::assistant("assistant-1", "The demo will be a static site."),
-    ] {
-        events.try_send(event).unwrap();
-    }
+    ]);
     cx.run_until_seen(|v| v.status(&session_id).running_turn.is_some());
 
     let demo_id = extract!(
-        acked(&state, cx, 3, Command::CreateProject { root: demo.clone() }),
-        Ok(CommandResponse::ProjectId(Some(demo_id))) => demo_id
+        state.cmd_ok(cx, Command::CreateProject { root: demo.clone() }),
+        CommandResponse::ProjectId(Some(demo_id)) => demo_id
     );
     let move_to_demo = || Command::MoveSession {
         session_id: session_id.clone(),
         project_id: demo_id.clone(),
         cwd: Some(PathBuf::from("app")),
     };
-    assert_eq!(
-        acked(&state, cx, 4, move_to_demo()).unwrap_err().code,
-        "thread_busy"
-    );
-    events.try_send(completed_turn("turn-1")).unwrap();
+    assert_eq!(state.cmd_err_code(cx, move_to_demo()), "thread_busy");
+    p0.play([completed_turn("turn-1")]);
     cx.run_until_seen(|v| v.status(&session_id).running_turn.is_none());
     let worktree_move = Command::MoveSession {
         session_id: "worktree-thread".into(),
         project_id: demo_id.clone(),
         cwd: None,
     };
-    assert_eq!(
-        acked(&state, cx, 5, worktree_move).unwrap_err().code,
-        "worktree_session"
-    );
+    assert_eq!(state.cmd_err_code(cx, worktree_move), "worktree_session");
 
-    acked(&state, cx, 6, move_to_demo()).unwrap();
+    state.cmd_ok(cx, move_to_demo());
     let meta = cx.seen().session(&session_id).unwrap();
     assert_eq!(meta.project_id.as_deref(), Some(demo_id.as_str()));
     assert_eq!((&meta.cwd, &meta.resume_cursor), (&demo.join("app"), &None));
@@ -392,7 +368,7 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity({
         let mut s = TestClientState::new((*test_store).clone());
-        s.set_provider_launcher(launcher);
+        s.set_provider_launcher(providers.launcher());
         s
     });
     state.subscribe(cx, Topic::Index);
@@ -400,23 +376,11 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     assert_eq!(meta.project_id.as_deref(), Some(demo_id.as_str()));
     assert_eq!(meta.cwd, demo.join("app"));
     state.open(cx, &session_id);
-    acked(
-        &state,
-        cx,
-        7,
-        Command::SendTurn {
-            session_id: session_id.clone(),
-            text: "what did we decide?".into(),
-            attachment_paths: Vec::new(),
-        },
-    )
-    .unwrap();
-    let (_, text, _) = next_turn(cx, &launches, 1);
-    {
-        let launches = launches.lock().unwrap();
-        assert_eq!(launches[1].0.cwd, demo.join("app"));
-        assert_eq!(launches[1].0.resume, None);
-    }
+    state.send(cx, &session_id, "what did we decide?");
+    let p1 = providers.started(cx, 1);
+    let (_, text) = p1.next_turn(cx);
+    assert_eq!(p1.options.cwd, demo.join("app"));
+    assert_eq!(p1.options.resume, None);
     assert!(
         text.starts_with(tcode_core::relay::RELAY_PREAMBLE),
         "{text}"
@@ -551,12 +515,7 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
         test_store.append_event("thread", ts as u64, ev).unwrap();
     }
     let cx = &mut TestAppContext::default();
-    let (launcher, launches) = recording_launcher();
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*test_store).clone());
-        s.set_provider_launcher(launcher);
-        s
-    });
+    let (state, providers) = played_host(cx, &test_store);
     let move_to = |p: &Project| Command::MoveSession {
         session_id: "thread".into(),
         project_id: p.id.clone(),
@@ -569,21 +528,19 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
     };
 
     state.subscribe(cx, Topic::Index);
-    acked(&state, cx, 1, move_to(&demo_project)).unwrap();
+    state.cmd_ok(cx, move_to(&demo_project));
     assert_eq!(
         cx.seen().session("thread").unwrap().resume_cursor,
         Some(native.clone())
     );
     state.open(cx, "thread");
-    acked(&state, cx, 2, send("what did we decide?")).unwrap();
-    let (delivery_id, text, events) = next_turn(cx, &launches, 0);
-    {
-        let launches = launches.lock().unwrap();
-        assert_eq!(launches[0].0.cwd, demo);
-        assert_eq!(launches[0].0.resume, Some(native.clone()));
-    }
+    state.cmd_ok(cx, send("what did we decide?"));
+    let provider = providers.started(cx, 0);
+    let (delivery_id, text) = provider.next_turn(cx);
+    assert_eq!(provider.options.cwd, demo);
+    assert_eq!(provider.options.resume, Some(native.clone()));
     assert_eq!(text, "what did we decide?");
-    for event in [
+    provider.play([
         AgentEvent::SessionStarted {
             provider_session_id: "native-1".into(),
             resume: native,
@@ -592,9 +549,7 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
         AgentEvent::TurnAccepted { delivery_id },
         ev::turn_started("turn-2"),
         completed_turn("turn-2"),
-    ] {
-        events.try_send(event).unwrap();
-    }
+    ]);
     cx.run_until_seen(|v| {
         let s = v.status("thread");
         v.timeline("thread").turns.len() == 2
@@ -602,20 +557,20 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
             && s.delivery_in_flight.is_none()
     });
 
-    acked(&state, cx, 3, move_to(&quick_project)).unwrap();
-    acked(&state, cx, 4, send("and now?")).unwrap();
-    cx.run_until(|_| !launches.lock().unwrap()[0].1.is_empty());
-    let moved = next_command(&launches.lock().unwrap()[0].1);
+    state.cmd_ok(cx, move_to(&quick_project));
+    state.cmd_ok(cx, send("and now?"));
+    cx.run_until(|_| !provider.commands.is_empty());
+    let moved = next_command(&provider.commands);
     assert!(
         matches!(&moved, Ok(SessionCommand::MoveTo { cwd }) if *cwd == quick),
         "{moved:?}"
     );
-    let (delivery_id, text, events) = next_turn(cx, &launches, 0);
+    let (delivery_id, text) = provider.next_turn(cx);
     assert_eq!(text, "and now?");
 
     let elsewhere = test_store.root().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    for event in [
+    provider.play([
         AgentEvent::SessionMoved {
             from: demo.clone(),
             to: quick.clone(),
@@ -629,18 +584,16 @@ fn a_moved_thread_keeps_a_native_session_that_can_move() {
             parent_item_id: None,
         },
         completed_turn("turn-3"),
-    ] {
-        events.try_send(event).unwrap();
-    }
+    ]);
     cx.run_until_seen(|v| {
         let s = v.status("thread");
         v.timeline("thread").turns.len() == 3
             && s.running_turn.is_none()
             && s.delivery_in_flight.is_none()
     });
-    acked(&state, cx, 5, send("go on")).unwrap();
-    assert_eq!(next_turn(cx, &launches, 0).1, "go on");
-    assert_eq!(launches.lock().unwrap().len(), 1);
+    state.cmd_ok(cx, send("go on"));
+    assert_eq!(provider.next_turn(cx).1, "go on");
+    assert_eq!(providers.count(), 1);
     let meta = cx.seen().session("thread").unwrap();
     assert_eq!((&meta.cwd, &meta.moved_from), (&elsewhere, &None));
     let moves: Vec<_> = cx
@@ -680,27 +633,20 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
         |m| m.project_id = Some(project.id),
     );
     let cx = &mut TestAppContext::default();
-    let (launcher, launches) = recording_launcher();
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*test_store).clone());
-        s.set_provider_launcher(launcher);
-        s
-    });
+    let (state, providers) = played_host(cx, &test_store);
     state.subscribe(cx, Topic::Index);
     state.open(cx, "thread");
-    acked(
-        &state,
+    state.cmd_ok(
         cx,
-        1,
         Command::SendTurn {
             session_id: "thread".into(),
             text: "isolate a subagent".into(),
             attachment_paths: Vec::new(),
         },
-    )
-    .unwrap();
-    let (delivery_id, _, events) = next_turn(cx, &launches, 0);
-    for event in [
+    );
+    let provider = providers.started(cx, 0);
+    let (delivery_id, _) = provider.next_turn(cx);
+    provider.play([
         AgentEvent::TurnAccepted { delivery_id },
         ev::turn_started("turn-1"),
         ev::started(item::subagent(
@@ -717,20 +663,15 @@ fn a_subagents_claude_worktree_belongs_to_the_thread_and_goes_with_it() {
                 name: "agent-a955ec08a6e37c75e".into(),
             },
         },
-    ] {
-        events.try_send(event).unwrap();
-    }
-    let WorktreeAnswer::Ready { path: worktree, .. } = next_worktree_answer(cx, &launches, 0).1
-    else {
+    ]);
+    let WorktreeAnswer::Ready { path: worktree, .. } = provider.next_worktree_answer(cx).1 else {
         panic!("expected Ready");
     };
-    events
-        .try_send(AgentEvent::SessionMoved {
-            from: repo.clone(),
-            to: worktree.clone(),
-            parent_item_id: Some("toolu_agent".into()),
-        })
-        .unwrap();
+    provider.play([AgentEvent::SessionMoved {
+        from: repo.clone(),
+        to: worktree.clone(),
+        parent_item_id: Some("toolu_agent".into()),
+    }]);
     cx.run_until_seen(|v| {
         v.sessions()
             .any(|m| m.native_subagent.is_some() && m.cwd == worktree)
@@ -754,32 +695,34 @@ fn switching_accounts_carries_the_native_session() {
     let cx = &mut TestAppContext::default();
     let switch = AccountSwitch::new(cx, "tcode-account-transfer", true);
     assert_eq!(
-        switch.launched(0),
+        switch.launched(cx, 0),
         (Some(switch.default_home.clone()), None)
     );
 
-    switch.send(cx, 10, "draft the notes").unwrap();
-    let (delivery_id, _, events) = next_turn(cx, &switch.launches, 0);
-    switch.select(cx, 11, Some("proxy")).unwrap();
+    switch.send(cx, "draft the notes").unwrap();
+    let p0 = switch.providers.started(cx, 0);
+    let (delivery_id, _) = p0.next_turn(cx);
+    switch.select(cx, Some("proxy")).unwrap();
     assert_eq!(
-        switch.send(cx, 12, "ship it").unwrap_err().code,
+        switch.send(cx, "ship it").unwrap_err().code,
         "relay_confirmation_required"
     );
-    switch.select(cx, 13, Some("work")).unwrap();
-    switch.run_turn(cx, &events, delivery_id, "Notes drafted.");
+    switch.select(cx, Some("work")).unwrap();
+    switch.run_turn(cx, &p0, delivery_id, "Notes drafted.");
     assert!(matches!(
-        switch.launches.lock().unwrap()[0].1.try_recv(),
+        p0.commands.try_recv(),
         Err(smol::channel::TryRecvError::Empty)
     ));
-    switch.send(cx, 14, "ship it").unwrap();
-    let (delivery_id, text, events) = next_turn(cx, &switch.launches, 1);
+    switch.send(cx, "ship it").unwrap();
+    let p1 = switch.providers.started(cx, 1);
+    let (delivery_id, text) = p1.next_turn(cx);
     assert_eq!(text, "ship it");
     assert!(matches!(
-        next_command(&switch.launches.lock().unwrap()[0].1),
+        next_command(&p0.commands),
         Ok(SessionCommand::Shutdown)
     ));
     assert_eq!(
-        switch.launched(1),
+        switch.launched(cx, 1),
         (Some(switch.work_home.clone()), native_session())
     );
     let read = |home: &Path, path: &str| std::fs::read_to_string(home.join(path)).ok();
@@ -816,13 +759,16 @@ fn switching_accounts_carries_the_native_session() {
         "{\"turn\":1}\n{\"turn\":2}\n",
     )
     .unwrap();
-    switch.run_turn(cx, &events, delivery_id, "Tagged.");
+    switch.run_turn(cx, &p1, delivery_id, "Tagged.");
 
-    switch.select(cx, 15, None).unwrap();
-    switch.send(cx, 16, "and the changelog").unwrap();
-    assert_eq!(next_turn(cx, &switch.launches, 2).1, "and the changelog");
+    switch.select(cx, None).unwrap();
+    switch.send(cx, "and the changelog").unwrap();
     assert_eq!(
-        switch.launched(2),
+        switch.providers.started(cx, 2).next_turn(cx).1,
+        "and the changelog"
+    );
+    assert_eq!(
+        switch.launched(cx, 2),
         (Some(switch.default_home.clone()), native_session())
     );
     assert_eq!(
@@ -836,10 +782,13 @@ fn switching_accounts_carries_the_native_session() {
 fn an_account_switch_relays_when_the_session_cannot_be_copied() {
     let cx = &mut TestAppContext::default();
     let switch = AccountSwitch::new(cx, "tcode-account-transfer-missing", false);
-    switch.select(cx, 10, Some("work")).unwrap();
-    switch.send(cx, 11, "ship it").unwrap();
-    let text = next_turn(cx, &switch.launches, 1).1;
-    assert_eq!(switch.launched(1), (Some(switch.work_home.clone()), None));
+    switch.select(cx, Some("work")).unwrap();
+    switch.send(cx, "ship it").unwrap();
+    let text = switch.providers.started(cx, 1).next_turn(cx).1;
+    assert_eq!(
+        switch.launched(cx, 1),
+        (Some(switch.work_home.clone()), None)
+    );
     assert!(
         text.starts_with(tcode_core::relay::RELAY_PREAMBLE)
             && text.contains("Tag v1 on Friday.")
@@ -853,30 +802,32 @@ fn an_account_switch_relays_when_the_session_cannot_be_copied() {
 fn an_account_switch_relays_when_the_copy_does_not_resume() {
     let cx = &mut TestAppContext::default();
     let switch = AccountSwitch::new(cx, "tcode-account-transfer-unresumed", true);
-    switch.select(cx, 10, Some("work")).unwrap();
-    switch.send(cx, 11, "ship it").unwrap();
-    let (delivery_id, _, events) = next_turn(cx, &switch.launches, 1);
+    switch.select(cx, Some("work")).unwrap();
+    switch.send(cx, "ship it").unwrap();
+    let p1 = switch.providers.started(cx, 1);
+    let (delivery_id, _) = p1.next_turn(cx);
     assert_eq!(
-        switch.launched(1),
+        switch.launched(cx, 1),
         (Some(switch.work_home.clone()), native_session())
     );
-    for event in [
+    p1.play([
         AgentEvent::TurnAccepted { delivery_id },
         AgentEvent::SessionClosed {
             reason: Some("No conversation found with session ID: native-1".into()),
         },
-    ] {
-        events.try_send(event).unwrap();
-    }
+    ]);
     let session_id = switch.session_id.clone();
     cx.run_until(|s| {
         s.resident(&session_id)
             .is_some_and(|r| matches!(r.runtime, Runtime::Idle))
     });
 
-    switch.send(cx, 12, "try again").unwrap();
-    let text = next_turn(cx, &switch.launches, 2).1;
-    assert_eq!(switch.launched(2), (Some(switch.work_home.clone()), None));
+    switch.send(cx, "try again").unwrap();
+    let text = switch.providers.started(cx, 2).next_turn(cx).1;
+    assert_eq!(
+        switch.launched(cx, 2),
+        (Some(switch.work_home.clone()), None)
+    );
     assert!(
         text.starts_with(tcode_core::relay::RELAY_PREAMBLE)
             && text.contains("ship it")

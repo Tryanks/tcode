@@ -80,11 +80,14 @@ fn checkpoint_two_turns(state: &mut AppState, cx: &mut HostCx) {
 }
 
 fn rewind_cmd(client_id: &str) -> Command {
-    let v = json!({
-        "type": "rewind_turn",
-        "content": { "session_id": THREAD, "turn": 1, "mode": "conversation", "client_id": client_id }
-    });
-    serde_json::from_value(v).unwrap()
+    Command::RewindTurn {
+        session_id: THREAD.into(),
+        turn: 1,
+        checkpoint_id: None,
+        mode: RewindMode::Conversation,
+        steer: None,
+        client_id: Some(client_id.into()),
+    }
 }
 
 fn completed(prefill: Option<&str>) -> AgentEvent {
@@ -222,11 +225,7 @@ fn a_send_waits_for_the_rewind_and_a_stale_target_or_refusal_changes_nothing() {
     state.dispatch_command(
         cx,
         3,
-        Command::SendTurn {
-            session_id: THREAD.into(),
-            text: "sent while it rewinds".into(),
-            attachment_paths: Vec::new(),
-        },
+        tcode_protocol::test_support::cmd::send(THREAD, "sent while it rewinds"),
     );
     cx.run_until_parked();
     assert!(next_command(&commands).is_err(), "the send waits");
@@ -249,49 +248,16 @@ fn a_send_waits_for_the_rewind_and_a_stale_target_or_refusal_changes_nothing() {
             cx,
         );
     });
-    let stale: Command = serde_json::from_value(json!({
-        "type": "rewind_turn",
-        "content": { "session_id": THREAD, "turn": 1, "checkpoint_id": "checkpoint-2", "mode": "conversation" }
-    }))
-    .unwrap();
+    let stale = Command::RewindTurn {
+        session_id: THREAD.into(),
+        turn: 1,
+        checkpoint_id: Some("checkpoint-2".into()),
+        mode: RewindMode::Conversation,
+        steer: None,
+        client_id: None,
+    };
     assert_eq!(state.cmd_err_code(cx, stale), "rewind_unavailable");
     assert!(next_command(&commands).is_err());
-}
-
-#[test]
-fn a_fork_offers_none_of_its_parents_restore_points() {
-    let cx = &mut TestAppContext::default();
-    let (_store, state, _commands) = setup("tcode-rewind-fork", ProviderKind::ClaudeCode, cx);
-    state.update(cx, |s, cx| {
-        let meta = s.sessions[0].clone();
-        s.persist_meta(&meta, cx);
-    });
-    state.dispatch_command(
-        cx,
-        1,
-        Command::ForkThread {
-            id: THREAD.into(),
-            at: None,
-        },
-    );
-    fn fork(s: &TestClientState) -> Option<&tcode_core::session::Timeline> {
-        s.residents
-            .live
-            .iter()
-            .find(|(id, _)| *id != THREAD)
-            .map(|(_, f)| &f.timeline)
-    }
-    cx.run_until(|s| fork(s).is_some_and(|f| !f.turns.is_empty()));
-    cx.run_until_parked();
-    state.read(|s| {
-        assert!(
-            fork(s)
-                .unwrap()
-                .turns
-                .iter()
-                .all(|t| t.provider_checkpoint_id.is_none())
-        )
-    });
 }
 
 #[test]
@@ -353,11 +319,7 @@ fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
     state.dispatch_command(
         cx,
         1,
-        Command::SendTurn {
-            session_id: THREAD.into(),
-            text: "queued behind the turn".into(),
-            attachment_paths: Vec::new(),
-        },
+        tcode_protocol::test_support::cmd::send(THREAD, "queued behind the turn"),
     );
     state.dispatch_command(cx, 2, rewind_cmd("desktop"));
     cx.run_until_parked();
@@ -377,11 +339,7 @@ fn a_rewind_during_a_running_turn_keeps_the_queued_message_waiting() {
     state.dispatch_command(
         cx,
         3,
-        Command::SendTurn {
-            session_id: THREAD.into(),
-            text: "the next message".into(),
-            attachment_paths: Vec::new(),
-        },
+        tcode_protocol::test_support::cmd::send(THREAD, "the next message"),
     );
     cx.run_until_parked();
     assert!(

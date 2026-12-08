@@ -51,11 +51,7 @@ fn steering_user_and_queue_paths_send_the_same_id_they_record() {
             .command_keyed(
                 cx,
                 key,
-                Command::SendTurn {
-                    session_id: "active".into(),
-                    text: text.into(),
-                    attachment_paths: Vec::new(),
-                },
+                tcode_protocol::test_support::cmd::send("active", text),
             )
             .unwrap();
         queued(cx).last().unwrap().0
@@ -73,11 +69,7 @@ fn steering_user_and_queue_paths_send_the_same_id_they_record() {
         .command_keyed(
             cx,
             "steer-send",
-            Command::Steer {
-                session_id: "active".into(),
-                text: "redirect".into(),
-                attachment_paths: Vec::new(),
-            },
+            tcode_protocol::test_support::cmd::steer("active", "redirect"),
         )
         .unwrap();
     let SessionCommand::Steer { request_id, .. } = provider.next_command(cx) else {

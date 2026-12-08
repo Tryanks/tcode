@@ -13,17 +13,10 @@ fn a_worktree_draft_starts_from_the_picked_base() {
     run_git(&repo, &["switch", "main"]).unwrap();
     let project = Project::from_root(repo.clone());
     test_store.upsert_project(&project).unwrap();
-    let (launcher, launches) = recording_launcher();
-    let state = cx.new_entity({
-        let mut s = TestClientState::new((*test_store).clone());
-        s.set_provider_launcher(launcher);
-        s
-    });
+    let (state, providers) = played_host(cx, &test_store);
 
-    let Ok(CommandResponse::SessionId(Some(session_id))) = acked(
-        &state,
+    let Ok(CommandResponse::SessionId(Some(session_id))) = state.command(
         cx,
-        1,
         Command::StartDraft {
             project_id: project.id.clone(),
             cwd: repo.clone(),
@@ -31,7 +24,7 @@ fn a_worktree_draft_starts_from_the_picked_base() {
     ) else {
         panic!("draft not started");
     };
-    let cmds = [
+    for cmd in [
         Command::SetDraftWorkspace {
             session_id: session_id.clone(),
             mode: WorkspaceMode::NewWorktree {
@@ -43,13 +36,13 @@ fn a_worktree_draft_starts_from_the_picked_base() {
             text: "build on the feature".into(),
             attachment_paths: Vec::new(),
         },
-    ];
-    for (id, cmd) in cmds.into_iter().enumerate() {
-        acked(&state, cx, id as u64 + 2, cmd).unwrap();
+    ] {
+        state.cmd_ok(cx, cmd);
     }
-    next_turn(cx, &launches, 0);
+    let started = providers.started(cx, 0);
+    started.next_turn(cx);
 
-    let cwd = launches.lock().unwrap()[0].0.cwd.clone();
+    let cwd = started.options.cwd;
     assert_ne!(cwd, repo);
     assert_eq!(
         std::fs::read_to_string(cwd.join("feature.txt")).unwrap(),
@@ -110,40 +103,28 @@ fn a_thread_moves_into_a_worktree_of_its_projects_repository() {
     };
 
     assert_eq!(
-        acked(
-            &state,
-            cx,
-            1,
-            move_to("thread", &project, test_store.root().join("unrelated"))
-        )
-        .unwrap_err()
-        .code,
+        state
+            .command(
+                cx,
+                move_to("thread", &project, test_store.root().join("unrelated"))
+            )
+            .unwrap_err()
+            .code,
         "cwd_outside_project"
     );
-    acked(
-        &state,
-        cx,
-        2,
-        move_to("thread", &project, outside.join("app")),
-    )
-    .unwrap();
+    state.cmd_ok(cx, move_to("thread", &project, outside.join("app")));
     state.read(|s| assert_eq!(s.find_meta("thread").unwrap().cwd, outside.join("app")));
 
-    for (id, cwd) in [(3, outside.join("other")), (4, repo)] {
+    for cwd in [outside.join("other"), repo] {
         assert_eq!(
-            acked(&state, cx, id, move_to("sub-thread", &sub_project, cwd))
+            state
+                .command(cx, move_to("sub-thread", &sub_project, cwd))
                 .unwrap_err()
                 .code,
             "cwd_outside_project"
         );
     }
-    acked(
-        &state,
-        cx,
-        5,
-        move_to("sub-thread", &sub_project, outside.join("sub")),
-    )
-    .unwrap();
+    state.cmd_ok(cx, move_to("sub-thread", &sub_project, outside.join("sub")));
     state.read(|s| assert_eq!(s.find_meta("sub-thread").unwrap().cwd, outside.join("sub")));
 }
 

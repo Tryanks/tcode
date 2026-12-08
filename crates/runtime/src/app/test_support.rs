@@ -1036,50 +1036,98 @@ impl Played {
         tool: &str,
         arguments: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        let registration = self
-            .options
-            .mcp_servers
-            .iter()
-            .find(|server| server.name == "tcode_control")
-            .expect("the provider was given tcode_control");
-        let (_, answered) = mcp_call(registration, tool, arguments);
+        let answered =
+            McpClient::connect_server(&self.options, agent::McpRegistration::SERVER_NAME_CONTROL)
+                .call_async(tool, arguments);
         let reply = cx.run_until_recv(&answered);
         parse_mcp_reply(&reply)
     }
+
+    pub(super) fn next_worktree_answer(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> (String, agent::WorktreeAnswer) {
+        loop {
+            if let SessionCommand::RespondWorktree { request_id, answer } = self.next_command(cx) {
+                return (request_id, answer);
+            }
+        }
+    }
 }
 
-pub(crate) fn mcp_call(
-    registration: &agent::McpRegistration,
-    tool: &str,
-    arguments: serde_json::Value,
-) -> (Option<String>, smol::channel::Receiver<serde_json::Value>) {
-    let (url, token) = (&registration.url, &registration.bearer_token);
-    let (_, session) = rpc(
-        url,
-        token,
-        None,
-        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-provider","version":"1"}}}),
-    );
-    rpc(
-        url,
-        token,
-        session.as_deref(),
-        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    );
-    let (answer, answered) = smol::channel::bounded(1);
-    let (url, token, sess, tool) = (url.clone(), token.clone(), session.clone(), tool.to_owned());
-    std::thread::spawn(move || {
-        let (reply, _) = rpc(
-            &url,
-            &token,
-            sess.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
+#[derive(Clone)]
+pub(crate) struct McpClient(pub(crate) agent::McpRegistration, pub(crate) Option<String>);
+
+impl McpClient {
+    pub(crate) fn connect(reg: &agent::McpRegistration) -> Self {
+        let (_, session) = rpc(
+            &reg.url,
+            &reg.bearer_token,
+            None,
+            serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test-harness","version":"1"}}}),
         );
-        if !reply.is_null() {
-            let _ = answer.send_blocking(reply);
-        }
-    });
-    (session, answered)
+        rpc(
+            &reg.url,
+            &reg.bearer_token,
+            session.as_deref(),
+            serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        );
+        Self(reg.clone(), session)
+    }
+
+    pub(crate) fn connect_server(options: &agent::SessionOptions, server: &str) -> Self {
+        Self::connect(
+            options
+                .mcp_servers
+                .iter()
+                .find(|s| s.name == server)
+                .unwrap_or_else(|| panic!("missing MCP server {server}")),
+        )
+    }
+
+    pub(crate) fn rpc(&self, body: serde_json::Value) -> serde_json::Value {
+        rpc(&self.0.url, &self.0.bearer_token, self.1.as_deref(), body).0
+    }
+
+    pub(crate) fn listed(&self) -> Vec<String> {
+        let listed = self.rpc(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
+        let mut names: Vec<String> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    pub(crate) fn call(
+        &self,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        parse_mcp_reply(&self.rpc(serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}})))
+    }
+
+    pub(crate) fn call_async(
+        &self,
+        tool: &str,
+        arguments: serde_json::Value,
+    ) -> smol::channel::Receiver<serde_json::Value> {
+        let (answer, answered) = smol::channel::bounded(1);
+        let (client, tool) = (self.clone(), tool.to_owned());
+        std::thread::spawn(move || {
+            let reply = client.rpc(serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}));
+            if !reply.is_null() {
+                let _ = answer.send_blocking(reply);
+            }
+        });
+        answered
+    }
+
+    pub(crate) fn cancel(&self) {
+        self.rpc(serde_json::json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}));
+    }
 }
 
 pub(crate) fn parse_mcp_reply(reply: &serde_json::Value) -> Result<serde_json::Value, String> {

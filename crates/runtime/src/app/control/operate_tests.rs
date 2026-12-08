@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::control::tests::{said, turn_completed};
+use crate::app::control::tests::{indexed_host, said, turn_completed};
 use crate::app::next_command;
 use crate::app::test_support::*;
 use agent::test_support::ev;
@@ -81,8 +81,7 @@ fn host_with_caller(
         &root,
         |_| {},
     );
-    let (state, providers) = played_host(cx, store);
-    state.subscribe(cx, Topic::Index);
+    let (state, providers) = indexed_host(cx, store);
     (root, state, providers)
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::control::tests::{indexed_host, thread_in};
 use crate::app::test_support::*;
 use agent::test_support::ev;
 use agent::{Compaction, ResumeCursor, RewindMode, ThreadItem, TurnRetry};
@@ -15,16 +16,8 @@ struct StoredThread {
 
 impl StoredThread {
     fn new(id: &str, project: &str) -> Self {
-        let mut meta = SessionMeta::new(
-            ProviderKind::ClaudeCode,
-            PathBuf::from("/tmp/synthetic-checkout"),
-            None,
-        );
-        meta.id = id.into();
-        meta.title = format!("Thread {id}");
-        meta.project_id = Some(project.into());
         Self {
-            meta,
+            meta: thread_in(id, Path::new("/tmp/synthetic-checkout"), project),
             ts: 1_700_000_000_000,
             rows: Vec::new(),
         }
@@ -75,8 +68,7 @@ fn host(store: &TestStore, threads: Vec<&mut StoredThread>) -> (TestAppContext, 
         t.save(store);
     }
     let mut cx = TestAppContext::default();
-    let (state, _providers) = played_host(&mut cx, store);
-    state.subscribe(&mut cx, Topic::Index);
+    let (state, _providers) = indexed_host(&mut cx, store);
     (cx, state)
 }
 

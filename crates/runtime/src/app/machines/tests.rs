@@ -6,7 +6,7 @@ use tcode_core::control::RemoteChildOp;
 use tcode_protocol::{Command, EventEnvelope, MachineCaller, ServerEvent, Subscription, Topic};
 
 use super::*;
-use crate::app::test_support::rpc;
+use crate::app::test_support::McpClient;
 use crate::app::{ScriptedProvider, scripted_provider};
 use crate::pipe::HostServices;
 
@@ -128,68 +128,6 @@ fn reported(id: &str, text: &str) -> AgentEvent {
     ev::completed(tool)
 }
 
-struct Tools {
-    url: String,
-    token: String,
-    session: Option<String>,
-}
-
-impl Tools {
-    fn connect(options: &SessionOptions) -> Self {
-        let reg = options
-            .mcp_servers
-            .iter()
-            .find(|s| s.name == agent::McpRegistration::SERVER_NAME_CONTROL)
-            .expect("the harness was given tcode_control");
-        let (url, token) = (reg.url.clone(), reg.bearer_token.clone());
-        let init = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-harness","version":"1"}}});
-        let (_, session) = rpc(&url, &token, None, init);
-        rpc(
-            &url,
-            &token,
-            session.as_deref(),
-            json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-        );
-        Self {
-            url,
-            token,
-            session,
-        }
-    }
-
-    fn listed(&self) -> Vec<String> {
-        let (listed, _) = rpc(
-            &self.url,
-            &self.token,
-            self.session.as_deref(),
-            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-        );
-        listed["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap().to_owned())
-            .collect()
-    }
-
-    fn call(&self, tool: &str, arguments: Value) -> Result<Value, String> {
-        let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":tool,"arguments":arguments}});
-        let (reply, _) = rpc(&self.url, &self.token, self.session.as_deref(), body);
-        if let Some(error) = reply.get("error") {
-            return Err(error["message"].as_str().unwrap_or_default().to_owned());
-        }
-        let text = reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        if reply["result"]["isError"] == true {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str(&text).unwrap())
-        }
-    }
-}
-
 struct Site {
     machine: super::real_group::Machine,
     harness: ScriptedProvider,
@@ -232,7 +170,7 @@ struct Pair {
     desk: Site,
     laptop: Site,
     laptop_id: String,
-    tools: Tools,
+    tools: McpClient,
     lead_options: SessionOptions,
     _dirs: (super::real_group::TestDir, super::real_group::TestDir),
 }
@@ -270,7 +208,8 @@ fn pair(tag: &str) -> Pair {
     let lead_options = desk.harness.launches.recv_blocking().unwrap();
     begin_turn(&desk.harness, "lead-1");
     play(&desk.harness, [ev::turn_done("lead-1")]);
-    let tools = Tools::connect(&lead_options);
+    let tools =
+        McpClient::connect_server(&lead_options, agent::McpRegistration::SERVER_NAME_CONTROL);
     Pair {
         desk,
         laptop,
@@ -290,7 +229,7 @@ fn start_subagent(pair: &Pair, request_id: &str) -> Result<Value, String> {
     pair.tools.call("start_thread_on_machine", args)
 }
 
-fn children(tools: &Tools) -> Vec<Value> {
+fn children(tools: &McpClient) -> Vec<Value> {
     let lineage = tools
         .call("get_thread", json!({ "thread_id": "self" }))
         .unwrap()["lineage"]
@@ -377,12 +316,19 @@ fn a_thread_started_on_another_machine_is_a_root_thread_there_once_per_request()
             patch: tcode_core::settings::SettingsPatch::ControlMachines(false),
         })
         .unwrap();
-    let listed = Tools::connect(&pair.lead_options).listed();
+    let listed = McpClient::connect_server(
+        &pair.lead_options,
+        agent::McpRegistration::SERVER_NAME_CONTROL,
+    )
+    .listed();
     assert!(
         !listed.contains(&"start_thread_on_machine".to_owned())
             && !listed.contains(&"list_machines".to_owned())
     );
-    let reconnected = Tools::connect(&pair.lead_options);
+    let reconnected = McpClient::connect_server(
+        &pair.lead_options,
+        agent::McpRegistration::SERVER_NAME_CONTROL,
+    );
     assert!(
         reconnected
             .call("list_projects", json!({ "machine": pair.laptop_id }))

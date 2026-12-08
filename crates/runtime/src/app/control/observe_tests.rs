@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::control::tests::indexed_host;
 use crate::app::test_support::*;
 use agent::test_support::ev;
 use control_mcp::{SendMessageParams, SendMode};
@@ -31,8 +32,7 @@ fn stored_turn(store: &TestStore, id: &str, ended_at: u64, reply: &str) {
 }
 
 fn host(cx: &mut TestAppContext, store: &TestStore, active: &[&str]) -> (TestEntity, Providers) {
-    let (state, providers) = played_host(cx, store);
-    state.subscribe(cx, Topic::Index);
+    let (state, providers) = indexed_host(cx, store);
     cx.run_until_seen(|v| {
         active
             .iter()

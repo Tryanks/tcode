@@ -87,18 +87,8 @@ impl SpaceHost {
             .save_models(
                 ProviderKind::Codex,
                 &[
-                    agent::ModelSpec {
-                        id: "native-default".into(),
-                        display_name: "Native default".into(),
-                        is_default: true,
-                        options: Vec::new(),
-                    },
-                    agent::ModelSpec {
-                        id: "native-other".into(),
-                        display_name: "Native other".into(),
-                        is_default: false,
-                        options: Vec::new(),
-                    },
+                    ev::model_spec("native-default", true),
+                    ev::model_spec("native-other", false),
                 ],
             )
             .unwrap();
@@ -503,34 +493,30 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
             ClientPayload::Subscribe(Subscription::new(topic)),
         ));
     }
-    denied(host.request(
-        member.clone(),
+    for payload in [
         ClientPayload::Command(cmd::send("b", "forged")),
-    ));
-    denied(host.request(
-        member.clone(),
         ClientPayload::Query(Query::ReadFileBytes {
             path: host.b.root.join("private.txt"),
             max_bytes: None,
         }),
-    ));
-    denied(host.request(
-        member.clone(),
         ClientPayload::Query(Query::ReadItemOutput {
             session_id: "a".into(),
             item_id: "foreign-tool".into(),
         }),
-    ));
-    for session_id in ["a", "b"] {
-        denied(host.request(
-            member.clone(),
-            ClientPayload::Query(Query::ReadItemImage {
-                session_id: session_id.into(),
-                item_id: "foreign-tool".into(),
-                image_index: 0,
-                max_bytes: None,
-            }),
-        ));
+        ClientPayload::Query(Query::ReadItemImage {
+            session_id: "a".into(),
+            item_id: "foreign-tool".into(),
+            image_index: 0,
+            max_bytes: None,
+        }),
+        ClientPayload::Query(Query::ReadItemImage {
+            session_id: "b".into(),
+            item_id: "foreign-tool".into(),
+            image_index: 0,
+            max_bytes: None,
+        }),
+    ] {
+        denied(host.request(member.clone(), payload));
     }
     assert_eq!(
         host.query(
@@ -543,28 +529,23 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         QueryResponse::FileBytes(b"A".to_vec())
     );
     host.subscribe(member.clone(), status_topic("a"));
-    denied(host.request(
-        member.clone(),
+    for payload in [
         ClientPayload::Command(Command::SendTurn {
             session_id: "a".into(),
             text: "attachment".into(),
             attachment_paths: vec![host.a.root.join("visible.txt")],
         }),
-    ));
-    denied(host.request(
-        member.clone(),
         ClientPayload::Query(Query::RemoveUserFile {
             path: host.a.root.join("visible.txt"),
         }),
-    ));
-    denied(host.request(
-        member.clone(),
         ClientPayload::Query(Query::BeginUpload {
             session_id: "b".into(),
             name: "notes.txt".into(),
             size: 1,
         }),
-    ));
+    ] {
+        denied(host.request(member.clone(), payload));
+    }
     let ServerEvent::SessionStatusReplaced(status) = host
         .event(|e| {
             matches!(&e.event, ServerEvent::SessionStatusReplaced(s) if s.session_id == "a")
@@ -624,24 +605,19 @@ fn space_refuses_foreign_sessions_paths_terminals_and_host_subscriptions() {
         unreachable!()
     };
     let terminal_id = status.terminals[0].id;
-    denied(host.request(
-        member.clone(),
+    for payload in [
         ClientPayload::Command(Command::TerminalInput {
             terminal_id,
             bytes: b"echo forbidden\n".to_vec(),
         }),
-    ));
-    denied(host.request(
-        member.clone(),
         ClientPayload::Subscribe(Subscription::new(Topic::Terminal { terminal_id })),
-    ));
-    denied(host.request(
-        member,
         ClientPayload::Command(Command::ActivateTerminal {
             session_id: "a".into(),
             terminal_id,
         }),
-    ));
+    ] {
+        denied(host.request(member.clone(), payload));
+    }
     host.finish();
 }
 
@@ -817,9 +793,17 @@ fn space_policy_refuses_what_it_withholds() {
     ] {
         refused_by_policy(host.request(member.clone(), ClientPayload::Command(refused)));
     }
-    host.command(
-        member.clone(),
-        model(ProviderKind::Codex, "team-model", Some("shared-profile")),
+    assert_eq!(
+        host.command(
+            member.clone(),
+            cmd::set_model(
+                "a",
+                ProviderKind::Codex,
+                Some("team-model"),
+                Some("shared-profile")
+            )
+        ),
+        CommandResponse::Unit
     );
     host.command(member.clone(), permission("auto_review"));
     for model in ["other-model", "team-model"] {
@@ -926,16 +910,8 @@ fn a_reviewed_only_space_declines_what_its_members_turns_ask() {
             reason: None,
             blocked_path: None,
             options: vec![
-                agent::ApprovalOption {
-                    id: "allow".into(),
-                    label: "Allow".into(),
-                    kind: agent::ApprovalOptionKind::AllowOnce,
-                },
-                agent::ApprovalOption {
-                    id: "deny".into(),
-                    label: "Deny".into(),
-                    kind: agent::ApprovalOptionKind::RejectOnce,
-                },
+                agent::ApprovalOption::new("allow", "Allow", agent::ApprovalOptionKind::AllowOnce),
+                agent::ApprovalOption::new("deny", "Deny", agent::ApprovalOptionKind::RejectOnce),
             ],
         })
     };

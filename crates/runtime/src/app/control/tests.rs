@@ -11,12 +11,14 @@ use tcode_core::control::WatchEvent;
 use tcode_core::notice::{CONTROL_CALLBACK_PREFIX, HostNotice, host_notice};
 use tcode_protocol::Command;
 
-fn thread(id: &str, project: &str) -> SessionMeta {
-    let mut meta = SessionMeta::new(
-        ProviderKind::ClaudeCode,
-        PathBuf::from("/tmp/synthetic-checkout"),
-        None,
-    );
+pub(super) fn indexed_host(cx: &mut TestAppContext, store: &TestStore) -> (TestEntity, Providers) {
+    let (state, providers) = played_host(cx, store);
+    state.subscribe(cx, Topic::Index);
+    (state, providers)
+}
+
+pub(super) fn thread_in(id: &str, cwd: &Path, project: &str) -> SessionMeta {
+    let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, cwd.to_path_buf(), None);
     meta.id = id.into();
     meta.title = format!("Thread {id}");
     meta.project_id = Some(project.into());
@@ -24,8 +26,9 @@ fn thread(id: &str, project: &str) -> SessionMeta {
 }
 
 fn stored(store: &TestStore, threads: &[(&str, &str)]) {
+    let cwd = PathBuf::from("/tmp/synthetic-checkout");
     for (id, project) in threads {
-        store.upsert_meta(&thread(id, project)).unwrap();
+        store.upsert_meta(&thread_in(id, &cwd, project)).unwrap();
     }
 }
 
@@ -54,36 +57,6 @@ fn disclosed(cx: &TestAppContext, id: &str) -> Vec<String> {
         .collect()
 }
 
-fn connect_and_list(reg: &agent::McpRegistration) -> Vec<String> {
-    let (url, token) = (&reg.url, &reg.bearer_token);
-    let (_, session) = rpc(
-        url,
-        token,
-        None,
-        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"contract-fixture","version":"1"}}}),
-    );
-    rpc(
-        url,
-        token,
-        session.as_deref(),
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    );
-    let (listed, _) = rpc(
-        url,
-        token,
-        session.as_deref(),
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
-    );
-    let mut names: Vec<String> = listed["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|t| t["name"].as_str().unwrap().to_owned())
-        .collect();
-    names.sort();
-    names
-}
-
 #[test]
 fn control_tools_are_all_offered_and_follow_the_setting() {
     let cx = &mut TestAppContext::default();
@@ -99,7 +72,7 @@ fn control_tools_are_all_offered_and_follow_the_setting() {
     };
     let caller = first_turn(&state, cx, &providers, "caller", 0);
 
-    let listed = connect_and_list(&control(&caller).expect("control MCP server"));
+    let listed = McpClient::connect(&control(&caller).expect("control MCP server")).listed();
     assert_eq!(listed, every_tool());
     assert!(listed.iter().any(|n| n == "delete_threads"));
     caller.fence(cx, "caller");
@@ -571,7 +544,7 @@ fn delete_threads_previews_then_deletes_the_tree() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-delete");
     stored(&store, &[("caller", "p"), ("lead", "p")]);
-    let mut kid = thread("kid", "p");
+    let mut kid = thread_in("kid", Path::new("/tmp/synthetic-checkout"), "p");
     kid.parent_session_id = Some("lead".into());
     store.upsert_meta(&kid).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));
@@ -653,7 +626,7 @@ fn a_thread_reads_its_lead_and_does_not_archive_itself_through_it() {
     let cx = &mut TestAppContext::default();
     let store = TestStore::new("tcode-control-parent");
     stored(&store, &[("lead", "p"), ("sibling", "p")]);
-    let mut caller = thread("caller", "p");
+    let mut caller = thread_in("caller", Path::new("/tmp/synthetic-checkout"), "p");
     caller.parent_session_id = Some("lead".into());
     store.upsert_meta(&caller).unwrap();
     let state = cx.new_entity(TestClientState::new((*store).clone()));

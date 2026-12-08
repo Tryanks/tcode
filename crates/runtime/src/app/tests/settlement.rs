@@ -31,7 +31,7 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     }
     std::fs::write(store.root().join("settings.json"), r#"{"auto_settle_after_days":null,"project_settlement_overrides":{"inherit":{},"never":{"auto_settle_after_days":null}}}"#).unwrap();
 
-    let host = IndexHost::spawn((*store).clone(), Some(clock.host_clock()));
+    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
     host.link
         .command_blocking(Command::RenameSession {
             session_id: "aged".into(),
@@ -64,7 +64,7 @@ fn cold_lifecycle_migrates_legacy_settlement_and_ages_from_events_after_rename()
     host.wait_settled("aged", stamp / 1000);
     host.shutdown();
 
-    let restarted = IndexHost::spawn(
+    let restarted = crate::pipe::tests::PipeHost::from_store(
         SessionStore::open_at(store.root().clone()).unwrap(),
         Some(clock.host_clock()),
     );
@@ -262,7 +262,7 @@ fn first_index_snapshot_includes_persisted_child_runs_and_human_resume_status() 
         store.apply(&ms).unwrap();
     }
 
-    let host = IndexHost::spawn((*store).clone(), Some(clock.host_clock()));
+    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
     let snapshot = host.next_snapshot();
     assert_eq!(snapshot.summary.activity.len(), 3);
     assert!(
@@ -1026,10 +1026,15 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
     store
         .migrate(|_| {}, &std::sync::atomic::AtomicBool::new(false))
         .unwrap();
-    let host = IndexHost::spawn((*store).clone(), None);
+    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), None);
     let mut activity = HashMap::new();
     loop {
-        match next_host_event(&host.events).event {
+        match host
+            .events
+            .recv_blocking()
+            .expect("host event stream")
+            .event
+        {
             ServerEvent::IndexSnapshot(s) => activity = s.summary.activity,
             ServerEvent::IndexSummaryReplaced(s) => activity.extend(s.activity),
             ServerEvent::IndexActivitiesChanged { upserts, removed } => {
@@ -1048,7 +1053,10 @@ fn an_old_profiles_activity_backfills_and_updates_the_index() {
     }
     host.shutdown();
 
-    let restarted = IndexHost::spawn(SessionStore::open_at(store.root().clone()).unwrap(), None);
+    let restarted = crate::pipe::tests::PipeHost::from_store(
+        SessionStore::open_at(store.root().clone()).unwrap(),
+        None,
+    );
     let mut activity = restarted.next_snapshot().summary.activity;
     activity.extend(restarted.settled_threads().activity);
     assert_eq!(activity.len(), metas.len());
@@ -1068,7 +1076,7 @@ fn deleting_the_last_child_releases_its_leads_automatic_settlement() {
         stamp,
         &[completed_turn("finished")],
     );
-    let host = IndexHost::spawn((*store).clone(), Some(clock.host_clock()));
+    let host = crate::pipe::tests::PipeHost::from_store((*store).clone(), Some(clock.host_clock()));
     let snapshot = host.next_snapshot();
     assert!(children_hold(&snapshot.summary.activity["lead"]));
     assert!(

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::control::tests::thread_in;
 use crate::app::test_support::*;
 use agent::test_support::ev;
 use control_mcp::GetThreadParams;
@@ -7,11 +8,7 @@ use tcode_core::pull_request_watch::PullRequestWatch;
 use tcode_protocol::{HostMessage, TurnDue};
 
 fn thread(id: &str, cwd: &Path) -> SessionMeta {
-    let mut meta = SessionMeta::new(ProviderKind::ClaudeCode, cwd.to_path_buf(), None);
-    meta.id = id.into();
-    meta.title = format!("Thread {id}");
-    meta.project_id = Some("p".into());
-    meta
+    thread_in(id, cwd, "p")
 }
 
 fn update(changes: Vec<ThreadChange>, dry_run: bool) -> ControlOp {

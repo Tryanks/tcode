@@ -141,8 +141,13 @@ fn only_a_loaded_conversation_marks_a_thread_read() {
         );
     });
 
-    state.deliver(cx, 1, subscribe_events(&id, None));
-    state.deliver(cx, 2, unsubscribe_events(&id));
+    let sub = Subscription {
+        known_index: None,
+        topic: tcode_protocol::test_support::session_topic(&id),
+        after: None,
+    };
+    state.deliver(cx, 1, tcode_protocol::ClientPayload::Subscribe(sub.clone()));
+    state.deliver(cx, 2, tcode_protocol::ClientPayload::Unsubscribe(sub));
     cx.run_until_parked();
     assert!(unread(&state), "a late subscription is not a read");
 
@@ -187,10 +192,7 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
         fs::create_dir_all(&p.root).unwrap();
         store.upsert_project(p).unwrap();
     }
-    let opt = |id: &str, v| OptionSelection {
-        id: id.into(),
-        value: v,
-    };
+    let opt = ev::select;
     for (id, provider, project_id, model, updated_at) in [
         (
             "older",
@@ -277,8 +279,8 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
         .save_models(
             ProviderKind::ClaudeCode,
             &[
-                model_spec("native-default", "Default", true),
-                model_spec("native-other", "Other", false),
+                ev::model_spec("native-default", true),
+                ev::model_spec("native-other", false),
             ],
         )
         .unwrap();
@@ -402,10 +404,9 @@ fn draft_model_selection_switches_to_the_rows_explicit_provider() {
             Some("gpt-5.6-sol".into()),
         );
         previous.project_id = Some("project-target".into());
-        previous.option_selections.push(OptionSelection {
-            id: "reasoningEffort".into(),
-            value: serde_json::json!("high"),
-        });
+        previous
+            .option_selections
+            .push(ev::select("reasoningEffort", "high"));
         s.sessions = vec![previous].into();
         s.start_draft("project-target".into(), PathBuf::from("/tmp/target"), cx);
 
@@ -427,10 +428,7 @@ fn draft_model_selection_switches_to_the_rows_explicit_provider() {
         assert!(draft.meta.acp_agent_id.is_none());
         assert_eq!(
             draft.meta.option_selections,
-            vec![OptionSelection {
-                id: "permissionMode".into(),
-                value: serde_json::json!("auto")
-            }]
+            vec![ev::select("permissionMode", "auto")]
         );
         assert!(s.store.load_index().unwrap().is_empty());
     });
@@ -450,10 +448,8 @@ fn model_switch_restores_last_effort_used_with_that_model() {
         );
         sol.project_id = Some("project-target".into());
         sol.updated_at = 10;
-        sol.option_selections.push(OptionSelection {
-            id: "reasoningEffort".into(),
-            value: serde_json::json!("max"),
-        });
+        sol.option_selections
+            .push(ev::select("reasoningEffort", "max"));
         let mut fable = SessionMeta::new(
             ProviderKind::ClaudeCode,
             PathBuf::from("/tmp/fable"),

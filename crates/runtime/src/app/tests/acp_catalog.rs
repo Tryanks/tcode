@@ -166,10 +166,7 @@ fn an_acp_draft_starts_on_the_agents_catalog_and_keeps_what_the_user_chose() {
     assert_eq!(status.requested_model.as_deref(), Some("model-b"));
     assert_eq!(
         status.provider_option_requested_selections,
-        [OptionSelection {
-            id: agent::ACP_MODE_OPTION_ID.into(),
-            value: serde_json::json!("yolo")
-        }]
+        [ev::select(agent::ACP_MODE_OPTION_ID, "yolo")]
     );
     assert_eq!(roles(status).len(), 2);
 }
@@ -185,10 +182,7 @@ fn a_mode_a_thread_runs_in_reaches_neither_the_catalog_nor_a_new_draft() {
     provider.play([
         AgentEvent::ProviderOptions {
             descriptors: catalog().options,
-            selections: vec![OptionSelection {
-                id: agent::ACP_MODE_OPTION_ID.into(),
-                value: serde_json::json!("yolo"),
-            }],
+            selections: vec![ev::select(agent::ACP_MODE_OPTION_ID, "yolo")],
         },
         completed_turn("turn"),
     ]);
@@ -300,10 +294,7 @@ fn a_space_refuses_an_acp_agents_default_model_it_does_not_allow() {
 fn another_model_of_the_agent_applies_live_and_another_agent_relays() {
     let cx = &mut TestAppContext::default();
     let (store, project) = acp_store("tcode-acp-model-switch");
-    let effort = OptionSelection {
-        id: agent::EFFORT_OPTION_ID.into(),
-        value: serde_json::json!("high"),
-    };
+    let effort = ev::select(agent::EFFORT_OPTION_ID, "high");
     stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |m| {
         m.project_id = Some(project.id.clone());
         m.acp_agent_id = Some(AGENT.into());
@@ -343,19 +334,13 @@ fn another_model_of_the_agent_applies_live_and_another_agent_relays() {
 fn a_stored_acp_model_selection_is_the_model_the_thread_starts_on() {
     let cx = &mut TestAppContext::default();
     let (store, project) = acp_store("tcode-acp-stored-model");
-    let effort = OptionSelection {
-        id: agent::EFFORT_OPTION_ID.into(),
-        value: serde_json::json!("high"),
-    };
+    let effort = ev::select(agent::EFFORT_OPTION_ID, "high");
     stored_thread(&store, "thread", ProviderKind::Acp, &project.root, |m| {
         m.project_id = Some(project.id.clone());
         m.acp_agent_id = Some(AGENT.into());
         m.model = Some("model-a".into());
         m.option_selections = vec![
-            OptionSelection {
-                id: agent::ACP_MODEL_OPTION_ID.into(),
-                value: serde_json::json!("model-b"),
-            },
+            ev::select(agent::ACP_MODEL_OPTION_ID, "model-b"),
             effort.clone(),
         ];
     });

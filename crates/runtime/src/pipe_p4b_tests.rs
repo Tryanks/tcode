@@ -113,18 +113,12 @@ fn preview_fixture() -> (PipeHost, String, agent::McpRegistration) {
 
 struct AgentCall {
     answer: smol::channel::Receiver<serde_json::Value>,
-    registration: agent::McpRegistration,
-    session: Option<String>,
+    client: crate::app::McpClient,
 }
 
 impl AgentCall {
     fn give_up(&self) {
-        crate::app::rpc(
-            &self.registration.url,
-            &self.registration.bearer_token,
-            self.session.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}),
-        );
+        self.client.cancel();
     }
 
     fn recv_blocking(
@@ -145,11 +139,10 @@ fn agent_call(registration: &agent::McpRegistration, op: preview_mcp::PreviewOp)
         }
         other => panic!("no call made for {other:?}"),
     };
-    let (session, answer) = crate::app::mcp_call(registration, tool, arguments);
+    let client = crate::app::McpClient::connect(registration);
     AgentCall {
-        answer,
-        registration: registration.clone(),
-        session,
+        answer: client.call_async(tool, arguments),
+        client,
     }
 }
 
