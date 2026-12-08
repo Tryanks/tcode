@@ -5,10 +5,10 @@ use std::path::Path;
 
 use turso::Connection;
 
-use super::codec::Encoder;
+use super::codec::{Encoder, Mode};
 use super::db::{Db, blob, text};
 use super::rows::{self, Storage};
-use super::{SessionStore, activity, canonical, turn_index};
+use super::{SessionStore, activity, canonical_decoded, turn_index};
 
 pub(super) fn create_tables(db: &Db, connection: &Connection) -> io::Result<()> {
     for table in [
@@ -28,9 +28,7 @@ pub(super) fn import_event_log(
     session_id: &str,
     path: &Path,
 ) -> io::Result<()> {
-    let thread = rows::ensure_thread(st, connection, session_id)?;
-    rows::clear(st, connection, &thread)?;
-    let thread = rows::ensure_thread(st, connection, session_id)?;
+    let thread = rows::reset_thread(st, connection, session_id)?;
     let mut reader = BufReader::new(File::open(path)?);
     let mut line = Vec::new();
     let mut position = 0_u64;
@@ -49,38 +47,32 @@ pub(super) fn import_event_log(
 
 impl SessionStore {
     pub fn export_event_log(&self, id: &str, out: &mut dyn Write) -> io::Result<()> {
-        self.run("export event log", |st| {
-            st.read(|st, connection| {
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(());
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    0..u64::MAX,
-                    false,
-                    |position, row| {
-                        out.write_all(&canonical(st, &mut decoder, &row, id, position)?)?;
-                        Ok(true)
-                    },
-                )
-            })
+        self.read("export event log", |st, connection| {
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(());
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                0..u64::MAX,
+                Mode::Full,
+                |position, decoded| {
+                    out.write_all(&canonical_decoded(decoded, id, position))?;
+                    Ok(true)
+                },
+            )
         })
     }
 
     pub fn project_moves(&self) -> io::Result<Vec<Vec<u8>>> {
-        self.run("read project moves", |st| {
-            st.read(|st, connection| {
-                st.query_vec(
-                    connection,
-                    "SELECT body FROM project_moves ORDER BY rowid",
-                    (),
-                    |row| blob(row, 0),
-                )
-            })
+        self.read("read project moves", |st, connection| {
+            st.query_vec(
+                connection,
+                "SELECT body FROM project_moves ORDER BY rowid",
+                (),
+                |row| blob(row, 0),
+            )
         })
     }
 
@@ -96,15 +88,13 @@ impl SessionStore {
     }
 
     fn pairs(&self, operation: &str, sql: &str) -> io::Result<HashMap<String, String>> {
-        self.run(operation, |st| {
-            st.read(|st, connection| {
-                let mut pairs = HashMap::new();
-                st.query(connection, sql, (), |row| {
-                    pairs.insert(text(row, 0)?, text(row, 1)?);
-                    Ok(())
-                })?;
-                Ok(pairs)
-            })
+        self.read(operation, |st, connection| {
+            let mut pairs = HashMap::new();
+            st.query(connection, sql, (), |row| {
+                pairs.insert(text(row, 0)?, text(row, 1)?);
+                Ok(())
+            })?;
+            Ok(pairs)
         })
     }
 }

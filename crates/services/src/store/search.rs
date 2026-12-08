@@ -79,30 +79,28 @@ fn current_source(st: &Storage, connection: &Connection, id: &str) -> io::Result
 
 impl SessionStore {
     pub fn search_source(&self, id: &str) -> io::Result<SearchSource> {
-        self.run("read a search source", |st| {
-            st.read(|st, connection| current_source(st, connection, id))
+        self.read("read a search source", |st, connection| {
+            current_source(st, connection, id)
         })
     }
 
     pub fn search_entries_current(&self, id: &str, version: u32) -> io::Result<bool> {
-        self.run("check search entries", |st| {
-            st.read(|st, connection| {
-                let indexed = st.query_one(
-                    connection,
-                    "SELECT s.revision, s.end_row FROM search_sources s \
-                     JOIN threads t ON t.key = s.thread WHERE t.id = ?1 AND s.version = ?2",
-                    (id, i64::from(version)),
-                    |row| {
-                        Ok(SearchSource {
-                            revision: blob(row, 0)?,
-                            end: integer(row, 1)? as u64,
-                        })
-                    },
-                )?;
-                Ok(indexed.is_some_and(|indexed| {
-                    current_source(st, connection, id).is_ok_and(|current| current == indexed)
-                }))
-            })
+        self.read("check search entries", |st, connection| {
+            let indexed = st.query_one(
+                connection,
+                "SELECT s.revision, s.end_row FROM search_sources s \
+                 JOIN threads t ON t.key = s.thread WHERE t.id = ?1 AND s.version = ?2",
+                (id, i64::from(version)),
+                |row| {
+                    Ok(SearchSource {
+                        revision: blob(row, 0)?,
+                        end: integer(row, 1)? as u64,
+                    })
+                },
+            )?;
+            Ok(indexed.is_some_and(|indexed| {
+                current_source(st, connection, id).is_ok_and(|current| current == indexed)
+            }))
         })
     }
 
@@ -113,43 +111,41 @@ impl SessionStore {
         source: &SearchSource,
         entries: impl IntoIterator<Item = IndexedEntry<'a>>,
     ) -> io::Result<()> {
-        self.run("write search entries", |st| {
-            st.write(|st, connection| {
-                let thread = rows::ensure_thread(st, connection, id)?;
-                forget(st, connection, &thread)?;
-                for (ordinal, entry) in entries.into_iter().enumerate() {
-                    let folded =
-                        (entry.folded != entry.text.to_ascii_lowercase()).then_some(entry.folded);
-                    st.execute(
-                        connection,
-                        "INSERT INTO search_entries \
-                         (thread, ordinal, entry_id, position, turn, kind, text, folded) \
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                        (
-                            thread.key,
-                            ordinal as i64,
-                            entry.entry_id,
-                            entry.position as i64,
-                            entry.turn as i64,
-                            entry.kind,
-                            entry.text,
-                            folded,
-                        ),
-                    )?;
-                }
+        self.write("write search entries", |st, connection| {
+            let thread = rows::ensure_thread(st, connection, id)?;
+            forget(st, connection, &thread)?;
+            for (ordinal, entry) in entries.into_iter().enumerate() {
+                let folded =
+                    (entry.folded != entry.text.to_ascii_lowercase()).then_some(entry.folded);
                 st.execute(
                     connection,
-                    "INSERT INTO search_sources (thread, version, revision, end_row) \
-                     VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT INTO search_entries \
+                     (thread, ordinal, entry_id, position, turn, kind, text, folded) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                     (
                         thread.key,
-                        i64::from(version),
-                        source.revision.clone(),
-                        source.end as i64,
+                        ordinal as i64,
+                        entry.entry_id,
+                        entry.position as i64,
+                        entry.turn as i64,
+                        entry.kind,
+                        entry.text,
+                        folded,
                     ),
                 )?;
-                Ok(())
-            })
+            }
+            st.execute(
+                connection,
+                "INSERT INTO search_sources (thread, version, revision, end_row) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                (
+                    thread.key,
+                    i64::from(version),
+                    source.revision.clone(),
+                    source.end as i64,
+                ),
+            )?;
+            Ok(())
         })
     }
 
@@ -159,27 +155,25 @@ impl SessionStore {
         folded: &str,
         mut each: impl FnMut(SearchMatch<'_>) -> bool,
     ) -> io::Result<()> {
-        self.run("search entries", |st| {
-            st.read(|st, connection| {
-                st.query_while(
-                    connection,
-                    "SELECT e.entry_id, e.position, e.turn, e.kind, e.text, e.folded IS NOT NULL \
-                     FROM search_entries e \
-                     JOIN threads t ON t.key = e.thread WHERE t.id = ?1 \
-                     AND instr(COALESCE(e.folded, lower(e.text)), ?2) > 0 ORDER BY e.ordinal",
-                    (id, folded),
-                    |row| {
-                        Ok(each(SearchMatch {
-                            entry_id: &text(row, 0)?,
-                            position: integer(row, 1)? as u64,
-                            turn: integer(row, 2)? as usize,
-                            kind: &text(row, 3)?,
-                            text: &text(row, 4)?,
-                            unicode_folded: integer(row, 5)? != 0,
-                        }))
-                    },
-                )
-            })
+        self.read("search entries", |st, connection| {
+            st.query_while(
+                connection,
+                "SELECT e.entry_id, e.position, e.turn, e.kind, e.text, e.folded IS NOT NULL \
+                 FROM search_entries e \
+                 JOIN threads t ON t.key = e.thread WHERE t.id = ?1 \
+                 AND instr(COALESCE(e.folded, lower(e.text)), ?2) > 0 ORDER BY e.ordinal",
+                (id, folded),
+                |row| {
+                    Ok(each(SearchMatch {
+                        entry_id: &text(row, 0)?,
+                        position: integer(row, 1)? as u64,
+                        turn: integer(row, 2)? as usize,
+                        kind: &text(row, 3)?,
+                        text: &text(row, 4)?,
+                        unicode_folded: integer(row, 5)? != 0,
+                    }))
+                },
+            )
         })
     }
 }

@@ -51,26 +51,24 @@ pub enum CloneBound {
 
 impl SessionStore {
     pub fn turn_index(&self, id: &str) -> io::Result<Option<TurnIndex>> {
-        self.run("read a turn index", |st| {
-            st.read(|st, connection| match rows::thread(st, connection, id)? {
+        self.read("read a turn index", |st, connection| {
+            match rows::thread(st, connection, id)? {
                 Some(thread) => read(st, connection, &thread),
                 None => Ok(None),
-            })
+            }
         })
     }
 
     pub fn threads_without_turn_index(&self) -> io::Result<Vec<String>> {
-        self.run("list threads without a turn index", |st| {
-            st.read(|st, connection| {
-                st.query_vec(
-                    connection,
-                    "SELECT id FROM sessions WHERE id NOT IN \
-                    (SELECT t.id FROM threads t JOIN turn_index i ON i.thread = t.key \
-                     WHERE i.fold_version = ?1)",
-                    [i64::from(TURN_INDEX_FOLD_VERSION)],
-                    |row| super::db::text(row, 0),
-                )
-            })
+        self.read("list threads without a turn index", |st, connection| {
+            st.query_vec(
+                connection,
+                "SELECT id FROM sessions WHERE id NOT IN \
+                (SELECT t.id FROM threads t JOIN turn_index i ON i.thread = t.key \
+                 WHERE i.fold_version = ?1)",
+                [i64::from(TURN_INDEX_FOLD_VERSION)],
+                |row| super::db::text(row, 0),
+            )
         })
     }
 }
@@ -152,20 +150,17 @@ pub(super) fn candidate(
         return Ok(None);
     }
     let mut pending = Pending::default();
-    let codec = st.codec();
-    let mut decoder = codec.decoder();
-    rows::visit(
+    rows::visit_decoded(
         st,
         connection,
         thread,
         0..u64::MAX,
-        false,
-        |position, row| {
-            let line = st.decode(&mut decoder, &row, Mode::Bare)?.bytes;
-            if decode_row(&line).is_err() {
+        Mode::Bare,
+        |position, decoded| {
+            if decode_row(&decoded.bytes).is_err() {
                 pending.state.undecodable = true;
             }
-            if let Some(record) = read_row(&line) {
+            if let Some(record) = read_row(&decoded.bytes) {
                 pending.apply(position, &record);
             }
             Ok(true)

@@ -158,22 +158,20 @@ impl SessionStore {
     }
 
     pub fn move_progress(&self) -> io::Result<Option<(u64, u64)>> {
-        self.run("read the move's progress", |st| {
+        self.read("read the move's progress", |st, connection| {
             if st.source().is_none() {
                 return Ok(None);
             }
-            st.read(|st, connection| {
-                let progress = st
-                    .query_one(
-                        connection,
-                        "SELECT COALESCE(SUM(MIN(moved, old_end)), 0), COALESCE(SUM(old_end), 0) \
-                         FROM threads WHERE old_id IS NOT NULL",
-                        (),
-                        |row| Ok((integer(row, 0)? as u64, integer(row, 1)? as u64)),
-                    )?
-                    .unwrap_or((0, 0));
-                Ok(Some(progress))
-            })
+            let progress = st
+                .query_one(
+                    connection,
+                    "SELECT COALESCE(SUM(MIN(moved, old_end)), 0), COALESCE(SUM(old_end), 0) \
+                     FROM threads WHERE old_id IS NOT NULL",
+                    (),
+                    |row| Ok((integer(row, 0)? as u64, integer(row, 1)? as u64)),
+                )?
+                .unwrap_or((0, 0));
+            Ok(Some(progress))
         })
     }
 

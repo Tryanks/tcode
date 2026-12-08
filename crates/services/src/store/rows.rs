@@ -190,6 +190,12 @@ pub(super) fn thread(
     Ok(found)
 }
 
+pub(super) fn reset_thread(st: &Storage, connection: &Connection, id: &str) -> io::Result<Thread> {
+    let thread = ensure_thread(st, connection, id)?;
+    clear(st, connection, &thread)?;
+    ensure_thread(st, connection, id)
+}
+
 pub(super) fn ensure_thread(st: &Storage, connection: &Connection, id: &str) -> io::Result<Thread> {
     if let Some(thread) = thread(st, connection, id)? {
         return Ok(thread);
@@ -241,6 +247,22 @@ pub(super) fn end(st: &Storage, connection: &Connection, thread: &Thread) -> io:
     Ok(match thread.old_id {
         Some(_) => end.max(thread.old_end),
         None => end,
+    })
+}
+
+pub(super) fn visit_decoded(
+    st: &Storage,
+    connection: &Connection,
+    thread: &Thread,
+    positions: Range<u64>,
+    mode: Mode,
+    mut each: impl FnMut(u64, Decoded) -> io::Result<bool>,
+) -> io::Result<()> {
+    let codec = st.codec();
+    let mut decoder = codec.decoder();
+    visit(st, connection, thread, positions, false, |position, row| {
+        let decoded = st.decode(&mut decoder, &row, mode)?;
+        each(position, decoded)
     })
 }
 

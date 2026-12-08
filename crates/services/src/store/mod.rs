@@ -34,7 +34,7 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use agent::{AgentEvent, ModelSpec, ProviderCommand, ProviderKind};
-use codec::{Decoder, Encoder, Mode};
+use codec::{Encoder, Mode};
 use db::{Broken, Db, SCHEMA_VERSION, blob, integer, is_broken};
 use rows::{Storage, Stored};
 use serde::{Deserialize, Serialize};
@@ -597,6 +597,22 @@ impl SessionStore {
         result
     }
 
+    fn read<R>(
+        &self,
+        operation: &str,
+        body: impl FnOnce(&Storage, &turso::Connection) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.run(operation, |st| st.read(body))
+    }
+
+    fn write<R>(
+        &self,
+        operation: &str,
+        body: impl FnOnce(&Storage, &turso::Connection) -> io::Result<R>,
+    ) -> io::Result<R> {
+        self.run(operation, |st| st.write(body))
+    }
+
     fn acquire(&self, operation: &str) -> io::Result<Arc<Storage>> {
         let mut state = self.shared.lock_state()?;
         let ownership = match std::mem::replace(&mut *state, State::Unopened) {
@@ -636,29 +652,27 @@ impl SessionStore {
         if mutations.is_empty() {
             return Ok(());
         }
-        let icons = self.run("write", |st| {
-            st.write(|st, connection| {
-                let codec = st.codec();
-                let mut encoder = codec.encoder()?;
-                let mut icons = Vec::new();
-                let mut indices = turn_index::Batch::new();
-                for mutation in mutations {
-                    if !matches!(mutation.0, Op::AppendEvent { .. }) {
-                        turn_index::flush(st, connection, &indices)?;
-                        indices.clear();
-                    }
-                    apply_op(
-                        st,
-                        connection,
-                        &mut encoder,
-                        &mutation.0,
-                        &mut icons,
-                        &mut indices,
-                    )?;
+        let icons = self.write("write", |st, connection| {
+            let codec = st.codec();
+            let mut encoder = codec.encoder()?;
+            let mut icons = Vec::new();
+            let mut indices = turn_index::Batch::new();
+            for mutation in mutations {
+                if !matches!(mutation.0, Op::AppendEvent { .. }) {
+                    turn_index::flush(st, connection, &indices)?;
+                    indices.clear();
                 }
-                turn_index::flush(st, connection, &indices)?;
-                Ok(icons)
-            })
+                apply_op(
+                    st,
+                    connection,
+                    &mut encoder,
+                    &mutation.0,
+                    &mut icons,
+                    &mut indices,
+                )?;
+            }
+            turn_index::flush(st, connection, &indices)?;
+            Ok(icons)
         })?;
         self.advance_event_generations(mutations.iter().filter_map(Mutation::event_log));
         for icon in icons {
@@ -683,27 +697,23 @@ impl SessionStore {
     }
 
     pub fn read_event_log(&self, id: &str) -> io::Result<Vec<u8>> {
-        self.run("read event log", |st| {
-            st.read(|st, connection| {
-                let mut bytes = Vec::new();
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(bytes);
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    0..u64::MAX,
-                    false,
-                    |position, row| {
-                        bytes.extend(canonical(st, &mut decoder, &row, id, position)?);
-                        Ok(true)
-                    },
-                )?;
-                Ok(bytes)
-            })
+        self.read("read event log", |st, connection| {
+            let mut bytes = Vec::new();
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(bytes);
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                0..u64::MAX,
+                Mode::Full,
+                |position, decoded| {
+                    bytes.extend(canonical_decoded(decoded, id, position));
+                    Ok(true)
+                },
+            )?;
+            Ok(bytes)
         })
     }
 
@@ -768,13 +778,11 @@ impl SessionStore {
     }
 
     pub fn read_file(&self) -> io::Result<IndexFile> {
-        self.run("read index", |st| {
-            st.read(|st, connection| {
-                st.execute(connection, "BEGIN", ())?;
-                let file = read_index(st, connection);
-                st.execute(connection, "COMMIT", ())?;
-                file
-            })
+        self.read("read index", |st, connection| {
+            st.execute(connection, "BEGIN", ())?;
+            let file = read_index(st, connection);
+            st.execute(connection, "COMMIT", ())?;
+            file
         })
     }
 
@@ -822,32 +830,28 @@ impl SessionStore {
     }
 
     pub fn read_rows(&self, id: &str, positions: std::ops::Range<u64>) -> io::Result<EventLog> {
-        self.run("read events", |st| {
-            st.read(|st, connection| {
-                let mut log = EventLog::default();
-                let Some(thread) = rows::thread(st, connection, id)? else {
-                    return Ok(log);
-                };
-                let codec = st.codec();
-                let mut decoder = codec.decoder();
-                rows::visit(
-                    st,
-                    connection,
-                    &thread,
-                    positions,
-                    false,
-                    |position, row| {
-                        log.next_row = position + 1;
-                        let line = canonical(st, &mut decoder, &row, id, position)?;
-                        if let Some(record) = read_row(&line) {
-                            log.records.push(record);
-                            log.rows.push(position);
-                        }
-                        Ok(true)
-                    },
-                )?;
-                Ok(log)
-            })
+        self.read("read events", |st, connection| {
+            let mut log = EventLog::default();
+            let Some(thread) = rows::thread(st, connection, id)? else {
+                return Ok(log);
+            };
+            rows::visit_decoded(
+                st,
+                connection,
+                &thread,
+                positions,
+                Mode::Full,
+                |position, decoded| {
+                    log.next_row = position + 1;
+                    let line = canonical_decoded(decoded, id, position);
+                    if let Some(record) = read_row(&line) {
+                        log.records.push(record);
+                        log.rows.push(position);
+                    }
+                    Ok(true)
+                },
+            )?;
+            Ok(log)
         })
     }
 
@@ -856,28 +860,19 @@ impl SessionStore {
     }
 
     pub fn kept_worktrees(&self) -> io::Result<Vec<PathBuf>> {
-        self.run("read kept worktrees", |st| {
-            st.read(|st, connection| {
-                st.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
-                    Ok(PathBuf::from(db::text(row, 0)?))
-                })
+        self.read("read kept worktrees", |st, connection| {
+            st.query_vec(connection, "SELECT path FROM kept_worktrees", (), |row| {
+                Ok(PathBuf::from(db::text(row, 0)?))
             })
         })
     }
 }
 
-fn canonical(
-    st: &Storage,
-    decoder: &mut Decoder<'_>,
-    row: &Stored,
-    id: &str,
-    position: u64,
-) -> io::Result<Vec<u8>> {
-    let decoded = st.decode(decoder, row, Mode::Full)?;
+fn canonical_decoded(decoded: codec::Decoded, id: &str, position: u64) -> Vec<u8> {
     if decoded.missing {
         log::warn!("event {position} of {id} names an image file that is missing or damaged");
     }
-    Ok(decoded.bytes)
+    decoded.bytes
 }
 
 impl Shared {
@@ -1198,9 +1193,7 @@ fn apply_op(
             }
         }
         Op::ReplaceEventLog { session_id, bytes } => {
-            let thread = rows::ensure_thread(st, connection, session_id)?;
-            rows::clear(st, connection, &thread)?;
-            let thread = rows::ensure_thread(st, connection, session_id)?;
+            let thread = rows::reset_thread(st, connection, session_id)?;
             for (position, line) in segments(bytes).enumerate() {
                 rows::put(st, connection, encoder, &thread, position as u64, line)?;
             }
@@ -1209,9 +1202,7 @@ fn apply_op(
             turn_index::forget(st, connection, &thread)?;
         }
         Op::CloneEvents { src, dst, bound } => {
-            let target = rows::ensure_thread(st, connection, dst)?;
-            rows::clear(st, connection, &target)?;
-            let target = rows::ensure_thread(st, connection, dst)?;
+            let target = rows::reset_thread(st, connection, dst)?;
             let source = rows::thread(st, connection, src)?;
             let end = match (&source, bound) {
                 (Some(source), Some(bound)) => {

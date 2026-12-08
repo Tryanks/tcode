@@ -243,26 +243,22 @@ pub struct CompactionPlan {
 
 impl SessionStore {
     pub fn threads_to_compact(&self) -> io::Result<Vec<String>> {
-        self.run("list threads to compact", |st| {
-            st.read(|st, connection| {
-                rows::thread_ids(
-                    st,
-                    connection,
-                    "SELECT t.id FROM threads t JOIN sessions s ON s.id = t.id \
-                     WHERE t.compacted = 0 ORDER BY t.key",
-                )
-            })
+        self.read("list threads to compact", |st, connection| {
+            rows::thread_ids(
+                st,
+                connection,
+                "SELECT t.id FROM threads t JOIN sessions s ON s.id = t.id \
+                 WHERE t.compacted = 0 ORDER BY t.key",
+            )
         })
     }
 
     pub fn plan_compaction(&self, id: &str) -> io::Result<CompactionPlan> {
-        self.run("plan a compaction", |st| {
-            st.read(|st, connection| {
-                st.execute(connection, "BEGIN", ())?;
-                let plan = plan(st, connection, id);
-                st.execute(connection, "ROLLBACK", ())?;
-                plan
-            })
+        self.read("plan a compaction", |st, connection| {
+            st.execute(connection, "BEGIN", ())?;
+            let plan = plan(st, connection, id);
+            st.execute(connection, "ROLLBACK", ())?;
+            plan
         })
     }
 
@@ -270,46 +266,44 @@ impl SessionStore {
         if let Some(outcome) = plan.outcome.clone() {
             return Ok(Some(outcome));
         }
-        let changed = self.run("compact a thread", |st| {
-            st.write(|st, connection| {
-                let codec = st.codec();
-                let mut encoder = codec.encoder()?;
-                let mut totals = (0, 0, 0, 0);
-                let batch = plan.next..(plan.next + BATCH_ROWS).min(plan.changes.len());
-                for (key, stored, replacement) in &plan.changes[batch.clone()] {
-                    match replacement {
-                        None => {
-                            if rows::delete_if(st, connection, *key, stored)? {
-                                totals.0 += 1;
-                                totals.2 += stored.len() as u64;
-                            }
+        let changed = self.write("compact a thread", |st, connection| {
+            let codec = st.codec();
+            let mut encoder = codec.encoder()?;
+            let mut totals = (0, 0, 0, 0);
+            let batch = plan.next..(plan.next + BATCH_ROWS).min(plan.changes.len());
+            for (key, stored, replacement) in &plan.changes[batch.clone()] {
+                match replacement {
+                    None => {
+                        if rows::delete_if(st, connection, *key, stored)? {
+                            totals.0 += 1;
+                            totals.2 += stored.len() as u64;
                         }
-                        Some(canonical) => {
-                            let encoded = st.encode(&mut encoder, canonical)?;
-                            if rows::replace_if(st, connection, *key, stored, &encoded)? {
-                                totals.1 += 1;
-                                totals.2 += stored.len() as u64;
-                                totals.3 += encoded.bytes.len() as u64;
-                            }
+                    }
+                    Some(canonical) => {
+                        let encoded = st.encode(&mut encoder, canonical)?;
+                        if rows::replace_if(st, connection, *key, stored, &encoded)? {
+                            totals.1 += 1;
+                            totals.2 += stored.len() as u64;
+                            totals.3 += encoded.bytes.len() as u64;
                         }
                     }
                 }
-                let last = batch.end == plan.changes.len();
-                let mut done = false;
-                if last
-                    && let Some(thread) = rows::thread(st, connection, &plan.id)?
-                    && thread.key == plan.key
-                    && rows::end(st, connection, &thread)? == plan.end
-                {
-                    st.execute(
-                        connection,
-                        "UPDATE threads SET compacted = 1 WHERE key = ?1",
-                        [plan.key],
-                    )?;
-                    done = true;
-                }
-                Ok((batch.end, totals, last, done))
-            })
+            }
+            let last = batch.end == plan.changes.len();
+            let mut done = false;
+            if last
+                && let Some(thread) = rows::thread(st, connection, &plan.id)?
+                && thread.key == plan.key
+                && rows::end(st, connection, &thread)? == plan.end
+            {
+                st.execute(
+                    connection,
+                    "UPDATE threads SET compacted = 1 WHERE key = ?1",
+                    [plan.key],
+                )?;
+                done = true;
+            }
+            Ok((batch.end, totals, last, done))
         });
         let (next, totals, last, done) = changed?;
         plan.next = next;

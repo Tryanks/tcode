@@ -158,9 +158,8 @@ impl RestBackend for ForgejoBackend {
         let viewing = viewer.as_deref();
         let is_author = viewing.is_some() && viewing == author.as_deref();
         let permissions = &repository["permissions"];
-        let writes = permissions["push"].as_bool() == Some(true)
-            || permissions["admin"].as_bool() == Some(true);
-        let archived = repository["archived"].as_bool() == Some(true);
+        let writes = permissions.flag("push") || permissions.flag("admin");
+        let archived = repository.flag("archived");
         let signed_in = viewing.is_some() && !archived;
         let reacted = |path: String| -> Result<Vec<Value>, ForgeError> {
             Ok(pull

@@ -7,21 +7,8 @@ pub use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 const MAX_RAW_DIFF_BYTES: usize = 200 * 1024;
 pub const MAX_FILE_TEXT_BYTES: u64 = 512 * 1024;
 
-fn working_tree_diff_args(ignore_whitespace: bool) -> Vec<String> {
-    let mut args = vec!["diff".into(), "HEAD".into()];
-    if ignore_whitespace {
-        args.push("-w".into());
-    }
-    args.push("--".into());
-    args
-}
-
-fn merge_base_args(base: &str) -> Vec<String> {
-    vec!["merge-base".into(), base.into(), "HEAD".into()]
-}
-
-fn branch_diff_args(merge_base: &str, ignore_whitespace: bool) -> Vec<String> {
-    let mut args = vec!["diff".into(), format!("{merge_base}...HEAD")];
+fn diff_args(revision: String, ignore_whitespace: bool) -> Vec<String> {
+    let mut args = vec!["diff".into(), revision];
     if ignore_whitespace {
         args.push("-w".into());
     }
@@ -46,6 +33,15 @@ fn git_output(cwd: &Path, args: &[String]) -> Result<std::process::Output, Strin
         .args(args)
         .output()
         .map_err(|error| error.to_string())
+}
+
+fn git_raw(cwd: &Path, args: &[String]) -> Result<Vec<u8>, String> {
+    let out = git_output(cwd, args)?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }
 
 fn append_capped(raw: &mut Vec<u8>, bytes: &[u8], truncated: &mut bool) {
@@ -137,11 +133,9 @@ fn split_git_patch(raw: &str, cwd: &Path, repo_prefix: &str) -> Vec<ParsedFileCh
 }
 
 fn repo_prefix(cwd: &Path) -> String {
-    let args = vec!["rev-parse".into(), "--show-prefix".into()];
-    git_output(cwd, &args)
+    git_raw(cwd, &["rev-parse".into(), "--show-prefix".into()])
         .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .and_then(|out| String::from_utf8(out).ok())
         .map(|prefix| prefix.trim().to_string())
         .unwrap_or_default()
 }
@@ -211,18 +205,19 @@ fn load_file_texts(
 
 fn git_branches(cwd: &Path) -> Result<(Vec<String>, Option<String>), String> {
     let mut branches = list_git_branches(cwd)?;
-    let origin_args = vec![
-        "symbolic-ref".into(),
-        "--quiet".into(),
-        "--short".into(),
-        "refs/remotes/origin/HEAD".into(),
-    ];
-    let origin_default = git_output(cwd, &origin_args)
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| String::from_utf8(output.stdout).ok())
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty());
+    let origin_default = git_raw(
+        cwd,
+        &[
+            "symbolic-ref".into(),
+            "--quiet".into(),
+            "--short".into(),
+            "refs/remotes/origin/HEAD".into(),
+        ],
+    )
+    .ok()
+    .and_then(|out| String::from_utf8(out).ok())
+    .map(|value| value.trim().to_string())
+    .filter(|value| !value.is_empty());
     if let Some(origin) = &origin_default
         && !branches.contains(origin)
     {
@@ -254,64 +249,38 @@ pub fn load_git_diff(
             };
         }
     };
+    let used_base = (scope == GitDiffScope::Branch).then(|| {
+        base.map(str::to_owned)
+            .or(default_base)
+            .unwrap_or_else(|| "HEAD".into())
+    });
+    let err = |error| GitDiffResult {
+        error: Some(error),
+        branches: branches.clone(),
+        base: used_base.clone(),
+        ..GitDiffResult::default()
+    };
     let mut base_revision = None;
-    let mut used_base = None;
-    let args = match scope {
-        GitDiffScope::WorkingTree => working_tree_diff_args(ignore_whitespace),
-        GitDiffScope::Branch => {
-            let base = used_base.insert(
-                base.map(str::to_owned)
-                    .or(default_base)
-                    .unwrap_or_else(|| "HEAD".into()),
-            );
-            let merge_base = match git_output(cwd, &merge_base_args(base)) {
-                Ok(output) if output.status.success() => {
-                    String::from_utf8_lossy(&output.stdout).trim().to_string()
-                }
-                Ok(output) => {
-                    return GitDiffResult {
-                        error: Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-                        branches,
-                        base: used_base,
-                        ..GitDiffResult::default()
-                    };
-                }
-                Err(error) => {
-                    return GitDiffResult {
-                        error: Some(error),
-                        branches,
-                        base: used_base,
-                        ..GitDiffResult::default()
-                    };
-                }
+    let args = match &used_base {
+        None => diff_args("HEAD".into(), ignore_whitespace),
+        Some(base) => {
+            let merge_base = match git_raw(cwd, &["merge-base".into(), base.clone(), "HEAD".into()])
+            {
+                Ok(out) => String::from_utf8_lossy(&out).trim().to_string(),
+                Err(error) => return err(error),
             };
-            let args = branch_diff_args(&merge_base, ignore_whitespace);
+            let args = diff_args(format!("{merge_base}...HEAD"), ignore_whitespace);
             base_revision = Some(merge_base);
             args
         }
     };
-    let output = match git_output(cwd, &args) {
-        Ok(output) if output.status.success() => output,
-        Ok(output) => {
-            return GitDiffResult {
-                error: Some(String::from_utf8_lossy(&output.stderr).trim().to_string()),
-                branches,
-                base: used_base,
-                ..GitDiffResult::default()
-            };
-        }
-        Err(error) => {
-            return GitDiffResult {
-                error: Some(error),
-                branches,
-                base: used_base,
-                ..GitDiffResult::default()
-            };
-        }
+    let stdout = match git_raw(cwd, &args) {
+        Ok(stdout) => stdout,
+        Err(error) => return err(error),
     };
     let mut raw = Vec::new();
     let mut truncated = false;
-    append_capped(&mut raw, &output.stdout, &mut truncated);
+    append_capped(&mut raw, &stdout, &mut truncated);
     if scope == GitDiffScope::WorkingTree && !truncated {
         let untracked_args = vec![
             "ls-files".into(),
@@ -387,16 +356,15 @@ fn parse_branch_list(output: &str) -> Vec<String> {
 }
 
 pub fn list_git_branches(cwd: &Path) -> Result<Vec<String>, String> {
-    let args = [
-        "for-each-ref".into(),
-        "--format=%(refname:short)".into(),
-        "refs/heads".into(),
-    ];
-    let output = git_output(cwd, &args)?;
-    if !output.status.success() {
-        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-    }
-    Ok(parse_branch_list(&String::from_utf8_lossy(&output.stdout)))
+    let stdout = git_raw(
+        cwd,
+        &[
+            "for-each-ref".into(),
+            "--format=%(refname:short)".into(),
+            "refs/heads".into(),
+        ],
+    )?;
+    Ok(parse_branch_list(&String::from_utf8_lossy(&stdout)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -406,23 +374,13 @@ pub enum CheckoutError {
 }
 
 pub fn checkout_if_clean(cwd: &Path, branch: &str) -> Result<(), CheckoutError> {
-    let exec = |args: &[&str], name: &str| {
-        let out = crate::process::command("git")
-            .args(args)
-            .current_dir(cwd)
-            .output()
-            .map_err(|e| CheckoutError::Git(format!("git {name} failed: {e}")))?;
-        out.status.success().then_some(out.stdout).ok_or_else(|| {
-            CheckoutError::Git(format!(
-                "git {name} failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ))
-        })
-    };
-    if !exec(&["status", "--porcelain"], "status")?.is_empty() {
+    if !run_git(cwd, &["status", "--porcelain"])
+        .map_err(CheckoutError::Git)?
+        .is_empty()
+    {
         return Err(CheckoutError::Dirty);
     }
-    exec(&["checkout", branch], "checkout")?;
+    run_git(cwd, &["checkout", branch]).map_err(CheckoutError::Git)?;
     Ok(())
 }
 

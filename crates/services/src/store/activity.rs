@@ -76,10 +76,8 @@ fn fold(
 ) -> io::Result<ThreadActivity> {
     let mut records = Vec::new();
     if let Some(thread) = thread {
-        let codec = st.codec();
-        let mut decoder = codec.decoder();
-        rows::visit(st, connection, thread, 0..u64::MAX, false, |_, row| {
-            if let Ok(Some(record)) = decode_row(&st.decode(&mut decoder, &row, Mode::Bare)?.bytes)
+        rows::visit_decoded(st, connection, thread, 0..u64::MAX, Mode::Bare, |_, d| {
+            if let Ok(Some(record)) = decode_row(&d.bytes)
                 && ThreadActivity::moves_clock(&record.event)
             {
                 records.push(record);
@@ -136,29 +134,27 @@ pub(super) fn remove(st: &Storage, connection: &Connection, thread: &Thread) -> 
 
 impl SessionStore {
     pub fn load_thread_activity(&self) -> io::Result<HashMap<String, ThreadActivity>> {
-        self.run("load thread activity", |st| {
-            st.read(|st, connection| {
-                let mut activities = HashMap::new();
-                st.query(
-                    connection,
-                    "SELECT t.id, a.body FROM thread_activity a JOIN threads t ON t.key = a.thread \
-                     WHERE a.fold_version = ?1",
-                    [i64::from(THREAD_ACTIVITY_FOLD_VERSION)],
-                    |row| {
-                        let id = text(row, 0)?;
-                        match serde_json::from_slice(&blob(row, 1)?) {
-                            Ok(activity) => {
-                                activities.insert(id, activity);
-                            }
-                            Err(error) => {
-                                log::warn!("thread activity for {id} will be rebuilt: {error}")
-                            }
+        self.read("load thread activity", |st, connection| {
+            let mut activities = HashMap::new();
+            st.query(
+                connection,
+                "SELECT t.id, a.body FROM thread_activity a JOIN threads t ON t.key = a.thread \
+                 WHERE a.fold_version = ?1",
+                [i64::from(THREAD_ACTIVITY_FOLD_VERSION)],
+                |row| {
+                    let id = text(row, 0)?;
+                    match serde_json::from_slice(&blob(row, 1)?) {
+                        Ok(activity) => {
+                            activities.insert(id, activity);
                         }
-                        Ok(())
-                    },
-                )?;
-                Ok(activities)
-            })
+                        Err(error) => {
+                            log::warn!("thread activity for {id} will be rebuilt: {error}")
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+            Ok(activities)
         })
     }
 
