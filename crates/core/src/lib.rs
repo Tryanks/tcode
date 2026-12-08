@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 pub mod acp;
 pub mod attachments;
 pub mod collaboration;
@@ -13,6 +15,8 @@ pub mod provider_status;
 pub mod pull_request;
 pub mod pull_request_watch;
 pub mod relay;
+pub mod serde_helpers;
+pub(crate) use serde_helpers::serde_types;
 pub mod session;
 pub mod settings;
 pub mod settlement;

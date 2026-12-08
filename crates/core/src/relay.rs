@@ -197,6 +197,14 @@ fn render_elided(
     out
 }
 
+fn push_section(body: &mut String, heading: &str, text: &str) {
+    body.push_str("### ");
+    body.push_str(heading);
+    body.push_str("\n\n");
+    body.push_str(text);
+    body.push_str("\n\n");
+}
+
 fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
     let mut body = String::new();
     for entry in entries {
@@ -204,28 +212,20 @@ fn render_turn(number: usize, entries: &[&TimelineEntry]) -> String {
             EntryContent::Item(ItemContent::UserMessage { text, .. })
             | EntryContent::Steer { text, .. } => {
                 if !text.trim().is_empty() {
-                    body.push_str("### User\n\n");
-                    body.push_str(text);
-                    body.push_str("\n\n");
+                    push_section(&mut body, "User", text);
                 }
             }
             EntryContent::Item(ItemContent::AssistantMessage { text, .. })
                 if !text.trim().is_empty() =>
             {
-                body.push_str("### Assistant\n\n");
-                body.push_str(text);
-                body.push_str("\n\n");
+                push_section(&mut body, "Assistant", text);
             }
             EntryContent::Item(ItemContent::AssistantMessage { .. }) => {}
             EntryContent::Feedback { text } if !text.trim().is_empty() => {
-                body.push_str("### User\n\n");
-                body.push_str(text);
-                body.push_str("\n\n");
+                push_section(&mut body, "User", text);
             }
             EntryContent::Item(ItemContent::Plan { markdown }) if !markdown.trim().is_empty() => {
-                body.push_str("### Plan\n\n");
-                body.push_str(markdown);
-                body.push_str("\n\n");
+                push_section(&mut body, "Plan", markdown);
             }
             EntryContent::Item(ItemContent::PlanModeEntered { reason }) => {
                 let outcome = reason.as_deref().map(one_line).unwrap_or_default();

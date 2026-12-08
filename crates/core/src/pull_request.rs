@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 pub const STACKS_DOCS_URL: &str = "https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-stacked-pull-requests";
 
@@ -220,16 +220,55 @@ fn azure_organization(name: &str) -> Option<String> {
 
 pub const HOSTS: &[&HostTerms] = &[&GITHUB, &FORGEJO, &GITEA, &GITLAB, &BITBUCKET, &AZURE];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HostKind {
-    Github,
-    Forgejo,
-    Gitea,
-    Gitlab,
-    Bitbucket,
-    Azure,
+crate::serde_types! {
+    pub enum HostKind @eq @copy @ord @hash @snake {
+        Github,
+        Forgejo,
+        Gitea,
+        Gitlab,
+        Bitbucket,
+        Azure,
+    }
 }
+
+struct HostSpec {
+    terms: &'static HostTerms,
+    public_host: &'static str,
+    label: Option<&'static str>,
+}
+
+const HOST_SPECS: [HostSpec; 6] = [
+    HostSpec {
+        terms: &GITHUB,
+        public_host: "github.com",
+        label: Some("github"),
+    },
+    HostSpec {
+        terms: &FORGEJO,
+        public_host: "codeberg.org",
+        label: Some("forgejo"),
+    },
+    HostSpec {
+        terms: &GITEA,
+        public_host: "gitea.com",
+        label: Some("gitea"),
+    },
+    HostSpec {
+        terms: &GITLAB,
+        public_host: "gitlab.com",
+        label: Some("gitlab"),
+    },
+    HostSpec {
+        terms: &BITBUCKET,
+        public_host: "bitbucket.org",
+        label: None,
+    },
+    HostSpec {
+        terms: &AZURE,
+        public_host: AZURE_HOST,
+        label: None,
+    },
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostRefusal {
@@ -250,26 +289,16 @@ impl HostKind {
         Self::Azure,
     ];
 
+    const fn spec(self) -> &'static HostSpec {
+        &HOST_SPECS[self as usize]
+    }
+
     pub fn terms(self) -> &'static HostTerms {
-        match self {
-            Self::Github => &GITHUB,
-            Self::Forgejo => &FORGEJO,
-            Self::Gitea => &GITEA,
-            Self::Gitlab => &GITLAB,
-            Self::Bitbucket => &BITBUCKET,
-            Self::Azure => &AZURE,
-        }
+        self.spec().terms
     }
 
     pub fn public_host(self) -> &'static str {
-        match self {
-            Self::Github => "github.com",
-            Self::Forgejo => "codeberg.org",
-            Self::Gitea => "gitea.com",
-            Self::Gitlab => "gitlab.com",
-            Self::Bitbucket => "bitbucket.org",
-            Self::Azure => AZURE_HOST,
-        }
+        self.spec().public_host
     }
 
     pub fn fixed_host(self) -> Option<&'static str> {
@@ -288,16 +317,10 @@ impl HostKind {
         let host = host_name(authority).to_ascii_lowercase();
         Self::ALL.into_iter().find(|kind| {
             host == kind.public_host()
-                || host.split('.').any(|label| {
-                    Some(label)
-                        == match kind {
-                            Self::Github => Some("github"),
-                            Self::Forgejo => Some("forgejo"),
-                            Self::Gitea => Some("gitea"),
-                            Self::Gitlab => Some("gitlab"),
-                            Self::Bitbucket | Self::Azure => None,
-                        }
-                })
+                || kind
+                    .spec()
+                    .label
+                    .is_some_and(|label| host.split('.').any(|part| part == label))
         })
     }
 
@@ -458,13 +481,14 @@ pub fn merges_or_closes(command: &str) -> bool {
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct PullRequestKey {
-    #[serde(deserialize_with = "canonical_locator")]
-    pub host: String,
-    #[serde(deserialize_with = "canonical_locator")]
-    pub repository: String,
-    pub number: u64,
+crate::serde_types! {
+    pub struct PullRequestKey @eq @ord @hash {
+        #[serde(deserialize_with = "canonical_locator")]
+        host: String,
+        #[serde(deserialize_with = "canonical_locator")]
+        repository: String,
+        number: u64,
+    }
 }
 
 fn canonical_locator<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
@@ -481,75 +505,64 @@ impl PullRequestKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PullRequestState {
-    Open,
-    Closed,
-    Merged,
-}
+crate::serde_types! {
+    pub enum PullRequestState @eq @copy @snake {
+        Open,
+        Closed,
+        Merged,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PullRequestSource {
-    Manual,
-    Opened,
-    Agent,
-    Stack,
-    Dismissed,
-}
+    pub enum PullRequestSource @eq @copy @snake {
+        Manual,
+        Opened,
+        Agent,
+        Stack,
+        Dismissed,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestAuthor {
-    pub login: String,
-    pub avatar_url: Option<String>,
-}
+    pub struct PullRequestAuthor @eq {
+        login: String,
+        avatar_url: Option<String>,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChecksState {
-    Passing,
-    Failing,
-    Pending,
-}
+    pub enum ChecksState @eq @copy @snake {
+        Passing,
+        Failing,
+        Pending,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewDecision {
-    Approved,
-    ChangesRequested,
-    Required,
-}
+    pub enum ReviewDecision @eq @copy @snake {
+        Approved,
+        ChangesRequested,
+        Required,
+    }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Mergeability {
-    Clean,
-    Conflicting,
-    Pending,
-    #[default]
-    Unknown,
-}
+    pub enum Mergeability @eq @copy @default @snake {
+        Clean,
+        Conflicting,
+        Pending,
+        #[default]
+        Unknown,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestSnapshot {
-    pub state: PullRequestState,
-    pub title: String,
-    pub head_branch: String,
-    pub base_branch: String,
-    pub is_draft: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<String>,
-    pub synced_at: u64,
-    pub closed_at: Option<String>,
-    pub merged_at: Option<String>,
-    pub author: Option<PullRequestAuthor>,
-    pub additions: Option<u64>,
-    pub deletions: Option<u64>,
-    pub changed_files: Option<u64>,
-    pub review_decision: Option<ReviewDecision>,
-    pub checks_state: Option<ChecksState>,
-    pub mergeability: Mergeability,
+    pub struct PullRequestSnapshot @eq {
+        state: PullRequestState,
+        title: String,
+        head_branch: String,
+        base_branch: String,
+        is_draft: bool,
+        ? updated_at: Option<String>,
+        synced_at: u64,
+        closed_at: Option<String>,
+        merged_at: Option<String>,
+        author: Option<PullRequestAuthor>,
+        additions: Option<u64>,
+        deletions: Option<u64>,
+        changed_files: Option<u64>,
+        review_decision: Option<ReviewDecision>,
+        checks_state: Option<ChecksState>,
+        mergeability: Mergeability,
+    }
 }
 
 impl PullRequestSnapshot {
@@ -560,61 +573,46 @@ impl PullRequestSnapshot {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestStackLayer {
-    pub url: String,
-    pub number: u64,
-    pub head_branch: String,
-    pub state: PullRequestState,
-}
+crate::serde_types! {
+    pub struct PullRequestStackLayer @eq {
+        url: String,
+        number: u64,
+        head_branch: String,
+        state: PullRequestState,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestStack {
-    pub id: String,
-    pub number: u64,
-    pub base: String,
-    pub layers: Vec<PullRequestStackLayer>,
-}
+    pub struct PullRequestStack @eq {
+        id: String,
+        number: u64,
+        base: String,
+        layers: Vec<PullRequestStackLayer>,
+    }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "status", content = "stack", rename_all = "snake_case")]
-pub enum PullRequestStackState {
-    #[default]
-    Unknown,
-    None,
-    Native(PullRequestStack),
-}
+    pub enum PullRequestStackState @eq @default @tag("status", "stack") {
+        #[default]
+        Unknown,
+        None,
+        Native(PullRequestStack),
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reason", rename_all = "snake_case")]
-pub enum PullRequestSyncError {
-    NoCredential,
-    HostDisabled,
-    RateLimited { retry_at: u64 },
-    NotFound,
-    Failed,
-}
+    pub enum PullRequestSyncError @eq @tag("reason") {
+        NoCredential,
+        HostDisabled,
+        RateLimited { retry_at: u64 },
+        NotFound,
+        Failed,
+    }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ThreadPullRequestLink {
-    pub key: PullRequestKey,
-    pub source: PullRequestSource,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub linked_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub snapshot: Option<PullRequestSnapshot>,
-    #[serde(default, skip_serializing_if = "is_unknown")]
-    pub stack: PullRequestStackState,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sync_error: Option<PullRequestSyncError>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub watch: Option<crate::pull_request_watch::PullRequestWatch>,
-}
-
-fn is_unknown(stack: &PullRequestStackState) -> bool {
-    *stack == PullRequestStackState::Unknown
+    pub struct ThreadPullRequestLink {
+        key: PullRequestKey,
+        source: PullRequestSource,
+        ? url: String,
+        ? linked_at: Option<u64>,
+        ? snapshot: Option<PullRequestSnapshot>,
+        ? stack: PullRequestStackState,
+        ? sync_error: Option<PullRequestSyncError>,
+        ? watch: Option<crate::pull_request_watch::PullRequestWatch>,
+    }
 }
 
 pub(crate) fn drop_discovered_links<'de, D: serde::Deserializer<'de>>(
@@ -643,27 +641,52 @@ pub(crate) fn drop_discovered_links<'de, D: serde::Deserializer<'de>>(
 }
 
 impl ThreadPullRequestLink {
+    pub fn new(
+        key: PullRequestKey,
+        url: String,
+        source: PullRequestSource,
+        linked_at: Option<u64>,
+    ) -> Self {
+        Self {
+            key,
+            source,
+            url,
+            linked_at,
+            snapshot: None,
+            stack: PullRequestStackState::Unknown,
+            sync_error: None,
+            watch: None,
+        }
+    }
+
     pub fn visible(&self) -> bool {
         self.source != PullRequestSource::Dismissed
+    }
+
+    pub fn native_stack_for(&self, key: &PullRequestKey) -> Option<&PullRequestStack> {
+        let PullRequestStackState::Native(stack) = &self.stack else {
+            return None;
+        };
+        (self.key.host == key.host
+            && self.key.repository == key.repository
+            && stack.layers.iter().any(|layer| layer.number == key.number))
+        .then_some(stack)
     }
 }
 
 pub fn shown(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> bool {
-    links.iter().filter(|link| link.visible()).any(|link| {
-        link.key == *key
-            || matches!(&link.stack, PullRequestStackState::Native(stack)
-            if link.key.host == key.host
-                && link.key.repository == key.repository
-                && stack.layers.iter().any(|layer| layer.number == key.number))
-    })
+    links
+        .iter()
+        .filter(|link| link.visible())
+        .any(|link| link.key == *key || link.native_stack_for(key).is_some())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PullRequestMergeMethod {
-    Merge,
-    Squash,
-    Rebase,
+crate::serde_types! {
+    pub enum PullRequestMergeMethod @eq @copy @hash @snake {
+        Merge,
+        Squash,
+        Rebase,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -678,23 +701,19 @@ pub fn stack_route<'a>(
     key: &PullRequestKey,
 ) -> (PullRequestStackRoute, Option<&'a PullRequestStackLayer>) {
     let visible = || links.iter().filter(|link| link.visible());
-    let layer = visible().find_map(|link| match &link.stack {
-        PullRequestStackState::Native(stack)
-            if link.key.host == key.host && link.key.repository == key.repository =>
-        {
-            let index = stack
-                .layers
-                .iter()
-                .position(|layer| layer.number == key.number)?;
-            Some((
-                PullRequestStackRoute::Layer {
-                    index: index as u32 + 1,
-                    layers: stack.layers.len() as u32,
-                },
-                &stack.layers[index],
-            ))
-        }
-        _ => None,
+    let layer = visible().find_map(|link| {
+        let stack = link.native_stack_for(key)?;
+        let index = stack
+            .layers
+            .iter()
+            .position(|layer| layer.number == key.number)?;
+        Some((
+            PullRequestStackRoute::Layer {
+                index: index as u32 + 1,
+                layers: stack.layers.len() as u32,
+            },
+            &stack.layers[index],
+        ))
     });
     match (layer, visible().find(|link| link.key == *key)) {
         (Some((route, layer)), _) => (route, Some(layer)),
@@ -712,16 +731,7 @@ pub fn native_stack<'a>(
     links
         .iter()
         .filter(|link| link.visible())
-        .find_map(|link| match &link.stack {
-            PullRequestStackState::Native(stack)
-                if link.key.host == key.host
-                    && link.key.repository == key.repository
-                    && stack.layers.iter().any(|layer| layer.number == key.number) =>
-            {
-                Some(stack)
-            }
-            _ => None,
-        })
+        .find_map(|link| link.native_stack_for(key))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -851,15 +861,16 @@ pub fn stack_map<'a>(
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestStackOperation {
-    #[serde(deserialize_with = "canonical_locator")]
-    pub host: String,
-    #[serde(deserialize_with = "canonical_locator")]
-    pub repository: String,
-    pub stack: u64,
-    pub started_at: u64,
-    pub kind: StackOperationKind,
+crate::serde_types! {
+    pub struct PullRequestStackOperation @eq {
+        #[serde(deserialize_with = "canonical_locator")]
+        host: String,
+        #[serde(deserialize_with = "canonical_locator")]
+        repository: String,
+        stack: u64,
+        started_at: u64,
+        kind: StackOperationKind,
+    }
 }
 
 impl PullRequestStackOperation {
@@ -884,70 +895,46 @@ impl PullRequestStackOperation {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum StackOperationKind {
-    Merging {
-        id: String,
-        target: u64,
-        layers: Vec<u64>,
-        adopted: bool,
-    },
-    MergeUnconfirmed {
-        id: String,
-        target: u64,
-        layers: Vec<u64>,
-        checked: bool,
-    },
-    Rebasing {
-        layers: Vec<StackRebaseLayer>,
-    },
-    RebaseEnded {
-        layers: Vec<StackRebaseLayer>,
-    },
-}
+crate::serde_types! {
+    pub enum StackOperationKind @eq @tag("type", "content") {
+        Merging { id: String, target: u64, layers: Vec<u64>, adopted: bool },
+        MergeUnconfirmed { id: String, target: u64, layers: Vec<u64>, checked: bool },
+        Rebasing { layers: Vec<StackRebaseLayer> },
+        RebaseEnded { layers: Vec<StackRebaseLayer> },
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StackRebaseLayer {
-    pub number: u64,
-    pub branch: String,
-    pub step: StackRebaseStep,
-}
+    pub struct StackRebaseLayer @eq {
+        number: u64,
+        branch: String,
+        step: StackRebaseStep,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum StackRebaseStep {
-    Waiting,
-    Rebasing,
-    Pushing,
-    Pushed { from: String, to: String },
-    AlreadyCurrent,
-    Failed { reason: StackRebaseFailure },
-    NotStarted,
-}
+    pub enum StackRebaseStep @eq @tag("type", "content") {
+        Waiting,
+        Rebasing,
+        Pushing,
+        Pushed { from: String, to: String },
+        AlreadyCurrent,
+        Failed { reason: StackRebaseFailure },
+        NotStarted,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum StackRebaseFailure {
-    Conflict,
-    LeaseRefused,
-    PushUnconfirmed,
-    Stopped,
-    Git {
-        step: StackRebaseGitStep,
-        message: String,
-    },
-}
+    pub enum StackRebaseFailure @eq @tag("type", "content") {
+        Conflict,
+        LeaseRefused,
+        PushUnconfirmed,
+        Stopped,
+        Git { step: StackRebaseGitStep, message: String },
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum StackRebaseGitStep {
-    Preparing,
-    Fetching,
-    ForkPoint,
-    CheckingOut,
-    Rebasing,
-    Pushing,
+    pub enum StackRebaseGitStep @eq @copy @snake {
+        Preparing,
+        Fetching,
+        ForkPoint,
+        CheckingOut,
+        Rebasing,
+        Pushing,
+    }
 }
 
 pub fn stack_operation<'a>(
@@ -979,27 +966,9 @@ pub fn link_pull_request(
         if existing.visible() || !explicit {
             return false;
         }
-        *existing = ThreadPullRequestLink {
-            key,
-            url,
-            source,
-            linked_at: Some(now),
-            snapshot: None,
-            stack: PullRequestStackState::Unknown,
-            sync_error: None,
-            watch: None,
-        };
+        *existing = ThreadPullRequestLink::new(key, url, source, Some(now));
     } else {
-        links.push(ThreadPullRequestLink {
-            key,
-            url,
-            source,
-            linked_at: Some(now),
-            snapshot: None,
-            stack: PullRequestStackState::Unknown,
-            sync_error: None,
-            watch: None,
-        });
+        links.push(ThreadPullRequestLink::new(key, url, source, Some(now)));
     }
     true
 }
@@ -1013,26 +982,19 @@ pub fn unlink_pull_request(links: &mut Vec<ThreadPullRequestLink>, key: &PullReq
     };
     let in_stack = links[index].source == PullRequestSource::Stack
         || matches!(links[index].stack, PullRequestStackState::Native(_))
-        || links.iter().any(|link| {
-            matches!(&link.stack, PullRequestStackState::Native(stack)
-                if link.key.host == key.host
-                    && link.key.repository == key.repository
-                    && stack.layers.iter().any(|layer| layer.number == key.number))
-        });
+        || links
+            .iter()
+            .any(|link| link.native_stack_for(key).is_some());
     if !in_stack {
         links.remove(index);
         return true;
     }
-    links[index] = ThreadPullRequestLink {
-        key: key.clone(),
-        source: PullRequestSource::Dismissed,
-        url: String::new(),
-        linked_at: None,
-        snapshot: None,
-        stack: PullRequestStackState::Unknown,
-        sync_error: None,
-        watch: None,
-    };
+    links[index] = ThreadPullRequestLink::new(
+        key.clone(),
+        String::new(),
+        PullRequestSource::Dismissed,
+        None,
+    );
     true
 }
 
@@ -1239,67 +1201,36 @@ pub fn groups(links: &[ThreadPullRequestLink]) -> Vec<PullRequestGroup<'_>> {
     groups
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestReviewDraft {
-    pub key: PullRequestKey,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub account: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub head: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub body: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub comments: Vec<PullRequestReviewDraftComment>,
-    pub next_id: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub uncertain: bool,
-}
+crate::serde_types! {
+    pub struct PullRequestReviewDraft @eq {
+        key: PullRequestKey,
+        ? account: String,
+        ? head: String,
+        ? body: String,
+        ? comments: Vec<PullRequestReviewDraftComment>,
+        next_id: u64,
+        ? uncertain: bool,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PullRequestReviewDraftComment {
-    pub id: u64,
-    pub revision: String,
-    pub path: String,
-    pub side: crate::session::ReviewSide,
-    pub start_line: u32,
-    pub end_line: u32,
-    pub body: String,
-    #[serde(default = "placed", skip_serializing_if = "is_placed")]
-    pub placed: bool,
-}
-
-fn placed() -> bool {
-    true
-}
-
-fn is_placed(placed: &bool) -> bool {
-    *placed
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum PullRequestReviewDraftEdit {
-    AddComment {
-        head: String,
+    pub struct PullRequestReviewDraftComment @eq {
+        id: u64,
         revision: String,
         path: String,
         side: crate::session::ReviewSide,
         start_line: u32,
         end_line: u32,
         body: String,
-    },
-    EditComment {
-        id: u64,
-        body: String,
-    },
-    RemoveComment {
-        id: u64,
-    },
-    SetBody {
-        body: String,
-    },
-    MoveToHead,
-    Discard,
+        ! placed: bool,
+    }
+
+    pub enum PullRequestReviewDraftEdit @eq @tag("type", "content") {
+        AddComment { head: String, revision: String, path: String, side: crate::session::ReviewSide, start_line: u32, end_line: u32, body: String },
+        EditComment { id: u64, body: String },
+        RemoveComment { id: u64 },
+        SetBody { body: String },
+        MoveToHead,
+        Discard,
+    }
 }
 
 pub fn review_draft<'a>(

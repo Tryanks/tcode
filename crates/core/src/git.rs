@@ -23,28 +23,15 @@ pub fn merge_file_changes_by_path<'a>(
     merged
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct GitFileEntry {
-    pub path: String,
-    pub insertions: u32,
-    pub deletions: u32,
-}
+crate::serde_types! {
+    pub struct GitFileEntry @eq { path: String, insertions: u32, deletions: u32 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub struct GitStatus {
-    pub is_repo: bool,
-    pub has_commits: bool,
-    pub detached: bool,
-    pub branch: Option<String>,
-    pub is_default_branch: bool,
-    pub has_working_tree_changes: bool,
-    pub has_origin_remote: bool,
-    pub has_upstream: bool,
-    pub ahead: u32,
-    pub behind: u32,
-    pub changed_files: Vec<GitFileEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub github_repository: Option<String>,
+    pub struct GitStatus @eq @default {
+        is_repo: bool, has_commits: bool, detached: bool, branch: Option<String>,
+        is_default_branch: bool, has_working_tree_changes: bool, has_origin_remote: bool,
+        has_upstream: bool, ahead: u32, behind: u32, changed_files: Vec<GitFileEntry>,
+        ? github_repository: Option<String>,
+    }
 }
 
 impl GitStatus {
@@ -53,14 +40,8 @@ impl GitStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum GitAction {
-    Commit,
-    CommitPush,
-    Push,
-    Pull,
-    PublishBranch,
-    InitializeGit,
+crate::serde_types! {
+    pub enum GitAction @eq @copy { Commit, CommitPush, Push, Pull, PublishBranch, InitializeGit }
 }
 
 impl GitAction {
@@ -166,6 +147,16 @@ pub struct MenuItem {
     pub hint: Option<GitHint>,
 }
 
+impl MenuItem {
+    fn gated(action: GitAction, allowed: bool, hint: impl FnOnce() -> GitHint) -> Self {
+        Self {
+            action,
+            disabled: !allowed,
+            hint: (!allowed).then(hint),
+        }
+    }
+}
+
 pub fn local_controls(status: &GitStatus, is_busy: bool) -> (QuickAction, Vec<MenuItem>) {
     let mut items = menu_items(status, is_busy);
     items.retain(|item| !item.action.remote());
@@ -193,39 +184,33 @@ pub fn menu_items(status: &GitStatus, is_busy: bool) -> Vec<MenuItem> {
     let mut items = Vec::new();
     let dirty = status.has_working_tree_changes;
     let can_commit = !is_busy && dirty && !status.detached;
-    items.push(MenuItem {
-        action: GitAction::Commit,
-        disabled: !can_commit,
-        hint: (!can_commit).then(|| commit_disabled_hint(status)),
-    });
+    items.push(MenuItem::gated(GitAction::Commit, can_commit, || {
+        commit_disabled_hint(status)
+    }));
 
     let can_push = !is_busy
         && status.has_upstream
         && status.ahead > 0
         && status.behind == 0
         && !status.detached;
-    items.push(MenuItem {
-        action: GitAction::Push,
-        disabled: !can_push,
-        hint: (!can_push).then(|| push_disabled_hint(status)),
-    });
+    items.push(MenuItem::gated(GitAction::Push, can_push, || {
+        push_disabled_hint(status)
+    }));
 
     let can_pull = !is_busy && status.has_upstream && status.behind > 0 && !status.diverged();
     if status.has_upstream {
-        items.push(MenuItem {
-            action: GitAction::Pull,
-            disabled: !can_pull,
-            hint: (!can_pull).then(|| pull_disabled_hint(status)),
-        });
+        items.push(MenuItem::gated(GitAction::Pull, can_pull, || {
+            pull_disabled_hint(status)
+        }));
     }
 
     if !status.has_upstream && status.has_origin_remote {
         let can_publish = !is_busy && status.branch.is_some();
-        items.push(MenuItem {
-            action: GitAction::PublishBranch,
-            disabled: !can_publish,
-            hint: (!can_publish).then_some(GitHint::Detached),
-        });
+        items.push(MenuItem::gated(
+            GitAction::PublishBranch,
+            can_publish,
+            || GitHint::Detached,
+        ));
     }
 
     items

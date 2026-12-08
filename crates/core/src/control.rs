@@ -110,21 +110,16 @@ impl AgentAccess<'_> {
 /// about, as with any other tool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlSettings {
-    #[serde(default = "default_true")]
+    #[serde(default = "crate::serde_helpers::default_true")]
     pub enabled: bool,
     #[serde(default, skip_serializing_if = "AgentScope::is_every")]
     pub agents: AgentScope,
     /// Whether this machine's threads may start threads on the other machines of its group.
-    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    #[serde(
+        default = "crate::serde_helpers::default_true",
+        skip_serializing_if = "crate::serde_helpers::is_true"
+    )]
     pub machines: bool,
-}
-
-fn is_true(value: &bool) -> bool {
-    *value
-}
-
-const fn default_true() -> bool {
-    true
 }
 
 impl Default for ControlSettings {

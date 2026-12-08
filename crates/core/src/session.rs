@@ -859,12 +859,16 @@ impl Timeline {
     pub fn mark_idle(&mut self) {
         self.turn_retry = None;
         self.boundaries.settle_running(None);
-        self.turn_running = false;
-        self.pending_approvals.clear();
-        self.pending_user_input = None;
+        self.clear_running_state();
         for turn in &mut self.turns {
             turn.running = false;
         }
+    }
+
+    fn clear_running_state(&mut self) {
+        self.turn_running = false;
+        self.pending_approvals.clear();
+        self.pending_user_input = None;
     }
 
     pub fn running_background_items(&self) -> impl Iterator<Item = (&TimelineEntry, &ItemContent)> {
@@ -1038,7 +1042,28 @@ impl Timeline {
         event: &AgentEvent,
         boundary: &TurnBoundaryChange,
     ) {
-        match event {
+        macro_rules! match_payload {
+            ([ $($pat:pat => ($prefix:literal, $content:expr)),* $(,)? ] $($rest:tt)*) => {
+                match event {
+                    $($pat => self.push_synthetic($prefix, ts, $content),)*
+                    $($rest)*
+                }
+            };
+        }
+        match_payload!(
+            [
+                AgentEvent::Warning { message } => ("warning", EntryContent::Warning { message: message.clone() }),
+                AgentEvent::ProviderStartFailed { error } => ("error", EntryContent::ProviderStartError { error: error.clone() }),
+                AgentEvent::Error { message, .. } => ("error", EntryContent::Error { message: message.clone(), limit_resets_at: None }),
+                AgentEvent::ControlAction(action) => ("control", EntryContent::ControlAction(action.clone())),
+                AgentEvent::ContextWindowChanged { window } => ("context-window", EntryContent::ContextWindowChanged { window: *window }),
+                AgentEvent::SettingsKept => ("settings-kept", EntryContent::SettingsKept),
+                AgentEvent::SessionMoved { from, to, .. } => ("moved", EntryContent::SessionMoved { from: from.clone(), to: to.clone() }),
+                AgentEvent::ThreadMoved { from_machine_name } => ("thread-moved", EntryContent::ThreadMoved { from_machine_name: from_machine_name.clone() }),
+                AgentEvent::WorktreeResolved { request, answer, .. } => ("worktree", EntryContent::Worktree { request: request.clone(), answer: answer.clone() }),
+                AgentEvent::UnreadableRecord { line } => ("unreadable", EntryContent::Unreadable { line: line.clone() }),
+                AgentEvent::RecordWithheld { bytes, row } => ("withheld", EntryContent::Withheld { bytes: *bytes, row: *row }),
+            ]
             AgentEvent::TurnRetry { retry } => {
                 self.turn_retry = retry.clone();
             }
@@ -1411,34 +1436,6 @@ impl Timeline {
                     _ => self.push_synthetic("retry", ts, content),
                 }
             }
-            AgentEvent::Warning { message } => {
-                self.push_synthetic(
-                    "warning",
-                    ts,
-                    EntryContent::Warning {
-                        message: message.clone(),
-                    },
-                );
-            }
-            AgentEvent::ProviderStartFailed { error } => {
-                self.push_synthetic(
-                    "error",
-                    ts,
-                    EntryContent::ProviderStartError {
-                        error: error.clone(),
-                    },
-                );
-            }
-            AgentEvent::Error { message, .. } => {
-                self.push_synthetic(
-                    "error",
-                    ts,
-                    EntryContent::Error {
-                        message: message.clone(),
-                        limit_resets_at: None,
-                    },
-                );
-            }
             AgentEvent::UsageLimitReached { resets_at } => {
                 let Some((index, entry)) = self
                     .entries
@@ -1476,9 +1473,7 @@ impl Timeline {
                         },
                     );
                 }
-                self.turn_running = false;
-                self.pending_approvals.clear();
-                self.pending_user_input = None;
+                self.clear_running_state();
                 if let Some(turn) = self.boundaries.current() {
                     self.turns[turn].running = false;
                 }
@@ -1497,9 +1492,6 @@ impl Timeline {
             } => {
                 self.child_request_answers
                     .insert((child_id.clone(), request_id.clone()), answer.clone());
-            }
-            AgentEvent::ControlAction(action) => {
-                self.push_synthetic("control", ts, EntryContent::ControlAction(action.clone()));
             }
             AgentEvent::ContextCompacted(compaction) => {
                 let in_progress = compaction.in_progress;
@@ -1524,69 +1516,11 @@ impl Timeline {
                     EntryContent::ContextCompacted(compaction.clone()),
                 );
             }
-            AgentEvent::ContextWindowChanged { window } => {
-                self.push_synthetic(
-                    "context-window",
-                    ts,
-                    EntryContent::ContextWindowChanged { window: *window },
-                );
-            }
-            AgentEvent::SettingsKept => {
-                self.push_synthetic("settings-kept", ts, EntryContent::SettingsKept);
-            }
-            AgentEvent::SessionMoved { from, to, .. } => {
-                self.push_synthetic(
-                    "moved",
-                    ts,
-                    EntryContent::SessionMoved {
-                        from: from.clone(),
-                        to: to.clone(),
-                    },
-                );
-            }
-            AgentEvent::ThreadMoved { from_machine_name } => {
-                self.push_synthetic(
-                    "thread-moved",
-                    ts,
-                    EntryContent::ThreadMoved {
-                        from_machine_name: from_machine_name.clone(),
-                    },
-                );
-            }
-            AgentEvent::WorktreeResolved {
-                request, answer, ..
-            } => {
-                self.push_synthetic(
-                    "worktree",
-                    ts,
-                    EntryContent::Worktree {
-                        request: request.clone(),
-                        answer: answer.clone(),
-                    },
-                );
-            }
-            AgentEvent::UnreadableRecord { line } => {
-                self.push_synthetic(
-                    "unreadable",
-                    ts,
-                    EntryContent::Unreadable { line: line.clone() },
-                );
-            }
-            AgentEvent::RecordWithheld { bytes, row } => {
-                self.push_synthetic(
-                    "withheld",
-                    ts,
-                    EntryContent::Withheld {
-                        bytes: *bytes,
-                        row: *row,
-                    },
-                );
-            }
             AgentEvent::ProviderCommands { .. }
             | AgentEvent::ProviderModels { .. }
             | AgentEvent::ProviderOptions { .. }
             | AgentEvent::SessionModel { .. } => {}
-        }
+        );
     }
 
     fn provider_turn(&self, turn_id: &str) -> Option<usize> {
@@ -1693,9 +1627,7 @@ impl Timeline {
             turn.running = false;
         }
         self.tool_clock = ToolClock::default();
-        self.turn_running = false;
-        self.pending_approvals.clear();
-        self.pending_user_input = None;
+        self.clear_running_state();
         self.plan_steps.clear();
         self.plan_explanation = None;
         self.usage = None;

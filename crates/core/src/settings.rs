@@ -2,17 +2,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use agent::ProviderKind;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::acp::InstalledAcpAgent;
 pub use crate::provider_colors::{PROVIDER_COLOR_PALETTE, builtin_provider_color};
 use crate::pull_request::HostKind;
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SourceControlSettings {
-    #[serde(default)]
-    pub hosts: BTreeMap<String, HostSettings>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub status: BTreeMap<String, HostStatus>,
+crate::serde_types! {
+    pub struct SourceControlSettings @eq @default {
+        = hosts: BTreeMap<String, HostSettings>,
+        ? status: BTreeMap<String, HostStatus>,
+    }
 }
 
 impl SourceControlSettings {
@@ -27,13 +26,12 @@ impl SourceControlSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostSettings {
-    pub kind: HostKind,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub account: Option<String>,
+crate::serde_types! {
+    pub struct HostSettings @eq {
+        kind: HostKind,
+        + enabled: bool,
+        = account: Option<String>,
+    }
 }
 
 impl HostSettings {
@@ -46,112 +44,80 @@ impl HostSettings {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegacyGitHubSettings {
-    #[serde(default)]
-    pub hosts: BTreeMap<String, LegacyGitHubHost>,
-}
+crate::serde_types! {
+    pub struct LegacyGitHubSettings @eq @default {
+        = hosts: BTreeMap<String, LegacyGitHubHost>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LegacyGitHubHost {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub account: Option<String>,
-}
+    pub struct LegacyGitHubHost @eq {
+        + enabled: bool,
+        = account: Option<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum CredentialSource {
-    Saved,
-    SavedBasic { email: String },
-    SavedBearer,
-    Env { name: String },
-    Cli { tool: String },
-}
+    pub enum CredentialSource @eq @tag("type") {
+        Saved,
+        SavedBasic { email: String },
+        SavedBearer,
+        Env { name: String },
+        Cli { tool: String },
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum HostProblem {
-    NoCredential {
-        tools_missing: Vec<String>,
-    },
-    NotSignedIn {
-        tool: String,
-        command: Option<String>,
-    },
-    Unverified,
-    Rejected {
-        status: u16,
-        at: u64,
-    },
-    CredentialsUnreadable {
-        error: String,
-    },
-    CliFailed {
-        tool: String,
-        error: String,
-    },
-}
+    pub enum HostProblem @eq @tag("type") {
+        NoCredential { tools_missing: Vec<String> },
+        NotSignedIn { tool: String, command: Option<String> },
+        Unverified,
+        Rejected { status: u16, at: u64 },
+        CredentialsUnreadable { error: String },
+        CliFailed { tool: String, error: String },
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostAccount {
-    pub login: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-}
+    pub struct HostAccount @eq {
+        login: String,
+        ? name: Option<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum TokenCheck {
-    Accepted { account: Option<HostAccount> },
-    Rejected { status: u16 },
-    MissingScopes { scopes: Vec<String> },
-    Unreachable { status: Option<u16> },
-    Unreadable { status: u16, error: String },
-    Unconfirmed,
-}
+    pub enum TokenCheck @eq @tag("type") {
+        Accepted { account: Option<HostAccount> },
+        Rejected { status: u16 },
+        MissingScopes { scopes: Vec<String> },
+        Unreachable { status: Option<u16> },
+        Unreadable { status: u16, error: String },
+        Unconfirmed,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostStatus {
-    pub kind: HostKind,
-    pub added: bool,
-    pub token_set: bool,
-    pub source: Option<CredentialSource>,
-    pub accounts: Vec<String>,
-    pub env_overrides_account: bool,
-    pub order: Vec<CredentialSource>,
-    pub problem: Option<HostProblem>,
-    pub token_url: Option<String>,
-    pub access_token_url: Option<String>,
-    pub token_scopes: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub login: Option<String>,
-}
+    pub struct HostStatus @eq {
+        kind: HostKind,
+        added: bool,
+        token_set: bool,
+        source: Option<CredentialSource>,
+        accounts: Vec<String>,
+        env_overrides_account: bool,
+        order: Vec<CredentialSource>,
+        problem: Option<HostProblem>,
+        token_url: Option<String>,
+        access_token_url: Option<String>,
+        token_scopes: Vec<String>,
+        ? login: Option<String>,
+    }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThemeMode {
-    Light,
-    Dark,
-    #[default]
-    System,
-}
+    pub enum ThemeMode @eq @copy @default @lower {
+        Light,
+        Dark,
+        #[default]
+        System,
+    }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectSort {
-    #[default]
-    RecentActivity,
-    NameAsc,
-}
+    pub enum ProjectSort @eq @copy @default @snake {
+        #[default]
+        RecentActivity,
+        NameAsc,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SidebarLayout {
-    #[default]
-    Flat,
-    Grouped,
+    pub enum SidebarLayout @eq @copy @default @snake {
+        #[default]
+        Flat,
+        Grouped,
+    }
 }
 
 impl ProjectSort {
@@ -187,69 +153,49 @@ pub fn provider_label(provider: ProviderKind) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EnvVar {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub value: String,
-    #[serde(default)]
-    pub sensitive: bool,
-}
+crate::serde_types! {
+    pub struct EnvVar @eq @default {
+        name: String,
+        ? value: String,
+        = sensitive: bool,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub display_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accent_color: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub env: Vec<EnvVar>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub shared_env: Vec<EnvVar>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub binary_path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home_path: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub launch_args: Option<String>,
-    #[serde(flatten)]
-    pub pi: PiProviderSettings,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub default_permission: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub custom_models: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hidden_models: Vec<String>,
-}
+    pub struct ProviderSettings @eq {
+        + enabled: bool,
+        ? display_name: Option<String>,
+        ? accent_color: Option<String>,
+        ? env: Vec<EnvVar>,
+        ? shared_env: Vec<EnvVar>,
+        ? binary_path: Option<PathBuf>,
+        ? home_path: Option<PathBuf>,
+        ? launch_args: Option<String>,
+        #[serde(flatten)]
+        pi: PiProviderSettings,
+        ? default_permission: Option<String>,
+        ? custom_models: Vec<String>,
+        ? hidden_models: Vec<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
-pub enum ProfileSettingsPatch {
-    SetEnabled { enabled: bool },
-    SetHarnessEnabled { enabled: bool },
-    SetDisplayName(Option<String>),
-    SetAccentColor(Option<String>),
-    SetEnv(Vec<EnvVar>),
-    SetSharedEnv(Vec<EnvVar>),
-    SetBinaryPath(Option<PathBuf>),
-    SetHomePath(Option<PathBuf>),
-    SetLaunchArgs(Option<String>),
-    SetToggle { id: String, enabled: bool },
-    SetDefaultPermission(Option<String>),
-    SetCustomModels(Vec<String>),
-    SetHiddenModels(Vec<String>),
-}
+    pub enum ProfileSettingsPatch @eq @tag("kind", "value") {
+        SetEnabled { enabled: bool },
+        SetHarnessEnabled { enabled: bool },
+        SetDisplayName(Option<String>),
+        SetAccentColor(Option<String>),
+        SetEnv(Vec<EnvVar>),
+        SetSharedEnv(Vec<EnvVar>),
+        SetBinaryPath(Option<PathBuf>),
+        SetHomePath(Option<PathBuf>),
+        SetLaunchArgs(Option<String>),
+        SetToggle { id: String, enabled: bool },
+        SetDefaultPermission(Option<String>),
+        SetCustomModels(Vec<String>),
+        SetHiddenModels(Vec<String>),
+    }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PiProviderSettings {
-    #[serde(default, rename = "pi_trust_project_extensions")]
-    pub trust_project_extensions: bool,
-}
-
-fn default_true() -> bool {
-    true
+    pub struct PiProviderSettings @eq @default {
+        #[serde(rename = "pi_trust_project_extensions")]
+        = trust_project_extensions: bool,
+    }
 }
 
 impl Default for ProviderSettings {
@@ -303,11 +249,12 @@ pub fn split_args(text: &str) -> Result<Vec<String>, String> {
     shell_words::split(text).map_err(|error| error.to_string())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderProfile {
-    pub kind: ProviderKind,
-    #[serde(flatten)]
-    pub settings: ProviderSettings,
+crate::serde_types! {
+    pub struct ProviderProfile @eq {
+        kind: ProviderKind,
+        #[serde(flatten)]
+        settings: ProviderSettings,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -362,41 +309,31 @@ impl ResolvedProfile {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ChildApprovalMode {
-    Orchestrator,
-    AlwaysAllow,
-    Manual,
-    #[default]
-    Auto,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SubagentSettings {
-    pub child_approval: ChildApprovalMode,
-    pub child_worktrees: bool,
-}
-
-impl SubagentSettings {
-    pub fn is_default(&self) -> bool {
-        self == &Self::default()
+crate::serde_types! {
+    pub enum ChildApprovalMode @eq @copy @default @snake {
+        Orchestrator,
+        AlwaysAllow,
+        Manual,
+        #[default]
+        Auto,
     }
-}
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum FavoriteModel {
-    Row {
-        provider: ProviderKind,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        profile_id: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        acp_agent_id: Option<String>,
-        model: String,
-    },
-    Id(String),
+    pub struct SubagentSettings @eq @default @serde_default {
+        child_approval: ChildApprovalMode,
+        child_worktrees: bool,
+    }
+
+    pub enum FavoriteModel @eq @untagged {
+        Row {
+            provider: ProviderKind,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            profile_id: Option<String>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            acp_agent_id: Option<String>,
+            model: String,
+        },
+        Id(String),
+    }
 }
 
 impl FavoriteModel {
@@ -421,33 +358,26 @@ impl FavoriteModel {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TitleGenerationSettings {
-    pub provider: ProviderKind,
-    pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_id: Option<String>,
-}
+crate::serde_types! {
+    pub struct TitleGenerationSettings @eq {
+        provider: ProviderKind,
+        model: String,
+        ? profile_id: Option<String>,
+    }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ImageMode {
-    #[default]
-    Auto,
-    Always,
-    Never,
-}
+    pub enum ImageMode @eq @copy @default @snake {
+        #[default]
+        Auto,
+        Always,
+        Never,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ComputerUseSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub image_mode: ImageMode,
-    #[serde(default = "default_true")]
-    pub allow_input: bool,
-    #[serde(default = "default_true")]
-    pub show_agent_cursor: bool,
+    pub struct ComputerUseSettings @eq {
+        = enabled: bool,
+        = image_mode: ImageMode,
+        + allow_input: bool,
+        + show_agent_cursor: bool,
+    }
 }
 
 impl Default for ComputerUseSettings {
@@ -461,78 +391,59 @@ impl Default for ComputerUseSettings {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BrowserSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home_url: Option<String>,
-    #[serde(default = "default_true")]
-    pub allow_evaluate: bool,
-}
+crate::serde_types! {
+    pub struct BrowserSettings @eq {
+        + enabled: bool,
+        ? home_url: Option<String>,
+        + allow_evaluate: bool,
+    }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum SettingsPatch {
-    SourceControlHost {
-        host: String,
-        kind: HostKind,
-        enabled: Option<bool>,
-        account: Option<Option<String>>,
-    },
-    RemoveSourceControlHost {
-        host: String,
-    },
-    Language(Option<String>),
-    ThemeMode(ThemeMode),
-    WordWrapDiffs(bool),
-    SkipDeleteConfirmation(bool),
-    LiveCommandPanelDisabled(bool),
-    ProviderUpdateChecksDisabled(bool),
-    InactiveFrameThrottleDisabled(bool),
-    ScrollToLatestOnSend(bool),
-    ShortenLongCommands(bool),
-    ResumeOnLimitReset(bool),
-    BackgroundCommandsOnSteer(bool),
-    AutoSettleAfterDays(Option<f64>),
-    AutoSettleOnMerge(bool),
-    ProjectSettlement {
-        project_id: String,
-        value: Option<ProjectSettlementSettings>,
-    },
-    ProjectMergeMethod {
-        project_id: String,
-        method: crate::pull_request::PullRequestMergeMethod,
-    },
-    RemoveAgentCreditsOnMerge(bool),
-    OrchestrateChildApproval(ChildApprovalMode),
-    OrchestrateChildWorktrees(bool),
-    ComputerUseEnabled(bool),
-    ComputerUseImageMode(ImageMode),
-    ComputerUseAllowInput(bool),
-    ComputerUseShowAgentCursor(bool),
-    BrowserEnabled(bool),
-    BrowserHomeUrl(Option<String>),
-    BrowserAllowEvaluate(bool),
-    ControlEnabled(bool),
-    ControlMachines(bool),
-    ControlAgents(crate::control::AgentScope),
-    VisualizeEnabled(bool),
-    SaveCollaboration(crate::collaboration::Collaboration),
-    RemoveCollaboration {
-        id: String,
-    },
-    ModelGuide(crate::collaboration::ModelGuide),
-    SettlementAutomation(crate::control::SettlementAutomation),
-    TitleGeneration(Option<TitleGenerationSettings>),
-    SidebarLayout(SidebarLayout),
-    RemoteHostingEnabled(bool),
-    Traverse(TraverseSetting),
-    RemoteHostName(Option<String>),
-    LastProject(Option<String>),
-    NewProjectDir(Option<String>),
-    ProjectStart(ProjectStart),
-    ProjectStartCustom(Option<String>),
+    pub enum SettingsPatch @tag("type", "content") {
+        SourceControlHost { host: String, kind: HostKind, enabled: Option<bool>, account: Option<Option<String>> },
+        RemoveSourceControlHost { host: String },
+        Language(Option<String>),
+        ThemeMode(ThemeMode),
+        WordWrapDiffs(bool),
+        SkipDeleteConfirmation(bool),
+        LiveCommandPanelDisabled(bool),
+        ProviderUpdateChecksDisabled(bool),
+        InactiveFrameThrottleDisabled(bool),
+        ScrollToLatestOnSend(bool),
+        ShortenLongCommands(bool),
+        ResumeOnLimitReset(bool),
+        BackgroundCommandsOnSteer(bool),
+        AutoSettleAfterDays(Option<f64>),
+        AutoSettleOnMerge(bool),
+        ProjectSettlement { project_id: String, value: Option<ProjectSettlementSettings> },
+        ProjectMergeMethod { project_id: String, method: crate::pull_request::PullRequestMergeMethod },
+        RemoveAgentCreditsOnMerge(bool),
+        OrchestrateChildApproval(ChildApprovalMode),
+        OrchestrateChildWorktrees(bool),
+        ComputerUseEnabled(bool),
+        ComputerUseImageMode(ImageMode),
+        ComputerUseAllowInput(bool),
+        ComputerUseShowAgentCursor(bool),
+        BrowserEnabled(bool),
+        BrowserHomeUrl(Option<String>),
+        BrowserAllowEvaluate(bool),
+        ControlEnabled(bool),
+        ControlMachines(bool),
+        ControlAgents(crate::control::AgentScope),
+        VisualizeEnabled(bool),
+        SaveCollaboration(crate::collaboration::Collaboration),
+        RemoveCollaboration { id: String },
+        ModelGuide(crate::collaboration::ModelGuide),
+        SettlementAutomation(crate::control::SettlementAutomation),
+        TitleGeneration(Option<TitleGenerationSettings>),
+        SidebarLayout(SidebarLayout),
+        RemoteHostingEnabled(bool),
+        Traverse(TraverseSetting),
+        RemoteHostName(Option<String>),
+        LastProject(Option<String>),
+        NewProjectDir(Option<String>),
+        ProjectStart(ProjectStart),
+        ProjectStartCustom(Option<String>),
+    }
 }
 
 pub const DEFAULT_NEW_PROJECT_DIR: &str = "~/TcodeProjects";
@@ -549,13 +460,13 @@ fn host_folder(value: Option<String>) -> Result<Option<String>, &'static str> {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProjectStart {
-    #[default]
-    Home,
-    NewProjectDir,
-    Custom,
+crate::serde_types! {
+    pub enum ProjectStart @eq @copy @default @snake {
+        #[default]
+        Home,
+        NewProjectDir,
+        Custom,
+    }
 }
 
 impl ProjectStart {
@@ -564,24 +475,22 @@ impl ProjectStart {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "TraverseSettingFile")]
-pub struct TraverseSetting {
-    pub sources: Vec<TraverseSource>,
-}
+crate::serde_types! {
+    #[serde(from = "TraverseSettingFile")]
+    pub struct TraverseSetting @eq {
+        sources: Vec<TraverseSource>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TraverseSource {
-    #[serde(flatten)]
-    pub instance: TraverseInstance,
-    pub enabled: bool,
-}
+    pub struct TraverseSource @eq {
+        #[serde(flatten)]
+        instance: TraverseInstance,
+        enabled: bool,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum TraverseInstance {
-    Official,
-    Custom { url: String },
+    pub enum TraverseInstance @eq @tag("kind") {
+        Official,
+        Custom { url: String },
+    }
 }
 
 #[derive(Deserialize)]
@@ -661,10 +570,6 @@ impl TraverseSetting {
             .filter(|source| source.enabled)
             .map(|source| &source.instance)
     }
-
-    fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
 }
 
 impl Default for BrowserSettings {
@@ -677,16 +582,10 @@ impl Default for BrowserSettings {
     }
 }
 
-impl BrowserSettings {
-    fn is_default(&self) -> bool {
-        self == &Self::default()
+crate::serde_types! {
+    pub struct VisualizeSettings @eq {
+        + enabled: bool,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VisualizeSettings {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
 }
 
 impl Default for VisualizeSettings {
@@ -695,116 +594,62 @@ impl Default for VisualizeSettings {
     }
 }
 
-impl VisualizeSettings {
-    fn is_default(&self) -> bool {
-        self == &Self::default()
+crate::serde_types! {
+    pub struct Settings {
+        = source_control: SourceControlSettings,
+        #[serde(skip_serializing)]
+        = github: Option<LegacyGitHubSettings>,
+        ? language: Option<String>,
+        ? providers: BTreeMap<String, ProviderSettings>,
+        ? profiles: BTreeMap<String, ProviderProfile>,
+        ? codex_binary: Option<PathBuf>,
+        ? claude_binary: Option<PathBuf>,
+        = theme_mode: ThemeMode,
+        = sidebar_collapsed: bool,
+        = word_wrap_diffs: bool,
+        = skip_delete_confirmation: bool,
+        = live_command_panel_disabled: bool,
+        = provider_update_checks_disabled: bool,
+        = inactive_frame_throttle_disabled: bool,
+        + scroll_to_latest_on_send: bool,
+        + shorten_long_commands: bool,
+        + resume_on_limit_reset: bool,
+        = background_commands_on_steer: bool,
+        #[serde(default = "default_auto_settle_after_days")]
+        auto_settle_after_days: Option<f64>,
+        = auto_settle_on_merge: bool,
+        ? project_settlement_overrides: BTreeMap<String, ProjectSettlementSettings>,
+        ? project_merge_methods: BTreeMap<String, crate::pull_request::PullRequestMergeMethod>,
+        = remove_agent_credits_on_merge: bool,
+        #[serde(rename = "orchestrate")]
+        ? subagents: SubagentSettings,
+        = computer_use: ComputerUseSettings,
+        ? browser: BrowserSettings,
+        #[serde(default, skip_serializing_if = "crate::control::ControlSettings::is_default")]
+        control: crate::control::ControlSettings,
+        ? visualize: VisualizeSettings,
+        ? collaborations: Vec<crate::collaboration::Collaboration>,
+        ? model_guides: Vec<crate::collaboration::ModelGuide>,
+        #[serde(default, skip_serializing_if = "crate::control::SettlementAutomation::is_default")]
+        settlement_automation: crate::control::SettlementAutomation,
+        ? title_generation: Option<TitleGenerationSettings>,
+        ? collapsed_projects: Vec<String>,
+        ? favorite_models: Vec<FavoriteModel>,
+        = project_sort: ProjectSort,
+        = sidebar_layout: SidebarLayout,
+        = remote_hosting_enabled: bool,
+        ? traverse: TraverseSetting,
+        ? remote_host_name: Option<String>,
+        ? last_visited: HashMap<String, u64>,
+        ? last_project_id: Option<String>,
+        ? new_project_dir: Option<String>,
+        #[serde(default, skip_serializing_if = "ProjectStart::is_default")]
+        project_start: ProjectStart,
+        ? project_start_custom: Option<String>,
+        ? acp_agents: BTreeMap<String, InstalledAcpAgent>,
+        #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
+        unknown: serde_json::Map<String, serde_json::Value>,
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Settings {
-    #[serde(default)]
-    pub source_control: SourceControlSettings,
-    #[serde(default, skip_serializing)]
-    pub github: Option<LegacyGitHubSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub language: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub providers: BTreeMap<String, ProviderSettings>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub profiles: BTreeMap<String, ProviderProfile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codex_binary: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub claude_binary: Option<PathBuf>,
-    #[serde(default)]
-    pub theme_mode: ThemeMode,
-    #[serde(default)]
-    pub sidebar_collapsed: bool,
-    #[serde(default)]
-    pub word_wrap_diffs: bool,
-    #[serde(default)]
-    pub skip_delete_confirmation: bool,
-    #[serde(default)]
-    pub live_command_panel_disabled: bool,
-    #[serde(default)]
-    pub provider_update_checks_disabled: bool,
-    #[serde(default)]
-    pub inactive_frame_throttle_disabled: bool,
-    #[serde(default = "default_true")]
-    pub scroll_to_latest_on_send: bool,
-    #[serde(default = "default_true")]
-    pub shorten_long_commands: bool,
-    #[serde(default = "default_true")]
-    pub resume_on_limit_reset: bool,
-    #[serde(default)]
-    pub background_commands_on_steer: bool,
-    #[serde(default = "default_auto_settle_after_days")]
-    pub auto_settle_after_days: Option<f64>,
-    #[serde(default)]
-    pub auto_settle_on_merge: bool,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub project_settlement_overrides: BTreeMap<String, ProjectSettlementSettings>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub project_merge_methods: BTreeMap<String, crate::pull_request::PullRequestMergeMethod>,
-    #[serde(default)]
-    pub remove_agent_credits_on_merge: bool,
-    #[serde(
-        default,
-        rename = "orchestrate",
-        skip_serializing_if = "SubagentSettings::is_default"
-    )]
-    pub subagents: SubagentSettings,
-    #[serde(default)]
-    pub computer_use: ComputerUseSettings,
-    #[serde(default, skip_serializing_if = "BrowserSettings::is_default")]
-    pub browser: BrowserSettings,
-    #[serde(
-        default,
-        skip_serializing_if = "crate::control::ControlSettings::is_default"
-    )]
-    pub control: crate::control::ControlSettings,
-    #[serde(default, skip_serializing_if = "VisualizeSettings::is_default")]
-    pub visualize: VisualizeSettings,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub collaborations: Vec<crate::collaboration::Collaboration>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub model_guides: Vec<crate::collaboration::ModelGuide>,
-    #[serde(
-        default,
-        skip_serializing_if = "crate::control::SettlementAutomation::is_default"
-    )]
-    pub settlement_automation: crate::control::SettlementAutomation,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title_generation: Option<TitleGenerationSettings>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub collapsed_projects: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub favorite_models: Vec<FavoriteModel>,
-    #[serde(default)]
-    pub project_sort: ProjectSort,
-    #[serde(default)]
-    pub sidebar_layout: SidebarLayout,
-    #[serde(default)]
-    pub remote_hosting_enabled: bool,
-    #[serde(default, skip_serializing_if = "TraverseSetting::is_default")]
-    pub traverse: TraverseSetting,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_host_name: Option<String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub last_visited: HashMap<String, u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_project_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_project_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "ProjectStart::is_default")]
-    pub project_start: ProjectStart,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_start_custom: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub acp_agents: BTreeMap<String, InstalledAcpAgent>,
-    #[serde(flatten, default, skip_serializing_if = "serde_json::Map::is_empty")]
-    pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
 pub const AUTO_SETTLE_DEFAULT_DAYS: f64 = 3.0;
@@ -823,16 +668,12 @@ fn auto_settle_days(days: Option<f64>) -> Result<Option<f64>, &'static str> {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ProjectSettlementSettings {
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_days_override"
-    )]
-    pub auto_settle_after_days: Option<Option<f64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_settle_on_merge: Option<bool>,
+crate::serde_types! {
+    pub struct ProjectSettlementSettings @default {
+        #[serde(deserialize_with = "deserialize_days_override")]
+        ? auto_settle_after_days: Option<Option<f64>>,
+        ? auto_settle_on_merge: Option<bool>,
+    }
 }
 
 fn deserialize_days_override<'de, D: serde::Deserializer<'de>>(
@@ -898,13 +739,50 @@ impl Settings {
     }
 
     pub fn apply(&mut self, patch: SettingsPatch) -> Result<(), &'static str> {
-        match patch {
-            SettingsPatch::SourceControlHost {
-                host,
-                kind,
-                enabled,
-                account,
-            } => {
+        macro_rules! apply_patch {
+            ($val:ident; [ $($variant:ident => $($path:ident).+),* $(,)? ] $($rest:tt)*) => {
+                match patch {
+                    $(SettingsPatch::$variant($val) => self.$($path).+ = $val,)*
+                    $($rest)*
+                }
+            };
+        }
+        apply_patch!(value; [
+            Language => language,
+            ThemeMode => theme_mode,
+            WordWrapDiffs => word_wrap_diffs,
+            SkipDeleteConfirmation => skip_delete_confirmation,
+            LiveCommandPanelDisabled => live_command_panel_disabled,
+            ProviderUpdateChecksDisabled => provider_update_checks_disabled,
+            InactiveFrameThrottleDisabled => inactive_frame_throttle_disabled,
+            ScrollToLatestOnSend => scroll_to_latest_on_send,
+            ShortenLongCommands => shorten_long_commands,
+            BackgroundCommandsOnSteer => background_commands_on_steer,
+            ResumeOnLimitReset => resume_on_limit_reset,
+            AutoSettleOnMerge => auto_settle_on_merge,
+            RemoveAgentCreditsOnMerge => remove_agent_credits_on_merge,
+            OrchestrateChildApproval => subagents.child_approval,
+            OrchestrateChildWorktrees => subagents.child_worktrees,
+            ComputerUseEnabled => computer_use.enabled,
+            ComputerUseImageMode => computer_use.image_mode,
+            ComputerUseAllowInput => computer_use.allow_input,
+            ComputerUseShowAgentCursor => computer_use.show_agent_cursor,
+            BrowserEnabled => browser.enabled,
+            BrowserHomeUrl => browser.home_url,
+            BrowserAllowEvaluate => browser.allow_evaluate,
+            ControlEnabled => control.enabled,
+            ControlMachines => control.machines,
+            ControlAgents => control.agents,
+            VisualizeEnabled => visualize.enabled,
+            SettlementAutomation => settlement_automation,
+            TitleGeneration => title_generation,
+            SidebarLayout => sidebar_layout,
+            RemoteHostingEnabled => remote_hosting_enabled,
+            RemoteHostName => remote_host_name,
+            LastProject => last_project_id,
+            ProjectStart => project_start,
+        ]
+            SettingsPatch::SourceControlHost { host, kind, enabled, account } => {
                 let entry = self
                     .source_control
                     .hosts
@@ -921,41 +799,11 @@ impl Settings {
                 }
             }
             SettingsPatch::RemoveSourceControlHost { host } => {
-                self.source_control
-                    .hosts
-                    .remove(&host.trim().to_ascii_lowercase());
-            }
-            SettingsPatch::Language(value) => self.language = value,
-            SettingsPatch::ThemeMode(value) => self.theme_mode = value,
-            SettingsPatch::WordWrapDiffs(value) => self.word_wrap_diffs = value,
-            SettingsPatch::SkipDeleteConfirmation(value) => {
-                self.skip_delete_confirmation = value;
-            }
-            SettingsPatch::LiveCommandPanelDisabled(value) => {
-                self.live_command_panel_disabled = value;
-            }
-            SettingsPatch::ProviderUpdateChecksDisabled(value) => {
-                self.provider_update_checks_disabled = value;
-            }
-            SettingsPatch::InactiveFrameThrottleDisabled(value) => {
-                self.inactive_frame_throttle_disabled = value;
-            }
-            SettingsPatch::ScrollToLatestOnSend(value) => {
-                self.scroll_to_latest_on_send = value;
-            }
-            SettingsPatch::ShortenLongCommands(value) => {
-                self.shorten_long_commands = value;
-            }
-            SettingsPatch::BackgroundCommandsOnSteer(value) => {
-                self.background_commands_on_steer = value;
-            }
-            SettingsPatch::ResumeOnLimitReset(value) => {
-                self.resume_on_limit_reset = value;
+                self.source_control.hosts.remove(&host.trim().to_ascii_lowercase());
             }
             SettingsPatch::AutoSettleAfterDays(value) => {
                 self.auto_settle_after_days = auto_settle_days(value)?;
             }
-            SettingsPatch::AutoSettleOnMerge(value) => self.auto_settle_on_merge = value,
             SettingsPatch::ProjectSettlement { project_id, value } => {
                 if let Some(mut value) = value {
                     if let Some(days) = value.auto_settle_after_days {
@@ -969,41 +817,14 @@ impl Settings {
             SettingsPatch::ProjectMergeMethod { project_id, method } => {
                 self.project_merge_methods.insert(project_id, method);
             }
-            SettingsPatch::RemoveAgentCreditsOnMerge(value) => {
-                self.remove_agent_credits_on_merge = value;
-            }
-            SettingsPatch::OrchestrateChildApproval(value) => {
-                self.subagents.child_approval = value;
-            }
-            SettingsPatch::OrchestrateChildWorktrees(value) => {
-                self.subagents.child_worktrees = value;
-            }
-            SettingsPatch::ComputerUseEnabled(value) => self.computer_use.enabled = value,
-            SettingsPatch::ComputerUseImageMode(value) => self.computer_use.image_mode = value,
-            SettingsPatch::ComputerUseAllowInput(value) => self.computer_use.allow_input = value,
-            SettingsPatch::ComputerUseShowAgentCursor(value) => {
-                self.computer_use.show_agent_cursor = value
-            }
-            SettingsPatch::BrowserEnabled(value) => self.browser.enabled = value,
-            SettingsPatch::BrowserHomeUrl(value) => self.browser.home_url = value,
-            SettingsPatch::BrowserAllowEvaluate(value) => self.browser.allow_evaluate = value,
-            SettingsPatch::ControlEnabled(value) => self.control.enabled = value,
-            SettingsPatch::ControlMachines(value) => self.control.machines = value,
-            SettingsPatch::ControlAgents(value) => self.control.agents = value,
-            SettingsPatch::VisualizeEnabled(value) => self.visualize.enabled = value,
             SettingsPatch::SaveCollaboration(collaboration) => {
-                match self
-                    .collaborations
-                    .iter_mut()
-                    .find(|held| held.id == collaboration.id)
-                {
+                match self.collaborations.iter_mut().find(|held| held.id == collaboration.id) {
                     Some(held) => *held = collaboration,
                     None => self.collaborations.push(collaboration),
                 }
             }
             SettingsPatch::RemoveCollaboration { id } => {
-                self.collaborations
-                    .retain(|collaboration| collaboration.id != id);
+                self.collaborations.retain(|collaboration| collaboration.id != id);
             }
             SettingsPatch::ModelGuide(guide) => {
                 self.model_guides.retain(|held| held.model != guide.model);
@@ -1011,21 +832,10 @@ impl Settings {
                     self.model_guides.push(guide);
                 }
             }
-            SettingsPatch::SettlementAutomation(value) => self.settlement_automation = value,
-            SettingsPatch::TitleGeneration(value) => self.title_generation = value,
-            SettingsPatch::SidebarLayout(value) => self.sidebar_layout = value,
-            SettingsPatch::RemoteHostingEnabled(value) => self.remote_hosting_enabled = value,
             SettingsPatch::Traverse(value) => self.traverse = TraverseSetting::new(value.sources),
-            SettingsPatch::RemoteHostName(value) => self.remote_host_name = value,
-            SettingsPatch::LastProject(value) => self.last_project_id = value,
-            SettingsPatch::NewProjectDir(value) => {
-                self.new_project_dir = host_folder(value)?;
-            }
-            SettingsPatch::ProjectStart(value) => self.project_start = value,
-            SettingsPatch::ProjectStartCustom(value) => {
-                self.project_start_custom = host_folder(value)?;
-            }
-        }
+            SettingsPatch::NewProjectDir(value) => self.new_project_dir = host_folder(value)?,
+            SettingsPatch::ProjectStartCustom(value) => self.project_start_custom = host_folder(value)?,
+        );
         Ok(())
     }
 }
@@ -1092,21 +902,26 @@ impl Settings {
         }
     }
 
-    pub fn favorite_ids(&self, provider: ProviderKind, profile_id: &str) -> Vec<String> {
-        let profile_id = Some(profile_id).filter(|id| !Self::is_builtin_profile_id(id));
+    fn favorite_ids_for(
+        &self,
+        provider: ProviderKind,
+        profile_id: Option<&str>,
+        acp_agent_id: Option<&str>,
+    ) -> Vec<String> {
         self.favorite_models
             .iter()
-            .filter_map(|favorite| favorite.id_on(provider, profile_id, None))
+            .filter_map(|favorite| favorite.id_on(provider, profile_id, acp_agent_id))
             .map(str::to_owned)
             .collect()
     }
 
+    pub fn favorite_ids(&self, provider: ProviderKind, profile_id: &str) -> Vec<String> {
+        let profile_id = Some(profile_id).filter(|id| !Self::is_builtin_profile_id(id));
+        self.favorite_ids_for(provider, profile_id, None)
+    }
+
     pub fn acp_favorite_ids(&self, agent_id: &str) -> Vec<String> {
-        self.favorite_models
-            .iter()
-            .filter_map(|favorite| favorite.id_on(ProviderKind::Acp, None, Some(agent_id)))
-            .map(str::to_owned)
-            .collect()
+        self.favorite_ids_for(ProviderKind::Acp, None, Some(agent_id))
     }
 
     pub fn toggle_favorite_model(

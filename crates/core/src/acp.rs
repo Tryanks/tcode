@@ -1,31 +1,26 @@
 use agent::AcpLaunch;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 
 use crate::settings::EnvVar;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct InstalledAcpAgent {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub version: String,
-    #[serde(default)]
-    pub icon: Option<String>,
-    pub launch: AcpLaunch,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default, deserialize_with = "env_rows")]
-    pub env: Vec<EnvVar>,
-    #[serde(default)]
-    pub launch_args: Option<String>,
-}
+crate::serde_types! {
+    pub struct InstalledAcpAgent {
+        id: String,
+        name: String,
+        = version: String,
+        = icon: Option<String>,
+        launch: AcpLaunch,
+        + enabled: bool,
+        #[serde(deserialize_with = "env_rows")]
+        = env: Vec<EnvVar>,
+        = launch_args: Option<String>,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AcpAgentPatch {
-    SetEnabled { enabled: bool },
-    SetLaunchArgs { launch_args: Option<String> },
-    SetEnv { env: Vec<EnvVar> },
+    pub enum AcpAgentPatch @eq @tag("kind") {
+        SetEnabled { enabled: bool },
+        SetLaunchArgs { launch_args: Option<String> },
+        SetEnv { env: Vec<EnvVar> },
+    }
 }
 
 fn env_rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<EnvVar>, D::Error> {
@@ -46,10 +41,6 @@ fn env_rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<EnvVar>, D
             },
         })
         .collect())
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl InstalledAcpAgent {

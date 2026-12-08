@@ -4,23 +4,21 @@ use std::{
 };
 
 use agent::{OptionSelection, ProviderKind, ResumeCursor};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::settings::{ProjectSort, Settings, acp_color_key};
 use crate::settlement::AgentReport;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Project {
-    pub id: String,
-    pub name: String,
-    pub root: PathBuf,
-    #[serde(default)]
-    pub quick_chat: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon_path: Option<PathBuf>,
-    #[serde(default)]
-    pub permission_defaults: BTreeMap<String, String>,
-    pub created_at: u64,
+crate::serde_types! {
+    pub struct Project @eq {
+        id: String,
+        name: String,
+        root: PathBuf,
+        = quick_chat: bool,
+        ? icon_path: Option<PathBuf>,
+        = permission_defaults: BTreeMap<String, String>,
+        created_at: u64,
+    }
 }
 
 impl Project {
@@ -55,33 +53,29 @@ pub fn rebase_path(path: &Path, old_root: &Path, new_root: &Path) -> Option<Path
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WorktreeInfo {
-    pub root_project_path: PathBuf,
-    pub base: String,
-    pub branch: String,
-}
+crate::serde_types! {
+    pub struct WorktreeInfo @eq {
+        root_project_path: PathBuf,
+        base: String,
+        branch: String,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnedWorktree {
-    pub path: PathBuf,
-    #[serde(flatten)]
-    pub info: WorktreeInfo,
-}
+    pub struct OwnedWorktree @eq {
+        path: PathBuf,
+        #[serde(flatten)]
+        info: WorktreeInfo,
+    }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SettledOverride {
-    Settled,
-    Active,
-}
+    pub enum SettledOverride @eq @copy @snake {
+        Settled,
+        Active,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ForkOrigin {
-    pub thread_id: String,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub branch: Option<String>,
+    pub struct ForkOrigin @eq {
+        thread_id: String,
+        title: String,
+        ? branch: Option<String>,
+    }
 }
 
 fn stored_pending_fork<'de, D>(deserializer: D) -> Result<Option<agent::ForkPoint>, D::Error>
@@ -101,117 +95,67 @@ where
     })
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionMeta {
-    #[serde(
-        default,
-        deserialize_with = "crate::pull_request::drop_discovered_links"
-    )]
-    pub pull_requests: Vec<crate::pull_request::ThreadPullRequestLink>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub pull_request_watches_paused: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pull_request_reviews: Vec<crate::pull_request::PullRequestReviewDraft>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pull_request_operations: Vec<crate::pull_request::PullRequestStackOperation>,
-    pub id: String,
-    pub title: String,
-    pub provider: ProviderKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_id: Option<String>,
-    pub cwd: PathBuf,
-    #[serde(default)]
-    pub project_id: Option<String>,
-    #[serde(default)]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub archived_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settled_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settled_override: Option<SettledOverride>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unsettled_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_settle_disabled_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pinned_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pin_order: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub draft_text: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub worktree: Option<WorktreeInfo>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub other_worktrees: Vec<OwnedWorktree>,
-    #[serde(default)]
-    pub resume_cursor: Option<ResumeCursor>,
-    #[serde(
-        default,
-        deserialize_with = "stored_pending_fork",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub pending_fork: Option<agent::ForkPoint>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork_origin: Option<ForkOrigin>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub moved_from: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub handoff_due: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub session_transfer_from: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub imported_from: Option<String>,
-    #[serde(default)]
-    pub option_selections: Vec<OptionSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acp_agent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collaboration_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub guide_for: Option<crate::collaboration::ModelRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_session_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub native_subagent: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cancelled_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expectation: Option<ChildExpectation>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub follow_up: Option<crate::control::FollowUp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parked_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settle_suggestion_dismissed_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub self_settle: Option<crate::control::SelfSettleGrant>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_by: Option<crate::control::StartedBy>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub control_watches: Vec<crate::control::ControlWatch>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_parent: Option<crate::control::RemoteParent>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub remote_children: Vec<crate::control::RemoteChild>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub remote_watches: Vec<crate::control::RemoteWatch>,
-    pub created_at: u64,
-    pub updated_at: u64,
-}
+crate::serde_types! {
+    pub struct SessionMeta {
+        #[serde(deserialize_with = "crate::pull_request::drop_discovered_links")]
+        = pull_requests: Vec<crate::pull_request::ThreadPullRequestLink>,
+        ? pull_request_watches_paused: bool,
+        ? pull_request_reviews: Vec<crate::pull_request::PullRequestReviewDraft>,
+        ? pull_request_operations: Vec<crate::pull_request::PullRequestStackOperation>,
+        id: String,
+        title: String,
+        provider: ProviderKind,
+        ? profile_id: Option<String>,
+        cwd: PathBuf,
+        = project_id: Option<String>,
+        = model: Option<String>,
+        ? archived_at: Option<u64>,
+        ? settled_at: Option<u64>,
+        ? settled_override: Option<SettledOverride>,
+        ? unsettled_at: Option<u64>,
+        ? auto_settle_disabled_at: Option<u64>,
+        ? pinned_at: Option<u64>,
+        ? pin_order: Option<String>,
+        ? draft_text: Option<String>,
+        ? worktree: Option<WorktreeInfo>,
+        ? other_worktrees: Vec<OwnedWorktree>,
+        = resume_cursor: Option<ResumeCursor>,
+        #[serde(deserialize_with = "stored_pending_fork")]
+        ? pending_fork: Option<agent::ForkPoint>,
+        ? fork_origin: Option<ForkOrigin>,
+        ? moved_from: Option<PathBuf>,
+        ? handoff_due: bool,
+        ? session_transfer_from: Option<String>,
+        ? imported_from: Option<String>,
+        = option_selections: Vec<OptionSelection>,
+        ? acp_agent_id: Option<String>,
+        ? collaboration_id: Option<String>,
+        ? guide_for: Option<crate::collaboration::ModelRef>,
+        ? parent_session_id: Option<String>,
+        ? native_subagent: Option<String>,
+        ? cancelled_at: Option<u64>,
+        ? expectation: Option<ChildExpectation>,
+        ? follow_up: Option<crate::control::FollowUp>,
+        ? parked_at: Option<u64>,
+        ? settle_suggestion_dismissed_at: Option<u64>,
+        ? self_settle: Option<crate::control::SelfSettleGrant>,
+        ? started_by: Option<crate::control::StartedBy>,
+        ? control_watches: Vec<crate::control::ControlWatch>,
+        ? remote_parent: Option<crate::control::RemoteParent>,
+        ? remote_children: Vec<crate::control::RemoteChild>,
+        ? remote_watches: Vec<crate::control::RemoteWatch>,
+        created_at: u64,
+        updated_at: u64,
+    }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChildExpectation {
-    pub state: AgentReport,
-    pub opened_at: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivered_item: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reminded: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undelivered: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undelivered_id: Option<String>,
+    pub struct ChildExpectation @eq {
+        state: AgentReport,
+        opened_at: u64,
+        ? delivered_item: Option<String>,
+        ? reminded: bool,
+        ? undelivered: Option<String>,
+        ? undelivered_id: Option<String>,
+    }
 }
 
 impl ChildExpectation {
@@ -462,12 +406,11 @@ pub fn group_sessions<'a>(
     groups
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct IndexFile {
-    #[serde(default)]
-    pub projects: Vec<Project>,
-    #[serde(default)]
-    pub sessions: Vec<SessionMeta>,
+crate::serde_types! {
+    pub struct IndexFile @default {
+        = projects: Vec<Project>,
+        = sessions: Vec<SessionMeta>,
+    }
 }
 
 #[cfg(feature = "process")]
