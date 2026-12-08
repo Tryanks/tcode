@@ -19,13 +19,10 @@ fn back_consumed(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> bool {
 fn header_controls_activate_after_pointer_jitter_without_dragging(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount(cx);
-    send_events(
-        &host,
-        vec![
-            ev_index(Vec::new(), Vec::new()),
-            ev_settings(Default::default()),
-        ],
-    );
+    host.send([
+        ev_index(Vec::new(), Vec::new()),
+        ev_settings(Default::default()),
+    ]);
     await_restore_update(&shell, cx, |s, cx| !s.chat_loading_for(None, cx));
     let state = shell.read_with(cx, |s, _| s.window_state());
     for (width, selector) in [(1024., "toggle-sidebar"), (393., "compact-search")] {
@@ -63,7 +60,7 @@ fn the_compact_palette_opens_from_threads_and_thread_and_back_takes_the_keyboard
     settle(cx);
     let state = shell.read_with(cx, |s, _| s.window_state());
     for selector in ["compact-search", "compact-open-palette"] {
-        let button = cx.debug_bounds(selector).expect("compact palette entry");
+        let button = bounds(selector, cx);
         tap(button.center(), cx);
         assert!(state.read_with(cx, |s, _| s.palette_open));
         let history = state.read_with(cx, |s, _| s.history().to_vec());
@@ -171,7 +168,7 @@ fn compact_touch_drag_away_from_edge_preserves_page(cx: &mut TestAppContext) {
     let (shell, _host, cx) = mount_mobile(cx);
     shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
     settle(cx);
-    let before = shell.read_with(cx, |s, cx| s.window_state.read(cx).history().to_vec());
+    let before = history(&shell, cx);
     for (id, start_x, middle_x) in [(1, 60., 240.), (2, 60., 10.)] {
         touch_drag(
             cx,
@@ -215,29 +212,32 @@ fn wait_baseline(
 #[gpui::test]
 fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContext) {
     let _g = locale();
-    let root = crate::store::tests::scratch_root("model-picker-focus");
-    let disk = tcode_services::store::SessionStore::open_at(root.clone()).unwrap();
-    let proj = tcode_core::project::Project::from_root(root.join("project"));
-    let mut meta =
-        tcode_core::project::SessionMeta::new(agent::ProviderKind::Codex, proj.root.clone(), None);
-    meta.id = "first".into();
-    meta.project_id = Some(proj.id.clone());
-    disk.upsert_project(&proj).unwrap();
-    disk.upsert_meta(&meta).unwrap();
-    disk.save_models(
-        agent::ProviderKind::Codex,
-        &[agent::ModelSpec {
-            id: "listed-model".into(),
-            display_name: "Listed model".into(),
-            is_default: true,
-            options: Vec::new(),
-        }],
-    )
-    .unwrap();
-    let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
+    let (mut local, cx) = mount_local_host("model-picker-focus", cx, None, |root, disk| {
+        let proj = tcode_core::project::Project::from_root(root.join("project"));
+        let mut meta = tcode_core::project::SessionMeta::new(
+            agent::ProviderKind::Codex,
+            proj.root.clone(),
+            None,
+        );
+        meta.id = "first".into();
+        meta.project_id = Some(proj.id.clone());
+        disk.upsert_project(&proj).unwrap();
+        disk.upsert_meta(&meta).unwrap();
+        disk.save_models(
+            agent::ProviderKind::Codex,
+            &[agent::ModelSpec {
+                id: "listed-model".into(),
+                display_name: "Listed model".into(),
+                is_default: true,
+                options: Vec::new(),
+            }],
+        )
+        .unwrap();
+    });
+    let (shell, store) = (local.shell.clone(), local.store.clone());
     cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
-    store.update(cx, |s, cx| s.show_thread("first".into(), cx));
-    wait_baseline(&store, &mut driver, "first", cx);
+    store_show(&store, "first", cx);
+    wait_baseline(&store, &mut local.driver, "first", cx);
 
     for (mobile, width) in [(false, 1200.), (false, 393.), (true, 393.)] {
         if mobile {
@@ -247,6 +247,9 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
         settle(cx);
         if !mobile && width < 900. {
+            assert_eq!(route(&shell, cx), Route::Chat);
+            assert!(bound("sidebar-feature-hosts", cx));
+            assert!(!bound("compact-threads-page", cx));
             click("toggle-sidebar", cx);
             settle(cx);
         }
@@ -254,19 +257,16 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         draw(cx);
         let compact = shell.read_with(cx, |s, cx| s.compact(cx));
         assert_eq!(
-            cx.debug_bounds("touch-picker-sheet").is_some(),
+            bound("touch-picker-sheet", cx),
             compact,
             "mobile={mobile} width={width}: a compact window opens a sheet"
         );
         if !mobile {
-            assert!(
-                cx.debug_bounds("model-fav-0").is_some(),
-                "the picker lists the model"
-            );
+            assert!(bound("model-fav-0", cx), "the picker lists the model");
             cx.simulate_input("zzz");
             settle(cx);
             assert!(
-                cx.debug_bounds("model-fav-0").is_none(),
+                !bound("model-fav-0", cx),
                 "width={width}: off a phone the search raises the keyboard"
             );
             keys("backspace backspace backspace", cx);
@@ -275,12 +275,11 @@ fn the_model_pickers_search_has_the_keyboard_on_a_desktop(cx: &mut TestAppContex
         draw(cx);
         draw(cx);
         assert!(
-            cx.debug_bounds("touch-picker-sheet").is_none(),
+            !bound("touch-picker-sheet", cx),
             "mobile={mobile} width={width}: Escape reaches the picker through its focus"
         );
     }
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
+    local.shutdown(cx);
 }
 
 #[gpui::test]
@@ -288,26 +287,26 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     cx: &mut TestAppContext,
 ) {
     let _g = locale();
-    let root = crate::store::tests::scratch_root("thread-shortcuts");
-    let disk = tcode_services::store::SessionStore::open_at(root.clone()).unwrap();
-    let proj = tcode_core::project::Project::from_root(root.join("project"));
-    disk.upsert_project(&proj).unwrap();
-    for (id, updated_at) in [("third", 10), ("first", 30), ("second", 20)] {
-        let mut meta = tcode_core::project::SessionMeta::new(
-            agent::ProviderKind::Codex,
-            proj.root.clone(),
-            None,
-        );
-        meta.id = id.into();
-        meta.project_id = Some(proj.id.clone());
-        meta.updated_at = updated_at;
-        disk.upsert_meta(&meta).unwrap();
-    }
-    let (shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
+    let (mut local, cx) = mount_local_host("thread-shortcuts", cx, None, |root, disk| {
+        let proj = tcode_core::project::Project::from_root(root.join("project"));
+        disk.upsert_project(&proj).unwrap();
+        for (id, updated_at) in [("third", 10), ("first", 30), ("second", 20)] {
+            let mut meta = tcode_core::project::SessionMeta::new(
+                agent::ProviderKind::Codex,
+                proj.root.clone(),
+                None,
+            );
+            meta.id = id.into();
+            meta.project_id = Some(proj.id.clone());
+            meta.updated_at = updated_at;
+            disk.upsert_meta(&meta).unwrap();
+        }
+    });
+    let (shell, store) = (local.shell.clone(), local.store.clone());
     cx.update(|_, cx| crate::shortcut::init(cx));
     cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
-    store.update(cx, |s, cx| s.show_thread("first".into(), cx));
-    wait_baseline(&store, &mut driver, "first", cx);
+    store_show(&store, "first", cx);
+    wait_baseline(&store, &mut local.driver, "first", cx);
     resize(cx, 1200.);
     draw(cx);
 
@@ -320,9 +319,7 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     keys(second_key, cx);
     draw(cx);
     assert_eq!(
-        shell
-            .read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
-            .as_deref(),
+        page_id(&shell, cx).as_deref(),
         Some("first"),
         "model picker must keep number keys"
     );
@@ -338,47 +335,36 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
         (first_key, "first"),
     ] {
         keys(seq, cx);
-        wait_baseline(&store, &mut driver, expected, cx);
-        assert_eq!(
-            shell
-                .read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
-                .as_deref(),
-            Some(expected),
-            "{seq}"
-        );
+        wait_baseline(&store, &mut local.driver, expected, cx);
+        assert_eq!(page_id(&shell, cx).as_deref(), Some(expected), "{seq}");
     }
     cx.update(|w, cx| w.blur(cx));
     draw(cx);
     keys(second_key, cx);
     assert_eq!(
-        shell
-            .read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
-            .as_deref(),
+        page_id(&shell, cx).as_deref(),
         Some("second"),
         "shortcuts work without a focused input"
     );
     shell.update(cx, |s, cx| s.go(Destination::Settings, cx));
     draw(cx);
     keys(first_key, cx);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.destination(cx)),
-        Destination::Thread
-    );
+    assert_eq!(dest(&shell, cx), Destination::Thread);
     resize(cx, 1200.);
     draw(cx);
-    let row = cx
-        .debug_bounds("sidebar-thread-second")
-        .expect("second row");
+    let row = bounds("sidebar-thread-second", cx);
     let settle_at = gpui::point(row.right() - px(18.), row.top() + px(14.));
     cx.simulate_mouse_move(settle_at, None, Default::default());
     tap(settle_at, cx);
-    driver.wait_until(cx, "thread settlement update", |cx| {
-        store.read_with(cx, |s, _| {
-            s.sidebar_sessions()
-                .iter()
-                .any(|m| m.id == "second" && m.is_settled())
-        })
-    });
+    local
+        .driver
+        .wait_until(cx, "thread settlement update", |cx| {
+            store.read_with(cx, |s, _| {
+                s.sidebar_sessions()
+                    .iter()
+                    .any(|m| m.id == "second" && m.is_settled())
+            })
+        });
     draw(cx);
     assert!(cx.update(|w, cx| w.has_notification::<crate::sidebar::ThreadUndo>(cx)));
     let undo_key = if cfg!(target_os = "macos") {
@@ -399,32 +385,17 @@ fn thread_shortcuts_follow_list_order_and_leave_model_picker_numbers_alone(
     cx.update(|w, cx| w.blur(cx));
     draw(cx);
     keys(undo_key, cx);
-    driver.wait_until(cx, "thread settlement update", |cx| {
-        store.read_with(cx, |s, _| {
-            s.sidebar_sessions()
-                .iter()
-                .any(|m| m.id == "second" && !m.is_settled())
-        })
-    });
+    local
+        .driver
+        .wait_until(cx, "thread settlement update", |cx| {
+            store.read_with(cx, |s, _| {
+                s.sidebar_sessions()
+                    .iter()
+                    .any(|m| m.id == "second" && !m.is_settled())
+            })
+        });
     assert!(!cx.update(|w, cx| w.has_notification::<crate::sidebar::ThreadUndo>(cx)));
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
-}
-
-#[gpui::test]
-fn a_narrow_desktop_window_keeps_the_wide_workspace(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, _host, cx) = mount(cx);
-    resize(cx, 400.);
-    shell.read_with(cx, |s, cx| {
-        assert!(!s.compact(cx), "400px on a desktop build is wide");
-        assert_eq!(s.window_state.read(cx).route(), Route::Chat);
-    });
-    assert!(
-        cx.debug_bounds("sidebar-feature-hosts").is_some(),
-        "400px keeps the workspace sidebar"
-    );
-    assert!(cx.debug_bounds("compact-threads-page").is_none());
+    local.shutdown(cx);
 }
 
 #[gpui::test]
@@ -432,7 +403,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
     let _g = locale();
     let (shell, host, cx) = mount(cx);
     as_mobile(cx);
-    send_events(&host, vec![ev_index(Vec::new(), Vec::new())]);
+    host.send([ev_index(Vec::new(), Vec::new())]);
     cx.run_until_parked();
     deliver_thread(&shell, &host, "thread-1", false, cx);
 
@@ -460,7 +431,7 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
         assert_eq!(a.sidebar_width.get(), px(300.));
     });
     let tap_composer = |cx: &mut VisualTestContext| {
-        let card = cx.debug_bounds("composer-card").expect("the composer");
+        let card = bounds("composer-card", cx);
         tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
     };
     tap_composer(cx);
@@ -477,12 +448,9 @@ fn a_tablet_turning_compact_keeps_its_thread_draft_link_and_split_width(cx: &mut
             "a selected thread is the compact destination"
         );
     });
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id)),
-        Some("thread-1".into())
-    );
+    assert_eq!(page_id(&shell, cx), Some("thread-1".into()));
     assert!(
-        cx.debug_bounds("composer-settings-drawer").is_some(),
+        bound("composer-settings-drawer", cx),
         "the composer followed the layout: a compact one carries the settings drawer"
     );
     for p in sent(&host) {
@@ -587,7 +555,7 @@ fn compact_preview_release_and_navigation(cx: &mut TestAppContext) {
 fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, _host, cx) = mount_mobile(cx);
-    store_of(&shell, cx).update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
+    show(&shell, "thread-1", cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::Thread)
     });
@@ -615,10 +583,7 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
     });
     draw(cx);
     assert!(back_consumed(&shell, cx));
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.destination(cx)),
-        Destination::Hosts
-    );
+    assert_eq!(dest(&shell, cx), Destination::Hosts);
     assert!(back_consumed(&shell, cx));
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::Threads);
@@ -634,8 +599,8 @@ fn back_unwinds_overlays_then_the_history_and_stops_at_the_root(cx: &mut TestApp
 
     window_state.update(cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(cx.debug_bounds("settings-machine-caption").is_some());
-    assert!(cx.debug_bounds("settings-host-selector").is_none());
+    assert!(bound("settings-machine-caption", cx));
+    assert!(!bound("settings-host-selector", cx));
     click("settings-nav-general", cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::SettingsSection)
@@ -659,31 +624,23 @@ fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, _host, cx) = mount(cx);
     resize(cx, 1024.);
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| s.go(Destination::Hosts, cx));
+    ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
     draw(cx);
-    assert!(
-        cx.debug_bounds("hosts-back").is_none(),
-        "Machines is a root"
-    );
+    assert!(!bound("hosts-back", cx), "Machines is a root");
     click("hosts-pair", cx);
     cx.simulate_input("not an invitation");
     draw(cx);
     assert!(
-        cx.debug_bounds("hosts-pair-error").is_some(),
+        bound("hosts-pair-error", cx),
         "the paste page flags what is not an invitation"
     );
     settle(cx);
     click("hosts-back", cx);
     settle(cx);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.destination(cx)),
-        Destination::Hosts
-    );
-    assert!(cx.debug_bounds("hosts-route").is_some());
+    assert_eq!(dest(&shell, cx), Destination::Hosts);
+    assert!(bound("hosts-route", cx));
     assert!(
-        cx.debug_bounds("hosts-pair-error").is_none(),
+        !bound("hosts-pair-error", cx),
         "the error does not follow the user back to Machines"
     );
 }
@@ -691,24 +648,19 @@ fn the_wide_pair_page_goes_back_to_machines(cx: &mut TestAppContext) {
 #[gpui::test]
 fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, _host, cx) = mount(cx);
     resize(cx, 1024.);
     draw(cx);
     for thread in ["thread-1", "thread-2"] {
-        let feature = cx
-            .debug_bounds("sidebar-feature-hosts")
-            .expect("the Machines feature row is visible");
+        let feature = bounds("sidebar-feature-hosts", cx);
         let none = gpui::Modifiers::default();
         cx.simulate_mouse_down(feature.center(), gpui::MouseButton::Left, none);
         cx.simulate_mouse_up(feature.center(), gpui::MouseButton::Left, none);
         draw(cx);
-        assert!(cx.debug_bounds("hosts-route").is_some());
-        assert!(cx.debug_bounds("sidebar-feature-hosts").is_some());
-        assert_eq!(
-            shell.read_with(cx, |s, cx| s.window_state.read(cx).route()),
-            Route::Hosts
-        );
+        assert!(bound("hosts-route", cx));
+        assert!(bound("sidebar-feature-hosts", cx));
+        assert_eq!(route(&shell, cx), Route::Hosts);
 
         store_of(&shell, cx).update(cx, |s, cx| s.show_thread(thread.into(), cx));
         settle(cx);
@@ -716,11 +668,11 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
             assert_eq!(s.window_state.read(cx).route(), Route::Chat)
         });
         assert!(
-            cx.debug_bounds("hosts-route").is_none(),
+            !bound("hosts-route", cx),
             "the chat content replaces Machines as soon as the store selection changes"
         );
         assert_eq!(
-            shell.read_with(cx, |s, cx| s.window_state.read(cx).history().to_vec()),
+            history(&shell, cx),
             vec![Destination::Threads, Destination::Thread]
         );
     }
@@ -733,29 +685,19 @@ fn wide_hosts_route_keeps_its_sidebar_until_a_thread_selection(cx: &mut TestAppC
     assert!(!back_consumed(&shell, cx));
 
     for pairing in [false, true] {
-        tap_settle(
-            cx.debug_bounds("sidebar-feature-hosts")
-                .expect("the Machines control is visible")
-                .center(),
-            cx,
-        );
+        tap_settle(bounds("sidebar-feature-hosts", cx).center(), cx);
         assert_eq!(state.read_with(cx, |s, _| s.route()), Route::Hosts);
         if pairing {
             state.update(cx, |s, cx| s.go(Destination::Pair, cx));
             draw(cx);
         }
-        tap_settle(
-            cx.debug_bounds("sidebar-feature-hosts")
-                .expect("the Machines control is visible")
-                .center(),
-            cx,
-        );
+        tap_settle(bounds("sidebar-feature-hosts", cx).center(), cx);
         assert_eq!(
             state.read_with(cx, |s, _| s.history().to_vec()),
             vec![Destination::Threads, Destination::Thread],
             "pairing: {pairing}"
         );
-        assert!(cx.debug_bounds("hosts-route").is_none());
+        assert!(!bound("hosts-route", cx));
     }
 }
 
@@ -773,19 +715,19 @@ fn the_first_host_and_the_last_replace_what_the_window_showed(cx: &mut TestAppCo
         1024.,
     );
     settle(cx);
-    assert!(cx.debug_bounds("no-hosts").is_some());
+    assert!(bound("no-hosts", cx));
     cx.update(|w, cx| {
         shell.update(cx, |s, cx| {
             s.open_host(AttachmentTarget::Remote(Box::new(studio)), w, cx)
         })
     });
     settle(cx);
-    assert!(cx.debug_bounds("chat-route").is_some(), "the workspace");
-    assert!(cx.debug_bounds("no-hosts").is_none());
+    assert!(bound("chat-route", cx), "the workspace");
+    assert!(!bound("no-hosts", cx));
     cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&remote("studio"), w, cx)));
     settle(cx);
-    assert!(cx.debug_bounds("no-hosts").is_some(), "the empty threads");
-    assert!(cx.debug_bounds("chat-route").is_none());
+    assert!(bound("no-hosts", cx), "the empty threads");
+    assert!(!bound("chat-route", cx));
 }
 
 #[gpui::test]
@@ -799,26 +741,23 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.window_state.read(cx).route(), Route::Settings)
     });
+    assert!(bound("settings-route", cx), "settings fills the window");
     assert!(
-        cx.debug_bounds("settings-route").is_some(),
-        "settings fills the window"
-    );
-    assert!(
-        cx.debug_bounds("sidebar-feature-hosts").is_none(),
+        !bound("sidebar-feature-hosts", cx),
         "and the workspace sidebar is not beside it"
     );
     assert!(
-        cx.debug_bounds("settings-device-caption").is_some(),
+        bound("settings-device-caption", cx),
         "the rail carries the settings group captions instead"
     );
     assert!(
-        cx.debug_bounds("settings-nav-threads").is_some(),
+        bound("settings-nav-threads", cx),
         "thread settings are a rail page of their own, as on a phone"
     );
     click("settings-nav-general", cx);
     assert!(back_consumed(&shell, cx));
     assert_eq!(window_state.read_with(cx, |s, _| s.route()), Route::Chat);
-    assert!(cx.debug_bounds("sidebar-feature-hosts").is_some());
+    assert!(bound("sidebar-feature-hosts", cx));
     assert!(!back_consumed(&shell, cx));
 }
 
@@ -826,11 +765,9 @@ fn the_wide_settings_route_replaces_the_sidebar_with_its_own_rail(cx: &mut TestA
 fn a_hosts_visit_keeps_the_link_and_returns_to_the_thread(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_mobile(cx);
-    store_of(&shell, cx).update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
+    show(&shell, "thread-1", cx);
     let _ = sent(&host);
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| s.go(Destination::Hosts, cx));
+    ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
     draw(cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(s.destination(cx), Destination::Hosts);
@@ -866,8 +803,8 @@ fn switching_language_retitles_the_window(cx: &mut TestAppContext) {
     let (shell, host, cx) = mount(cx);
     let mut status = session_status("draft-1", std::path::Path::new("/tmp/tcode-title"));
     status.draft = true;
-    send_events(&host, vec![ev_status(status)]);
-    store_of(&shell, cx).update(cx, |s, cx| s.show_thread("draft-1".into(), cx));
+    host.send([ev_status(status)]);
+    show(&shell, "draft-1", cx);
     cx.run_until_parked();
     cx.run_until_parked();
     crate::settings::assert_follows_language_switch(cx, "chat.new_thread", |cx| {
@@ -916,9 +853,7 @@ fn a_collapsed_sidebar_stays_available_through_its_interactions(cx: &mut TestApp
         overlay(cx).is_some(),
         "keyboard navigation keeps the sidebar available"
     );
-    let row = cx
-        .debug_bounds("sidebar-thread-thread-1")
-        .expect("a draggable thread");
+    let row = bounds("sidebar-thread-thread-1", cx);
     cx.simulate_mouse_move(row.center(), None, none);
     cx.simulate_mouse_down(row.center(), MouseButton::Left, none);
     let outside = gpui::point(shown.right() + px(200.), px(400.));
@@ -944,10 +879,7 @@ fn a_collapsed_sidebar_stays_available_through_its_interactions(cx: &mut TestApp
     cx.simulate_mouse_down(row.center(), MouseButton::Right, none);
     cx.simulate_mouse_up(row.center(), MouseButton::Right, none);
     settle(cx);
-    assert!(
-        cx.debug_bounds("tcode-popup-menu").is_some(),
-        "the thread menu opens"
-    );
+    assert!(bound("tcode-popup-menu", cx), "the thread menu opens");
     cx.simulate_mouse_move(outside, None, none);
     settle(cx);
     assert!(overlay(cx).is_some(), "the sidebar owns its focused menu");

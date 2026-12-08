@@ -69,13 +69,10 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_snap("thread-a", 0, Vec::new()),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
     await_loaded(&shell, "thread-a", cx);
     settle(cx);
     click("composer-card", cx);
@@ -90,9 +87,7 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
     crate::test_frames::occlude(cx, gpui::Edges::default());
     draw(cx);
     cx.simulate_input("keyboard draft");
-    let card = cx
-        .debug_bounds("composer-card")
-        .expect("composer on the thread page");
+    let card = bounds("composer-card", cx);
     tap(gpui::point(card.center().x, card.top() - px(40.)), cx);
     cx.simulate_input(" and more");
     let _ = sent(&host);
@@ -110,7 +105,6 @@ fn keyboard_cover_changes_keep_editor_focus_until_explicit_dismissal(cx: &mut Te
 fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext) {
     let _g = locale();
     cx.update(crate::test_client::init);
-    as_mobile(cx);
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1200., "plan");
     restore_index(&shell, &host, true, cx);
@@ -120,19 +114,48 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
         settle(cx);
     };
     let tap_field = |cx: &mut VisualTestContext| {
-        let card = cx.debug_bounds("composer-card").expect("parent composer");
+        let card = bounds("composer-card", cx);
         tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
     };
     deliver_thread(&shell, &host, "thread-a", false, cx);
     settle(cx);
     tap_field(cx);
+    assert_eq!(
+        typed_reaches(&host, cx),
+        ["thread-a"],
+        "the lead's field types"
+    );
+    deliver_thread(&shell, &host, "child", true, cx);
+    settle(cx);
+    sent(&host);
+    assert_eq!(
+        keyboard_pane(&shell, cx),
+        Some(0),
+        "the keyboard stays in the pane"
+    );
+    keys("x y enter", cx);
+    draw(cx);
+    assert!(
+        sent(&host)
+            .iter()
+            .all(|p| !matches!(p, ClientPayload::Command(_))),
+        "a key on a subagent's thread sent a command"
+    );
+    deliver_thread(&shell, &host, "thread-a", false, cx);
+    settle(cx);
+    assert_eq!(
+        typed_reaches(&host, cx),
+        ["thread-a"],
+        "the field has it back, with nothing typed on the subagent's thread"
+    );
     cx.simulate_input("parent draft");
     draw(cx);
+    as_mobile(cx);
     for width in [1200., 393.] {
         deliver_thread(&shell, &host, "thread-a", false, cx);
         resize(cx, width);
         show(cx);
-        assert!(cx.debug_bounds("composer-card").is_some());
+        assert!(bound("composer-card", cx));
 
         deliver_thread(&shell, &host, "child", true, cx);
         show(cx);
@@ -146,14 +169,9 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
             "attach-menu",
             "overflow-controls",
         ] {
-            assert!(
-                cx.debug_bounds(absent).is_none(),
-                "{absent} is drawn at {width}"
-            );
+            assert!(!bound(absent, cx), "{absent} is drawn at {width}");
         }
-        let row = cx
-            .debug_bounds("composer-subagent")
-            .expect("the subagent's settings");
+        let row = bounds("composer-subagent", cx);
         for selector in [
             "model-picker",
             "traits-chip",
@@ -162,10 +180,7 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
         ] {
             click(selector, cx);
             for pane in ["permission-pane", "context-pane"] {
-                assert!(
-                    cx.debug_bounds(pane).is_none(),
-                    "{selector} opened {pane} at {width}"
-                );
+                assert!(!bound(pane, cx), "{selector} opened {pane} at {width}");
             }
         }
         cx.simulate_click(row.center(), Default::default());
@@ -191,50 +206,6 @@ fn a_subagent_thread_composer_is_its_settings_read_only(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
-fn a_subagent_thread_keeps_the_keyboard_in_its_pane(cx: &mut TestAppContext) {
-    let _g = locale();
-    cx.update(crate::test_client::init);
-    let (shell, host, _, cx) =
-        mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 1200., "plan");
-    restore_index(&shell, &host, true, cx);
-    restore_status(&shell, &host, cx);
-    deliver_thread(&shell, &host, "thread-a", false, cx);
-    settle(cx);
-    let card = cx.debug_bounds("composer-card").expect("the lead's card");
-    tap(gpui::point(card.center().x, card.top() + px(16.)), cx);
-    assert_eq!(
-        typed_reaches(&host, cx),
-        ["thread-a"],
-        "the lead's field types"
-    );
-
-    deliver_thread(&shell, &host, "child", true, cx);
-    settle(cx);
-    sent(&host);
-    assert_eq!(
-        keyboard_pane(&shell, cx),
-        Some(0),
-        "the keyboard left the pane"
-    );
-    keys("x y enter", cx);
-    draw(cx);
-    assert!(
-        sent(&host)
-            .iter()
-            .all(|p| !matches!(p, ClientPayload::Command(_))),
-        "a key on a subagent's thread sent a command"
-    );
-
-    deliver_thread(&shell, &host, "thread-a", false, cx);
-    settle(cx);
-    assert_eq!(
-        typed_reaches(&host, cx),
-        ["thread-a"],
-        "the field has it back, with nothing typed on the subagent's thread"
-    );
-}
-
-#[gpui::test]
 fn software_keyboard_restored_terminal_does_not_raise_keyboard(cx: &mut TestAppContext) {
     let _g = locale();
     as_mobile(cx);
@@ -248,17 +219,14 @@ fn software_keyboard_restored_terminal_does_not_raise_keyboard(cx: &mut TestAppC
     restore_index(&shell, &host, true, cx);
     let mut status = session_status("thread-a", std::path::Path::new("/project"));
     status.terminal_open = true;
-    send_events(&host, vec![ev_status(status)]);
+    host.send([ev_status(status)]);
     await_restore_update(&shell, cx, |s, cx| {
         s.chat_active_session_for(Some("thread-a"), cx).is_some()
     });
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_snap("thread-a", 0, Vec::new()),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
     await_loaded(&shell, "thread-a", cx);
     assert!(
         store_of(&shell, cx)
@@ -292,21 +260,16 @@ fn timeline_selection_copies_without_focusing_the_composer(cx: &mut TestAppConte
         session,
         0,
     );
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_index(vec![meta], Vec::new()),
-            ev_status(session_status(session, cwd)),
-            ev_snap(session, 0, records),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_index(vec![meta], Vec::new()),
+        ev_status(session_status(session, cwd)),
+        ev_snap(session, 0, records),
+    ]);
     store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
     await_loaded(&shell, session, cx);
     resize(cx, 1200.);
-    let text = cx
-        .debug_bounds("markdown-block-0")
-        .expect("the answer's paragraph");
+    let text = bounds("markdown-block-0", cx);
     let at = |dx: f32| gpui::point(text.left() + px(dx), text.center().y);
     let none = gpui::Modifiers::default();
     let select =
@@ -386,22 +349,17 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
         turn: 1,
         started_at: Some(cx.update(|_, cx| crate::time::now_millis(cx))),
     });
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_index(vec![meta], Vec::new()),
-            ev_status(status),
-            ev_snap(session, 2, records),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_index(vec![meta], Vec::new()),
+        ev_status(status),
+        ev_snap(session, 2, records),
+    ]);
     store_of(&shell, cx).update(cx, |s, cx| s.show_thread(session.into(), cx));
     await_loaded(&shell, session, cx);
     cx.simulate_resize(size(px(1200.), px(680.)));
     draw(cx);
-    let text = cx
-        .debug_bounds("markdown-block-1")
-        .expect("the finished answer's paragraph");
+    let text = bounds("markdown-block-1", cx);
     let line = text.top() + px(8.);
     let none = gpui::Modifiers::default();
     let (from, to) = (
@@ -435,16 +393,13 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
     cx.simulate_mouse_down(from, MouseButton::Left, none);
     draw(cx);
     for step in 1..=8 {
-        send_events(
-            &host,
-            vec![ev_agent(
-                session,
-                streamed(
-                    "streaming",
-                    format!("arrived {step} {}", "and more ".repeat(12)),
-                ),
-            )],
-        );
+        host.send([ev_agent(
+            session,
+            streamed(
+                "streaming",
+                format!("arrived {step} {}", "and more ".repeat(12)),
+            ),
+        )]);
         cx.run_until_parked();
         cx.run_until_parked();
         cx.simulate_mouse_move(
@@ -463,10 +418,10 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
 fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     serve_running_command(&host);
     settle(cx);
-    click_command(cx);
+    click("activity-row-cmd", cx);
     keys("secondary-d", cx);
     settle(cx);
     keys("secondary-alt-left", cx);
@@ -489,11 +444,11 @@ fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &m
 
     keys("secondary-shift-enter", cx);
     settle(cx);
-    assert!(cx.debug_bounds("zoomed-pane").is_some());
+    assert!(bound("zoomed-pane", cx));
     still("zoomed", cx);
     keys("secondary-shift-enter", cx);
     settle(cx);
-    assert!(cx.debug_bounds("zoomed-pane").is_none());
+    assert!(!bound("zoomed-pane", cx));
     still("back in its slot", cx);
 
     as_mobile(cx);
@@ -508,7 +463,7 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
     let _g = locale();
     let (_shell, host, cx) = mount_panes(cx);
     as_mobile(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     cx.simulate_resize(size(px(393.), px(852.)));
     let mut status = session_status("thread-1", std::path::Path::new(PANES_CWD));
     status.activity.working = true;
@@ -536,9 +491,8 @@ fn a_question_answer_field_stays_above_the_keyboard(cx: &mut TestAppContext) {
         }],
         delivery: agent::UserInputDelivery::Blocking,
     });
-    scenes::serve_log(&host, status, vec![scenes::started()]);
+    serve_log(&host, status, vec![turn_start("turn")]);
     settle(cx);
-    let bounds = |sel: &'static str, cx: &mut VisualTestContext| cx.debug_bounds(sel).expect(sel);
     let field = bounds("ui-custom-answer", cx);
     tap(field.center(), cx);
     crate::test_frames::occlude(

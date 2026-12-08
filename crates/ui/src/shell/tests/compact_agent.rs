@@ -1,9 +1,6 @@
 use gpui::TouchPhase::{Ended, Moved, Started};
 
-use super::{
-    scenes::{asked, completed, serve_log, started},
-    *,
-};
+use super::*;
 
 const WIDTH: f32 = 393.;
 
@@ -22,25 +19,31 @@ fn turn(index: usize) -> [agent::AgentEvent; 3] {
 fn serve_long_lead(host: &MountedShell, id: &str) {
     let records: Vec<tcode_core::session::StoredEvent> =
         (0..24).flat_map(turn).map(Into::into).collect();
-    send_events(
-        host,
-        vec![
-            ev_status(session_status(id, std::path::Path::new(PANES_CWD))),
-            (
-                Topic::SessionEvents {
-                    session_id: id.into(),
-                },
-                snapshot(24, records),
-            ),
-        ],
-    );
+    host.send([
+        ev_status(session_status(id, std::path::Path::new(PANES_CWD))),
+        (
+            Topic::SessionEvents {
+                session_id: id.into(),
+            },
+            snapshot(24, records),
+        ),
+    ]);
 }
 
 fn serve_agent(host: &MountedShell, id: &str) {
+    let text = if id == "mirror" {
+        "What is in the agent's own thread, which goes on asking? ".repeat(6)
+    } else {
+        format!("What is in {id}?")
+    };
     serve_log(
         host,
         session_status(id, std::path::Path::new(PANES_CWD)),
-        vec![started(), asked(id), completed()],
+        vec![
+            turn_start("turn"),
+            user_done(&format!("{id}-ask"), &text),
+            turn_done("turn"),
+        ],
     );
 }
 
@@ -70,9 +73,7 @@ struct Reading {
 
 impl Reading {
     fn assert_kept(&self, cx: &mut VisualTestContext) {
-        let question = cx
-            .debug_bounds(self.question)
-            .expect("the lead's question is drawn");
+        let question = bounds(self.question, cx);
         assert_eq!(question.top(), self.top, "the lead's scroll position");
     }
 }
@@ -140,7 +141,7 @@ fn open_agent_served(
 }
 
 fn focused(shell: &Entity<AppShell>, cx: &mut VisualTestContext) -> Option<String> {
-    shell.read_with(cx, |s, cx| s.page_thread(cx).map(|t| t.session_id))
+    page_id(shell, cx)
 }
 
 #[gpui::test]
@@ -170,24 +171,15 @@ fn a_lead_is_held_under_its_agent_until_the_reader_goes_elsewhere(cx: &mut TestA
         assert!(s.timeline_settled_for("thread-1"));
     });
     serve_thread(&host, "thread-2");
-    store.update(cx, |s, cx| s.show_thread("thread-2".into(), cx));
+    store_show(&store, "thread-2", cx);
     await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("thread-2"));
     settle(cx);
     store.read_with(cx, |s, _| {
         assert!(!s.is_thread_open("thread-1"));
         assert!(!s.is_thread_open("agent-1"));
     });
-    tap_settle(
-        cx.debug_bounds("compact-back")
-            .expect("the compact Back")
-            .center(),
-        cx,
-    );
-    let state = shell.read_with(cx, |s, _| s.window_state());
-    assert_eq!(
-        state.read_with(cx, |s, _| s.destination()),
-        Destination::Threads
-    );
+    click_settle("compact-back", cx);
+    assert_eq!(dest(&shell, cx), Destination::Threads);
 }
 
 #[gpui::test]
@@ -197,9 +189,9 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
     shell.update(cx, |s, cx| s.go(Destination::Panel, cx));
     settle(cx);
     open_agent_served(&shell, &host, "agent-1", cx);
-    assert!(cx.debug_bounds(agent_bubble("agent-1")).is_some());
+    assert!(bound(agent_bubble("agent-1"), cx));
     swipe_edge(cx);
-    assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
     reading.assert_kept(cx);
 }
 
@@ -207,15 +199,10 @@ fn an_agent_opened_from_the_panels_stands_on_its_lead(cx: &mut TestAppContext) {
 fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_lead_on_phone(cx);
-    tap_settle(
-        cx.debug_bounds("compact-back")
-            .expect("the compact Back")
-            .center(),
-        cx,
-    );
+    click_settle("compact-back", cx);
     let store = store_of(&shell, cx);
     serve_agent(&host, "agent-1");
-    store.update(cx, |s, cx| s.show_thread("agent-1".into(), cx));
+    store_show(&store, "agent-1", cx);
     draw(cx);
     await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("agent-1"));
     settle(cx);
@@ -223,6 +210,6 @@ fn an_agent_not_opened_from_its_lead_swipes_back_to_it(cx: &mut TestAppContext) 
     await_restore_update(&shell, cx, |s, _| s.timeline_settled_for("thread-1"));
     settle(cx);
     swipe_edge(cx);
-    assert_eq!(focused(&shell, cx).as_deref(), Some("thread-1"));
+    assert_eq!(page_id(&shell, cx).as_deref(), Some("thread-1"));
     store.read_with(cx, |s, _| assert!(!s.is_thread_open("agent-1")));
 }

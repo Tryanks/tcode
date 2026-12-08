@@ -96,12 +96,9 @@ fn send_toast(
     toast: tcode_protocol::RuntimeToast,
     cx: &mut VisualTestContext,
 ) {
-    send_events(
-        host,
-        vec![(
-            Topic::RuntimeEvents,
-            ServerEvent::Runtime(tcode_protocol::RuntimeNotification::Toast(toast)),
-        )],
+    host.send1(
+        Topic::RuntimeEvents,
+        ServerEvent::Runtime(tcode_protocol::RuntimeNotification::Toast(toast)),
     );
     draw(cx);
     cx.run_until_parked();
@@ -113,7 +110,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     cx: &mut TestAppContext,
 ) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| {
         crate::shortcut::init(cx);
@@ -124,7 +121,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
-    send_events(&hosts[&key_a].host, vec![panes_index(&[])]);
+    hosts[&key_a].host.send([panes_index(&[])]);
     a.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
     open_pane_on(&shell, &hosts, &b, &key_b, "thread-2", cx);
@@ -152,9 +149,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     };
 
     reject_auth(&hosts, &key_b, cx);
-    let again = cx
-        .debug_bounds("host-pair-again-host-b")
-        .expect("B offers Pair again in its section");
+    let again = bounds("host-pair-again-host-b", cx);
     a_unchanged(cx);
     assert_eq!(
         shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)),
@@ -173,7 +168,7 @@ fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it
     let b = store_on(&shell, "host-b", cx);
     paired_again.come_up(&b, Vec::new(), None, cx);
     settle(cx);
-    assert!(cx.debug_bounds("host-pair-again-host-b").is_none());
+    assert!(!bound("host-pair-again-host-b", cx));
     assert!(b.read_with(cx, |s, _| s.connection_state().is_connected()));
     a_unchanged(cx);
 
@@ -236,10 +231,9 @@ fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     a.update(cx, |s, cx| s.start_scratch_draft(cx));
     let mut meta = codex_meta(PANES_CWD, "thread-1", 0);
     meta.project_id = Some("on-b".into());
-    send_events(
-        &hosts[&key_b].host,
-        vec![ev_index(vec![meta], vec![panes_project("on-b")])],
-    );
+    hosts[&key_b]
+        .host
+        .send([ev_index(vec![meta], vec![panes_project("on-b")])]);
     serve_thread(&hosts[&key_b].host, "thread-1");
     b.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     heard(&hosts[&key_b], cx);
@@ -318,16 +312,13 @@ fn a_cold_start_reopens_the_thread_on_the_host_it_showed(cx: &mut TestAppContext
         unreachable!("an index")
     };
     listed.projects = vec![panes_project("on-b")];
-    send_events(
-        on_b,
-        vec![
-            ev_settings(tcode_core::settings::Settings {
-                last_project_id: Some("on-b".into()),
-                ..Default::default()
-            }),
-            (index, ServerEvent::IndexSnapshot(listed)),
-        ],
-    );
+    on_b.send([
+        ev_settings(tcode_core::settings::Settings {
+            last_project_id: Some("on-b".into()),
+            ..Default::default()
+        }),
+        (index, ServerEvent::IndexSnapshot(listed)),
+    ]);
     serve_thread(on_b, "thread-2");
     on_b.states
         .try_send(tcode_client::ConnectionState::Connected { path: None })
@@ -380,10 +371,7 @@ fn pairing_switches_to_the_paired_group_standalone_or_space(cx: &mut TestAppCont
     client.remember_host(saved_machine("host-c", true)).unwrap();
     pair_with(&shell, &client, saved_machine("host-b", true), cx);
     assert_eq!(linked(&shell, cx), [remote("host-c"), remote("host-b")]);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.window_state.read(cx).route()),
-        Route::Chat
-    );
+    assert_eq!(route(&shell, cx), Route::Chat);
 
     let _d = WorkspaceHost::offer(&client, "host-d", cx);
     pair_with(&shell, &client, saved_machine("host-d", false), cx);
@@ -515,7 +503,7 @@ fn a_launch_that_names_no_host_reopens_the_kept_view(cx: &mut TestAppContext) {
 #[gpui::test]
 fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(
         cx,
         vec![
@@ -532,9 +520,7 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
     assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_solo));
 
     let open_hosts = |cx: &mut VisualTestContext| {
-        shell
-            .read_with(cx, |s, _| s.window_state())
-            .update(cx, |s, cx| s.go(Destination::Hosts, cx));
+        ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
         settle(cx);
     };
 
@@ -564,7 +550,7 @@ fn machines_page_opens_the_clicked_group_member_or_standalone_machine(cx: &mut T
 #[gpui::test]
 fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     let (a, b) = two_stores(&shell, cx);
     let (key_a, key_b) = two_host_keys();
@@ -602,7 +588,7 @@ fn a_thread_of_another_host_opens_beside_and_each_pane_sends_to_its_own(cx: &mut
 #[gpui::test]
 fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     let (key_a, key_b) = two_host_keys();
     let returns_to = |cx: &mut VisualTestContext| {
@@ -636,7 +622,7 @@ fn a_relaunch_returns_to_the_current_panes_host(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| crate::shortcut::init(cx));
     let (key_a, key_b) = two_host_keys();
@@ -644,7 +630,7 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     hosts[&key_a].come_up_as(&a, Vec::new(), None, true, cx);
     hosts[&key_b].come_up(&b, Vec::new(), None, cx);
     for key in [&key_a, &key_b] {
-        send_events(&hosts[key].host, vec![panes_index(&[])]);
+        hosts[key].host.send([panes_index(&[])]);
     }
     a.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
@@ -667,7 +653,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
     cx: &mut TestAppContext,
 ) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
     crate::set_locale(crate::LANGUAGE_ENGLISH);
     let a = store_on(&shell, "host-a", cx);
@@ -681,7 +667,7 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
             "{caption}"
         );
     }
-    assert!(cx.debug_bounds("palette-caption-Threads").is_none());
+    assert!(!bound("palette-caption-Threads", cx));
     click("palette-row-1", cx);
     serve_and_load(&shell, &hosts[&key_b].host, "thread-2", cx);
     assert_eq!(pane_hosts(&shell, cx), std::slice::from_ref(&key_b));
@@ -697,20 +683,12 @@ fn the_palette_lists_each_hosts_threads_under_its_name_and_acts_on_that_host(
 
     reject_auth(&hosts, &key_b, cx);
     search_palette(&shell, "thread-2", cx);
-    assert!(
-        cx.debug_bounds("palette-caption-Threads on host-a")
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds("palette-caption-Threads on host-b")
-            .is_none()
-    );
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| s.close_palette(cx));
+    assert!(bound("palette-caption-Threads on host-a", cx));
+    assert!(!bound("palette-caption-Threads on host-b", cx));
+    ws_upd(&shell, cx, |s, cx| s.close_palette(cx));
     settle(cx);
     search_palette(&shell, "quick", cx);
-    assert!(cx.debug_bounds("palette-row-1").is_none(), "A's alone");
+    assert!(!bound("palette-row-1", cx), "A's alone");
     click("palette-row-0", cx);
     assert_eq!(drafts_asked(&hosts[&key_a]), [None]);
     assert_eq!(drafts_asked(&hosts[&key_b]), []);
@@ -767,13 +745,10 @@ fn a_search_answer_for_an_earlier_query_is_not_listed(cx: &mut TestAppContext) {
     answer_query(host, later, search_hits("thread-1", 1));
     answer_query(host, earlier, search_hits("thread-1", 2));
     settle(cx);
+    assert!(bound("palette-caption-Messages on host-a", cx));
+    assert!(bound("palette-row-0", cx));
     assert!(
-        cx.debug_bounds("palette-caption-Messages on host-a")
-            .is_some()
-    );
-    assert!(cx.debug_bounds("palette-row-0").is_some());
-    assert!(
-        cx.debug_bounds("palette-row-1").is_none(),
+        !bound("palette-row-1", cx),
         "the earlier query's two hits are not listed"
     );
 }
@@ -863,7 +838,7 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
     use tcode_core::settings::ProfileSettingsPatch;
     let _g = locale();
     crate::set_locale(crate::LANGUAGE_ENGLISH);
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let root = crate::store::tests::scratch_root("plugin-change-stop");
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -913,9 +888,7 @@ fn stopping_a_plugin_change_from_its_toast_ends_the_command_it_started(cx: &mut 
         },
     );
     let mut held = std::fs::File::open(&source).unwrap();
-    driver.settle_until(cx, "the change's toast", |cx| {
-        cx.debug_bounds("toast-action").is_some()
-    });
+    driver.settle_until(cx, "the change's toast", |cx| bound("toast-action", cx));
     click("toast-action", cx);
     let mut rest = Vec::new();
     held.read_to_end(&mut rest).unwrap();
@@ -982,14 +955,14 @@ fn a_failed_git_actions_toast_gives_its_detail_and_retries_the_same_action(
 #[gpui::test]
 fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     cx.update(|_, cx| crate::shortcut::init(cx));
     let (a, b) = two_stores(&shell, cx);
     let (key_a, key_b) = two_host_keys();
     for (key, store) in [(&key_a, &a), (&key_b, &b)] {
         hosts[key].come_up(store, Vec::new(), None, cx);
-        send_events(&hosts[key].host, vec![panes_index(&[])]);
+        hosts[key].host.send([panes_index(&[])]);
     }
     b.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     serve_and_load(&shell, &hosts[&key_b].host, "thread-1", cx);
@@ -1003,18 +976,16 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
             .count()
     };
 
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| s.open_settings(cx));
+    ws_upd(&shell, cx, |s, cx| s.open_settings(cx));
     settle(cx);
-    assert!(cx.debug_bounds("settings-machine-caption").is_none());
+    assert!(!bound("settings-machine-caption", cx));
     click("settings-nav-threads", cx);
     click("delete-confirm", cx);
     assert_eq!((patches(&hosts[&key_a]), patches(&hosts[&key_b])), (0, 1));
 
     click("settings-host-selector", cx);
     for host in ["settings-host-host-a", "settings-host-host-b"] {
-        assert!(cx.debug_bounds(host).is_some(), "{host}");
+        assert!(bound(host, cx), "{host}");
     }
     click("settings-host-host-a", cx);
     settle(cx);
@@ -1046,15 +1017,15 @@ fn settings_set_the_host_chosen_and_this_devices_rows_whichever_it_is(cx: &mut T
     reject_auth(&hosts, &key_b, cx);
     resize(cx, 1200.);
     settle(cx);
-    assert!(cx.debug_bounds("settings-host-selector").is_none());
-    assert!(cx.debug_bounds("settings-machine-caption").is_some());
+    assert!(!bound("settings-host-selector", cx));
+    assert!(bound("settings-machine-caption", cx));
 }
 
 #[gpui::test]
 fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 393.);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (key_a, key_b) = two_host_keys();
     let (a, b) = two_stores(&shell, cx);
     hosts[&key_a].come_up(&a, Vec::new(), None, cx);
@@ -1067,14 +1038,18 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
 
     click("compact-new-thread", cx);
     settle(cx);
-    assert!(cx.debug_bounds("tcode-popup-menu").is_some(), "a chooser");
+    assert!(bound("tcode-popup-menu", cx), "a chooser");
     assert!(!shell.read_with(cx, |s, cx| s.window_state.read(cx).palette_open));
     assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A is asked nothing");
     assert_eq!(sent(&hosts[&key_b].host), Vec::new(), "B is asked nothing");
 
     click("menu-item-5", cx);
     assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
-    ack_project_draft(&hosts[&key_b].host, "on-b", "draft");
+    ack_draft_matching(
+        &hosts[&key_b].host,
+        "draft",
+        |p| matches!(p, ClientPayload::Command(Command::StartDraft { project_id, .. }) if project_id == "on-b"),
+    );
     cx.run_until_parked();
     settle(cx);
     assert_eq!(store_of(&shell, cx), b, "the column goes to B");
@@ -1147,12 +1122,10 @@ fn connecting_from_the_hosts_panel_releases_its_entity_before_attachment(cx: &mu
         },
         393.,
     );
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| {
-            s.go(Destination::Thread, cx);
-            s.go(Destination::Panel, cx);
-        });
+    ws_upd(&shell, cx, |s, cx| {
+        s.go(Destination::Thread, cx);
+        s.go(Destination::Panel, cx);
+    });
     let hosts = shell.read_with(cx, |s, _| s.hosts.clone());
     cx.update(|w, cx| {
         hosts.update(cx, |_, cx| {
@@ -1201,27 +1174,20 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
             request_host,
         ))
     });
-    let mounted = Rc::new(RefCell::new(None));
-    let capture = mounted.clone();
-    let (_, cx) = cx.add_window_view(move |window, cx| {
+    let (shell, cx) = open_shell_window(None, cx, move |window, cx| {
         let window_state = cx.new(|_| WindowState::default());
-        let shell = cx.new(|cx| {
-            AppShell::new(
-                window_state,
-                ShellSetup {
-                    local: Some(local),
-                    local_failure: Some(busy.to_owned()),
-                    initial: Some(AttachmentTarget::Remote(Box::new(saved))),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        *capture.borrow_mut() = Some(shell.clone());
-        gpui_base::Root::new(shell, window, cx)
+        AppShell::new(
+            window_state,
+            ShellSetup {
+                local: Some(local),
+                local_failure: Some(busy.to_owned()),
+                initial: Some(AttachmentTarget::Remote(Box::new(saved))),
+                ..Default::default()
+            },
+            window,
+            cx,
+        )
     });
-    let shell: Entity<AppShell> = mounted.borrow_mut().take().unwrap();
     cx.update(|w, cx| set_back_target(w.window_handle(), &shell, cx));
     resize(cx, 1024.);
     let attached = |cx: &mut VisualTestContext| {
@@ -1231,16 +1197,14 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         })
     };
     let open_machines = |cx: &mut VisualTestContext| {
-        shell
-            .read_with(cx, |s, _| s.window_state())
-            .update(cx, |s, cx| s.go(Destination::Hosts, cx));
+        ws_upd(&shell, cx, |s, cx| s.go(Destination::Hosts, cx));
         draw(cx);
     };
 
     open_machines(cx);
     assert_eq!(attempts.get(), 0, "the launch's failure is not asked again");
     assert_eq!(attached(cx), Some(Some("studio".into())));
-    assert!(cx.debug_bounds("hosts-local-failure").is_some());
+    assert!(bound("hosts-local-failure", cx));
 
     click("hosts-local-retry", cx);
     assert_eq!(attempts.get(), 1, "Retry starts the local host again");
@@ -1250,7 +1214,7 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
         "a failed start keeps the machine the window is on"
     );
     open_machines(cx);
-    assert!(cx.debug_bounds("hosts-local-failure").is_some());
+    assert!(bound("hosts-local-failure", cx));
 
     click("hosts-local-retry", cx);
     assert_eq!(attempts.get(), 2);
@@ -1265,13 +1229,13 @@ fn a_local_host_that_does_not_start_is_shown_and_retried(cx: &mut TestAppContext
     crate::store::tests::seed_full_scope(&store, &local_incoming, Vec::new(), cx);
     open_machines(cx);
     settle(cx);
-    assert!(cx.debug_bounds("hosts-local-failure").is_none());
+    assert!(!bound("hosts-local-failure", cx));
 }
 
 #[gpui::test]
 fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut TestAppContext) {
     let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
     threads_in_a_project(&hosts, cx);
     let (a, b) = two_stores(&shell, cx);
@@ -1282,25 +1246,22 @@ fn a_moving_projects_thread_cannot_send_and_another_hosts_still_does(cx: &mut Te
             s.thread_meta("thread-1").and_then(|m| m.project_id.clone())
         })
         .expect("thread-1 is in a project");
-    send_events(
-        &hosts[&key_a].host,
-        vec![(
-            Topic::ProjectMoves,
-            ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
-                moving: vec![tcode_protocol::ProjectMoveStatus {
-                    move_id: "move-1".into(),
-                    project_id,
-                    machine: "host-c".into(),
-                    phase: tcode_protocol::MovePhase::SendingCode,
-                    done: 1,
-                    total: 4,
-                    commit_unknown: false,
-                    paused: None,
-                }],
-                ended: Vec::new(),
-            }),
-        )],
-    );
+    hosts[&key_a].host.send([(
+        Topic::ProjectMoves,
+        ServerEvent::ProjectMovesReplaced(tcode_protocol::ProjectMovesState {
+            moving: vec![tcode_protocol::ProjectMoveStatus {
+                move_id: "move-1".into(),
+                project_id,
+                machine: "host-c".into(),
+                phase: tcode_protocol::MovePhase::SendingCode,
+                done: 1,
+                total: 4,
+                commit_unknown: false,
+                paused: None,
+            }],
+            ended: Vec::new(),
+        }),
+    )]);
     draw(cx);
     let _ = sent(&hosts[&key_a].host);
     let _ = sent(&hosts[&key_b].host);

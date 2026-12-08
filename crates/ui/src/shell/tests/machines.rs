@@ -28,7 +28,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
     use crate::agents_panel::{AgentState, Agents};
     use tcode_core::control::{RemoteChild, RemoteChildState};
     use tcode_core::settlement::AgentExecution;
-    cx.update(|cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
     let (key_a, key_b) = (remote("host-a"), remote("host-b"));
     let (a, b) = (
@@ -50,7 +50,7 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         report_taken: None,
         report_taken_unsent: false,
     }];
-    send_events(&hosts[&key_a].host, vec![ev_index(vec![lead], Vec::new())]);
+    hosts[&key_a].host.send([ev_index(vec![lead], Vec::new())]);
     let at_rest = |execution| {
         let mut summary = tcode_protocol::IndexSummary::default();
         summary.activity.insert(
@@ -75,18 +75,15 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             }),
         )
     };
-    send_events(&hosts[&key_b].host, vec![at_rest(AgentExecution::Finished)]);
+    hosts[&key_b].host.send([at_rest(AgentExecution::Finished)]);
     serve_status(&hosts[&key_a].host, "lead", false);
-    send_events(
-        &hosts[&key_a].host,
-        vec![(
-            Topic::SessionEvents {
-                session_id: "lead".into(),
-            },
-            snapshot(1, started_on_b()),
-        )],
+    hosts[&key_a].host.send1(
+        Topic::SessionEvents {
+            session_id: "lead".into(),
+        },
+        snapshot(1, started_on_b()),
     );
-    a.update(cx, |s, cx| s.show_thread("lead".into(), cx));
+    store_show(&a, "lead", cx);
     await_loaded(&shell, "lead", cx);
     settle(cx);
     let standing = |cx: &mut VisualTestContext| {
@@ -105,19 +102,12 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
             Some(AgentState::Execution(AgentExecution::Finished))
         )]
     );
-    assert!(
-        cx.debug_bounds(format!("thread-card-{START}").leak())
-            .is_some()
-    );
-    assert!(
-        cx.debug_bounds(format!("thread-card-notes-{START}").leak())
-            .is_none()
-    );
+    assert!(bound(format!("thread-card-{START}").leak(), cx));
+    assert!(!bound(format!("thread-card-notes-{START}").leak(), cx));
 
-    send_events(
-        &hosts[&key_b].host,
-        vec![at_rest(AgentExecution::Interrupted)],
-    );
+    hosts[&key_b]
+        .host
+        .send([at_rest(AgentExecution::Interrupted)]);
     cx.run_until_parked();
     settle(cx);
     assert_eq!(
@@ -142,8 +132,5 @@ fn an_agent_elsewhere_stands_as_its_machine_says_and_out_of_reach_once_unlinked(
         standing(cx),
         [("agent@host-b".to_owned(), Some(AgentState::Unreachable))]
     );
-    assert!(
-        cx.debug_bounds(format!("thread-card-notes-{START}").leak())
-            .is_some()
-    );
+    assert!(bound(format!("thread-card-notes-{START}").leak(), cx));
 }

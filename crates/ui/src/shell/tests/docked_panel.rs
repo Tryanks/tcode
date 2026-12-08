@@ -4,7 +4,7 @@ const ROOMY: f32 = 1345.;
 const CRAMPED: f32 = 500.;
 
 fn panel(cx: &mut VisualTestContext) -> gpui::Bounds<Pixels> {
-    cx.debug_bounds("right-panel").expect("the panel")
+    bounds("right-panel", cx)
 }
 
 fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
@@ -16,50 +16,23 @@ fn typing(shell: &Entity<AppShell>, cx: &mut VisualTestContext) {
 
 const NOWHERE: Vec<String> = Vec::new();
 
-fn open(store: &Entity<WorkspaceStore>, thread: &str, tab: RightTab, cx: &mut VisualTestContext) {
-    store.update(cx, |store, cx| store.toggle_tab_panel_for(thread, tab, cx));
-    settle(cx);
-}
-
 fn one_pane(width: f32, cx: &mut VisualTestContext) {
     resize(cx, SIDEBAR_WIDTH + width);
     settle(cx);
 }
 
 #[gpui::test]
-fn a_panel_docks_beside_the_conversation_and_leaves_the_keyboard(cx: &mut TestAppContext) {
-    let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (shell, host, cx) = mount_panes(cx);
-    let store = store_of(&shell, cx);
-    one_pane(ROOMY, cx);
-    typing(&shell, cx);
-    open(&store, "thread-1", RightTab::Plan, cx);
-    let panel_at = panel(cx);
-    assert_eq!(
-        typed_reaches(&host, cx),
-        ["thread-1"],
-        "the composer keeps it"
-    );
-    tap(panel_at.center(), cx);
-    assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
-    keys("escape", cx);
-    settle(cx);
-    assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
-}
-
-#[gpui::test]
 fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let store = store_of(&shell, cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     cx.update(|_, cx| crate::device::DevicePreferences::set_right_panel_width(Some(320), cx));
     resize(cx, 1440.);
     settle(cx);
     typing(&shell, cx);
-    open(&store, "thread-1", RightTab::Plan, cx);
+    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
     assert_eq!(
         typed_reaches(&host, cx),
         NOWHERE,
@@ -68,7 +41,7 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
     keys("escape", cx);
     settle(cx);
     assert_eq!(panel_of(&store, "thread-1", cx), None);
-    assert_eq!(cx.debug_bounds("right-panel"), None);
+    assert!(!bound("right-panel", cx));
     assert_eq!(typed_reaches(&host, cx), ["thread-1"], "it goes back");
 }
 
@@ -76,12 +49,12 @@ fn a_narrow_pane_is_covered_and_its_panel_takes_the_keyboard(cx: &mut TestAppCon
 fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_lead_with_agent(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let store = store_of(&shell, cx);
     for (width, expanded) in [(800., false), (2000., true)] {
         resize(cx, width);
         settle(cx);
-        open(&store, "thread-1", RightTab::Agents, cx);
+        toggle_panel(&store, "thread-1", RightTab::Agents, cx);
         if expanded {
             store.update(cx, |s, cx| s.toggle_diff_expanded_for(Some("thread-1"), cx));
             settle(cx);
@@ -89,8 +62,8 @@ fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
         open_agent_from_panel(&shell, &host, cx);
         settle(cx);
         assert_eq!(panel_of(&store, "thread-1", cx), None, "{width}");
-        assert_eq!(cx.debug_bounds("right-panel"), None, "{width}");
-        assert!(cx.debug_bounds("chat-side-header").is_some(), "{width}");
+        assert!(!bound("right-panel", cx), "{width}");
+        assert!(bound("chat-side-header", cx), "{width}");
         store.update(cx, |s, cx| s.set_side_thread("thread-1", None, cx));
         settle(cx);
         if expanded {
@@ -100,33 +73,31 @@ fn an_agent_opened_from_a_covering_panel_closes_it(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn escape_closes_an_expanded_panel(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, _host, cx) = mount_panes(cx);
-    let store = store_of(&shell, cx);
-    one_pane(ROOMY, cx);
-    open(&store, "thread-1", RightTab::Plan, cx);
-    press_control("diff-expand", cx);
-    settle(cx);
-    keys("escape", cx);
-    settle(cx);
-    assert_eq!(panel_of(&store, "thread-1", cx), None);
-}
-
-#[gpui::test]
 fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let store = store_of(&shell, cx);
     one_pane(ROOMY, cx);
     typing(&shell, cx);
-    open(&store, "thread-1", RightTab::Plan, cx);
+    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
     assert_eq!(
         typed_reaches(&host, cx),
         ["thread-1"],
         "docked, the composer keeps it"
     );
+    tap(panel(cx).center(), cx);
+    assert_eq!(typed_reaches(&host, cx), NOWHERE, "the press takes it");
+    keys("escape", cx);
+    settle(cx);
+    assert_eq!(panel_of(&store, "thread-1", cx), Some(RightTab::Plan));
+    click_settle("diff-expand", cx);
+    keys("escape", cx);
+    settle(cx);
+    assert_eq!(panel_of(&store, "thread-1", cx), None);
+
+    typing(&shell, cx);
+    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
     one_pane(CRAMPED, cx);
     assert_eq!(keyboard_pane(&shell, cx), Some(0), "the panel has it");
     assert_eq!(typed_reaches(&host, cx), NOWHERE, "the composer is covered");
@@ -138,7 +109,7 @@ fn a_pane_narrowing_into_cover_hands_the_panel_the_keyboard(cx: &mut TestAppCont
     settle(cx);
     side_by_side(&shell, || serve_thread(&host, "thread-2"), cx);
     typing(&shell, cx);
-    open(&store, "thread-2", RightTab::Plan, cx);
+    toggle_panel(&store, "thread-2", RightTab::Plan, cx);
     resize(cx, 1440.);
     settle(cx);
     assert_eq!(

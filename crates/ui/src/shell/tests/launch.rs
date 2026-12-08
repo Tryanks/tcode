@@ -60,8 +60,8 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
         );
         assert!(s.sidebar_sessions().is_empty());
     });
-    assert!(cx.debug_bounds("pending-delivery-bubble").is_some());
-    assert!(cx.debug_bounds("pending-thread-row").is_some());
+    assert!(bound("pending-delivery-bubble", cx));
+    assert!(bound("pending-thread-row", cx));
     as_mobile(cx);
     cx.simulate_resize(size(px(393.), px(852.)));
     let navigation = shell.read_with(cx, |s, _| s.window_state());
@@ -72,12 +72,12 @@ fn pending_outbox_overrides_desktop_launch_without_a_snapshot(cx: &mut TestAppCo
         assert_eq!(s.destination(cx), Destination::Threads);
     });
     assert!(
-        cx.debug_bounds("pending-thread-row").is_some(),
+        bound("pending-thread-row", cx),
         "compact Threads exposes the outbox without a cached index"
     );
     navigation.update(cx, |s, cx| s.go(Destination::Thread, cx));
     draw(cx);
-    assert!(cx.debug_bounds("pending-delivery-bubble").is_some());
+    assert!(bound("pending-delivery-bubble", cx));
 }
 
 #[gpui::test]
@@ -98,9 +98,7 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
         s.send_turn_for("thread-2".into(), "On its way".into(), Vec::new())
     });
     let pane_of = |cx: &mut VisualTestContext| {
-        let bubble = cx
-            .debug_bounds("pending-delivery-bubble")
-            .expect("the message on its way");
+        let bubble = bounds("pending-delivery-bubble", cx);
         shell.read_with(cx, |s, cx| {
             s.column
                 .as_ref()
@@ -127,66 +125,43 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
 fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     let _g = locale();
     cx.update(crate::test_client::init);
-    let scripted = || {
-        let (to_host, outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let (states, state) = async_channel::unbounded();
-        (
-            Transport {
-                originals: None,
-                to_host: to_host.into(),
-                from_host,
-                state,
-                current_host: None,
-            },
-            MountedShell {
-                outgoing,
-                observed: RefCell::new(Vec::new()),
-                incoming,
-                states,
-            },
-        )
-    };
-    let (first, closed_host) = scripted();
-    let (second, reopened_host) = scripted();
+    let (first, closed_host) = MountedShell::pair();
+    let (second, reopened_host) = MountedShell::pair();
     let transports = Rc::new(RefCell::new(vec![first, second]));
     let local: crate::attachment::LocalTransport = {
         let transports = transports.clone();
         Rc::new(move |_| Ok(transports.borrow_mut().remove(0)))
     };
-    let open = |setup: ShellSetup, cx: &mut TestAppContext| {
-        let window = cx.open_window(size(px(1200.), px(800.)), move |window, cx| {
+    fn open(
+        setup: ShellSetup,
+        cx: &mut TestAppContext,
+    ) -> (Entity<AppShell>, &mut VisualTestContext) {
+        let (shell, cx) = open_shell_window(Some(1200.), cx, move |window, cx| {
             let state = cx.new(|_| WindowState::default());
             AppShell::new(state, setup, window, cx)
         });
-        let shell = window.root(cx).unwrap();
-        let mut window_cx = VisualTestContext::from_window(window.into(), cx);
-        draw(&mut window_cx);
-        (shell, window_cx)
-    };
+        draw(cx);
+        (shell, cx)
+    }
 
-    let (closed, mut closed_cx) = open(
+    let (closed, closed_cx) = open(
         ShellSetup {
             local: Some(local.clone()),
             ..Default::default()
         },
         cx,
     );
-    restore_index(&closed, &closed_host, true, &mut closed_cx);
-    store_of(&closed, &closed_cx)
-        .update(&mut closed_cx, |s, cx| s.show_thread("thread-a".into(), cx));
-    draw(&mut closed_cx);
-    assert_eq!(
-        closed.read_with(&closed_cx, |s, cx| s.page_thread(cx).map(|t| t.session_id)),
-        Some("thread-a".into())
-    );
+    restore_index(&closed, &closed_host, true, closed_cx);
+    show(&closed, "thread-a", closed_cx);
+    draw(closed_cx);
+    assert_eq!(page_id(&closed, closed_cx).as_deref(), Some("thread-a"));
 
     closed_cx.update(|w, _| w.remove_window());
     closed_cx.run_until_parked();
     let place = closed.read_with(cx, |s, cx| s.current_place(cx));
     closed.update(cx, |s, cx| s.close_links(cx));
 
-    let (reopened, mut reopened_cx) = open(
+    let (reopened, reopened_cx) = open(
         ShellSetup {
             local: Some(local),
             reopen: Some(place),
@@ -198,8 +173,8 @@ fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
         transports.borrow().is_empty(),
         "the reopened window attaches to the local host again"
     );
-    restore_index(&reopened, &reopened_host, true, &mut reopened_cx);
-    reopened.read_with(&reopened_cx, |s, cx| {
+    restore_index(&reopened, &reopened_host, true, reopened_cx);
+    reopened.read_with(reopened_cx, |s, cx| {
         assert!(!s.store(cx).unwrap().read(cx).is_remote());
         assert_eq!(
             s.page_thread(cx).map(|t| t.session_id).as_deref(),
@@ -232,7 +207,7 @@ fn a_saved_read_receipt_does_not_open_its_thread_at_launch(cx: &mut TestAppConte
             Some("thread-b")
         );
     });
-    assert!(cx.debug_bounds("pending-thread-row").is_none());
+    assert!(!bound("pending-thread-row", cx));
 }
 
 #[gpui::test]
@@ -242,7 +217,7 @@ fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard(cx: &mut T
     let (shell, host, _, cx) =
         mount_restored_at_width(cx, &["hosts", "threads", "thread"], true, 393., "plan");
     assert!(
-        cx.debug_bounds("baseline-loading").is_some(),
+        bound("baseline-loading", cx),
         "the restored destination shows a skeleton before its Index baseline"
     );
     shell.read_with(cx, |s, cx| {
@@ -264,13 +239,10 @@ fn a_cold_start_restores_the_thread_once_without_raising_the_keyboard(cx: &mut T
         subscriptions, 1,
         "baseline reconciliation must not select again"
     );
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_snap("thread-a", 0, Vec::new()),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
     await_loaded(&shell, "thread-a", cx);
     draw(cx);
     shell.read_with(cx, |s, cx| {
@@ -317,7 +289,7 @@ fn cold_start_discards_a_missing_session_after_index_in_either_delivery_order(
         let (shell, host, client, cx) =
             mount_restored(cx, &["hosts", "threads", "thread", "panel"], true);
         assert!(
-            cx.debug_bounds("baseline-loading").is_some(),
+            bound("baseline-loading", cx),
             "the restored Panel also waits behind a skeleton"
         );
         shell.read_with(cx, |s, cx| {
@@ -358,19 +330,16 @@ fn a_cold_start_restores_the_saved_panel_tab(cx: &mut TestAppContext) {
     restore_index(&shell, &host, true, cx);
     restore_status(&shell, &host, cx);
     assert!(
-        cx.debug_bounds("baseline-loading").is_some(),
+        bound("baseline-loading", cx),
         "status alone is not the conversation baseline"
     );
-    send_events(
-        &host,
-        vec![
-            ev_settings(tcode_core::settings::Settings {
-                language: Some(crate::LANGUAGE_ENGLISH.into()),
-                ..Default::default()
-            }),
-            ev_snap("thread-a", 0, Vec::new()),
-        ],
-    );
+    host.send([
+        ev_settings(tcode_core::settings::Settings {
+            language: Some(crate::LANGUAGE_ENGLISH.into()),
+            ..Default::default()
+        }),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
     await_loaded(&shell, "thread-a", cx);
     shell.read_with(cx, |s, cx| {
         assert_eq!(
@@ -417,13 +386,10 @@ fn a_restored_thread_leaves_the_checkpoint_only_while_its_content_loads(cx: &mut
 
     restore_status(&shell, &host, cx);
     assert_eq!(next_launch_opens(&client), None, "its content is arriving");
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_snap("thread-a", 0, Vec::new()),
-        ],
-    );
+    host.send([
+        ev_settings(Default::default()),
+        ev_snap("thread-a", 0, Vec::new()),
+    ]);
     await_loaded(&shell, "thread-a", cx);
     cx.executor().advance_clock(Duration::from_millis(151));
     draw(cx);
@@ -446,9 +412,7 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
     );
 
     store.update(cx, |s, cx| s.show_thread("thread-c".into(), cx));
-    shell
-        .read_with(cx, |s, _| s.window_state())
-        .update(cx, |s, cx| s.go(Destination::Settings, cx));
+    ws_upd(&shell, cx, |s, cx| s.go(Destination::Settings, cx));
     cx.executor().advance_clock(Duration::from_millis(151));
     draw(cx);
     let navigation = client.load_preferences().unwrap().navigation.unwrap();
@@ -480,19 +444,10 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     let (shell, _host, _client, cx) = mount_restored_at_width(cx, &["hosts"], false, 1024., "plan");
     let assert_on_empty_root = |cx: &mut VisualTestContext| {
         settle(cx);
-        assert!(
-            cx.debug_bounds("no-hosts").is_some(),
-            "the empty threads are the window"
-        );
-        assert!(cx.debug_bounds("chat-route").is_none(), "no workspace");
-        assert!(
-            cx.debug_bounds("sidebar-feature-hosts").is_none(),
-            "no sidebar"
-        );
-        assert!(
-            cx.debug_bounds("compact-back").is_none(),
-            "nothing to go back to"
-        );
+        assert!(bound("no-hosts", cx), "the empty threads are the window");
+        assert!(!bound("chat-route", cx), "no workspace");
+        assert!(!bound("sidebar-feature-hosts", cx), "no sidebar");
+        assert!(!bound("compact-back", cx), "nothing to go back to");
     };
     shell.read_with(cx, |s, cx| {
         assert!(!s.compact(cx), "1024px on a mobile build is wide");
@@ -504,7 +459,7 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
     assert_on_empty_root(cx);
     click("no-hosts-machines", cx);
     settle(cx);
-    assert!(cx.debug_bounds("hosts-page").is_some());
+    assert!(bound("hosts-page", cx));
     click("compact-back", cx);
     assert_on_empty_root(cx);
     click("no-hosts-pair", cx);
@@ -525,11 +480,8 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
         assert!(s.store(cx).is_some());
         assert_eq!(s.window_state.read(cx).route(), Route::Chat);
     });
-    assert!(cx.debug_bounds("no-hosts").is_none());
-    assert!(
-        cx.debug_bounds("sidebar-feature-hosts").is_some(),
-        "the wide workspace"
-    );
+    assert!(!bound("no-hosts", cx));
+    assert!(bound("sidebar-feature-hosts", cx), "the wide workspace");
 
     cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&remote("last-host"), w, cx)));
     shell.read_with(cx, |s, cx| {
@@ -541,10 +493,9 @@ fn a_wide_mobile_window_without_a_host_shows_the_empty_threads_until_one_opens(
 
 #[gpui::test]
 fn an_older_profile_takes_its_device_preferences_from_the_host_once(cx: &mut TestAppContext) {
-    use crate::store::tests::scratch_root;
     use tcode_core::settings::{Settings, SettingsPatch, SidebarLayout, ThemeMode};
     let _g = locale();
-    let root = scratch_root("device-preferences-migration");
+    let root = crate::store::tests::scratch_root("device-preferences-migration");
     let disk = tcode_services::store::SessionStore::open_at(root.clone()).expect("open test store");
     tcode_services::settings::SettingsStore::new(root.clone())
         .save(&Settings {

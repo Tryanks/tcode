@@ -6,23 +6,21 @@ fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut Te
     let (shell, host, cx) = mount(cx);
     seed_wide_diff(&shell, &host, cx);
     resize(cx, 1024.);
-    store_of(&shell, cx).update(cx, |s, cx| {
-        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
-    });
+    toggle_panel(&store_of(&shell, cx), "thread-1", RightTab::Diff, cx);
     draw_until(cx, &host, "diff-body", None);
-    assert!(cx.debug_bounds("right-panel-tabs").is_some());
-    assert!(cx.debug_bounds("diff-close").is_some());
+    assert!(bound("right-panel-tabs", cx));
+    assert!(bound("diff-close", cx));
     as_mobile(cx);
     resize(cx, 393.);
     shell.update(cx, |s, cx| s.open_panels(cx));
     draw_until(cx, &host, "diff-body", None);
     settle(cx);
     assert!(
-        cx.debug_bounds("right-panel-tabs").is_none(),
+        !bound("right-panel-tabs", cx),
         "the Diff | Tasks tab row is the wide layout's selector"
     );
     assert!(
-        cx.debug_bounds("diff-close").is_none(),
+        !bound("diff-close", cx),
         "close is a right-panel affordance; Back leaves the compact page"
     );
 }
@@ -31,35 +29,40 @@ fn the_compact_panel_page_leaves_out_the_right_panels_tabs_and_close(cx: &mut Te
 fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut TestAppContext) {
     let _g = locale();
     cx.update(crate::markdown::init);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let root = crate::store::tests::scratch_root("panel-reader");
-    let disk = tcode_services::store::SessionStore::open_at(root.clone()).unwrap();
-    let mut meta =
-        tcode_core::project::SessionMeta::new(agent::ProviderKind::ClaudeCode, root.clone(), None);
-    meta.id = "thread-1".into();
-    disk.upsert_meta(&meta).unwrap();
-    let answer =
-        "Each step of the migration checks what the one before it left behind. ".repeat(12);
-    let log = (0..40).flat_map(|t| {
-        let tid = t.to_string();
-        [
-            turn_start(&tid),
-            user_done(&format!("user-{t}"), &format!("Question {t}")),
-            msg_done(&format!("answer-{t}"), &answer),
-            turn_done(&tid),
-        ]
+    reduce_motion(cx);
+    let (mut local, cx) = mount_local_host("panel-reader", cx, None, |root, disk| {
+        let mut meta = tcode_core::project::SessionMeta::new(
+            agent::ProviderKind::ClaudeCode,
+            root.to_path_buf(),
+            None,
+        );
+        meta.id = "thread-1".into();
+        disk.upsert_meta(&meta).unwrap();
+        let answer =
+            "Each step of the migration checks what the one before it left behind. ".repeat(12);
+        let log = (0..40).flat_map(|t| {
+            let tid = t.to_string();
+            [
+                turn_start(&tid),
+                user_done(&format!("user-{t}"), &format!("Question {t}")),
+                msg_done(&format!("answer-{t}"), &answer),
+                turn_done(&tid),
+            ]
+        });
+        for (ts, event) in log.enumerate() {
+            disk.append_event(&meta.id, ts as u64, &event).unwrap();
+        }
     });
-    for (ts, event) in log.enumerate() {
-        disk.append_event(&meta.id, ts as u64, &event).unwrap();
-    }
-    let (_shell, store, host, mut driver, cx) = mount_on_host(cx, disk, None);
+    let store = local.store.clone();
     resize(cx, 1100.);
     store.update(cx, |s, cx| s.show_thread_at_turn("thread-1".into(), 20, cx));
-    driver.settle_until(cx, "the turn the reader went to", |cx| {
-        cx.update(|_, cx| store.read(cx).pending_chat_turn("thread-1").is_none())
-            && top_row(cx).is_some_and(|r| r > 0)
-    });
-    let timeline = cx.debug_bounds("chat-timeline").unwrap();
+    local
+        .driver
+        .settle_until(cx, "the turn the reader went to", |cx| {
+            cx.update(|_, cx| store.read(cx).pending_chat_turn("thread-1").is_none())
+                && top_row(cx).is_some_and(|r| r > 0)
+        });
+    let timeline = bounds("chat-timeline", cx);
     for (delta, touch_phase) in [
         (0., gpui::TouchPhase::Started),
         (90., gpui::TouchPhase::Moved),
@@ -74,40 +77,30 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
         settle(cx);
     }
     let reading = top_row(cx).expect("the timeline shows the thread");
-    store.update(cx, |s, cx| {
-        s.toggle_tab_panel_for("thread-1", RightTab::Plan, cx)
-    });
-    settle(cx);
-    assert!(
-        cx.debug_bounds("right-panel").is_some(),
-        "the panel is open"
-    );
+    toggle_panel(&store, "thread-1", RightTab::Plan, cx);
+    assert!(bound("right-panel", cx), "the panel is open");
     assert_eq!(top_row(cx), Some(reading), "the reader is where they were");
-    driver.shutdown(cx, &host);
-    let _ = std::fs::remove_dir_all(root);
+    local.shutdown(cx);
 }
 
 #[gpui::test]
 fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     let store = store_of(&shell, cx);
     resize(cx, 1600.);
     let press_composer = |cx: &mut VisualTestContext| {
-        let c = cx.debug_bounds("chat-composer").unwrap();
+        let c = bounds("chat-composer", cx);
         tap(gpui::point(c.left() + px(40.), c.top() + px(24.)), cx);
     };
     let open = |cx: &mut VisualTestContext| {
         press_composer(cx);
-        store.update(cx, |s, cx| {
-            s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
-        });
-        settle(cx);
+        toggle_panel(&store, "thread-1", RightTab::Diff, cx);
         assert_eq!(typed_reaches(&host, cx), ["thread-1"], "the keyboard stays");
     };
     let press_panel = |cx: &mut VisualTestContext| {
-        tap(cx.debug_bounds("right-panel").unwrap().center(), cx);
+        click("right-panel", cx);
         assert_eq!(
             typed_reaches(&host, cx),
             Vec::<String>::new(),
@@ -126,10 +119,7 @@ fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     assert!(store.read_with(cx, |s, _| {
         s.panel_state_for(Some("thread-1")).right_panel_open
     }));
-    store.update(cx, |s, cx| {
-        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
-    });
-    settle(cx);
+    toggle_panel(&store, "thread-1", RightTab::Diff, cx);
 
     open(cx);
     press_panel(cx);
@@ -175,7 +165,7 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
         1
     );
     assert!(
-        cx.debug_bounds("diff-body").is_none(),
+        !bound("diff-body", cx),
         "a clean tree draws the empty state, not an empty list"
     );
 
@@ -214,9 +204,7 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     answer_git_diff(&host, reads[0], &created_files(&[("long.rs", 100)]));
     held_git_diff_reads(&host, cx);
 
-    let body = cx
-        .debug_bounds("diff-body")
-        .expect("the diff body laid out");
+    let body = bounds("diff-body", cx);
     for _ in 0..12 {
         cx.simulate_event(gpui::ScrollEvent {
             position: body.center(),
@@ -245,7 +233,7 @@ fn working_tree_refresh_keeps_the_reading_position(cx: &mut TestAppContext) {
     );
     held_git_diff_reads(&host, cx);
     assert!(
-        cx.debug_bounds("diff-line-new-added.rs-1").is_none(),
+        !bound("diff-line-new-added.rs-1", cx),
         "the file listed above is out of view"
     );
     let after = cx
@@ -270,7 +258,7 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
     complete_turn(&host);
     let earlier = held_git_diff_reads(&host, cx);
     assert!(
-        cx.debug_bounds("diff-line-new-first.rs-1").is_some(),
+        bound("diff-line-new-first.rs-1", cx),
         "the previous diff stays on screen while the host reads the tree"
     );
     complete_turn(&host);
@@ -279,16 +267,16 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
 
     answer_git_diff(&host, earlier[0], &created_files(&[("stale.rs", 3)]));
     held_git_diff_reads(&host, cx);
-    assert!(cx.debug_bounds("diff-line-new-stale.rs-1").is_none());
+    assert!(!bound("diff-line-new-stale.rs-1", cx));
     assert!(
-        cx.debug_bounds("diff-line-new-first.rs-1").is_some(),
+        bound("diff-line-new-first.rs-1", cx),
         "a superseded read leaves the shown diff in place"
     );
 
     answer_git_diff(&host, later[0], &created_files(&[("newest.rs", 3)]));
     held_git_diff_reads(&host, cx);
-    assert!(cx.debug_bounds("diff-line-new-newest.rs-1").is_some());
-    assert!(cx.debug_bounds("diff-line-new-stale.rs-1").is_none());
+    assert!(bound("diff-line-new-newest.rs-1", cx));
+    assert!(!bound("diff-line-new-stale.rs-1", cx));
 }
 
 #[gpui::test]
@@ -316,7 +304,7 @@ fn a_pull_request_record_opens_its_pull_request_in_the_panel(cx: &mut TestAppCon
             agent::AgentEvent::ItemCompleted(call(agent::ItemStatus::Completed)),
         ],
     );
-    cx.update(|_, cx| cx.set_reduce_motion(true));
+    reduce_motion(cx);
     resize(cx, 1200.);
     draw_until(cx, &host, "pull-request-record-link", None);
 
