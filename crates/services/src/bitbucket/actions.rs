@@ -209,9 +209,6 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty() {
-        return Outcome::Rejected(Rejection::Invalid);
-    }
     if let Err(rejection) = pr.at_head(at) {
         return Outcome::Rejected(rejection);
     }

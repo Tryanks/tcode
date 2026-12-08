@@ -1,11 +1,11 @@
 use super::{
     GitHubApi, GitHubError, RequestOptions, RestRequest,
     api::Authentication,
-    graphql::{self, AliasItem, Variables},
+    graphql::{self},
     repository::Repository,
 };
 use crate::forge::Summary;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{
     collections::HashMap,
     sync::{Arc, Condvar, Mutex, mpsc},
@@ -107,21 +107,6 @@ impl PullRequests {
         keys: &[PullRequestKey],
         options: &RequestOptions,
     ) -> Result<Vec<Result<Summary, GitHubError>>, GitHubError> {
-        let items: Option<Vec<_>> = keys
-            .iter()
-            .enumerate()
-            .map(|(index, key)| {
-                let repository = Repository::from_key(key)?;
-                Some(AliasItem {
-                    key: index,
-                    variables: Variables::from([
-                        ("owner".into(), ("String!".into(), json!(repository.owner))),
-                        ("name".into(), ("String!".into(), json!(repository.name))),
-                        ("number".into(), ("Int!".into(), json!(key.number))),
-                    ]),
-                })
-            })
-            .collect();
         let host = &keys[0].host;
         let stacks = if host == "github.com" {
             " stack { number size baseRefName } stackEntry { position }"
@@ -131,21 +116,7 @@ impl PullRequests {
         let selection = format!(
             "title state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author {{ login avatarUrl }} latestReviews(first: 20) {{ nodes {{ state author {{ login }} }} }} commits(last: 1) {{ nodes {{ commit {{ statusCheckRollup {{ state }} }} }} }}{stacks}"
         );
-        let document = graphql::aliases(
-            "query",
-            "PullRequestSummaries",
-            "s",
-            &items.ok_or(GitHubError::InvalidInput)?,
-            &Variables::new(),
-            |v| {
-                format!(
-                    "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {selection} }} }}",
-                    v["owner"], v["name"], v["number"]
-                )
-            },
-            |fields| fields,
-        )
-        .ok_or(GitHubError::InvalidInput)?;
+        let (document, _) = graphql::pr_aliases("PullRequestSummaries", "s", keys, |_| selection)?;
         let response: Value = self.api.graphql_partial(host, &document, options)?.json()?;
         Ok(summaries(&response, keys.len()))
     }
@@ -199,6 +170,15 @@ fn state(raw: &Value) -> Option<PullRequestState> {
         _ => None,
     }
 }
+pub(super) fn mergeability(raw: Option<&str>) -> Mergeability {
+    match raw {
+        Some("MERGEABLE") => Mergeability::Clean,
+        Some("CONFLICTING") => Mergeability::Conflicting,
+        Some("UNKNOWN") => Mergeability::Pending,
+        _ => Mergeability::Unknown,
+    }
+}
+
 fn decode_summary(raw: &Value) -> Option<Summary> {
     let checks = raw["commits"]["nodes"]
         .as_array()
@@ -233,12 +213,7 @@ fn decode_summary(raw: &Value) -> Option<Summary> {
             changed_files: raw["changedFiles"].as_u64(),
             review_decision: review_decision(raw),
             checks_state: checks,
-            mergeability: match raw["mergeable"].as_str() {
-                Some("MERGEABLE") => Mergeability::Clean,
-                Some("CONFLICTING") => Mergeability::Conflicting,
-                Some("UNKNOWN") => Mergeability::Pending,
-                _ => Mergeability::Unknown,
-            },
+            mergeability: mergeability(raw["mergeable"].as_str()),
         },
         stack_number: raw.get("stack").map(|stack| stack["number"].as_u64()),
     })
@@ -294,6 +269,7 @@ fn review_decision(raw: &Value) -> Option<ReviewDecision> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn node() -> Value {
         json!({

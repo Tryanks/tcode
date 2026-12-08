@@ -249,15 +249,7 @@ impl RestBackend for ForgejoBackend {
             account: self.account_of(viewing, key),
             permissions: PullRequestPermissions {
                 update: signed_in && (is_author || writes),
-                verdicts: match (signed_in, is_author) {
-                    (false, _) => Vec::new(),
-                    (true, true) => vec![PullRequestReviewVerdict::Comment],
-                    (true, false) => vec![
-                        PullRequestReviewVerdict::Comment,
-                        PullRequestReviewVerdict::Approve,
-                        PullRequestReviewVerdict::RequestChanges,
-                    ],
-                },
+                verdicts: crate::forge::rest::review_verdicts(signed_in, is_author),
                 label: signed_in && writes,
                 request_reviewers: signed_in && (is_author || writes),
             },

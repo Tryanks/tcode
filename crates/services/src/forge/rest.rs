@@ -1066,6 +1066,21 @@ pub(crate) fn simple_merge_state(
     }
 }
 
+pub(crate) fn review_verdicts(
+    can_review: bool,
+    comment_only: bool,
+) -> Vec<PullRequestReviewVerdict> {
+    match (can_review, comment_only) {
+        (false, _) => Vec::new(),
+        (true, true) => vec![PullRequestReviewVerdict::Comment],
+        (true, false) => vec![
+            PullRequestReviewVerdict::Comment,
+            PullRequestReviewVerdict::Approve,
+            PullRequestReviewVerdict::RequestChanges,
+        ],
+    }
+}
+
 pub(crate) fn aggregate_reactions<'a>(
     rows: impl Iterator<Item = &'a serde_json::Value>,
     name_of: fn(PullRequestReactionContent) -> &'static str,
@@ -1344,6 +1359,9 @@ impl<B: RestBackend> Forge for RestForge<B> {
         body: &str,
         comments: &[PullRequestReviewDraftComment],
     ) -> Outcome {
+        if verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty() {
+            return Outcome::Rejected(Rejection::Invalid);
+        }
         self.invalidate(key);
         let outcome = self
             .backend

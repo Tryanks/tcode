@@ -19,7 +19,7 @@ use tcode_protocol::{
     PullRequestFile, PullRequestFileText, PullRequestLabel, PullRequestLabelCandidate,
     PullRequestLabelCandidates, PullRequestMedia, PullRequestPatch, PullRequestPermissions,
     PullRequestReaction, PullRequestReactionContent, PullRequestReviewAnchor,
-    PullRequestReviewState, PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewer,
+    PullRequestReviewState, PullRequestReviewThread, PullRequestReviewer,
     PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestReviewerKind,
     PullRequestReviewerState, PullRequestThreadReplies, PullRequestViewedFiles,
     PullRequestViewedState,
@@ -322,15 +322,7 @@ impl Reader<'_> {
         let writes = matches!(role, "ADMIN" | "MAINTAIN" | "WRITE");
         let permissions = PullRequestPermissions {
             update: description.viewer_can_update,
-            verdicts: if pr.flag("viewerDidAuthor") {
-                vec![PullRequestReviewVerdict::Comment]
-            } else {
-                vec![
-                    PullRequestReviewVerdict::Comment,
-                    PullRequestReviewVerdict::Approve,
-                    PullRequestReviewVerdict::RequestChanges,
-                ]
-            },
+            verdicts: crate::forge::rest::review_verdicts(true, pr.flag("viewerDidAuthor")),
             label: writes || role == "TRIAGE",
             request_reviewers: writes,
         };

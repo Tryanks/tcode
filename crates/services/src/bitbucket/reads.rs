@@ -13,8 +13,8 @@ use tcode_core::{
 use tcode_protocol::{
     PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestMergeState,
     PullRequestPermissions, PullRequestReviewAnchor, PullRequestReviewState,
-    PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewer,
-    PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestReviewThread, PullRequestReviewer, PullRequestReviewerKind,
+    PullRequestReviewerState,
 };
 
 pub(super) const MAX_PAGES: usize = 10;
@@ -417,15 +417,8 @@ pub(super) fn conversation(
         viewer_can_update: signed_in,
         viewer_can_react: false,
     };
-    let verdicts = match (signed_in, viewer.is_some() && viewer == author) {
-        (false, _) => Vec::new(),
-        (true, true) => vec![PullRequestReviewVerdict::Comment],
-        (true, false) => vec![
-            PullRequestReviewVerdict::Comment,
-            PullRequestReviewVerdict::Approve,
-            PullRequestReviewVerdict::RequestChanges,
-        ],
-    };
+    let verdicts =
+        crate::forge::rest::review_verdicts(signed_in, viewer.is_some() && viewer == author);
     Conversation {
         description,
         comments,

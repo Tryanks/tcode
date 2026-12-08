@@ -1,7 +1,7 @@
 use super::{
     GitHubApi, GitHubError, RequestOptions,
     api::{Authentication, RestRequest},
-    graphql::{self, AliasItem, Document, Variables, next_cursor, nodes},
+    graphql::{self, Document, next_cursor, nodes},
     pull_request_reads::percent_encode,
     repository::Repository,
 };
@@ -9,7 +9,7 @@ use crate::forge::{Fingerprint, Tail, Tails};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::{
-    pull_request::{Mergeability, PullRequestKey, PullRequestState},
+    pull_request::{PullRequestKey, PullRequestState},
     pull_request_watch::{
         self as watch, CheckStatus, PullRequestCheck, PullRequestRemark, PullRequestWatchRead,
     },
@@ -87,42 +87,15 @@ fn read_fingerprints<'a>(
     host: &str,
     keys: impl Iterator<Item = &'a PullRequestKey>,
 ) -> Result<Vec<Result<Option<Fingerprint>, GitHubError>>, GitHubError> {
-    let items: Option<Vec<_>> = keys
-        .enumerate()
-        .map(|(index, key)| {
-            let repository = Repository::from_key(key)?;
-            Some(AliasItem {
-                key: index,
-                variables: Variables::from([
-                    ("owner".into(), ("String!".into(), json!(repository.owner))),
-                    ("name".into(), ("String!".into(), json!(repository.name))),
-                    ("number".into(), ("Int!".into(), json!(key.number))),
-                ]),
-            })
-        })
-        .collect();
-    let items = items.ok_or(GitHubError::InvalidInput)?;
-    let selection = if items.len() > 1 {
-        "...WatchFingerprint"
-    } else {
-        FINGERPRINT_SELECTION
-    };
-    let mut document = graphql::aliases(
-        "query",
-        "PullRequestWatchFingerprints",
-        "w",
-        &items,
-        &Variables::new(),
-        |v| {
-            format!(
-                "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {selection} }} }}",
-                v["owner"], v["name"], v["number"]
-            )
-        },
-        |fields| fields,
-    )
-    .ok_or(GitHubError::InvalidInput)?;
-    if items.len() > 1 {
+    let (mut document, count) =
+        graphql::pr_aliases("PullRequestWatchFingerprints", "w", keys, |count| {
+            if count > 1 {
+                "...WatchFingerprint".into()
+            } else {
+                FINGERPRINT_SELECTION.into()
+            }
+        })?;
+    if count > 1 {
         document.query.push_str(&format!(
             "\nfragment WatchFingerprint on PullRequest {{ {FINGERPRINT_SELECTION} }}"
         ));
@@ -134,7 +107,7 @@ fn read_fingerprints<'a>(
             &options(api, host, "PullRequestWatchFingerprints")?,
         )?
         .json()?;
-    Ok(decode_fingerprints(&response, items.len()))
+    Ok(decode_fingerprints(&response, count))
 }
 
 fn decode_fingerprints(
@@ -268,12 +241,7 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
         head_sha: pr["headRefOid"].as_str().map(str::to_owned),
         base_branch,
         checks,
-        mergeability: match pr["mergeable"].as_str() {
-            Some("MERGEABLE") => Mergeability::Clean,
-            Some("CONFLICTING") => Mergeability::Conflicting,
-            Some("UNKNOWN") => Mergeability::Pending,
-            _ => Mergeability::Unknown,
-        },
+        mergeability: super::pull_requests::mergeability(pr["mergeable"].as_str()),
         viewer: login(&data["viewer"]),
         author: login(&pr["author"]),
     })

@@ -221,6 +221,54 @@ impl Reader<'_> {
             .collect())
     }
 
+    fn validated_stack(
+        &self,
+        stack: u64,
+        upto: Option<u64>,
+        heads: &[PullRequestStackHead],
+    ) -> Result<(String, Vec<PullRequestStackLayerState>), Rejection> {
+        let fresh = self
+            .fresh_stack()
+            .map_err(rejection)?
+            .ok_or(Rejection::StackChanged)?;
+        if fresh.number != stack {
+            return Err(Rejection::StackChanged);
+        }
+        let end = match upto {
+            Some(number) => {
+                let target = fresh
+                    .layers
+                    .iter()
+                    .position(|layer| layer.number == number)
+                    .ok_or(Rejection::StackChanged)?;
+                let selected = &fresh.layers[target];
+                if selected.state != PullRequestState::Open {
+                    return Err(Rejection::LayerNotOpen {
+                        number: selected.number,
+                        state: selected.state,
+                    });
+                }
+                target + 1
+            }
+            None => fresh.layers.len(),
+        };
+        let scope: Vec<_> = fresh.layers[..end]
+            .iter()
+            .filter(|layer| layer.state != PullRequestState::Merged)
+            .collect();
+        check_heads(&scope, heads)?;
+        if let Some(layer) = scope
+            .iter()
+            .find(|layer| layer.state != PullRequestState::Open)
+        {
+            return Err(Rejection::LayerNotOpen {
+                number: layer.number,
+                state: layer.state,
+            });
+        }
+        Ok((fresh.base, scope.into_iter().cloned().collect()))
+    }
+
     fn token(&self) -> Result<String, GitHubError> {
         match &self.options.authentication {
             Authentication::Pinned(credential) => Ok(credential.token.clone()),
@@ -286,48 +334,17 @@ impl PullRequestReads {
         method: PullRequestMergeMethod,
     ) -> Result<MergeSubmission, Rejection> {
         let reader = self.reader(key).map_err(rejection)?;
-        let fresh = reader
-            .fresh_stack()
-            .map_err(rejection)?
-            .ok_or(Rejection::StackChanged)?;
-        let Some(target) = fresh
-            .layers
-            .iter()
-            .position(|layer| layer.number == key.number)
-        else {
-            return Err(Rejection::StackChanged);
-        };
-        if fresh.number != stack {
-            return Err(Rejection::StackChanged);
-        }
-        let selected = &fresh.layers[target];
-        if selected.state != PullRequestState::Open {
-            return Err(Rejection::LayerNotOpen {
-                number: selected.number,
-                state: selected.state,
-            });
-        }
-        let scope: Vec<_> = fresh.layers[..=target]
-            .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
-            .collect();
-        check_heads(&scope, heads)?;
-        if let Some(layer) = scope
-            .iter()
-            .find(|layer| layer.state != PullRequestState::Open)
-        {
-            return Err(Rejection::LayerNotOpen {
-                number: layer.number,
-                state: layer.state,
-            });
-        }
+        let (_, scope) = reader.validated_stack(stack, Some(key.number), heads)?;
         if let Some(layer) = scope.iter().find(|layer| layer.draft) {
             return Err(Rejection::LayerDraft {
                 number: layer.number,
             });
         }
         let layers: Vec<_> = scope.iter().map(|layer| layer.number).collect();
-        let head = selected.head.clone().ok_or(Rejection::StackChanged)?;
+        let head = scope
+            .last()
+            .and_then(|layer| layer.head.clone())
+            .ok_or(Rejection::StackChanged)?;
         let body = json!({
             "merge_method": method_name(method),
             "merge_action": "default",
@@ -416,28 +433,7 @@ impl PullRequestReads {
         heads: &[PullRequestStackHead],
     ) -> Result<RebasePlan, Rejection> {
         let reader = self.reader(key).map_err(rejection)?;
-        let fresh = reader
-            .fresh_stack()
-            .map_err(rejection)?
-            .ok_or(Rejection::StackChanged)?;
-        if fresh.number != stack {
-            return Err(Rejection::StackChanged);
-        }
-        let unmerged: Vec<_> = fresh
-            .layers
-            .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
-            .collect();
-        check_heads(&unmerged, heads)?;
-        if let Some(layer) = unmerged
-            .iter()
-            .find(|layer| layer.state != PullRequestState::Open)
-        {
-            return Err(Rejection::LayerNotOpen {
-                number: layer.number,
-                state: layer.state,
-            });
-        }
+        let (base, unmerged) = reader.validated_stack(stack, None, heads)?;
         let numbers: Vec<_> = unmerged.iter().map(|layer| layer.number).collect();
         let access = reader.push_access(&numbers).map_err(rejection)?;
         let denied: Vec<_> = numbers
@@ -454,7 +450,7 @@ impl PullRequestReads {
         }
         let identity = stack_rebase::identity().ok_or(Rejection::NoGitIdentity)?;
         Ok(RebasePlan {
-            base: fresh.base,
+            base,
             layers: unmerged
                 .iter()
                 .map(|layer| RebaseLayer {

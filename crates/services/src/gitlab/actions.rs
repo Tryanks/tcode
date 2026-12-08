@@ -391,9 +391,7 @@ pub(super) fn submit_review(
     body: &str,
     comments: &[PullRequestReviewDraftComment],
 ) -> Outcome {
-    if verdict == PullRequestReviewVerdict::RequestChanges
-        || (verdict == PullRequestReviewVerdict::Comment && blank(body) && comments.is_empty())
-    {
+    if verdict == PullRequestReviewVerdict::RequestChanges {
         return Outcome::Rejected(Rejection::Invalid);
     }
     let current = match mr.at_head(head) {

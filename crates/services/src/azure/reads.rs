@@ -16,8 +16,8 @@ use tcode_core::{
 use tcode_protocol::{
     PullRequestActor, PullRequestCapabilities, PullRequestComment, PullRequestLabel,
     PullRequestMergeState, PullRequestPermissions, PullRequestReviewAnchor, PullRequestReviewState,
-    PullRequestReviewThread, PullRequestReviewVerdict, PullRequestReviewer,
-    PullRequestReviewerKind, PullRequestReviewerState,
+    PullRequestReviewThread, PullRequestReviewer, PullRequestReviewerKind,
+    PullRequestReviewerState,
 };
 
 pub(super) const PULL_REQUEST: &str = "pr";
@@ -550,15 +550,7 @@ pub(super) fn conversation(
         viewer_can_update: signed_in,
         viewer_can_react: false,
     };
-    let verdicts = if signed_in {
-        vec![
-            PullRequestReviewVerdict::Comment,
-            PullRequestReviewVerdict::Approve,
-            PullRequestReviewVerdict::RequestChanges,
-        ]
-    } else {
-        Vec::new()
-    };
+    let verdicts = crate::forge::rest::review_verdicts(signed_in, false);
     Some(Conversation {
         description,
         comments,

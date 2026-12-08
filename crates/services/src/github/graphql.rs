@@ -1,5 +1,6 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
+use tcode_core::pull_request::PullRequestKey;
 
 #[derive(Debug, Clone)]
 pub struct Document {
@@ -93,6 +94,48 @@ pub fn aliased<'a>(
             })
         })
         .collect()
+}
+
+pub fn pr_aliases<'a>(
+    name: &str,
+    prefix: &str,
+    keys: impl IntoIterator<Item = &'a PullRequestKey>,
+    selection: impl FnOnce(usize) -> String,
+) -> Result<(Document, usize), super::GitHubError> {
+    let items: Option<Vec<_>> = keys
+        .into_iter()
+        .enumerate()
+        .map(|(index, key)| {
+            let repo = super::repository::Repository::from_key(key)?;
+            Some(AliasItem {
+                key: index,
+                variables: Variables::from([
+                    ("owner".into(), ("String!".into(), json!(repo.owner))),
+                    ("name".into(), ("String!".into(), json!(repo.name))),
+                    ("number".into(), ("Int!".into(), json!(key.number))),
+                ]),
+            })
+        })
+        .collect();
+    let items = items.ok_or(super::GitHubError::InvalidInput)?;
+    let count = items.len();
+    let body = selection(count);
+    aliases(
+        "query",
+        name,
+        prefix,
+        &items,
+        &Variables::new(),
+        |v| {
+            format!(
+                "repository(owner: {}, name: {}) {{ pullRequest(number: {}) {{ {body} }} }}",
+                v["owner"], v["name"], v["number"]
+            )
+        },
+        |fields| fields,
+    )
+    .ok_or(super::GitHubError::InvalidInput)
+    .map(|doc| (doc, count))
 }
 
 pub fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
