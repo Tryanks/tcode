@@ -1220,18 +1220,7 @@ mod section {
                 AgentScope::Every => {
                     let chosen = SpacePolicy {
                         agents: AgentScope::Only(
-                            agents
-                                .iter()
-                                .map(|choice| AgentGrant {
-                                    profile_id: choice.profile_id.clone(),
-                                    models: ModelGrant::Every,
-                                    acp_agents: choice
-                                        .acp_agents
-                                        .iter()
-                                        .map(|(id, _)| id.clone())
-                                        .collect(),
-                                })
-                                .collect(),
+                            agents.iter().map(AgentChoice::whole_grant).collect(),
                         ),
                         ..policy.clone()
                     };
@@ -1280,15 +1269,7 @@ mod section {
                                 ..policy.clone()
                             }
                         };
-                        let on = with(Some(AgentGrant {
-                            profile_id: choice.profile_id.clone(),
-                            models: ModelGrant::Every,
-                            acp_agents: choice
-                                .acp_agents
-                                .iter()
-                                .map(|(id, _)| id.clone())
-                                .collect(),
-                        }));
+                        let on = with(Some(choice.whole_grant()));
                         let off = with(None);
                         let accessory = grant.as_ref().map(|grant| {
                             let (label, items): (String, Vec<(String, bool, SetSpacePolicy)>) =

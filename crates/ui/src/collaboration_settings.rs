@@ -32,26 +32,11 @@ fn model_pill(
     compact: bool,
     cx: &App,
 ) -> gpui::Div {
-    let theme = cx.theme();
-    let (bg, fg) = if lead {
-        (theme.primary.opacity(0.12), theme.primary)
-    } else {
-        (theme.secondary, theme.foreground)
-    };
     kids!(
-        h_flex()
-            .flex_none()
-            .items_center()
-            .gap_1p5()
-            .h(px(24.))
+        crate::material::badge_pill(lead, compact, cx)
             .pl(px(8.))
-            .pr(px(10.))
-            .rounded_full()
-            .bg(bg)
-            .text_color(fg)
-            .text_secondary(compact, cx)
-            .when(lead, |pill| pill.font_medium()),
-        profile_glyph(store, model.provider, model.profile_id.as_deref(),),
+            .pr(px(10.)),
+        profile_glyph(store, model.provider, model.profile_id.as_deref()),
         model_name(store, model)
     )
 }
@@ -70,16 +55,6 @@ fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &Ap
         },
         _ => line.child(t!("guide.none")),
     }
-}
-
-fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(
-        Box::new(crate::markdown::OpenThreadAnchor {
-            thread_id,
-            position: None,
-        }),
-        cx,
-    );
 }
 
 pub(crate) fn open_plan(
@@ -1254,7 +1229,7 @@ impl Render for GuideDialog {
                 .label(t!("guide.open_thread"))
                 .on_click(move |_, window, cx| {
                     window.close_all_dialogs(cx);
-                    open_thread(thread_id.clone(), window, cx);
+                    crate::shell::open_thread(thread_id.clone(), window, cx);
                 })
         });
         kids!(

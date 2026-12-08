@@ -9,6 +9,16 @@ pub(crate) struct AgentChoice {
     pub acp_agents: Vec<(String, String)>,
 }
 
+impl AgentChoice {
+    pub(crate) fn whole_grant(&self) -> tcode_protocol::AgentGrant {
+        tcode_protocol::AgentGrant {
+            profile_id: self.profile_id.clone(),
+            models: tcode_protocol::ModelGrant::Every,
+            acp_agents: self.acp_agents.iter().map(|(id, _)| id.clone()).collect(),
+        }
+    }
+}
+
 impl WorkspaceStore {
     pub(crate) fn agent_choices(&self) -> Vec<AgentChoice> {
         let settings = self.settings_ref();

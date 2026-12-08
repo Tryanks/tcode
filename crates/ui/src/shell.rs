@@ -71,6 +71,16 @@ const WINDOW_DRAGGABLE: bool = cfg!(not(any(
     target_family = "wasm"
 )));
 
+pub(crate) fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
+    window.dispatch_action(
+        Box::new(crate::markdown::OpenThreadAnchor {
+            thread_id,
+            position: None,
+        }),
+        cx,
+    );
+}
+
 pub(crate) fn window_drag_area<E: gpui::InteractiveElement>(
     id: impl Into<ElementId>,
     el: E,

@@ -1198,6 +1198,121 @@ pub fn loading_skeleton(cx: &gpui::App) -> gpui::AnyElement {
         .into_any_element()
 }
 
+pub fn badge_pill(accent: bool, compact: bool, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (bg, fg) = if accent {
+        (theme.primary.opacity(0.12), theme.primary)
+    } else {
+        (theme.secondary, theme.foreground)
+    };
+    gpui_base::h_flex()
+        .flex_none()
+        .items_center()
+        .gap_1p5()
+        .h(px(24.))
+        .rounded_full()
+        .bg(bg)
+        .text_color(fg)
+        .text_secondary(compact, cx)
+        .when(accent, |pill| pill.font_medium())
+}
+
+pub(crate) fn removable_pill(
+    id: SharedString,
+    label: impl Into<SharedString>,
+    remove_label: SharedString,
+    (accent, compact): (bool, bool),
+    remove: impl Fn(&mut App) + 'static,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> gpui::AnyElement {
+    const OVERHANG: f32 = 5.;
+    let theme = cx.theme();
+    let remove_id = crate::ss!("{id}-remove");
+    let cross = accessible_clickable(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(if compact { 18. } else { 15. }))
+            .rounded_full()
+            .bg(theme.muted_foreground)
+            .text_color(theme.background),
+        remove_id.clone(),
+        Role::Button,
+        remove_label,
+        cx,
+    )
+    .dbg(remove_id)
+    .cursor_pointer()
+    .child(crate::icon::Icon::new(crate::icon::IconName::Close).xsmall())
+    .on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        remove(cx)
+    });
+    let pill = badge_pill(accent, compact, cx)
+        .px(px(10.))
+        .child(label.into());
+    if compact {
+        return pill.pr(px(3.)).child(cross).into_any_element();
+    }
+    let (hovered, on_hover) = crate::motion::hovered(id.clone(), window, cx);
+    let shown = crate::motion::step(
+        (id.clone(), "remove-shown"),
+        if hovered { 1. } else { 0. },
+        window,
+        cx,
+    );
+    crate::kids!(
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .pt(px(OVERHANG))
+            .pr(px(OVERHANG))
+            .mt(px(-OVERHANG))
+            .mr(px(-OVERHANG))
+            .on_hover(on_hover),
+        pill,
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .opacity(shown)
+            .child(cross)
+    )
+    .into_any_element()
+}
+
+pub(crate) fn selectable_dialog_row(
+    id: ElementId,
+    fill_id: ElementId,
+    aria: impl Into<SharedString>,
+    selected: bool,
+    window: &mut gpui::Window,
+    cx: &mut App,
+) -> Clickable<Div> {
+    let active = cx.theme().list_active;
+    let fill = crate::motion::step(
+        fill_id,
+        if selected { active } else { active.opacity(0.) },
+        window,
+        cx,
+    );
+    accessible_clickable(
+        menu_item_frame(false, ItemFill::Hover, cx),
+        id,
+        Role::ListBoxOption,
+        aria,
+        cx,
+    )
+    .aria_selected(selected)
+    .w_full()
+    .cursor_pointer()
+    .bg(fill)
+}
+
 pub(crate) fn shown_error(
     id: impl Into<ElementId>,
     error: Option<String>,

@@ -43,7 +43,6 @@ impl Default for ControlSection {
     }
 }
 
-const CROSS_OVERHANG: f32 = 5.;
 const SEARCHED_FROM: usize = 9;
 
 impl AgentChoice {
@@ -60,11 +59,7 @@ impl AgentChoice {
     }
 
     fn whole(&self) -> AgentGrant {
-        AgentGrant {
-            profile_id: self.profile_id.clone(),
-            models: ModelGrant::Every,
-            acp_agents: self.acp_agents.iter().map(|(id, _)| id.clone()).collect(),
-        }
+        self.whole_grant()
     }
 
     fn only(&self, ids: Vec<String>) -> AgentGrant {
@@ -147,94 +142,22 @@ fn agent_pill(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = cx.theme();
-    let (bg, fg) = if every {
-        (theme.primary.opacity(0.12), theme.primary)
-    } else {
-        (theme.secondary, theme.foreground)
-    };
-    let cross = crate::material::accessible_clickable(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(if compact { 18. } else { 15. }))
-            .rounded_full()
-            .bg(theme.muted_foreground)
-            .text_color(theme.background),
-        ss!("{id}-remove"),
-        Role::Button,
-        ts!("agents.remove", name = label.as_str()),
-        cx,
-    )
-    .debug_selector({
-        let id = id.clone();
-        move || format!("{id}-remove")
-    })
-    .cursor_pointer()
-    .child(Icon::new(IconName::Close).xsmall())
-    .on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        remove(cx)
-    });
-    let pill = gpui_base::h_flex()
-        .flex_none()
-        .items_center()
-        .gap_1p5()
-        .h(px(24.))
-        .px(px(10.))
-        .rounded_full()
-        .bg(bg)
-        .text_color(fg)
-        .text_secondary(compact, cx)
-        .when(every, |pill| pill.font_medium())
-        .child(label);
-    if compact {
-        return pill.pr(px(3.)).child(cross).into_any_element();
-    }
-    let (hovered, on_hover) = crate::motion::hovered(id.clone(), window, cx);
-    let shown = crate::motion::step(
-        (id.clone(), "remove-shown"),
-        if hovered { 1. } else { 0. },
+    let remove_label = ts!("agents.remove", name = label.as_str()).into();
+    crate::material::removable_pill(
+        id,
+        label,
+        remove_label,
+        (every, compact),
+        remove,
         window,
         cx,
-    );
-    kids!(
-        div()
-            .id(id)
-            .relative()
-            .flex_none()
-            .pt(px(CROSS_OVERHANG))
-            .pr(px(CROSS_OVERHANG))
-            .mt(px(-CROSS_OVERHANG))
-            .mr(px(-CROSS_OVERHANG))
-            .on_hover(on_hover),
-        pill,
-        div()
-            .absolute()
-            .top_0()
-            .right_0()
-            .opacity(shown)
-            .child(cross)
     )
-    .into_any_element()
 }
 
 impl ControlSection {
     pub(super) fn hidden(&mut self) {
         self.activity_requested = false;
     }
-}
-
-fn open_thread(thread_id: String, window: &mut Window, cx: &mut App) {
-    window.dispatch_action(
-        Box::new(crate::markdown::OpenThreadAnchor {
-            thread_id,
-            position: None,
-        }),
-        cx,
-    );
 }
 
 impl SettingsPage {
@@ -1141,7 +1064,7 @@ fn activity_row(
             crate::material::row_hover(px(0.), cx),
             body
         )
-        .on_click(move |_, window, cx| open_thread(thread_id.clone(), window, cx))
+        .on_click(move |_, window, cx| crate::shell::open_thread(thread_id.clone(), window, cx))
         .into_any_element()
     } else {
         crate::material::group_row(cx)

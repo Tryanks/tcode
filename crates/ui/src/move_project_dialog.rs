@@ -302,41 +302,28 @@ impl MoveProjectDialog {
                 Some(false) => t!("machine_refuses"),
                 None => t!("machine_unsaid"),
             };
-            let fill = crate::motion::step(
-                gpui::ElementId::from(ss!("move-project-machine-fill-{}", machine.id)),
-                if selected {
-                    cx.theme().list_active
-                } else {
-                    cx.theme().list_active.opacity(0.)
-                },
-                window,
-                cx,
-            );
             let id = machine.id.clone();
             div()
                 .w_full()
                 .pt_0p5()
                 .child(
-                    crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx)
-                        .id(ss!("move-project-machine-{}", machine.id))
-                        .debug_selector({
-                            let id = machine.id.clone();
-                            move || format!("move-project-machine-{id}")
-                        })
-                        .role(gpui::Role::ListBoxOption)
-                        .aria_label(format!("{title}: {line}"))
-                        .aria_selected(selected)
-                        .w_full()
-                        .bg(fill)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |dialog, _, window, cx| {
-                            dialog.choose(id.clone(), window, cx);
-                        }))
-                        .child(kids!(
-                            v_flex().grow_min(),
-                            crate::typography::body(fade_text(title.clone()), false, cx),
-                            crate::typography::secondary(fade_text(line), false, cx)
-                        )),
+                    crate::material::selectable_dialog_row(
+                        ss!("move-project-machine-{}", machine.id).into(),
+                        ss!("move-project-machine-fill-{}", machine.id).into(),
+                        format!("{title}: {line}"),
+                        selected,
+                        window,
+                        cx,
+                    )
+                    .dbg(format!("move-project-machine-{}", machine.id))
+                    .on_click(cx.listener(move |dialog, _, window, cx| {
+                        dialog.choose(id.clone(), window, cx);
+                    }))
+                    .child(kids!(
+                        v_flex().grow_min(),
+                        crate::typography::body(fade_text(title), false, cx),
+                        crate::typography::secondary(fade_text(line), false, cx)
+                    )),
                 )
                 .into_any_element()
         });

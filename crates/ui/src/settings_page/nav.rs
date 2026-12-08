@@ -221,7 +221,8 @@ impl SettingsPage {
             .enumerate()
         {
             let sections = SECTIONS
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|section| section.group() == group && self.section_applies(section, cx))
                 .collect::<Vec<_>>();
             if sections.is_empty() {
@@ -316,7 +317,8 @@ impl SettingsPage {
         for group in [SectionGroup::Device, SectionGroup::Machine] {
             let rows = |advanced: bool, cx: &mut Context<Self>| {
                 SECTIONS
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .filter(|section| {
                         section.group() == group
                             && section.advanced() == advanced

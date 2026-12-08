@@ -33,13 +33,7 @@ fn provider_at(entries: &[std::sync::Arc<TimelineEntry>], at: usize) -> Option<P
 
 fn open_thread(thread_id: String) -> components::changed_files::ClickHandler {
     Box::new(move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-        window.dispatch_action(
-            Box::new(crate::markdown::OpenThreadAnchor {
-                thread_id: thread_id.clone(),
-                position: None,
-            }),
-            cx,
-        );
+        crate::shell::open_thread(thread_id.clone(), window, cx);
     })
 }
 

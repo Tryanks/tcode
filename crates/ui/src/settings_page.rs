@@ -105,47 +105,18 @@ enum Section {
     Maintenance,
 }
 
-#[cfg(feature = "remote-hosting")]
-const SECTIONS: [Section; 17] = [
+const SECTIONS: &[Section] = &[
     Section::General,
+    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Section::Remote,
+    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Section::Spaces,
+    #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
     Section::Group,
+    #[cfg(feature = "remote-hosting")]
     Section::Traverse,
+    #[cfg(feature = "remote-hosting")]
     Section::MachineSpaces,
-    Section::Threads,
-    Section::Control,
-    Section::Collaboration,
-    Section::Providers,
-    Section::SourceControl,
-    Section::Usage,
-    Section::Plugins,
-    Section::Archived,
-    Section::ComputerUse,
-    Section::Browser,
-    Section::Maintenance,
-];
-#[cfg(all(target_family = "wasm", not(feature = "remote-hosting")))]
-const SECTIONS: [Section; 15] = [
-    Section::General,
-    Section::Remote,
-    Section::Spaces,
-    Section::Group,
-    Section::Threads,
-    Section::Control,
-    Section::Collaboration,
-    Section::Providers,
-    Section::SourceControl,
-    Section::Usage,
-    Section::Plugins,
-    Section::Archived,
-    Section::ComputerUse,
-    Section::Browser,
-    Section::Maintenance,
-];
-#[cfg(not(any(feature = "remote-hosting", target_family = "wasm")))]
-const SECTIONS: [Section; 12] = [
-    Section::General,
     Section::Threads,
     Section::Control,
     Section::Collaboration,
@@ -166,7 +137,7 @@ enum SectionGroup {
 }
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-fn remote_group() -> SectionGroup {
+const fn remote_group() -> SectionGroup {
     if cfg!(target_family = "wasm") {
         SectionGroup::Machine
     } else {
@@ -253,34 +224,87 @@ impl SettingsCapabilities {
 }
 
 impl Section {
-    fn group(self) -> SectionGroup {
+    const fn meta(self) -> (&'static str, IconName, &'static str, SectionGroup, bool) {
+        use IconName as I;
+        use SectionGroup as G;
+        macro_rules! m {
+            ($id:literal, $i:ident, $k:literal, $g:expr $(, $a:expr)?) => {
+                (concat!("settings-nav-", $id), I::$i, $k, $g, false $(|| $a)?)
+            };
+        }
         match self {
-            Self::General => SectionGroup::Device,
+            Self::General => m!("general", Settings, "settings.general", G::Device),
+            Self::Threads => m!("threads", MessageSquare, "settings.threads", G::Machine),
+            Self::ProjectThreadRules => {
+                m!(
+                    "project-rules",
+                    MessageSquare,
+                    "settings.threads",
+                    G::Machine
+                )
+            }
+            Self::SourceControl => m!(
+                "source-control",
+                Github,
+                "settings.source_control",
+                G::Machine
+            ),
+            Self::SourceControlHost => {
+                m!(
+                    "source-control-host",
+                    Github,
+                    "settings.source_control",
+                    G::Machine
+                )
+            }
+            Self::Providers => m!("providers", Bot, "settings.providers", G::Machine),
+            Self::Harness => m!("harness", Bot, "settings.providers", G::Machine),
+            Self::Usage => m!("usage", ChartPie, "settings.usage", G::Machine),
+            Self::Browser => m!("browser", Globe, "settings.browser", G::Machine, true),
+            Self::ComputerUse => {
+                m!(
+                    "computer-use",
+                    LayoutDashboard,
+                    "settings.computer_use",
+                    G::Machine,
+                    true
+                )
+            }
+            Self::Control => m!("control", Layers, "control.title", G::Machine),
+            Self::Collaboration => m!(
+                "collaboration",
+                GitMerge,
+                "collaborations.title",
+                G::Machine
+            ),
+            Self::Plugins => m!("plugins", Puzzle, "settings.plugins", G::Machine),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote | Self::Spaces | Self::Group => remote_group(),
+            Self::Remote => m!("remote", Network, "settings.remote", remote_group()),
+            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+            Self::Spaces => m!("spaces", Users, "settings.spaces", remote_group()),
             #[cfg(feature = "remote-hosting")]
-            Self::Traverse => remote_group(),
+            Self::MachineSpaces => m!("machine-spaces", Users, "settings.spaces", G::Machine),
+            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
+            Self::Group => m!("group", HardDrive, "settings.group", remote_group()),
             #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => SectionGroup::Machine,
-            Self::Threads
-            | Self::ProjectThreadRules
-            | Self::SourceControl
-            | Self::SourceControlHost
-            | Self::Providers
-            | Self::Harness
-            | Self::Usage
-            | Self::Browser
-            | Self::ComputerUse
-            | Self::Control
-            | Self::Collaboration
-            | Self::Plugins
-            | Self::Archived
-            | Self::Maintenance => SectionGroup::Machine,
+            Self::Traverse => m!("traverse", Link, "settings.traverse", remote_group()),
+            Self::Archived => m!("archived", Inbox, "settings.archived", G::Machine),
+            Self::Maintenance => m!(
+                "maintenance",
+                Settings2,
+                "settings.maintenance",
+                G::Machine,
+                true
+            ),
         }
     }
 
+    fn group(self) -> SectionGroup {
+        self.meta().3
+    }
+
     fn advanced(self) -> bool {
-        matches!(self, Self::ComputerUse | Self::Browser | Self::Maintenance)
+        self.meta().4
     }
 
     fn applies(&self, cx: &SettingsCapabilities) -> bool {
@@ -292,20 +316,7 @@ impl Section {
             Self::Traverse => cx.hosting,
             #[cfg(feature = "remote-hosting")]
             Self::MachineSpaces => cx.remote_attachment,
-            Self::Threads
-            | Self::ProjectThreadRules
-            | Self::General
-            | Self::SourceControl
-            | Self::SourceControlHost
-            | Self::Providers
-            | Self::Harness
-            | Self::Usage
-            | Self::ComputerUse
-            | Self::Control
-            | Self::Collaboration
-            | Self::Plugins
-            | Self::Archived
-            | Self::Maintenance => true,
+            _ => true,
         }
     }
 
@@ -314,91 +325,15 @@ impl Section {
     }
 
     fn id(self) -> &'static str {
-        match self {
-            Self::General => "settings-nav-general",
-            Self::Threads => "settings-nav-threads",
-            Self::ProjectThreadRules => "settings-nav-project-rules",
-            Self::SourceControl => "settings-nav-source-control",
-            Self::SourceControlHost => "settings-nav-source-control-host",
-            Self::Providers => "settings-nav-providers",
-            Self::Harness => "settings-nav-harness",
-            Self::Usage => "settings-nav-usage",
-            Self::Browser => "settings-nav-browser",
-            Self::ComputerUse => "settings-nav-computer-use",
-            Self::Control => "settings-nav-control",
-            Self::Collaboration => "settings-nav-collaboration",
-            Self::Plugins => "settings-nav-plugins",
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => "settings-nav-remote",
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => "settings-nav-spaces",
-            #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => "settings-nav-machine-spaces",
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => "settings-nav-group",
-            #[cfg(feature = "remote-hosting")]
-            Self::Traverse => "settings-nav-traverse",
-            Self::Archived => "settings-nav-archived",
-            Self::Maintenance => "settings-nav-maintenance",
-        }
+        self.meta().0
     }
 
     fn icon(self) -> IconName {
-        match self {
-            Self::General => IconName::Settings,
-            Self::Threads | Self::ProjectThreadRules => IconName::MessageSquare,
-            Self::SourceControl | Self::SourceControlHost => IconName::Github,
-            Self::Providers | Self::Harness => IconName::Bot,
-            Self::Usage => IconName::ChartPie,
-            Self::Browser => IconName::Globe,
-            Self::ComputerUse => IconName::LayoutDashboard,
-            Self::Control => IconName::Layers,
-            Self::Collaboration => IconName::GitMerge,
-            Self::Plugins => IconName::Puzzle,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => IconName::Network,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => IconName::Users,
-            #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => IconName::Users,
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => IconName::HardDrive,
-            #[cfg(feature = "remote-hosting")]
-            Self::Traverse => IconName::Link,
-            Self::Archived => IconName::Inbox,
-            Self::Maintenance => IconName::Settings2,
-        }
+        self.meta().1
     }
 
     fn label(self) -> SharedString {
-        match self {
-            Self::General => tr!("settings.general"),
-            Self::Threads | Self::ProjectThreadRules => tr!("settings.threads"),
-            Self::SourceControl | Self::SourceControlHost => {
-                tr!("settings.source_control")
-            }
-            Self::Providers | Self::Harness => tr!("settings.providers"),
-            Self::Usage => tr!("settings.usage"),
-            Self::Browser => tr!("settings.browser"),
-            Self::ComputerUse => tr!("settings.computer_use"),
-            Self::Control => tr!("control.title"),
-            Self::Collaboration => tr!("collaborations.title"),
-            Self::Plugins => tr!("settings.plugins"),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => tr!("settings.remote"),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => tr!("settings.spaces"),
-            #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => tr!("settings.spaces"),
-            #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => tr!("settings.group"),
-            #[cfg(feature = "remote-hosting")]
-            Self::Traverse => tr!("settings.traverse"),
-            Self::Archived => tr!("settings.archived"),
-            Self::Maintenance => tr!("settings.maintenance"),
-        }
-        .into_owned()
-        .into()
+        tr!(self.meta().2).into_owned().into()
     }
 }
 

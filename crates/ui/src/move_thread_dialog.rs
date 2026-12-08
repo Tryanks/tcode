@@ -103,32 +103,18 @@ impl Render for MoveThreadDialog {
                 let selected = self.selected.as_deref() == Some(project.id.as_str());
                 let id = project.id.clone();
                 let root = project.root.to_string_lossy().into_owned();
-                let fill = crate::motion::step(
-                    gpui::ElementId::from(ss!("move-thread-project-fill-{}", project.id)),
-                    if selected {
-                        cx.theme().list_active
-                    } else {
-                        cx.theme().list_active.opacity(0.)
-                    },
-                    window,
-                    cx,
-                );
                 div()
                     .w_full()
                     .pt_0p5()
                     .child(
-                        crate::material::menu_item_frame(
-                            false,
-                            crate::material::ItemFill::Hover,
+                        crate::material::selectable_dialog_row(
+                            ss!("move-thread-project-{}", project.id).into(),
+                            ss!("move-thread-project-fill-{}", project.id).into(),
+                            format!("{}: {root}", project.name),
+                            selected,
+                            window,
                             cx,
                         )
-                        .id(ss!("move-thread-project-{}", project.id))
-                        .role(gpui::Role::ListBoxOption)
-                        .aria_label(format!("{}: {root}", project.name))
-                        .aria_selected(selected)
-                        .w_full()
-                        .cursor_pointer()
-                        .bg(fill)
                         .on_click(cx.listener(move |dialog, _, window, cx| {
                             dialog.selected = Some(id.clone());
                             dialog.error = None;
