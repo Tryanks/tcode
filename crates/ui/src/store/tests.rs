@@ -13,15 +13,15 @@ use tcode_protocol::{
     Command, EventEnvelope, ServerEvent, Subscription, Topic,
     test_support::{envelope, index_snapshot},
 };
-use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
+use tcode_runtime::pipe::{HostServices, spawn_host};
 use tcode_services::store::SessionStore;
 
 use super::{WorkspaceAttachment, WorkspaceStore, history::HeldHistory};
 
 pub(crate) use crate::test_client::{
     LiveHost, LocalHostDriver, ScratchDir, ScriptedHost, answer_outside_index, archived,
-    attach_mux as attach, draft_status, host_index, place_shown_threads, project_at, scratch_root,
-    seed_full_scope, seed_full_scope_reply, seed_scope_reply, shutdown_attached, thread,
+    attach_mux as attach, draft_status, host_index, hosting_state, place_shown_threads, project_at,
+    scratch_root, seed_full_scope, seed_full_scope_reply, seed_scope_reply, space_info, thread,
 };
 
 fn status_envelope(status: &tcode_protocol::SessionStatus) -> EventEnvelope {
@@ -86,18 +86,6 @@ fn archived_reply(
     })
 }
 
-fn open_seeded_host(
-    name: &str,
-    seed: impl FnOnce(&SessionStore, &std::path::Path),
-) -> (ScratchDir, SpawnedHost) {
-    let root = ScratchDir::new(name);
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root)).unwrap();
-    seed(&disk, &root.0);
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
-    (root, host)
-}
-
 fn archived_queries(host: &ScriptedHost) -> Vec<u64> {
     host.queries()
         .into_iter()
@@ -105,58 +93,25 @@ fn archived_queries(host: &ScriptedHost) -> Vec<u64> {
         .collect()
 }
 
-fn space_info(id: &str, project_ids: Vec<String>) -> tcode_protocol::SpaceInfo {
-    tcode_protocol::SpaceInfo {
-        id: id.into(),
-        name: id.into(),
-        created_unix: 1,
-        project_ids,
-        link: None,
-        link_enabled: true,
-        link_dead: false,
-        members: vec![],
-        policy: tcode_protocol::SpacePolicy::unrestricted(),
-        hidden_from_threads: false,
-    }
-}
-
-fn space_hosting(
-    created_space_id: Option<String>,
-    spaces: Vec<tcode_protocol::SpaceInfo>,
-) -> tcode_protocol::HostingState {
-    tcode_protocol::HostingState {
-        created_space_id,
-        spaces,
-        enabled: true,
-        expires_in_secs: 0,
-        host_id: "machine".into(),
-        host_name: "Studio".into(),
-        invite: None,
-        devices: vec![],
-        traverse: vec![],
-        group: None,
-    }
-}
-
 struct ScriptedSpace {
     link: tcode_client::HostLink,
-    scope: std::sync::Arc<std::sync::Mutex<tcode_protocol::Scope>>,
-    requests: std::sync::Arc<std::sync::Mutex<Vec<tcode_protocol::ClientMessage>>>,
-    worker: Option<std::thread::JoinHandle<()>>,
-    driver: LocalHostDriver,
+    scope: std::rc::Rc<std::cell::RefCell<tcode_protocol::Scope>>,
+    requests: std::rc::Rc<std::cell::RefCell<Vec<tcode_protocol::ClientMessage>>>,
+    _worker: gpui::Task<()>,
+    _pump: gpui::Task<()>,
 }
 
 impl ScriptedSpace {
-    fn new() -> Self {
+    fn new(cx: &mut TestAppContext) -> Self {
         use tcode_protocol::{ClientPayload, CommandResponse, HostMessage, Scope};
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
+        cx.update(crate::test_client::init);
+        let (to_host, requests) = async_channel::unbounded::<String>();
+        let (replies, from_host) = async_channel::unbounded::<String>();
         let link = tcode_client::HostLink::new(to_host, from_host);
-        let project = project_at("shared", std::path::Path::new("/shared"));
-        let scope = std::sync::Arc::new(std::sync::Mutex::new(Scope::Space {
+        let scope = std::rc::Rc::new(std::cell::RefCell::new(Scope::Space {
             space_id: "space-one".into(),
             space_name: "Team".into(),
-            projects: vec![project],
+            projects: vec![project_at("shared", std::path::Path::new("/shared"))],
             providers: vec![tcode_protocol::ScopedProviderChoice {
                 provider: ProviderKind::Codex,
                 profile_id: Some("team-agent".into()),
@@ -170,29 +125,36 @@ impl ScriptedSpace {
             }],
             policy: tcode_protocol::SpacePolicy::unrestricted(),
         }));
-        let recorded = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let worker_scope = scope.clone();
         let worker_recorded = recorded.clone();
-        let worker = std::thread::spawn(move || {
-            smol::block_on(async move {
+        let _pump = cx.background_executor.spawn({
+            let link = link.clone();
+            async move { link.pump().await }
+        });
+        let _worker = cx.update(|cx| {
+            cx.spawn(async move |_| {
                 while let Ok(line) = requests.recv().await {
                     let request = tcode_protocol::decode_client_line(&line).unwrap();
-                    worker_recorded.lock().unwrap().push(request.clone());
-                    let scope = worker_scope.lock().unwrap().clone();
+                    worker_recorded.borrow_mut().push(request.clone());
+                    let scope = worker_scope.borrow().clone();
+                    let err_ack = |result| HostMessage::Ack {
+                        id: request.id,
+                        result,
+                    };
+                    let err_q = |result| HostMessage::QueryResult {
+                        id: request.id,
+                        result,
+                    };
                     let response = match request.payload {
-                        ClientPayload::Subscribe(subscription)
-                            if matches!(
-                                subscription.topic,
-                                Topic::RuntimeEvents | Topic::Preview { .. }
-                            ) && scope == Scope::Full =>
+                        ClientPayload::Subscribe(s)
+                            if matches!(s.topic, Topic::RuntimeEvents | Topic::Preview { .. })
+                                && scope == Scope::Full =>
                         {
-                            HostMessage::Ack {
-                                id: request.id,
-                                result: Ok(CommandResponse::Unit),
-                            }
+                            err_ack(Ok(CommandResponse::Unit))
                         }
-                        ClientPayload::Subscribe(subscription) => {
-                            let event = match (&subscription.topic, &scope) {
+                        ClientPayload::Subscribe(s) => {
+                            let event = match (&s.topic, &scope) {
                                 (Topic::Scope, _) => ServerEvent::ScopeSnapshot {
                                     scope: scope.clone(),
                                     host_unix_ms: 0,
@@ -201,22 +163,18 @@ impl ScriptedSpace {
                                 (
                                     Topic::SpaceIndex { space_id },
                                     Scope::Space {
-                                        space_id: scoped_id,
+                                        space_id: sid,
                                         projects,
                                         ..
                                     },
-                                ) if space_id == scoped_id => {
+                                ) if space_id == sid => {
                                     let sessions = projects
                                         .first()
-                                        .map(|project| {
-                                            let mut session = thread(
-                                                &project.root,
-                                                "shared-thread",
-                                                &project.id,
-                                                None,
-                                            );
-                                            session.updated_at = 100;
-                                            session
+                                        .map(|p| {
+                                            let mut m =
+                                                thread(&p.root, "shared-thread", &p.id, None);
+                                            m.updated_at = 100;
+                                            m
                                         })
                                         .into_iter()
                                         .collect();
@@ -226,28 +184,20 @@ impl ScriptedSpace {
                                         summary: Default::default(),
                                     })
                                 }
-                                (Topic::Index, Scope::Full) => {
-                                    ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                                        projects: vec![],
-                                        sessions: vec![],
-                                        summary: Default::default(),
-                                    })
-                                }
+                                (Topic::Index, Scope::Full) => index_snapshot(vec![], vec![]),
                                 (Topic::Settings, Scope::Full) => {
                                     ServerEvent::SettingsSnapshot(Settings::default())
                                 }
-                                (Topic::Providers, Scope::Full) => ServerEvent::ProvidersReplaced(
-                                    tcode_protocol::ProvidersStatus::default(),
-                                ),
+                                (Topic::Providers, Scope::Full) => {
+                                    ServerEvent::ProvidersReplaced(Default::default())
+                                }
                                 _ => {
-                                    let rejection = HostMessage::Ack {
-                                        id: request.id,
-                                        result: Err(tcode_protocol::ProtocolError::out_of_scope(
+                                    let rej =
+                                        err_ack(Err(tcode_protocol::ProtocolError::out_of_scope(
                                             "subscription outside current space",
-                                        )),
-                                    };
+                                        )));
                                     if replies
-                                        .send(tcode_protocol::encode_line(&rejection).unwrap())
+                                        .send(tcode_protocol::encode_line(&rej).unwrap())
                                         .await
                                         .is_err()
                                     {
@@ -258,14 +208,11 @@ impl ScriptedSpace {
                             };
                             HostMessage::Event(EventEnvelope {
                                 request_id: Some(request.id),
-                                topic: subscription.topic,
+                                topic: s.topic,
                                 event,
                             })
                         }
-                        ClientPayload::Command(_) => HostMessage::Ack {
-                            id: request.id,
-                            result: Ok(CommandResponse::Unit),
-                        },
+                        ClientPayload::Command(_) => err_ack(Ok(CommandResponse::Unit)),
                         ClientPayload::Query(tcode_protocol::Query::Hosting { action }) => {
                             let created = matches!(
                                 action,
@@ -289,52 +236,48 @@ impl ScriptedSpace {
                                         } else {
                                             vec![]
                                         },
+                                        false,
                                     )
                                 })
                                 .collect();
-                            HostMessage::QueryResult {
-                                id: request.id,
-                                result: Ok(tcode_protocol::QueryResponse::Hosting(space_hosting(
-                                    created.then(|| "created".into()),
-                                    if matches!(action, tcode_protocol::HostingAction::State) {
-                                        vec![]
-                                    } else {
-                                        spaces
-                                    },
-                                ))),
-                            }
+                            err_q(Ok(tcode_protocol::QueryResponse::Hosting(hosting_state(
+                                "machine",
+                                created.then(|| "created".into()),
+                                if matches!(action, tcode_protocol::HostingAction::State) {
+                                    vec![]
+                                } else {
+                                    spaces
+                                },
+                            ))))
                         }
                         ClientPayload::Query(tcode_protocol::Query::Ping) => {
-                            HostMessage::QueryResult {
-                                id: request.id,
-                                result: Ok(tcode_protocol::QueryResponse::Pong),
-                            }
+                            err_q(Ok(tcode_protocol::QueryResponse::Pong))
                         }
                         ClientPayload::Query(tcode_protocol::Query::ReadProjectIcon { .. }) => {
-                            HostMessage::QueryResult {
-                                id: request.id,
-                                result: Err(tcode_protocol::ProtocolError::new(
-                                    "not_found",
-                                    "no project icon",
-                                )),
-                            }
+                            err_q(Err(tcode_protocol::ProtocolError::new(
+                                "not_found",
+                                "no project icon",
+                            )))
                         }
                         ClientPayload::Unsubscribe(_) => continue,
                         other => panic!("unexpected member request: {other:?}"),
                     };
-                    let line = tcode_protocol::encode_line(&response).unwrap();
-                    if replies.send(line).await.is_err() {
+                    if replies
+                        .send(tcode_protocol::encode_line(&response).unwrap())
+                        .await
+                        .is_err()
+                    {
                         break;
                     }
                 }
-            });
+            })
         });
         Self {
-            driver: LocalHostDriver::from_link(link.clone()),
             link,
             scope,
             requests: recorded,
-            worker: Some(worker),
+            _worker,
+            _pump,
         }
     }
 
@@ -363,23 +306,40 @@ impl ScriptedSpace {
         })
     }
 
-    fn wait_baseline(&mut self, workspace: &gpui::Entity<WorkspaceStore>, cx: &mut TestAppContext) {
-        self.driver.wait_until(cx, "space baseline", |cx| {
-            workspace.read_with(cx, |store, _| store.baseline_ready())
+    fn wait_until(
+        &self,
+        workspace: &gpui::Entity<WorkspaceStore>,
+        cx: &mut TestAppContext,
+        what: &str,
+        ready: impl Fn(&WorkspaceStore) -> bool,
+    ) {
+        for _ in 0..32 {
+            cx.run_until_parked();
+            if workspace.read_with(cx, |s, _| ready(s)) {
+                return;
+            }
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    fn wait_baseline(&self, workspace: &gpui::Entity<WorkspaceStore>, cx: &mut TestAppContext) {
+        self.wait_until(workspace, cx, "space baseline", |s| s.baseline_ready());
+    }
+
+    fn resolve<T: 'static>(&self, task: gpui::Task<T>, cx: &mut TestAppContext) -> T {
+        let out = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = out.clone();
+        cx.update(|cx| {
+            cx.spawn(async move |_| *slot.borrow_mut() = Some(task.await))
+                .detach();
         });
-    }
-
-    fn barrier(&mut self, cx: &mut TestAppContext) {
-        self.driver
-            .await_with_events(cx, self.link.query(tcode_protocol::Query::Ping))
-            .unwrap();
-    }
-}
-
-impl Drop for ScriptedSpace {
-    fn drop(&mut self) {
-        self.link.close();
-        self.worker.take().unwrap().join().unwrap();
+        for _ in 0..32 {
+            cx.run_until_parked();
+            if let Some(value) = out.borrow_mut().take() {
+                return value;
+            }
+        }
+        panic!("task did not resolve");
     }
 }
 
@@ -399,7 +359,7 @@ fn unreadable_member_settings_are_reported_and_never_written_over(cx: &mut TestA
     );
     cx.update(crate::test_client::init);
     cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
-    let mut space = ScriptedSpace::new();
+    let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     let reported = rc_subscribe::<super::RuntimeEvent>(&workspace, cx);
     space.wait_baseline(&workspace, cx);
@@ -433,7 +393,7 @@ fn member_settings_are_saved_among_the_device_preferences(cx: &mut TestAppContex
         "member",
     ));
     cx.update(|cx| crate::device::DevicePreferences::install(device.clone(), cx));
-    let mut space = ScriptedSpace::new();
+    let mut space = ScriptedSpace::new(cx);
     let workspace = space.attach_with(Some(device.clone()), cx);
     space.wait_baseline(&workspace, cx);
     workspace.update(cx, |store, cx| store.cycle_project_sort(cx));
@@ -526,12 +486,9 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     use tcode_protocol::{ClientPayload, Scope, ServerEvent, Subscription};
     cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut host = ScriptedSpace::new();
+    let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
-    host.driver.wait_until(cx, "member baseline", |cx| {
-        workspace.read_with(cx, |s, _| s.baseline_ready())
-    });
-    host.barrier(cx);
+    cx.run_until_parked();
     workspace.read_with(cx, |store, _| {
         assert_eq!(
             store
@@ -551,8 +508,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     });
     let subscriptions = host
         .requests
-        .lock()
-        .unwrap()
+        .borrow()
         .iter()
         .filter_map(|req| match &req.payload {
             ClientPayload::Subscribe(sub) => Some(sub.topic.clone()),
@@ -584,7 +540,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     });
     assert!(cx.debug_bounds("project-header-shared").is_some());
     assert!(cx.debug_bounds("sidebar-thread-shared-thread").is_some());
-    *host.scope.lock().unwrap() = Scope::Space {
+    *host.scope.borrow_mut() = Scope::Space {
         space_id: "space-two".into(),
         space_name: "Moved".into(),
         projects: vec![project_at("other", std::path::Path::new("/other"))],
@@ -592,13 +548,10 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         policy: tcode_protocol::SpacePolicy::unrestricted(),
     };
     workspace.update(cx, |store, _| cycle_reconnect(store));
-    host.driver.wait_until(cx, "new space baseline", |cx| {
-        workspace.read_with(cx, |s, _| {
-            s.projects().first().is_some_and(|p| p.id == "other") && s.index_hydrated()
-        })
+    host.wait_until(&workspace, cx, "new space baseline", |s| {
+        s.projects().first().is_some_and(|p| p.id == "other") && s.index_hydrated()
     });
-    host.barrier(cx);
-    let requests = host.requests.lock().unwrap();
+    let requests = host.requests.borrow();
     let new_space = requests
         .iter()
         .find_map(|req| match &req.payload {
@@ -627,7 +580,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
             }
         );
     });
-    assert!(host.requests.lock().unwrap().iter().all(|req| !matches!(
+    assert!(host.requests.borrow().iter().all(|req| !matches!(
         &req.payload,
         ClientPayload::Subscribe(Subscription {
             topic: Topic::Index
@@ -644,10 +597,10 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         cx.update(|_, cx| crate::remote::spaces::for_store(&workspace, cx))
             .is_none()
     );
-    *host.scope.lock().unwrap() = Scope::Full;
+    *host.scope.borrow_mut() = Scope::Full;
     workspace.update(cx, |store, _| cycle_reconnect(store));
-    host.driver.wait_until(cx, "full scope baseline", |cx| {
-        workspace.read_with(cx, |s, _| s.scope().is_full() && s.baseline_ready())
+    host.wait_until(&workspace, cx, "full scope baseline", |s| {
+        s.scope().is_full() && s.baseline_ready()
     });
 
     let spaces = cx
@@ -656,12 +609,9 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     let created = spaces.update(cx, |s, cx| {
         s.create("Created".into(), Some("shared".into()), cx)
     });
-    let created = host
-        .driver
-        .await_with_events(cx, created)
-        .expect("created space");
+    let created = host.resolve(created, cx).expect("created space");
     assert_eq!(created.id, "created");
-    assert!(host.requests.lock().unwrap().iter().any(|req| matches!(
+    assert!(host.requests.borrow().iter().any(|req| matches!(
         &req.payload,
         ClientPayload::Query(tcode_protocol::Query::Hosting {
             action: tcode_protocol::HostingAction::Spaces(tcode_protocol::SpaceAction::SetProjects { id, .. })
@@ -671,7 +621,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         spaces.read_with(cx, |s, _| s.sharing("shared")),
         ["created"]
     );
-    *host.scope.lock().unwrap() = Scope::Space {
+    *host.scope.borrow_mut() = Scope::Space {
         space_id: "space-one".into(),
         space_name: "Current".into(),
         projects: vec![],
@@ -719,8 +669,8 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         store.host.set_connection_state(state.clone());
         store.apply_connection_state(state);
     });
-    host.driver.wait_until(cx, "moved member baseline", |cx| {
-        workspace.read_with(cx, |s, _| !s.scope().is_full() && s.baseline_ready())
+    host.wait_until(&workspace, cx, "moved member baseline", |s| {
+        !s.scope().is_full() && s.baseline_ready()
     });
     workspace.update(cx, |store, cx| {
         send_full_scope(store, cx);
@@ -735,13 +685,10 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
 
 #[gpui::test]
 fn member_sidebar_and_read_preferences_change_without_host_commands(cx: &mut TestAppContext) {
-    let mut host = ScriptedSpace::new();
+    let mut host = ScriptedSpace::new(cx);
     let workspace = host.store(cx);
-    host.driver.wait_until(cx, "member baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
-    host.barrier(cx);
-    host.requests.lock().unwrap().clear();
+    cx.run_until_parked();
+    host.requests.borrow_mut().clear();
     workspace.update(cx, |store, cx| {
         store.toggle_project_collapsed("shared".into(), cx);
         store.cycle_project_sort(cx);
@@ -774,11 +721,10 @@ fn member_sidebar_and_read_preferences_change_without_host_commands(cx: &mut Tes
             }]
         );
     });
-    host.barrier(cx);
+    cx.run_until_parked();
     assert!(
         host.requests
-            .lock()
-            .unwrap()
+            .borrow()
             .iter()
             .all(|request| !matches!(&request.payload, tcode_protocol::ClientPayload::Command(_)))
     );
@@ -1238,16 +1184,17 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppContext) {
-    let (_root, host) = open_seeded_host("tcode-deleted-pending", |disk, root| {
+    let mut live = LiveHost::new(cx, "tcode-deleted-pending", |disk, root| {
+        disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "deleted", "p", None))
             .unwrap();
     });
-    let mux = test_mux(&host);
-    let (mut driver, mut elsewhere) = (attach(&mux), attach(&mux));
-    let link = driver.link.clone();
-    let workspace = driver.workspace(cx);
+    let mux = live.mux();
+    let mut elsewhere = attach(&mux);
+    let link = live.driver.link.clone();
+    let workspace = live.store.clone();
     workspace.update(cx, |store, cx| store.show_alone("deleted".into(), cx));
-    driver.wait_until(cx, "selected thread", |cx| {
+    live.wait_until(cx, "selected thread", |cx| {
         selected_status(cx, &workspace, "deleted")
     });
     link.set_connection_state(tcode_client::ConnectionState::Reconnecting {
@@ -1268,7 +1215,7 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
             remove_worktree: false,
         },
     );
-    driver.wait_until(cx, "the thread's removal", |cx| {
+    live.wait_until(cx, "the thread's removal", |cx| {
         workspace.read_with(cx, |store, _| store.thread_meta("deleted").is_none())
     });
     assert_eq!(
@@ -1276,7 +1223,7 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
         Some("deleted".into())
     );
     link.set_connection_state(tcode_client::ConnectionState::Connected { path: None });
-    driver.wait_until(cx, "rejected send", |cx| {
+    live.wait_until(cx, "rejected send", |cx| {
         workspace.read_with(cx, |store, cx| {
             store
                 .delivery_messages_for(store.sole_thread().as_deref(), cx)
@@ -1295,7 +1242,7 @@ fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppCo
     let key = link.failed_commands()[0].0.key.clone();
     workspace.update(cx, |store, _| store.discard_delivery(&key));
     assert!(link.pending_commands().is_empty() && link.failed_commands().is_empty());
-    shutdown_attached(cx, &host, vec![driver, elsewhere]);
+    live.shutdown_all(cx, vec![elsewhere]);
 }
 
 #[gpui::test]
@@ -1929,24 +1876,6 @@ fn held_history<'a>(store: &'a WorkspaceStore, session_id: &str) -> &'a HeldHist
     held_window(store, session_id).expect("a held window")
 }
 
-fn test_mux(host: &SpawnedHost) -> tcode_traverse::mux::HostMux {
-    tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone())
-}
-
-fn launching_host(
-    store: SessionStore,
-    launcher: tcode_runtime::app::ProviderLauncher,
-) -> SpawnedHost {
-    spawn_host(
-        store,
-        HostServices {
-            provider_launcher: launcher,
-            ..HostServices::default()
-        },
-    )
-    .expect("spawn test host")
-}
-
 impl WorkspaceStore {
     pub(crate) fn host_link(&self) -> tcode_client::HostLink {
         self.host.clone()
@@ -1993,94 +1922,6 @@ impl WorkspaceStore {
     }
 }
 
-#[gpui::test]
-fn reconnect_restores_workspace_readiness_once_the_link_answers(cx: &mut TestAppContext) {
-    use tcode_client::{ConnectionFailure, ConnectionState};
-    let (_root, host) = open_seeded_host("delayed-reconnect", |disk, root| {
-        disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
-    });
-    let mux = test_mux(&host);
-    let connection = mux.attach(
-        tcode_protocol::Principal::Full,
-        tcode_client::attachment::AttachmentPolicy::network(),
-    );
-    let (incoming, from_host) = async_channel::unbounded();
-    let (outgoing, requests) = tcode_client::outgoing::channel();
-    let link = tcode_client::HostLink::new(outgoing, from_host);
-    let state_link = link.clone();
-    let replies = async move {
-        while let Ok(line) = connection.from_host.recv().await {
-            if matches!(
-                state_link.connection_state(),
-                ConnectionState::Syncing { .. }
-            ) {
-                state_link.set_connection_state(ConnectionState::Connected { path: None });
-            }
-            if incoming.send(line).await.is_err() {
-                break;
-            }
-        }
-    };
-    let mut driver = LocalHostDriver::from_link(link);
-    let pump = driver.pump.take().unwrap();
-    let forwards = async move {
-        while let Ok(line) = requests.recv().await {
-            if tcode_client::outgoing::subscription_key(&line).is_none() {
-                requests.sent(&line);
-            }
-            if connection.to_host.send(line).await.is_err() {
-                break;
-            }
-        }
-    };
-    driver.pump = Some(Box::pin(smol::future::race(
-        pump,
-        smol::future::race(forwards, replies),
-    )));
-    let workspace = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            WorkspaceAttachment::Remote {
-                host_id: "test".into(),
-                host_name: "test".into(),
-            },
-            None,
-            None,
-            cx,
-        )
-    });
-    driver.wait_until(cx, "initial workspace baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
-    workspace.update(cx, |store, cx| store.show_alone("one".into(), cx));
-    driver.wait_until(cx, "initial selected thread baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
-    driver
-        .link
-        .set_connection_state(ConnectionState::Reconnecting {
-            attempt: 2,
-            reason: Some(ConnectionFailure::Timeout),
-        });
-    cx.run_until_parked();
-    assert!(!workspace.read_with(cx, |store, _| store.baseline_ready()));
-    driver
-        .link
-        .set_connection_state(ConnectionState::Syncing { path: None });
-    driver.wait_until(cx, "the reconnect baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
-    let link = driver.link.clone();
-    driver
-        .await_with_events(cx, link.command(Command::ShutdownAllAndFlush))
-        .unwrap();
-    driver.link.close();
-    drop(driver);
-    host.to_host.close();
-    host.from_host.close();
-    host.stopped.recv_blocking().unwrap();
-}
-
 #[cfg(preview_backend)]
 #[gpui::test]
 fn show_here_moves_a_threads_preview_between_clients(
@@ -2088,10 +1929,11 @@ fn show_here_moves_a_threads_preview_between_clients(
     laptop_cx: &mut TestAppContext,
 ) {
     use crate::store::{PreviewPlace, PreviewReleased};
-    let (_root, host) = open_seeded_host("preview-handover", |disk, root| {
+    let live = LiveHost::new(desk_cx, "preview-handover", |disk, root| {
+        disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
     });
-    let mux = test_mux(&host);
+    let mux = live.mux();
     let client = |name: &str, cx: &mut TestAppContext| {
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
@@ -2173,17 +2015,29 @@ fn show_here_moves_a_threads_preview_between_clients(
         "the page reopens where it was"
     );
 
-    shutdown_attached(desk_cx, &host, vec![desk_driver, laptop_driver]);
+    live.shutdown_all(desk_cx, vec![desk_driver, laptop_driver]);
 }
 
 #[gpui::test]
 fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baselines_arrive(
     cx: &mut TestAppContext,
 ) {
-    use tcode_client::ConnectionState;
-    let (_root, host) = open_seeded_host("baseline-replay", |disk, root| {
-        disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
-    });
+    use tcode_client::{ConnectionFailure, ConnectionState};
+    let root = ScratchDir::new("baseline-replay");
+    let disk = SessionStore::open_at(root.0.clone()).unwrap();
+    disk.upsert_project(&project_at("p", &root)).unwrap();
+    disk.upsert_meta(&thread(&root, "one", "p", None)).unwrap();
+    for (ts, text) in [(1, "one"), (2, "two"), (3, "three")] {
+        disk.append_event(
+            "one",
+            ts,
+            &AgentEvent::Warning {
+                message: text.into(),
+            },
+        )
+        .unwrap();
+    }
+    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
     let (to_host, requests) = async_channel::unbounded::<String>();
     let replayed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = replayed.clone();
@@ -2204,8 +2058,11 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     let mut driver = LocalHostDriver::from_link(link);
     let workspace = driver.workspace(cx);
     workspace.update(cx, |store, cx| store.show_alone("one".into(), cx));
-    driver.wait_until(cx, "selected thread baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
+    driver.wait_until(cx, "three records and baseline", |cx| {
+        workspace.read_with(cx, |store, _| {
+            store.baseline_ready()
+                && held_window(store, "one").is_some_and(|held| held.records.len() == 3)
+        })
     });
     let link = driver.link.clone();
     driver
@@ -2227,7 +2084,7 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     workspace.update(cx, |store, cx| {
         let state = ConnectionState::Reconnecting {
             attempt: 2,
-            reason: None,
+            reason: Some(ConnectionFailure::Timeout),
         };
         store.host.set_connection_state(state.clone());
         store.apply_connection_state(state);
@@ -2255,6 +2112,24 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     });
     driver.wait_until(cx, "correlated reconnect baselines", |cx| {
         workspace.read_with(cx, |store, _| store.connection_state().is_connected())
+    });
+    workspace.read_with(cx, |store, _| {
+        assert!(store.baseline_ready());
+        assert_eq!(
+            held_history(store, "one")
+                .records
+                .iter()
+                .map(|r| r.ts)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
+        let events_sub = store
+            .host
+            .subscriptions()
+            .into_iter()
+            .find(|sub| matches!(sub.topic, Topic::SessionEvents { .. }))
+            .unwrap();
+        assert_eq!(events_sub.after, Some(3));
     });
     let subscriptions = replayed.lock().unwrap();
     let replay = subscriptions
@@ -2719,34 +2594,22 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
-    let (_root, host) = open_seeded_host("draft-beside", |disk, root| {
+    let mut host = LiveHost::bare(cx, "draft-beside", |disk, root| {
+        disk.upsert_project(&project_at("p", root)).unwrap();
         disk.upsert_meta(&thread(root, "first", "p", None)).unwrap();
     });
-    let mut driver = LocalHostDriver::new(&host);
-    let workspace = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let workspace = host.store.clone();
     workspace.update(cx, |store, cx| store.show_alone("first".into(), cx));
-    driver.wait_until(cx, "first selected", |cx| {
+    host.wait_until(cx, "first selected", |cx| {
         selected_status(cx, &workspace, "first")
     });
 
-    let shown = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let _shown = cx.update(|cx| {
-        let shown = shown.clone();
-        cx.subscribe(&workspace, move |_, event: &super::ShowThread, _| {
-            *shown.borrow_mut() = Some(event.session_id.clone());
-        })
-    });
-    workspace.update(cx, |store, cx| {
-        store.start_draft_beside(Some("first"), cx);
-    });
-    driver.wait_until(cx, "a draft to show", |_| shown.borrow().is_some());
-    let draft = shown.borrow().clone().expect("the draft");
+    let shown = rc_subscribe::<super::ShowThread>(&workspace, cx);
+    workspace.update(cx, |store, cx| store.start_draft_beside(Some("first"), cx));
+    host.wait_until(cx, "a draft to show", |_| !shown.borrow().is_empty());
+    let draft = shown.borrow()[0].session_id.clone();
     workspace.update(cx, |store, cx| store.open_thread(&draft, cx));
-    driver.wait_until(cx, "a draft in the thread's project", |cx| {
+    host.wait_until(cx, "a draft in the thread's project", |cx| {
         workspace.read_with(cx, |store, cx| {
             store
                 .session_status_for(Some(&draft), cx)
@@ -2766,18 +2629,19 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
         );
     });
 
-    driver.shutdown(cx, &host);
+    host.shutdown(cx);
 }
 
 #[gpui::test]
 fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
-    let (_root, host) = open_seeded_host("baseline-every-thread", |disk, root| {
+    let live = LiveHost::new(cx, "baseline-every-thread", |disk, root| {
+        disk.upsert_project(&project_at("p", root)).unwrap();
         for id in ["one", "two"] {
             disk.upsert_meta(&thread(root, id, "p", None)).unwrap();
         }
     });
-    let mut driver = LocalHostDriver::new(&host);
+    let mux = live.mux();
+    let mut driver = attach(&mux);
     let workspace = cx.new(|cx| {
         let mut store = WorkspaceStore::new_attached(
             driver.link.clone(),
@@ -2797,82 +2661,24 @@ fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
         assert!(store.session_status_for(Some("one"), cx).is_some());
         assert!(store.session_status_for(Some("two"), cx).is_some());
     });
-    driver.shutdown(cx, &host);
-}
-
-#[gpui::test]
-fn reconnect_preserves_exactly_one_copy_of_each_record(cx: &mut TestAppContext) {
-    let mut host = LiveHost::new(cx, "p4a-reconnect", |disk, root| {
-        let mut meta = SessionMeta::new(ProviderKind::Codex, root.to_path_buf(), None);
-        meta.id = "reconnect".into();
-        disk.upsert_meta(&meta).unwrap();
-        for (ts, text) in [(1, "one"), (2, "two"), (3, "three")] {
-            disk.append_event(
-                "reconnect",
-                ts,
-                &AgentEvent::Warning {
-                    message: text.into(),
-                },
-            )
-            .unwrap();
-        }
-    });
-    let workspace = host.store.clone();
-    workspace.update(cx, |store, cx| store.show_alone("reconnect".into(), cx));
-    host.wait_until(cx, "three records", |cx| {
-        workspace.read_with(cx, |store, _| {
-            held_window(store, "reconnect").is_some_and(|held| held.records.len() == 3)
-        })
-    });
-    host.driver
-        .link
-        .set_connection_state(tcode_client::ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
-    host.driver
-        .link
-        .set_connection_state(tcode_client::ConnectionState::Connected { path: None });
-    host.command(cx, Command::ClearRelaunchMarker);
-    cx.run_until_parked();
-    workspace.read_with(cx, |store, _| {
-        assert_eq!(held_history(store, "reconnect").records.len(), 3);
-        assert_eq!(
-            held_history(store, "reconnect")
-                .records
-                .iter()
-                .map(|record| record.ts)
-                .collect::<Vec<_>>(),
-            vec![Some(1), Some(2), Some(3)]
-        );
-        let subscription = store
-            .host
-            .subscriptions()
-            .into_iter()
-            .find(|sub| matches!(sub.topic, Topic::SessionEvents { .. }))
-            .unwrap();
-        assert_eq!(subscription.after, Some(3));
-    });
-    host.shutdown(cx);
+    live.shutdown_all(cx, vec![driver]);
 }
 
 #[gpui::test]
 fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
-    let root = ScratchDir::new("tcode-replica-consistency-test");
-    let session_store = SessionStore::open_at(root.0.clone()).expect("open test store");
-    let seed_project = Project::from_root(root.join("seed"));
-    let mut seed_session = SessionMeta::new(ProviderKind::Codex, seed_project.root.clone(), None);
-    seed_session.project_id = Some(seed_project.id.clone());
-    let seed_session_id = seed_session.id.clone();
-    session_store
-        .upsert_project(&seed_project)
-        .expect("persist seed project");
-    session_store
-        .upsert_meta(&seed_session)
-        .expect("persist seed session");
-    let host = spawn_host(session_store, HostServices::default()).expect("spawn test host");
-    let mux = tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+    let mut seed_session_id = String::new();
+    let mut seed_project_id = String::new();
+    let live = LiveHost::new(cx, "tcode-replica-consistency-test", |disk, root| {
+        let seed_project = Project::from_root(root.join("seed"));
+        let mut seed_session =
+            SessionMeta::new(ProviderKind::Codex, seed_project.root.clone(), None);
+        seed_session.project_id = Some(seed_project.id.clone());
+        seed_session_id = seed_session.id.clone();
+        seed_project_id = seed_project.id.clone();
+        disk.upsert_project(&seed_project).unwrap();
+        disk.upsert_meta(&seed_session).unwrap();
+    });
+    let mux = live.mux();
     let mut driver = attach(&mux);
     let workspace = driver.workspace(cx);
     driver.wait_until(cx, "initial session index", |cx| {
@@ -2901,7 +2707,7 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
         assert!(store.archived_groups().is_empty());
     });
 
-    let created_root = root.join("created");
+    let created_root = live.root().join("created");
     std::fs::create_dir_all(&created_root).unwrap();
     driver.command(cx, Command::CreateProject { root: created_root });
     driver.command(
@@ -2948,7 +2754,7 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
         assert_eq!(has_seed(store), (false, false));
         assert_eq!(
             store
-                .project_summary(&seed_project.id)
+                .project_summary(&seed_project_id)
                 .map(|(_, count)| count),
             Some(1),
             "the archived thread still counts toward its project"
@@ -2975,22 +2781,26 @@ fn index_and_settings_replicas_follow_representative_commands(cx: &mut TestAppCo
         driver.wait_for_host("index and settings equal to a fresh client's");
     }
 
-    shutdown_attached(cx, &host, vec![driver, fresh_driver]);
+    live.shutdown_all(cx, vec![driver, fresh_driver]);
 }
 
 #[gpui::test]
 fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContext) {
-    let root = ScratchDir::new("tcode-session-status-replica-consistency-test");
-    let session_store = SessionStore::open_at(root.0.clone()).expect("open test store");
-    let meta = SessionMeta::new(ProviderKind::Codex, root.join("worktree"), None);
-    let session_id = meta.id.clone();
-    session_store.upsert_meta(&meta).expect("persist session");
-
-    let host = launching_host(
-        session_store,
-        tcode_runtime::app::scripted_provider(ProviderKind::Codex).launcher,
+    let mut session_id = String::new();
+    let live = LiveHost::with_services(
+        cx,
+        "tcode-session-status-replica-consistency-test",
+        HostServices {
+            provider_launcher: tcode_runtime::app::scripted_provider(ProviderKind::Codex).launcher,
+            ..HostServices::default()
+        },
+        |disk, root| {
+            let meta = SessionMeta::new(ProviderKind::Codex, root.join("worktree"), None);
+            session_id = meta.id.clone();
+            disk.upsert_meta(&meta).unwrap();
+        },
     );
-    let mux = test_mux(&host);
+    let mux = live.mux();
     let mut driver = attach(&mux);
     let workspace = driver.workspace(cx);
     workspace.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
@@ -3060,7 +2870,7 @@ fn session_status_replica_matches_live_after_queue_change(cx: &mut TestAppContex
         replica.review_comment_drafts
     );
 
-    shutdown_attached(cx, &host, vec![driver, fresh_driver]);
+    live.shutdown_all(cx, vec![driver, fresh_driver]);
 }
 
 #[gpui::test]

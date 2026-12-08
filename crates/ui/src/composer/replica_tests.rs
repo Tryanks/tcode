@@ -161,13 +161,18 @@ fn remote() -> crate::store::WorkspaceAttachment {
     }
 }
 
+fn scratch_file(tag: &str, name: &str, body: &str) -> (ScratchDir, PathBuf) {
+    let root = ScratchDir::new(tag);
+    std::fs::create_dir_all(&root.0).unwrap();
+    let path = root.join(name);
+    std::fs::write(&path, body).unwrap();
+    (root, path)
+}
+
 #[gpui::test]
 fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestAppContext) {
     let (host, status) = attach(cx);
-    let root = ScratchDir::new("composer-local-file");
-    std::fs::create_dir_all(&root.0).unwrap();
-    let notes = root.join("notes.txt");
-    std::fs::write(&notes, "notes").unwrap();
+    let (root, notes) = scratch_file("composer-local-file", "notes.txt", "notes");
     let large = root.join("large.log");
     std::fs::File::create(&large)
         .unwrap()
@@ -194,10 +199,7 @@ fn a_local_file_goes_whole_and_a_folder_or_large_file_as_its_path(cx: &mut TestA
 #[gpui::test]
 fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContext) {
     let (host, status) = attach(cx);
-    let root = ScratchDir::new("composer-picked-files");
-    std::fs::create_dir_all(&root.0).unwrap();
-    let notes = root.join("notes.txt");
-    std::fs::write(&notes, "notes").unwrap();
+    let (root, notes) = scratch_file("composer-picked-files", "notes.txt", "notes");
     let plan = root.join("plan.md");
     std::fs::write(&plan, "plan").unwrap();
     let (_composer, cx) = composer_on(&host, status, cx);
@@ -226,10 +228,7 @@ fn the_desktop_plus_attaches_picked_files_as_a_drop_would(cx: &mut TestAppContex
 #[gpui::test]
 fn a_pasted_file_is_attached_rather_than_refused(cx: &mut TestAppContext) {
     let (host, status) = attach(cx);
-    let root = ScratchDir::new("composer-pasted-file");
-    std::fs::create_dir_all(&root.0).unwrap();
-    let notes = root.join("notes.txt");
-    std::fs::write(&notes, "notes").unwrap();
+    let (_root, notes) = scratch_file("composer-pasted-file", "notes.txt", "notes");
     let (composer, cx) = composer_on(&host, status, cx);
     cx.update(|window, cx| {
         let item = gpui::ClipboardItem {
@@ -615,18 +614,8 @@ fn draft_host(
             .save(&settings)
             .unwrap();
     });
-    let link = live.driver.link.clone();
     let cwd = live.root().to_path_buf();
-    let CommandResponse::SessionId(Some(session_id)) = live
-        .driver
-        .await_with_events(
-            cx,
-            link.command(tcode_protocol::Command::StartDraft { project_id, cwd }),
-        )
-        .unwrap()
-    else {
-        panic!("the host starts a draft");
-    };
+    let session_id = live.start_draft(cx, project_id, cwd);
     let store = live.store.clone();
     store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
     live.wait_until(cx, "the draft's status", |cx| {

@@ -474,50 +474,18 @@ pub(in super::super) struct TriggerMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::tests::LocalHostDriver;
+    use crate::test_client::LiveHost;
     use gpui::{TestAppContext, VisualTestContext, size};
 
     fn composer_window(
         cwd: std::path::PathBuf,
         cx: &mut TestAppContext,
-    ) -> (Entity<Composer>, LocalHostDriver, &mut VisualTestContext) {
-        cx.update(crate::test_client::init);
-        let host = tcode_runtime::pipe::spawn_host(
-            tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
-                "trigger-menu-test",
-            ))
-            .unwrap(),
-            tcode_runtime::pipe::HostServices::default(),
-        )
-        .unwrap();
-        let mut driver = LocalHostDriver::new(&host);
-        let link = driver.link.clone();
-        let tcode_protocol::CommandResponse::SessionId(Some(session_id)) = driver
-            .await_with_events(
-                cx,
-                link.command(tcode_protocol::Command::StartDraft {
-                    project_id: "trigger-menu".into(),
-                    cwd,
-                }),
-            )
-            .unwrap()
-        else {
-            panic!("the host starts a draft");
-        };
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                driver.link.clone(),
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        driver.wait_until(cx, "workspace baseline", |cx| {
-            store.read_with(cx, |store, _| store.baseline_ready())
-        });
+    ) -> (Entity<Composer>, LiveHost, &mut VisualTestContext) {
+        let mut live = LiveHost::new(cx, "trigger-menu-test", |_, _| {});
+        let session_id = live.start_draft(cx, "trigger-menu", cwd);
+        let store = live.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-        driver.wait_until(cx, "selected conversation", |cx| {
+        live.wait_until(cx, "selected conversation", |cx| {
             store.read_with(cx, |store, cx| {
                 store.baseline_ready()
                     && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
@@ -529,7 +497,7 @@ mod tests {
         composer.update_in(cx, |composer, window, cx| {
             window.focus(&composer.input.read(cx).focus_handle(cx), cx);
         });
-        (composer, driver, cx)
+        (composer, live, cx)
     }
 
     #[gpui::test]
@@ -576,9 +544,10 @@ mod tests {
         }
         let (composer, mut host, cx) = composer_window(cwd.clone(), cx);
         cx.simulate_input("@file");
-        host.settle_until(cx, "the files of the thread's directory", |cx| {
-            cx.debug_bounds("menu-row-2").is_some()
-        });
+        host.driver
+            .settle_until(cx, "the files of the thread's directory", |cx| {
+                cx.debug_bounds("menu-row-2").is_some()
+            });
         cx.simulate_keystrokes("down down up");
         cx.update(|window, cx| {
             window.dispatch_action(

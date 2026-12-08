@@ -19,8 +19,9 @@ use tcode_core::{
     settings::Settings,
 };
 use tcode_protocol::{
-    ClientMessage, ClientPayload, Command, CommandResponse, ProtocolError, Query, QueryResponse,
-    ServerEvent, SessionStatus, Topic, decode_client_line, encode_line,
+    ClientMessage, ClientPayload, Command, CommandResponse, HostingState, ProtocolError, Query,
+    QueryResponse, ServerEvent, SessionStatus, SpaceInfo, SpacePolicy, Topic, decode_client_line,
+    encode_line,
 };
 use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
 use tcode_services::store::SessionStore;
@@ -880,25 +881,6 @@ pub(crate) fn attach_mux(mux: &tcode_traverse::mux::HostMux) -> LocalHostDriver 
     LocalHostDriver::from_link(HostLink::new(connection.to_host, connection.from_host))
 }
 
-pub(crate) fn shutdown_attached(
-    cx: &mut TestAppContext,
-    host: &SpawnedHost,
-    drivers: Vec<LocalHostDriver>,
-) {
-    let link = drivers[0].link.clone();
-    let mut drivers = drivers;
-    drivers[0]
-        .await_with_events(cx, link.command(Command::ShutdownAllAndFlush))
-        .expect("flush the host");
-    for driver in &drivers {
-        driver.link.close();
-    }
-    drop(drivers);
-    host.to_host.close();
-    host.from_host.close();
-    host.stopped.recv_blocking().expect("host stopped");
-}
-
 pub(crate) struct ScratchDir(pub(crate) std::path::PathBuf);
 
 impl ScratchDir {
@@ -985,6 +967,7 @@ pub(crate) fn draft_status() -> SessionStatus {
 pub(crate) struct LiveHost {
     pub dir: ScratchDir,
     pub host: SpawnedHost,
+    pub mux: tcode_traverse::mux::HostMux,
     pub driver: LocalHostDriver,
     pub store: Entity<WorkspaceStore>,
     shutdown: bool,
@@ -999,10 +982,66 @@ impl LiveHost {
         Self::with_services(cx, tag, HostServices::default(), seed)
     }
 
+    pub(crate) fn bare(
+        cx: &mut TestAppContext,
+        tag: &str,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        Self::attach(
+            cx,
+            tag,
+            HostServices::default(),
+            WorkspaceAttachment::Local,
+            false,
+            false,
+            seed,
+        )
+    }
+
     pub(crate) fn with_services(
         cx: &mut TestAppContext,
         tag: &str,
         services: HostServices,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        Self::attach(
+            cx,
+            tag,
+            services,
+            WorkspaceAttachment::Local,
+            false,
+            true,
+            seed,
+        )
+    }
+
+    pub(crate) fn remote(
+        cx: &mut TestAppContext,
+        host_id: &str,
+        viewer: bool,
+        seed: impl FnOnce(&SessionStore, &std::path::Path),
+    ) -> Self {
+        Self::attach(
+            cx,
+            host_id,
+            HostServices::default(),
+            WorkspaceAttachment::Remote {
+                host_id: host_id.into(),
+                host_name: format!("{host_id} name"),
+            },
+            viewer,
+            false,
+            seed,
+        )
+    }
+
+    pub(crate) fn attach(
+        cx: &mut TestAppContext,
+        tag: &str,
+        services: HostServices,
+        attachment: WorkspaceAttachment,
+        viewer: bool,
+        place_shown: bool,
         seed: impl FnOnce(&SessionStore, &std::path::Path),
     ) -> Self {
         if !cx.update(|cx| cx.has_global::<crate::attachment::ClientAttachment>()) {
@@ -1012,15 +1051,75 @@ impl LiveHost {
         let disk = SessionStore::open_at(dir.0.clone()).unwrap();
         seed(&disk, &dir.0);
         let host = spawn_host(disk, services).expect("spawn test host");
-        let mut driver = LocalHostDriver::new(&host);
-        let store = driver.workspace(cx);
+        let mux =
+            tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+        let local = matches!(attachment, WorkspaceAttachment::Local);
+        let (principal, policy) = if viewer {
+            (
+                tcode_protocol::Principal::Viewer {
+                    device_id: "phone".into(),
+                    device_name: "Phone".into(),
+                },
+                tcode_client::attachment::AttachmentPolicy::network(),
+            )
+        } else if local {
+            (
+                tcode_protocol::Principal::Full,
+                tcode_client::attachment::AttachmentPolicy::LOCAL,
+            )
+        } else {
+            (
+                tcode_protocol::Principal::Full,
+                tcode_client::attachment::AttachmentPolicy::network(),
+            )
+        };
+        let connection = mux.attach(principal, policy);
+        let mut driver =
+            LocalHostDriver::from_link(HostLink::new(connection.to_host, connection.from_host));
+        let store = cx.new(|cx| {
+            WorkspaceStore::new_attached(driver.link.clone(), attachment, None, None, cx)
+        });
+        if place_shown {
+            place_shown_threads(&store, cx);
+        }
+        driver.wait_until(cx, "workspace baseline", |cx| {
+            store.read_with(cx, |store, _| store.baseline_ready())
+        });
         Self {
             dir,
             host,
+            mux,
             driver,
             store,
             shutdown: false,
         }
+    }
+
+    pub(crate) fn mux(&self) -> tcode_traverse::mux::HostMux {
+        self.mux.clone()
+    }
+
+    pub(crate) fn start_draft(
+        &mut self,
+        cx: &mut TestAppContext,
+        project_id: impl Into<String>,
+        cwd: std::path::PathBuf,
+    ) -> String {
+        let link = self.driver.link.clone();
+        let CommandResponse::SessionId(Some(id)) = self
+            .driver
+            .await_with_events(
+                cx,
+                link.command(Command::StartDraft {
+                    project_id: project_id.into(),
+                    cwd,
+                }),
+            )
+            .expect("host starts a draft")
+        else {
+            panic!("expected session id");
+        };
+        id
     }
 
     pub(crate) fn root(&self) -> &std::path::Path {
@@ -1044,9 +1143,65 @@ impl LiveHost {
         self.driver.round_trip(cx);
     }
 
-    pub(crate) fn shutdown(mut self, cx: &mut TestAppContext) {
+    pub(crate) fn shutdown(self, cx: &mut TestAppContext) {
+        self.shutdown_all(cx, Vec::new());
+    }
+
+    pub(crate) fn shutdown_all(mut self, cx: &mut TestAppContext, extra: Vec<LocalHostDriver>) {
         self.shutdown = true;
-        self.driver.shutdown(cx, &self.host);
+        self.driver
+            .link
+            .set_connection_state(ConnectionState::Connected { path: None });
+        let link = self.driver.link.clone();
+        self.driver
+            .await_with_events(cx, link.command(Command::ShutdownAllAndFlush))
+            .expect("flush the host");
+        self.driver.link.close();
+        for driver in &extra {
+            driver.link.close();
+        }
+        drop(extra);
+        self.host.to_host.close();
+        self.host.from_host.close();
+        self.host.stopped.recv_blocking().expect("host stopped");
+    }
+}
+
+pub(crate) fn space_info(
+    id: &str,
+    project_ids: Vec<String>,
+    hidden_from_threads: bool,
+) -> SpaceInfo {
+    SpaceInfo {
+        id: id.into(),
+        name: id.into(),
+        created_unix: 1,
+        project_ids,
+        link: None,
+        link_enabled: true,
+        link_dead: false,
+        members: vec![],
+        policy: SpacePolicy::unrestricted(),
+        hidden_from_threads,
+    }
+}
+
+pub(crate) fn hosting_state(
+    host_id: &str,
+    created_space_id: Option<String>,
+    spaces: Vec<SpaceInfo>,
+) -> HostingState {
+    HostingState {
+        created_space_id,
+        spaces,
+        enabled: true,
+        expires_in_secs: 0,
+        host_id: host_id.into(),
+        host_name: "Studio".into(),
+        invite: None,
+        devices: vec![],
+        traverse: vec![],
+        group: None,
     }
 }
 

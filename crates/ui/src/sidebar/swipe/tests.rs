@@ -3,23 +3,18 @@ use std::time::Duration;
 use agent::test_support::ev;
 use gpui::{Bounds, Point, TestAppContext, TouchPhase, VisualTestContext, point};
 use tcode_core::project::Project;
-use tcode_runtime::pipe::{HostServices, SpawnedHost, spawn_host};
-use tcode_services::store::SessionStore;
+use tcode_runtime::pipe::HostServices;
 
 use super::*;
-use crate::store::tests::LocalHostDriver;
-use crate::test_client::ScratchDir;
+use crate::test_client::LiveHost;
 use crate::test_frames::{draw, draw_settled, resize, touch};
 
 const FRAME: Duration = Duration::from_millis(16);
 
 struct Phone {
-    store: gpui::Entity<WorkspaceStore>,
-    driver: LocalHostDriver,
-    host: SpawnedHost,
+    live: LiveHost,
     scripts: tcode_runtime::app::Scripts,
     provider: Option<crate::chat::tests::ScriptedHandles>,
-    _dir: ScratchDir,
 }
 
 fn phone<'a>(
@@ -27,47 +22,41 @@ fn phone<'a>(
     name: &str,
     threads: usize,
 ) -> (Phone, &'a mut VisualTestContext) {
-    cx.update(crate::test_client::init);
-    let dir = ScratchDir::new(name);
-    let root = dir.as_path().to_path_buf();
-    let disk = SessionStore::open_at(root.clone()).unwrap();
-    let project = Project::from_root(root);
-    disk.upsert_project(&project).unwrap();
-    for index in 0..threads {
-        let mut meta = tcode_core::test_support::meta(
-            &format!("swipe-{index}"),
-            agent::ProviderKind::ClaudeCode,
-            Some(&project.id),
-        );
-        meta.updated_at = 1000 - index as u64;
-        meta.created_at = meta.updated_at;
-        disk.upsert_meta(&meta).unwrap();
-    }
     let scripts = tcode_runtime::app::Scripts::default();
-    let host = spawn_host(
-        disk,
+    let live = LiveHost::with_services(
+        cx,
+        name,
         HostServices {
             provider_launcher: scripts.launcher(),
             ..HostServices::default()
         },
-    )
-    .unwrap();
-    let mut driver = LocalHostDriver::new(&host);
-    let store = driver.workspace(cx);
+        |disk, root| {
+            let project = Project::from_root(root.to_path_buf());
+            disk.upsert_project(&project).unwrap();
+            for index in 0..threads {
+                let mut meta = tcode_core::test_support::meta(
+                    &format!("swipe-{index}"),
+                    agent::ProviderKind::ClaudeCode,
+                    Some(&project.id),
+                );
+                meta.updated_at = 1000 - index as u64;
+                meta.created_at = meta.updated_at;
+                disk.upsert_meta(&meta).unwrap();
+            }
+        },
+    );
     let navigation = cx.new(|_| WindowState::default().with_compact(true));
-    let sidebar = cx.new(|cx| SessionsSidebar::new(vec![store.clone()], navigation.clone(), cx));
+    let store = live.store.clone();
+    let sidebar = cx.new(|cx| SessionsSidebar::new(vec![store], navigation, cx));
     let (_, cx) = cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar, window, cx));
     cx.update(|_, cx| cx.set_reduce_motion(false));
     resize(cx, 393., 852.);
     draw_settled(cx);
     (
         Phone {
-            store,
-            driver,
-            host,
+            live,
             scripts,
             provider: None,
-            _dir: dir,
         },
         cx,
     )
@@ -84,7 +73,7 @@ impl Phone {
     }
 
     fn settled(&self, cx: &VisualTestContext, index: usize) -> bool {
-        self.store.read_with(cx, |store, _| {
+        self.live.store.read_with(cx, |store, _| {
             store
                 .thread_meta(&format!("swipe-{index}"))
                 .is_some_and(|m| m.is_settled())
@@ -98,7 +87,7 @@ impl Phone {
         mut ready: impl FnMut(&Phone, &mut VisualTestContext) -> bool,
     ) {
         loop {
-            self.driver.step(cx);
+            self.live.driver.step(cx);
             let asked = frame(cx);
             if ready(self, cx) {
                 draw(cx);
@@ -109,16 +98,18 @@ impl Phone {
                     draw(cx);
                     return;
                 }
-                self.driver.wait_for_host(what);
+                self.live.driver.wait_for_host(what);
             }
         }
     }
 
     fn open_first(&mut self, cx: &mut VisualTestContext) {
-        self.store
+        self.live
+            .store
             .update(cx, |store, cx| store.show_thread("swipe-0".into(), cx));
         self.until(cx, "the thread to open", |phone, cx| {
             phone
+                .live
                 .store
                 .read_with(cx, |store, cx| !store.chat_loading_for(Some("swipe-0"), cx))
         });
@@ -128,7 +119,7 @@ impl Phone {
         if running {
             let provider = crate::chat::tests::scripted_turn(
                 &self.scripts,
-                &mut self.driver,
+                &mut self.live.driver,
                 "swipe-0",
                 agent::ProviderKind::ClaudeCode,
                 cx,
@@ -145,6 +136,7 @@ impl Phone {
         }
         self.until(cx, "the turn to reach the list", |phone, cx| {
             phone
+                .live
                 .store
                 .read_with(cx, |store, _| store.turn_running_for("swipe-0"))
                 == running
@@ -160,8 +152,8 @@ impl Phone {
         });
     }
 
-    fn close(mut self, cx: &mut VisualTestContext) {
-        self.driver.shutdown(cx, &self.host);
+    fn close(self, cx: &mut VisualTestContext) {
+        self.live.shutdown(cx);
     }
 }
 
@@ -219,7 +211,7 @@ fn a_row_does_what_its_thread_lets_it_when_the_finger_lifts(cx: &mut TestAppCont
     phone.turn(cx, true);
     phone.uncovers(cx, "Working", "Settle");
     finger.lift(cx);
-    phone.driver.round_trip(cx);
+    phone.live.driver.round_trip(cx);
     assert!(phone.try_row(cx, 0).is_some(), "the row stays in the list");
     assert!(
         !phone.settled(cx, 0),
@@ -242,6 +234,7 @@ fn a_refused_settle_returns_the_row_and_leaves_the_thread_active(cx: &mut TestAp
     phone.open_first(cx);
     let _ = phone.scripts.script(agent::ProviderKind::ClaudeCode);
     let _sent = phone
+        .live
         .driver
         .link
         .command(tcode_protocol::test_support::cmd::send("swipe-0", "Go on."));
@@ -267,7 +260,10 @@ fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppCon
     let at = phone.row(cx, 1).center();
     Finger::down(cx, 2, at).lift(cx);
     assert_eq!(
-        phone.store.read_with(cx, |store, _| store.open_threads()),
+        phone
+            .live
+            .store
+            .read_with(cx, |store, _| store.open_threads()),
         ["swipe-1"]
     );
     phone.close(cx);
@@ -276,8 +272,9 @@ fn a_sideways_pan_no_row_takes_does_not_swallow_the_next_tap(cx: &mut TestAppCon
 #[gpui::test]
 fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
     let (mut phone, cx) = phone(cx, "swipe-unsettle", 4);
-    let link = phone.driver.link.clone();
+    let link = phone.live.driver.link.clone();
     phone
+        .live
         .driver
         .await_with_events(
             cx,
@@ -286,7 +283,7 @@ fn a_settled_row_swipes_back_to_active(cx: &mut TestAppContext) {
             }),
         )
         .unwrap();
-    phone.driver.step(cx);
+    phone.live.driver.step(cx);
     phone.until(cx, "the thread to settle", |phone, cx| {
         phone.settled(cx, 3) && phone.try_row(cx, 3).is_none()
     });
@@ -326,7 +323,10 @@ fn a_swiped_row_settles_and_the_next_tap_still_opens(cx: &mut TestAppContext) {
     let next = phone.row(cx, 2);
     Finger::down(cx, 2, point(next.center().x, next.bottom() - px(8.))).lift(cx);
     assert_eq!(
-        phone.store.read_with(cx, |store, _| store.open_threads()),
+        phone
+            .live
+            .store
+            .read_with(cx, |store, _| store.open_threads()),
         ["swipe-2"],
         "the released swipe's fling does not swallow the next tap"
     );

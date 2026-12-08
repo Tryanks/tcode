@@ -1,5 +1,8 @@
 use crate::sidebar::row::{RowStatus, StatusKind};
-use crate::test_client::{LiveHost, LocalHostDriver, ScratchDir, ScriptedHost, session_activity};
+use crate::test_client::{
+    LiveHost, LocalHostDriver, ScratchDir, ScriptedHost, hosting_state, session_activity,
+    space_info,
+};
 use crate::test_frames::{
     click, click_draw, draw, draw_settled, long_press, resize, resize_phone, tap, touch,
 };
@@ -10,12 +13,10 @@ use gpui::{TestAppContext, VisualTestContext, size};
 use std::path::PathBuf;
 use tcode_core::project::Project;
 use tcode_protocol::{
-    ClientPayload, CommandResponse, HostingAction, HostingState, IndexSnapshot, IndexSummary,
-    Query, QueryResponse, ServerEvent, SpaceAction, SpaceInfo, Topic, decode_client_line,
-    encode_line,
+    ClientPayload, CommandResponse, HostingAction, IndexSnapshot, IndexSummary, Query,
+    QueryResponse, ServerEvent, SpaceAction, Topic, decode_client_line, encode_line,
 };
-use tcode_runtime::pipe::{HostServices, spawn_host};
-use tcode_services::store::SessionStore;
+use tcode_runtime::pipe::HostServices;
 
 fn english_locale(cx: &mut TestAppContext) -> crate::settings::TestLocaleGuard {
     let guard = crate::settings::TestLocaleGuard::acquire();
@@ -325,93 +326,46 @@ fn a_lead_row_names_its_waiting_agent_after_a_whole_verb(cx: &mut TestAppContext
     assert!(cx.debug_bounds("compact-row-mirror").is_none());
 }
 
-struct TestHost {
-    store: Entity<WorkspaceStore>,
-    driver: LocalHostDriver,
-    host: tcode_runtime::pipe::SpawnedHost,
-    _root: ScratchDir,
-}
-
-impl TestHost {
-    fn spawn(
-        cx: &mut TestAppContext,
-        host_id: &str,
-        viewer: bool,
-        threads: &[(&str, u64)],
-    ) -> Self {
-        let _root = ScratchDir::new(&format!("sidebar-{host_id}"));
-        let session_store = SessionStore::open_at(_root.0.clone()).unwrap();
-        let project = Project::from_root(_root.0.clone());
-        session_store.upsert_project(&project).unwrap();
+fn remote_host(
+    cx: &mut TestAppContext,
+    host_id: &str,
+    viewer: bool,
+    threads: &[(&str, u64)],
+) -> LiveHost {
+    LiveHost::remote(cx, host_id, viewer, |disk, root| {
+        let project = Project::from_root(root.to_path_buf());
+        disk.upsert_project(&project).unwrap();
         for (id, at) in threads {
-            let mut meta = SessionMeta::new(ProviderKind::Codex, _root.0.clone(), None);
+            let mut meta = session(id, None);
             meta.project_id = Some(project.id.clone());
             meta.id = (*id).into();
             meta.title = (*id).into();
             meta.created_at = *at;
             meta.updated_at = *at;
-            session_store.upsert_meta(&meta).unwrap();
+            disk.upsert_meta(&meta).unwrap();
         }
-        let host =
-            spawn_host(session_store, HostServices::default()).expect("spawn sidebar test host");
-        let mut driver = if viewer {
-            let mux =
-                tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
-            let connection = mux.attach(
-                tcode_protocol::Principal::Viewer {
-                    device_id: "phone".into(),
-                    device_name: "Phone".into(),
-                },
-                tcode_client::attachment::AttachmentPolicy::network(),
-            );
-            LocalHostDriver::from_link(tcode_client::HostLink::new(
-                connection.to_host,
-                connection.from_host,
-            ))
-        } else {
-            LocalHostDriver::new(&host)
-        };
-        let attachment = crate::store::WorkspaceAttachment::Remote {
-            host_id: host_id.into(),
-            host_name: format!("{host_id} name"),
-        };
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(driver.link.clone(), attachment, None, None, cx)
-        });
-        driver.wait_until(cx, "sidebar baseline", |cx| {
-            store.read_with(cx, |store, _| store.baseline_ready())
-        });
-        Self {
-            store,
-            driver,
-            host,
-            _root,
-        }
-    }
+    })
+}
 
-    fn remote(cx: &mut TestAppContext, host_id: &str, threads: &[(&str, u64)]) -> Self {
-        Self::spawn(cx, host_id, false, threads)
-    }
+fn listed(host: &LiveHost, cx: &TestAppContext) -> Vec<String> {
+    host.store.read_with(cx, |store, _| {
+        store
+            .flat_sessions()
+            .iter()
+            .map(|meta| meta.id.clone())
+            .collect()
+    })
+}
 
-    fn viewed(cx: &mut TestAppContext, host_id: &str, threads: &[(&str, u64)]) -> Self {
-        Self::spawn(cx, host_id, true, threads)
-    }
-
-    fn listed(&self, cx: &mut TestAppContext) -> Vec<String> {
-        self.store.read_with(cx, |store, _| {
-            store
-                .flat_sessions()
-                .iter()
-                .map(|meta| meta.id.clone())
-                .collect()
-        })
-    }
-
-    fn shutdown(mut self, cx: &mut TestAppContext) {
-        self.driver
-            .link
-            .set_connection_state(tcode_client::ConnectionState::Connected { path: None });
-        self.driver.shutdown(cx, &self.host);
+fn assert_tops(selectors: &[&str], cx: &mut VisualTestContext) {
+    let mut prev = None;
+    for sel in selectors {
+        let top = cx
+            .debug_bounds((*sel).to_owned().leak())
+            .unwrap_or_else(|| panic!("{sel} is drawn"))
+            .top();
+        assert!(prev.is_none_or(|p| p < top), "{selectors:?} out of order");
+        prev = Some(top);
     }
 }
 
@@ -474,15 +428,15 @@ fn sidebar_over_two_hosts<'a>(
 ) -> (
     Entity<SessionsSidebar>,
     Entity<WindowState>,
-    TestHost,
-    TestHost,
+    LiveHost,
+    LiveHost,
     &'a mut VisualTestContext,
 ) {
     cx.update(crate::test_client::init);
     cx.update(|cx| DevicePreferences::set_sidebar_layout(layout, cx));
     let (a, b) = (
-        TestHost::remote(cx, "host-a", a),
-        TestHost::remote(cx, "host-b", b),
+        remote_host(cx, "host-a", false, a),
+        remote_host(cx, "host-b", false, b),
     );
     let window_state = cx.new(|_| WindowState::default());
     let (sidebar, cx) = sidebar_root(vec![a.store.clone(), b.store.clone()], &window_state, cx);
@@ -649,26 +603,25 @@ fn compact_list_has_project_headers(
             })
         })
         .collect();
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    for (index, project) in seeded.iter().enumerate() {
-        let mut meta = session(&format!("thread-{index}"), None);
-        meta.project_id = Some(project.id.clone());
-        meta.updated_at = 100 + index as u64;
-        meta.created_at = meta.updated_at;
-        disk.upsert_project(project).unwrap();
-        disk.upsert_meta(&meta).unwrap();
-    }
-    let host = spawn_host(
-        disk,
+    let mut live = LiveHost::with_services(
+        cx,
+        &format!("sidebar-{projects}-host"),
         HostServices {
             user_directories,
             ..HostServices::default()
         },
-    )
-    .expect("spawn sidebar test host");
-
-    let mut driver = LocalHostDriver::new(&host);
-    let store = driver.workspace(cx);
+        |disk, _| {
+            for (index, project) in seeded.iter().enumerate() {
+                let mut meta = session(&format!("thread-{index}"), None);
+                meta.project_id = Some(project.id.clone());
+                meta.updated_at = 100 + index as u64;
+                meta.created_at = meta.updated_at;
+                disk.upsert_project(project).unwrap();
+                disk.upsert_meta(&meta).unwrap();
+            }
+        },
+    );
+    let store = live.store.clone();
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (sidebar, cx) =
         cx.add_window_view(|_, cx| SessionsSidebar::new(vec![store.clone()], window_state, cx));
@@ -730,7 +683,7 @@ fn compact_list_has_project_headers(
     if projects > 1 {
         for collapsed in [true, false] {
             click(cx, "compact-group-header");
-            driver.wait_until(cx, "the project toggle to reach the replica", |cx| {
+            live.wait_until(cx, "the project toggle to reach the replica", |cx| {
                 store.read_with(cx, |store, _| {
                     seeded
                         .iter()
@@ -750,7 +703,7 @@ fn compact_list_has_project_headers(
         }
     }
 
-    driver.shutdown(cx, &host);
+    live.shutdown(cx);
     headers
 }
 
@@ -792,28 +745,12 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         for _ in 0..4 {
             cx.run_until_parked();
             for message in host.drain_outgoing() {
-                let state = |shared: &Vec<String>, hidden: bool| HostingState {
-                    created_space_id: None,
-                    spaces: vec![SpaceInfo {
-                        id: "design".into(),
-                        name: "Design".into(),
-                        created_unix: 1,
-                        project_ids: shared.clone(),
-                        link: None,
-                        link_enabled: true,
-                        link_dead: false,
-                        members: vec![],
-                        policy: tcode_protocol::SpacePolicy::unrestricted(),
-                        hidden_from_threads: hidden,
-                    }],
-                    enabled: true,
-                    expires_in_secs: 0,
-                    host_id: "studio".into(),
-                    host_name: "Studio".into(),
-                    invite: None,
-                    devices: vec![],
-                    traverse: vec![],
-                    group: None,
+                let state = |shared: &Vec<String>, hidden: bool| {
+                    hosting_state(
+                        "studio",
+                        None,
+                        vec![space_info("design", shared.clone(), hidden)],
+                    )
                 };
                 match message.payload {
                     ClientPayload::Subscribe(s) if s.topic == Topic::Hosting => host.push_req(
@@ -1637,22 +1574,19 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let _locale_guard = english_locale(cx);
     cx.update(crate::test_client::init);
     cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     let (a, b) = (
-        TestHost::viewed(cx, "host-a", &[("a-thread", 2)]),
-        TestHost::remote(cx, "host-b", &[("b-thread", 1)]),
+        remote_host(cx, "host-a", true, &[("a-thread", 2)]),
+        remote_host(cx, "host-b", false, &[("b-thread", 1)]),
     );
     let window_state = cx.new(|_| WindowState::default());
-    let stores = vec![a.store.clone(), b.store.clone()];
-    let sidebar = cx.new(|cx| SessionsSidebar::new(stores, window_state, cx));
-    let (_, cx) =
-        cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
+    let (sidebar, cx) = sidebar_root(vec![a.store.clone(), b.store.clone()], &window_state, cx);
     cx.simulate_resize(size(px(320.), px(800.)));
-    crate::test_frames::draw_settled(cx);
-    let project = |host: &TestHost, cx: &mut VisualTestContext| {
+    draw_settled(cx);
+    let _ = sidebar;
+    let project = |host: &LiveHost, cx: &mut VisualTestContext| {
         host.store
             .read_with(cx, |store, _| store.projects()[0].id.clone())
     };
@@ -1671,14 +1605,11 @@ fn a_machine_that_lets_this_device_only_view_it_starts_no_thread(cx: &mut TestAp
     );
     assert!(!drawn("host-view-only-host-b".into(), cx));
     b.shutdown(cx);
-    a.driver.link.close();
-    a.host.to_host.close();
 }
 
 #[gpui::test]
 fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let _locale_guard = english_locale(cx);
     let (_, window_state, a, b, cx) = sidebar_over_two_hosts(
         cx,
         SidebarLayout::Grouped,
@@ -1686,7 +1617,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
         &[("shared", 250), ("b-only", 100)],
         800.,
     );
-    let project = |host: &TestHost, cx: &mut VisualTestContext| {
+    let project = |host: &LiveHost, cx: &mut VisualTestContext| {
         host.store
             .read_with(cx, |store, _| store.projects()[0].id.clone())
     };
@@ -1703,18 +1634,8 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
         "sidebar-thread-host-b/shared".into(),
         "sidebar-thread-host-b/b-only".into(),
     ];
-    let tops: Vec<_> = order
-        .iter()
-        .map(|selector| {
-            drawn(selector, cx)
-                .unwrap_or_else(|| panic!("{selector} is drawn"))
-                .top()
-        })
-        .collect();
-    assert!(
-        tops.windows(2).all(|pair| pair[0] < pair[1]),
-        "{order:?} lie in that order: {tops:?}"
-    );
+    let order_refs: Vec<&str> = order.iter().map(String::as_str).collect();
+    assert_tops(&order_refs, cx);
 
     let shown = Rc::new(std::cell::RefCell::new(Vec::new()));
     for (host, store) in [("host-a", &a.store), ("host-b", &b.store)] {
@@ -1733,7 +1654,7 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
 
     let heading = drawn("host-heading-host-a", cx).unwrap();
     cx.simulate_click(heading.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     for selector in &order[1..4] {
         assert!(drawn(selector, cx).is_none(), "{selector} folds away");
     }
@@ -1742,29 +1663,18 @@ fn two_hosts_list_their_projects_and_threads_under_their_headings(cx: &mut TestA
     }
 
     window_state.update(cx, |state, cx| state.set_compact(true, cx));
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     let compact = [
         "compact-host-host-a",
         "compact-host-host-b",
         "compact-row-host-b/shared",
         "compact-row-host-b/b-only",
     ];
-    let tops: Vec<_> = compact
-        .iter()
-        .map(|selector| {
-            drawn(selector, cx)
-                .unwrap_or_else(|| panic!("{selector} is drawn"))
-                .top()
-        })
-        .collect();
-    assert!(
-        tops.windows(2).all(|pair| pair[0] < pair[1]),
-        "{compact:?} lie in that order: {tops:?}"
-    );
+    assert_tops(&compact, cx);
     assert!(drawn("compact-row-host-a/shared", cx).is_none());
     let heading = drawn("compact-host-host-a", cx).unwrap();
     cx.simulate_click(heading.center(), gpui::Modifiers::default());
-    crate::test_frames::draw_settled(cx);
+    draw_settled(cx);
     let opened = drawn("compact-row-host-a/shared", cx).expect("host A's section opens");
     assert!(heading.top() < opened.top() && opened.top() < drawn(compact[1], cx).unwrap().top());
 
@@ -1866,7 +1776,7 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppC
         })
     });
     b.driver.step(cx);
-    assert_eq!(b.listed(cx), ["b1", "b2"]);
+    assert_eq!(listed(&b, cx), ["b1", "b2"]);
     assert!(
         b.store.read_with(cx, |store, _| store
             .flat_sessions()
