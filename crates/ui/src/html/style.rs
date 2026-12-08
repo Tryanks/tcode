@@ -27,8 +27,9 @@ pub(crate) const MAX_GRID_TRACKS: u16 = 256;
 const MAX_GRADIENT_STOPS: usize = 16;
 const MAX_SHADOWS: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum DisplayKind {
+    #[default]
     Block,
     Inline,
     InlineBlock,
@@ -57,16 +58,18 @@ impl DisplayKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TextTransform {
+    #[default]
     None,
     Uppercase,
     Lowercase,
     Capitalize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum WhiteSpaceMode {
+    #[default]
     Normal,
     NoWrap,
     Pre,
@@ -90,8 +93,9 @@ pub(crate) enum GridColumns {
     Tracks(Vec<GridTrack>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ListStyleType {
+    #[default]
     Default,
     None,
     Disc,
@@ -100,8 +104,9 @@ pub(crate) enum ListStyleType {
     Decimal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum VerticalAlign {
+    #[default]
     Baseline,
     Top,
     Middle,
@@ -127,7 +132,7 @@ const RIGHT: usize = 1;
 const BOTTOM: usize = 2;
 const LEFT: usize = 3;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ComputedStyle {
     pub(crate) color: Hsla,
     pub(crate) font_size: f32,
@@ -209,63 +214,12 @@ impl ComputedStyle {
             font_style: FontStyle::Normal,
             font_family,
             line_height: Some(DefiniteLength::Fraction(1.5)),
-            text_align: None,
-            text_transform: TextTransform::None,
-            white_space: WhiteSpaceMode::Normal,
-            list_style: ListStyleType::Default,
             vars,
-            underline: false,
-            line_through: false,
-            text_ellipsis: false,
             display: DisplayKind::Block,
             visibility: Visibility::Visible,
-            opacity: None,
             position: Position::Relative,
-            inset: [None; 4],
-            width: None,
-            height: None,
-            min_width: None,
-            min_height: None,
-            max_width: None,
-            max_height: None,
-            aspect_ratio: None,
-            margin: [None; 4],
-            margin_auto_x: false,
-            padding: [None; 4],
-            border_w: [None; 4],
-            border_color: None,
-            border_side_color: [None; 4],
             border_style: BorderStyle::Solid,
-            border_collapse: false,
-            radius: [None; 4],
-            flex_direction: None,
-            flex_wrap: None,
-            flex_grow: None,
-            flex_shrink: None,
-            flex_basis: None,
-            justify_content: None,
-            align_items: None,
-            align_self: None,
-            align_content: None,
-            row_gap: None,
-            col_gap: None,
-            grid_columns: None,
-            grid_rows: None,
-            grid_location: None,
-            background: None,
-            background_hsla: None,
-            box_shadows: Vec::new(),
-            overflow_x: None,
-            overflow_y: None,
-            content: None,
-            border_box: false,
-            justify_items: None,
-            line_clamp: None,
-            translate: (0.0, 0.0),
-            vertical_align: VerticalAlign::Baseline,
-            gradient: None,
-            svg_paint: None,
-            table_fixed: false,
+            ..Default::default()
         }
     }
 
@@ -346,44 +300,34 @@ impl ComputedStyle {
                 style.flex_direction = Some(self.flex_direction.unwrap_or(FlexDirection::Row));
             }
             DisplayKind::Grid | DisplayKind::InlineGrid => {
-                if let Some(cols) = &self.grid_columns {
-                    match cols {
-                        GridColumns::Equal(n) => {
-                            style.display = Some(Display::Grid);
-                            style.grid_cols = Some(GridTemplate {
-                                repeat: (*n).max(1),
-                                min_size: GridTemplateMinSize::Zero,
-                            });
-                        }
-                        GridColumns::AutoFit { min_px } | GridColumns::AutoFill { min_px } => {
-                            let gap_px =
-                                definite_to_px(self.col_gap, self.font_size).unwrap_or(12.0);
-                            let count = (((viewport_width + gap_px) / (min_px.max(40.0) + gap_px))
-                                .floor() as u16)
-                                .max(1);
-                            style.display = Some(Display::Grid);
-                            style.grid_cols = Some(GridTemplate {
-                                repeat: count,
-                                min_size: GridTemplateMinSize::Zero,
-                            });
-                        }
-                        GridColumns::Tracks(_) => {
-                            style.display = Some(Display::Flex);
-                            style.flex_direction = Some(FlexDirection::Column);
-                        }
+                let tpl = |repeat: u16| GridTemplate {
+                    repeat: repeat.max(1),
+                    min_size: GridTemplateMinSize::Zero,
+                };
+                match &self.grid_columns {
+                    Some(GridColumns::Tracks(_)) => {
+                        style.display = Some(Display::Flex);
+                        style.flex_direction = Some(FlexDirection::Column);
                     }
-                } else {
-                    style.display = Some(Display::Grid);
-                    style.grid_cols = Some(GridTemplate {
-                        repeat: 1,
-                        min_size: GridTemplateMinSize::Zero,
-                    });
+                    other => {
+                        let repeat = match other {
+                            Some(GridColumns::Equal(n)) => *n,
+                            Some(
+                                GridColumns::AutoFit { min_px } | GridColumns::AutoFill { min_px },
+                            ) => {
+                                let gap_px =
+                                    definite_to_px(self.col_gap, self.font_size).unwrap_or(12.0);
+                                ((viewport_width + gap_px) / (min_px.max(40.0) + gap_px)).floor()
+                                    as u16
+                            }
+                            _ => 1,
+                        };
+                        style.display = Some(Display::Grid);
+                        style.grid_cols = Some(tpl(repeat));
+                    }
                 }
                 if let Some(rows) = self.grid_rows {
-                    style.grid_rows = Some(GridTemplate {
-                        repeat: rows.max(1),
-                        min_size: GridTemplateMinSize::Zero,
-                    });
+                    style.grid_rows = Some(tpl(rows));
                 }
             }
             DisplayKind::Block
@@ -830,94 +774,66 @@ fn set_bg(style: &mut ComputedStyle, bg: Hsla) {
 }
 
 fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palette) {
-    match el.tag.as_str() {
+    let edges_vh = |v: f32, h: f32| {
+        let (v, h) = (px(v).into(), px(h).into());
+        [Some(v), Some(h), Some(v), Some(h)]
+    };
+    style.display = match el.tag.as_str() {
         "span" | "a" | "strong" | "b" | "em" | "i" | "u" | "s" | "del" | "strike" | "small"
         | "sub" | "sup" | "code" | "kbd" | "samp" | "mark" | "abbr" | "cite" | "time" | "q"
         | "label" | "var" | "wbr" | "ins" | "dfn" | "bdi" | "bdo" | "big" | "tt" | "font"
-        | "data" => {
-            style.display = DisplayKind::Inline;
-        }
+        | "data" => DisplayKind::Inline,
         "button" | "badge" | "progress" | "meter" | "input" | "select" | "img" | "svg" => {
-            style.display = DisplayKind::InlineBlock;
+            DisplayKind::InlineBlock
         }
         "table" => {
-            style.display = DisplayKind::Table;
             style.width = Some(relative(1.0).into());
             style.border_collapse = true;
+            DisplayKind::Table
         }
-        "thead" | "tbody" | "tfoot" => {
-            style.display = DisplayKind::TableRowGroup;
-        }
-        "tr" => {
-            style.display = DisplayKind::TableRow;
-        }
+        "thead" | "tbody" | "tfoot" => DisplayKind::TableRowGroup,
+        "tr" => DisplayKind::TableRow,
         "td" | "th" => {
-            style.display = DisplayKind::TableCell;
-            let v: DefiniteLength = px(6.0).into();
-            let h: DefiniteLength = px(10.0).into();
-            style.padding = [Some(v), Some(h), Some(v), Some(h)];
+            style.padding = edges_vh(6.0, 10.0);
             if el.tag == "th" {
                 style.font_weight = FontWeight::SEMIBOLD;
                 style.text_align = Some(TextAlign::Left);
             }
+            DisplayKind::TableCell
         }
-        "li" => {
-            style.display = DisplayKind::ListItem;
-        }
-        _ => {
-            style.display = DisplayKind::Block;
-        }
-    }
+        "li" => DisplayKind::ListItem,
+        _ => DisplayKind::Block,
+    };
 
     match el.tag.as_str() {
-        "h1" => {
-            style.font_size = BASE_FONT_PX * 1.5;
-            style.font_weight = FontWeight::BOLD;
-            style.margin[TOP] = Some(px(4.0).into());
-            style.margin[BOTTOM] = Some(px(8.0).into());
-            style.line_height = Some(DefiniteLength::Fraction(1.25));
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let (scale, weight, mt, mb, lh) = match el.tag.as_str() {
+                "h1" => (1.5, FontWeight::BOLD, 4.0, 8.0, Some(1.25)),
+                "h2" => (1.25, FontWeight::SEMIBOLD, 6.0, 6.0, Some(1.3)),
+                "h3" => (1.1, FontWeight::SEMIBOLD, 4.0, 4.0, None),
+                _ => (1.0, FontWeight::SEMIBOLD, 0.0, 4.0, None),
+            };
+            style.font_size = BASE_FONT_PX * scale;
+            style.font_weight = weight;
+            if mt > 0.0 {
+                style.margin[TOP] = Some(px(mt).into());
+            }
+            style.margin[BOTTOM] = Some(px(mb).into());
+            if let Some(lh) = lh {
+                style.line_height = Some(DefiniteLength::Fraction(lh));
+            }
         }
-        "h2" => {
-            style.font_size = BASE_FONT_PX * 1.25;
-            style.font_weight = FontWeight::SEMIBOLD;
-            style.margin[TOP] = Some(px(6.0).into());
-            style.margin[BOTTOM] = Some(px(6.0).into());
-            style.line_height = Some(DefiniteLength::Fraction(1.3));
-        }
-        "h3" => {
-            style.font_size = BASE_FONT_PX * 1.1;
-            style.font_weight = FontWeight::SEMIBOLD;
-            style.margin[TOP] = Some(px(4.0).into());
-            style.margin[BOTTOM] = Some(px(4.0).into());
-        }
-        "h4" | "h5" | "h6" => {
-            style.font_size = BASE_FONT_PX;
-            style.font_weight = FontWeight::SEMIBOLD;
-            style.margin[BOTTOM] = Some(px(4.0).into());
-        }
-        "p" => {
-            style.margin[BOTTOM] = Some(px(8.0).into());
-        }
+        "p" => style.margin[BOTTOM] = Some(px(8.0).into()),
         "ul" | "ol" => {
             style.padding[LEFT] = Some(px(18.0).into());
             style.margin[BOTTOM] = Some(px(8.0).into());
             style.row_gap = Some(px(3.0).into());
         }
-        "strong" | "b" => {
-            style.font_weight = FontWeight::SEMIBOLD;
-        }
-        "em" | "i" | "cite" => {
-            style.font_style = FontStyle::Italic;
-        }
-        "u" | "ins" => {
-            style.underline = true;
-        }
-        "s" | "del" | "strike" => {
-            style.line_through = true;
-        }
-        "small" | "sub" | "sup" => {
-            style.font_size = (style.font_size * 0.85).max(10.0);
-        }
+        "strong" | "b" => style.font_weight = FontWeight::SEMIBOLD,
+        "em" | "i" | "cite" => style.font_style = FontStyle::Italic,
+        "u" | "ins" => style.underline = true,
+        "s" | "del" | "strike" => style.line_through = true,
+        "small" | "sub" | "sup" => style.font_size = (style.font_size * 0.85).max(10.0),
         "a" => {
             style.color = theme.link;
             style.underline = true;
@@ -930,9 +846,7 @@ fn apply_ua_defaults(style: &mut ComputedStyle, el: &ElementData, theme: &Palett
             style.font_family = theme.font_mono.clone();
             style.font_size = (BASE_FONT_PX * 0.9).max(11.5);
             style.white_space = WhiteSpaceMode::Pre;
-            let v: DefiniteLength = px(10.0).into();
-            let h: DefiniteLength = px(12.0).into();
-            style.padding = [Some(v), Some(h), Some(v), Some(h)];
+            style.padding = edges_vh(10.0, 12.0);
             style.radius = [Some(px(6.0).into()); 4];
             set_bg(style, theme.muted);
             style.overflow_x = Some(Overflow::Scroll);
@@ -1016,26 +930,7 @@ fn apply_declaration(
     let dark = theme.dark;
 
     match decl.name.as_str() {
-        "display" => {
-            style.display = match val.to_ascii_lowercase().as_str() {
-                "none" => DisplayKind::None,
-                "block" | "flow-root" => DisplayKind::Block,
-                "inline" => DisplayKind::Inline,
-                "inline-block" => DisplayKind::InlineBlock,
-                "flex" => DisplayKind::Flex,
-                "inline-flex" => DisplayKind::InlineFlex,
-                "grid" => DisplayKind::Grid,
-                "inline-grid" => DisplayKind::InlineGrid,
-                "table" => DisplayKind::Table,
-                "table-header-group" | "table-row-group" | "table-footer-group" => {
-                    DisplayKind::TableRowGroup
-                }
-                "table-row" => DisplayKind::TableRow,
-                "table-cell" => DisplayKind::TableCell,
-                "list-item" => DisplayKind::ListItem,
-                _ => style.display,
-            };
-        }
+        "display" => style.display = parse_display(val).unwrap_or(style.display),
         "visibility" => {
             if val.eq_ignore_ascii_case("hidden") || val.eq_ignore_ascii_case("collapse") {
                 style.visibility = Visibility::Hidden;
@@ -1044,11 +939,12 @@ fn apply_declaration(
             }
         }
         "opacity" => {
-            if let Some(pct) = val.strip_suffix('%') {
-                if let Some(n) = number(pct) {
-                    style.opacity = Some((n / 100.0).clamp(0.0, 1.0));
-                }
-            } else if let Some(n) = number(val) {
+            let n = val
+                .strip_suffix('%')
+                .and_then(number)
+                .map(|p| p / 100.0)
+                .or_else(|| number(val));
+            if let Some(n) = n {
                 style.opacity = Some(n.clamp(0.0, 1.0));
             }
         }
@@ -1065,34 +961,34 @@ fn apply_declaration(
                 style.inset = parts.map(Some);
             }
         }
-        "width" => style.width = unsigned(parse_length(val, em)),
-        "height" => style.height = unsigned(parse_length(val, em)),
-        "min-width" => style.min_width = unsigned(parse_length(val, em)),
-        "min-height" => style.min_height = unsigned(parse_length(val, em)),
-        "max-width" | "max-height" => {
-            let v = if val.eq_ignore_ascii_case("none") {
+        "width" | "height" | "min-width" | "min-height" | "max-width" | "max-height" => {
+            let v = if decl.name.starts_with("max-") && val.eq_ignore_ascii_case("none") {
                 None
             } else {
                 unsigned(parse_length(val, em))
             };
-            if decl.name == "max-width" {
-                style.max_width = v;
-            } else {
-                style.max_height = v;
-            }
+            *match decl.name.as_str() {
+                "width" => &mut style.width,
+                "height" => &mut style.height,
+                "min-width" => &mut style.min_width,
+                "min-height" => &mut style.min_height,
+                "max-width" => &mut style.max_width,
+                _ => &mut style.max_height,
+            } = v;
         }
-        "aspect-ratio" => {
-            style.aspect_ratio = parse_aspect_ratio(val);
-        }
+        "aspect-ratio" => style.aspect_ratio = parse_aspect_ratio(val),
         "margin" => {
             let tokens: Vec<&str> = val.split_whitespace().collect();
-            if tokens.len() == 2 && tokens[1].eq_ignore_ascii_case("auto") {
-                if let Some(v) = parse_length(tokens[0], em) {
-                    style.margin[TOP] = Some(v);
-                    style.margin[BOTTOM] = Some(v);
+            if tokens
+                .last()
+                .is_some_and(|t| t.eq_ignore_ascii_case("auto"))
+                && tokens.len() <= 2
+            {
+                if tokens.len() == 2
+                    && let Some(v) = parse_length(tokens[0], em)
+                {
+                    apply_two_edges(&mut style.margin, false, [v, v]);
                 }
-                style.margin_auto_x = true;
-            } else if tokens.len() == 1 && tokens[0].eq_ignore_ascii_case("auto") {
                 style.margin_auto_x = true;
             } else if let Some(parts) = parse_four(val, em, parse_length) {
                 style.margin = parts.map(Some);
@@ -1103,17 +999,13 @@ fn apply_declaration(
             style.margin[side_index(decl.name.strip_prefix("margin-").unwrap())] =
                 parse_length(val, em);
         }
-        "margin-inline" => {
-            if let Some([l, r]) = parse_two(val, em, parse_length) {
-                style.margin[LEFT] = Some(l);
-                style.margin[RIGHT] = Some(r);
-                style.margin_auto_x = l == Length::Auto && r == Length::Auto;
-            }
-        }
-        "margin-block" => {
-            if let Some([t, b]) = parse_two(val, em, parse_length) {
-                style.margin[TOP] = Some(t);
-                style.margin[BOTTOM] = Some(b);
+        "margin-inline" | "margin-block" => {
+            if let Some(pair) = parse_two(val, em, parse_length) {
+                let inline = decl.name == "margin-inline";
+                apply_two_edges(&mut style.margin, inline, pair);
+                if inline {
+                    style.margin_auto_x = pair[0] == Length::Auto && pair[1] == Length::Auto;
+                }
             }
         }
         "padding" => {
@@ -1126,14 +1018,8 @@ fn apply_declaration(
                 unsigned(parse_definite(val, em));
         }
         "padding-inline" | "padding-block" => {
-            if let Some([a, b]) = all_unsigned(parse_two(val, em, parse_definite)) {
-                let (i, j) = if decl.name == "padding-inline" {
-                    (LEFT, RIGHT)
-                } else {
-                    (TOP, BOTTOM)
-                };
-                style.padding[i] = Some(a);
-                style.padding[j] = Some(b);
+            if let Some(pair) = all_unsigned(parse_two(val, em, parse_definite)) {
+                apply_two_edges(&mut style.padding, decl.name == "padding-inline", pair);
             }
         }
         "border" => {
@@ -1167,7 +1053,8 @@ fn apply_declaration(
             let side = decl
                 .name
                 .strip_prefix("border-")
-                .and_then(|s| s.strip_suffix("-width"))
+                .unwrap()
+                .strip_suffix("-width")
                 .unwrap();
             style.border_w[side_index(side)] = parse_border_width(val, em);
         }
@@ -1182,7 +1069,8 @@ fn apply_declaration(
                 let side = decl
                     .name
                     .strip_prefix("border-")
-                    .and_then(|s| s.strip_suffix("-color"))
+                    .unwrap()
+                    .strip_suffix("-color")
                     .unwrap();
                 style.border_side_color[side_index(side)] = Some(c.resolve(style.color));
             }
@@ -1194,49 +1082,35 @@ fn apply_declaration(
                 style.border_w = [Some(px(0.0).into()); 4];
             }
         }
-        "border-collapse" => {
-            style.border_collapse = val.eq_ignore_ascii_case("collapse");
-        }
+        "border-collapse" => style.border_collapse = val.eq_ignore_ascii_case("collapse"),
         "border-radius" => {
             let main = val.split('/').next().unwrap_or(val).trim();
             if let Some(parts) = all_unsigned(parse_four(main, em, parse_radius_value)) {
                 style.radius = parts.map(Some);
             }
         }
-        "border-top-left-radius" => style.radius[0] = parse_radius_value(val, em),
-        "border-top-right-radius" => style.radius[1] = parse_radius_value(val, em),
-        "border-bottom-right-radius" => style.radius[2] = parse_radius_value(val, em),
-        "border-bottom-left-radius" => style.radius[3] = parse_radius_value(val, em),
-
-        "flex-direction" => {
-            if let Some(dir) = parse_flex_direction(val) {
-                style.flex_direction = Some(dir);
-            }
+        "border-top-left-radius"
+        | "border-top-right-radius"
+        | "border-bottom-right-radius"
+        | "border-bottom-left-radius" => {
+            let corner = match decl.name.as_str() {
+                "border-top-left-radius" => 0,
+                "border-top-right-radius" => 1,
+                "border-bottom-right-radius" => 2,
+                _ => 3,
+            };
+            style.radius[corner] = parse_radius_value(val, em);
         }
-        "flex-wrap" => {
-            if let Some(wrap) = parse_flex_wrap(val) {
-                style.flex_wrap = Some(wrap);
-            }
-        }
+        "flex-direction" => set_some(&mut style.flex_direction, parse_flex_direction(val)),
+        "flex-wrap" => set_some(&mut style.flex_wrap, parse_flex_wrap(val)),
         "flex-flow" => {
             for tok in val.split_whitespace() {
-                if let Some(dir) = parse_flex_direction(tok) {
-                    style.flex_direction = Some(dir);
-                } else if let Some(wrap) = parse_flex_wrap(tok) {
-                    style.flex_wrap = Some(wrap);
-                }
+                set_some(&mut style.flex_direction, parse_flex_direction(tok));
+                set_some(&mut style.flex_wrap, parse_flex_wrap(tok));
             }
         }
-        "flex-grow" => {
-            if let Some(n) = factor(val) {
-                style.flex_grow = Some(n);
-            }
-        }
-        "flex-shrink" => {
-            if let Some(n) = factor(val) {
-                style.flex_shrink = Some(n);
-            }
-        }
+        "flex-grow" => set_some(&mut style.flex_grow, factor(val)),
+        "flex-shrink" => set_some(&mut style.flex_shrink, factor(val)),
         "flex-basis" => style.flex_basis = unsigned(parse_length(val, em)),
         "flex" => apply_flex_shorthand(style, val, em),
 
@@ -1261,16 +1135,11 @@ fn apply_declaration(
         }
         "transform" => style.translate = parse_translate(val, em),
         "vertical-align" => {
-            style.vertical_align = match val.to_ascii_lowercase().as_str() {
-                "top" | "text-top" => VerticalAlign::Top,
-                "middle" => VerticalAlign::Middle,
-                "bottom" | "text-bottom" => VerticalAlign::Bottom,
-                "baseline" => VerticalAlign::Baseline,
-                _ => match parse_px_f32(val, em) {
-                    Some(raised) => VerticalAlign::Raised(bounded_px(raised)),
-                    None => style.vertical_align,
-                },
-            };
+            if let Some(va) = parse_vertical_align_kw(val).or_else(|| {
+                parse_px_f32(val, em).map(|raised| VerticalAlign::Raised(bounded_px(raised)))
+            }) {
+                style.vertical_align = va;
+            }
         }
         "fill" | "stroke" | "stroke-width" | "stroke-linecap" | "stroke-linejoin" => {
             if !val.contains(['"', '<', '>', '&', ';', '{', '}']) {
@@ -1384,102 +1253,84 @@ fn apply_declaration(
                 style.font_weight = w;
             }
         }
-        "font-style" => {
-            style.font_style = match val.to_ascii_lowercase().as_str() {
-                "italic" => FontStyle::Italic,
-                "oblique" => FontStyle::Oblique,
-                "normal" => FontStyle::Normal,
-                _ => style.font_style,
-            };
-        }
+        "font-style" => style.font_style = parse_font_style(val).unwrap_or(style.font_style),
         "font-family" => {
             let lower = val.to_ascii_lowercase();
-            if lower.contains(&theme.font_mono.to_ascii_lowercase())
-                || lower.contains("mono")
-                || lower.contains("menlo")
-                || lower.contains("consolas")
-                || lower.contains("courier")
-                || lower.contains("fira code")
-                || lower.contains("jetbrains")
-            {
-                style.font_family = theme.font_mono.clone();
+            let is_mono = lower.contains(&theme.font_mono.to_ascii_lowercase())
+                || [
+                    "mono",
+                    "menlo",
+                    "consolas",
+                    "courier",
+                    "fira code",
+                    "jetbrains",
+                ]
+                .iter()
+                .any(|pat| lower.contains(pat));
+            style.font_family = if is_mono {
+                &theme.font_mono
             } else {
-                style.font_family = theme.font_sans.clone();
+                &theme.font_sans
             }
+            .clone();
         }
         "line-height" => {
             if val.eq_ignore_ascii_case("normal") {
                 style.line_height = Some(DefiniteLength::Fraction(1.45));
             } else if let Some(mult) = number(val) {
                 style.line_height = Some(DefiniteLength::Fraction(mult.clamp(0.8, 4.0)));
-            } else if let Some(pct) = val.strip_suffix('%') {
-                if let Some(n) = number(pct) {
-                    style.line_height = Some(DefiniteLength::Fraction((n / 100.0).clamp(0.8, 4.0)));
-                }
+            } else if let Some(n) = val.strip_suffix('%').and_then(number) {
+                style.line_height = Some(DefiniteLength::Fraction((n / 100.0).clamp(0.8, 4.0)));
             } else if let Some(height) = parse_px_f32(val, em) {
                 style.line_height = Some(px(height.clamp(0.8 * em, 4.0 * em)).into());
             }
         }
-        "text-align" => {
-            if let Some(ta) = parse_text_align(val) {
-                style.text_align = Some(ta);
-            }
-        }
+        "text-align" => set_some(&mut style.text_align, parse_text_align(val)),
         "text-decoration" | "text-decoration-line" => {
             let lower = val.to_ascii_lowercase();
             if lower.contains("none") {
                 style.underline = false;
                 style.line_through = false;
             } else {
-                if lower.contains("underline") {
-                    style.underline = true;
-                }
-                if lower.contains("line-through") {
-                    style.line_through = true;
-                }
+                style.underline |= lower.contains("underline");
+                style.line_through |= lower.contains("line-through");
             }
         }
         "text-transform" => {
-            style.text_transform = match val.to_ascii_lowercase().as_str() {
-                "uppercase" => TextTransform::Uppercase,
-                "lowercase" => TextTransform::Lowercase,
-                "capitalize" => TextTransform::Capitalize,
-                "none" => TextTransform::None,
-                _ => style.text_transform,
-            };
+            style.text_transform = parse_text_transform(val).unwrap_or(style.text_transform);
         }
-        "white-space" => {
-            style.white_space = match val.to_ascii_lowercase().as_str() {
-                "nowrap" => WhiteSpaceMode::NoWrap,
-                "pre" => WhiteSpaceMode::Pre,
-                "pre-wrap" | "break-spaces" => WhiteSpaceMode::PreWrap,
-                "pre-line" => WhiteSpaceMode::PreLine,
-                "normal" => WhiteSpaceMode::Normal,
-                _ => style.white_space,
-            };
-        }
-        "text-overflow" => {
-            style.text_ellipsis = val.eq_ignore_ascii_case("ellipsis");
-        }
+        "white-space" => style.white_space = parse_white_space(val).unwrap_or(style.white_space),
+        "text-overflow" => style.text_ellipsis = val.eq_ignore_ascii_case("ellipsis"),
         "list-style" | "list-style-type" => {
             let lower = val.to_ascii_lowercase();
-            if lower.contains("none") {
-                style.list_style = ListStyleType::None;
-            } else if lower.contains("decimal") {
-                style.list_style = ListStyleType::Decimal;
-            } else if lower.contains("square") {
-                style.list_style = ListStyleType::Square;
-            } else if lower.contains("circle") {
-                style.list_style = ListStyleType::Circle;
-            } else if lower.contains("disc") {
-                style.list_style = ListStyleType::Disc;
+            if let Some((_, ls)) = [
+                ("none", ListStyleType::None),
+                ("decimal", ListStyleType::Decimal),
+                ("square", ListStyleType::Square),
+                ("circle", ListStyleType::Circle),
+                ("disc", ListStyleType::Disc),
+            ]
+            .into_iter()
+            .find(|(kw, _)| lower.contains(kw))
+            {
+                style.list_style = ls;
             }
         }
-        "content" => {
-            style.content = parse_css_string(val);
-        }
+        "content" => style.content = parse_css_string(val),
         _ => {}
     }
+}
+
+fn set_some<T>(dst: &mut Option<T>, src: Option<T>) {
+    if src.is_some() {
+        *dst = src;
+    }
+}
+
+fn apply_two_edges<T: Copy>(edges: &mut [Option<T>; 4], inline: bool, [a, b]: [T; 2]) {
+    let (i, j) = if inline { (LEFT, RIGHT) } else { (TOP, BOTTOM) };
+    edges[i] = Some(a);
+    edges[j] = Some(b);
 }
 
 fn side_index(side: &str) -> usize {
@@ -1516,6 +1367,45 @@ macro_rules! kw_parser {
     };
 }
 
+kw_parser!(parse_display -> DisplayKind {
+    "none" => DisplayKind::None,
+    "block" | "flow-root" => DisplayKind::Block,
+    "inline" => DisplayKind::Inline,
+    "inline-block" => DisplayKind::InlineBlock,
+    "flex" => DisplayKind::Flex,
+    "inline-flex" => DisplayKind::InlineFlex,
+    "grid" => DisplayKind::Grid,
+    "inline-grid" => DisplayKind::InlineGrid,
+    "table" => DisplayKind::Table,
+    "table-header-group" | "table-row-group" | "table-footer-group" => DisplayKind::TableRowGroup,
+    "table-row" => DisplayKind::TableRow,
+    "table-cell" => DisplayKind::TableCell,
+    "list-item" => DisplayKind::ListItem,
+});
+kw_parser!(parse_text_transform -> TextTransform {
+    "uppercase" => TextTransform::Uppercase,
+    "lowercase" => TextTransform::Lowercase,
+    "capitalize" => TextTransform::Capitalize,
+    "none" => TextTransform::None,
+});
+kw_parser!(parse_white_space -> WhiteSpaceMode {
+    "nowrap" => WhiteSpaceMode::NoWrap,
+    "pre" => WhiteSpaceMode::Pre,
+    "pre-wrap" | "break-spaces" => WhiteSpaceMode::PreWrap,
+    "pre-line" => WhiteSpaceMode::PreLine,
+    "normal" => WhiteSpaceMode::Normal,
+});
+kw_parser!(parse_font_style -> FontStyle {
+    "italic" => FontStyle::Italic,
+    "oblique" => FontStyle::Oblique,
+    "normal" => FontStyle::Normal,
+});
+kw_parser!(parse_vertical_align_kw -> VerticalAlign {
+    "top" | "text-top" => VerticalAlign::Top,
+    "middle" => VerticalAlign::Middle,
+    "bottom" | "text-bottom" => VerticalAlign::Bottom,
+    "baseline" => VerticalAlign::Baseline,
+});
 kw_parser!(parse_flex_direction -> FlexDirection {
     "row" => FlexDirection::Row,
     "row-reverse" => FlexDirection::RowReverse,
@@ -1838,22 +1728,22 @@ pub(crate) fn parse_absolute(raw: &str, em: f32) -> Option<AbsoluteLength> {
 
 pub(crate) fn parse_px_f32(raw: &str, em: f32) -> Option<f32> {
     let s = raw.trim();
-    let (value, unit) = if s == "0" {
-        (0.0, 1.0)
-    } else if let Some(v) = s.strip_suffix("px") {
-        (number(v)?, 1.0)
-    } else if let Some(v) = s.strip_suffix("rem") {
-        (number(v)?, BASE_FONT_PX)
-    } else if let Some(v) = s.strip_suffix("em") {
-        (number(v)?, em)
-    } else if let Some(v) = s.strip_suffix("ch") {
-        (number(v)?, em * 0.6)
-    } else if let Some(v) = s.strip_suffix("pt") {
-        (number(v)?, 1.3333)
-    } else {
-        (number(s.strip_suffix("vh")?)?, 6.0)
-    };
-    Some(bounded_px(value * unit))
+    if s == "0" {
+        return Some(bounded_px(0.0));
+    }
+    [
+        ("px", 1.0),
+        ("rem", BASE_FONT_PX),
+        ("em", em),
+        ("ch", em * 0.6),
+        ("pt", 1.3333),
+        ("vh", 6.0),
+    ]
+    .into_iter()
+    .find_map(|(sfx, unit)| {
+        s.strip_suffix(sfx)
+            .and_then(|v| Some(bounded_px(number(v)? * unit)))
+    })
 }
 
 fn definite(length: Length) -> Option<DefiniteLength> {
@@ -2268,28 +2158,28 @@ fn parse_gradient_direction(raw: &str) -> Option<f32> {
         return number(turn).map(|t| (t * 360.0).rem_euclid(360.0));
     }
     if let Some(dir) = s.strip_prefix("to ") {
-        let mut x = 0.0f32;
-        let mut y = 0.0f32;
+        let (mut x, mut y) = (0i8, 0i8);
         for word in dir.split_whitespace() {
             match word {
-                "top" => y = -1.0,
-                "bottom" => y = 1.0,
-                "left" => x = -1.0,
-                "right" => x = 1.0,
+                "top" => y = -1,
+                "bottom" => y = 1,
+                "left" => x = -1,
+                "right" => x = 1,
                 _ => return None,
             }
         }
-        return Some(match (x as i32, y as i32) {
-            (0, -1) => 0.0,
-            (1, -1) => 45.0,
-            (1, 0) => 90.0,
-            (1, 1) => 135.0,
-            (0, 1) => 180.0,
-            (-1, 1) => 225.0,
-            (-1, 0) => 270.0,
-            (-1, -1) => 315.0,
-            _ => return None,
-        });
+        return [
+            ((0, -1), 0.0),
+            ((1, -1), 45.0),
+            ((1, 0), 90.0),
+            ((1, 1), 135.0),
+            ((0, 1), 180.0),
+            ((-1, 1), 225.0),
+            ((-1, 0), 270.0),
+            ((-1, -1), 315.0),
+        ]
+        .into_iter()
+        .find_map(|(k, deg)| (k == (x, y)).then_some(deg));
     }
     None
 }
