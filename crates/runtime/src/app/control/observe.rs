@@ -23,352 +23,97 @@ const JUST_ACTIVE_MS: u64 = 10 * 60 * 1000;
 const REVIEW_WINDOW_MS: u64 = 7 * DAY_MS;
 const DAY_MS: u64 = 86_400_000;
 
-#[derive(Debug, Clone, Serialize)]
-struct PullRequestRow {
-    key: String,
-    url: String,
-    state: Option<PullRequestState>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct WorktreeFacts {
-    cwd: PathBuf,
-    kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    base: Option<String>,
-    dirty: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    git_error: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct ThreadRow {
-    id: String,
-    title: String,
-    project_id: Option<String>,
-    provider: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    profile_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    acp_agent_id: Option<String>,
-    model: Option<String>,
-    state: ThreadState,
-    settled_at: Option<u64>,
-    archived_at: Option<u64>,
-    pinned: bool,
-    follow_up: Option<FollowUp>,
-    parked: bool,
-    last_activity_at: Option<u64>,
-    last_human_message_at: Option<u64>,
-    parent_session_id: Option<String>,
-    pull_requests: Vec<PullRequestRow>,
-    started_by: Option<StartedBy>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    worktree: Option<WorktreeFacts>,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadPage {
-    threads: Vec<ThreadRow>,
-    total: usize,
-    next_cursor: Option<String>,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct SettlementRuleFacts {
-    after_days: Option<f64>,
-    after_days_source: &'static str,
-    on_merge: bool,
-    on_merge_source: &'static str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct SettlementExplanation {
-    would_auto_settle: bool,
-    due_at: Option<u64>,
-    reasons: Vec<&'static str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    running_on_machines: Vec<String>,
-    rule: SettlementRuleFacts,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct QueueCounts {
-    human: usize,
-    agent: usize,
-    server: usize,
-    scheduled: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct PendingApproval {
-    id: String,
-    kind: &'static str,
-    options: Vec<ApprovalChoice>,
-}
-
-#[derive(Debug, Serialize)]
-struct ApprovalChoice {
-    id: String,
-    label: String,
-    kind: agent::ApprovalOptionKind,
-}
-
-#[derive(Debug, Serialize)]
-struct PendingInput {
-    request_id: String,
-    questions: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct Lineage {
-    parent_session_id: Option<String>,
-    children: Vec<String>,
-    pending_fork: bool,
-    forked_from: Option<String>,
-    imported_from: Option<String>,
-    native_subagent: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    remote_parent: Option<tcode_core::control::RemoteParent>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    remote_children: Vec<tcode_core::control::RemoteChild>,
-}
-
-#[derive(Debug, Serialize)]
-struct TerminalRow {
-    id: u64,
-    label: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadDetail {
-    #[serde(flatten)]
-    thread: ThreadRow,
-    settlement: SettlementExplanation,
-    activity: SessionActivity,
-    queue: QueueCounts,
-    pending_approvals: Vec<PendingApproval>,
-    pending_input: Option<PendingInput>,
-    control: Option<tcode_protocol::ControlStatus>,
-    lineage: Lineage,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    report: Option<tcode_core::settlement::AgentReport>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    watches: Vec<tcode_core::control::ControlWatch>,
-    terminals: Vec<TerminalRow>,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct SearchHitRow {
-    anchor: String,
-    thread_id: String,
-    title: String,
-    turn: usize,
-    kind: SearchKind,
-    snippet: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ThreadCount {
-    thread_id: String,
-    hits: usize,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    turns: Vec<TurnCount>,
-}
-
-#[derive(Debug, Serialize)]
-struct TurnCount {
-    turn: usize,
-    hits: usize,
-}
-
-#[derive(Debug, Serialize)]
-struct SearchAnswer {
-    query: String,
-    hits: Vec<SearchHitRow>,
-    threads: Vec<ThreadCount>,
-    total: usize,
-    truncated: bool,
-    next_cursor: Option<String>,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct DiffFile {
-    path: String,
-    kind: agent::FileChangeKind,
-}
-
-#[derive(Debug, Default, Serialize)]
-struct GitAnswer {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thread_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project_id: Option<String>,
-    cwd: PathBuf,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    status: Option<GitStatus>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    files: Option<Vec<DiffFile>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    branches: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    current_branch: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct PullRequestAnswer<'a> {
-    key: String,
-    pull_request: &'a ThreadPullRequestLink,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct GoalFacts {
-    pause: bool,
-    live: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct RewindFacts {
-    modes: &'static [agent::RewindMode],
-    first_turn_conversation: bool,
-    steer_targets: bool,
-    later_history: agent::LaterHistory,
-}
-
-#[derive(Debug, Serialize)]
-struct CapsFacts {
-    steering: bool,
-    fork: bool,
-    fork_at: bool,
-    native_rewind: Option<RewindFacts>,
-    manual_compaction: bool,
-    goals: Option<GoalFacts>,
-    per_turn_effort: bool,
-    mcp_servers: bool,
-    native_computer_use: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ModelRow {
-    id: String,
-    display_name: String,
-    is_default: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ProfileRow {
-    id: String,
-    display_name: String,
-    enabled: bool,
-    status: Option<ProviderSnapshot>,
-    usage: Option<tcode_core::usage::ProviderUsage>,
-    env_names: Vec<String>,
-    custom_models: Vec<String>,
-    hidden_models: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    startable_models: Option<Vec<String>>,
-}
-
-#[derive(Debug, Serialize)]
-struct AcpAgentRow {
-    id: String,
-    name: String,
-    version: String,
-    enabled: bool,
-}
-
-#[derive(Debug, Serialize)]
-struct ProviderRow {
-    kind: &'static str,
-    caps: CapsFacts,
-    version: Option<ProtocolProviderVersionStatus>,
-    models: Vec<ModelRow>,
-    models_loading: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    models_error: Option<String>,
-    profiles: Vec<ProfileRow>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    acp_agents: Vec<AcpAgentRow>,
-}
-
-#[derive(Debug, Serialize)]
-struct TerminalAnswer {
-    terminal_id: u64,
-    thread_id: String,
-    title: String,
-    exited: bool,
-    exit_code: Option<i32>,
-    text: String,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-struct LastTurn {
-    status: Option<TurnStatus>,
-    assistant_message: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct ReviewCandidate {
-    #[serde(flatten)]
-    thread: ThreadRow,
-    settlement: SettlementExplanation,
-    last_turn: Option<LastTurn>,
-    pending_approval: bool,
-    pending_input: bool,
-    manual_unsettle: bool,
-    idle_days: Option<u64>,
-}
-
-#[derive(Debug, Serialize)]
-struct CollapsedRow {
-    id: String,
-    title: String,
-    reason: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent_session_id: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-struct Coverage {
-    projects: usize,
-    threads: usize,
-    without_enough_data: usize,
-    window_since: u64,
-}
-
-#[derive(Debug, Serialize)]
-struct UnattributedWorktree {
-    project_id: String,
-    root: PathBuf,
-}
-
-#[derive(Debug, Serialize)]
-struct ReviewAnswer {
-    candidates: Vec<ReviewCandidate>,
-    collapsed: Vec<CollapsedRow>,
-    unattributed_dirty_worktrees: Vec<UnattributedWorktree>,
-    coverage: Coverage,
-    redacted: usize,
-    omitted: Vec<String>,
-}
-
-fn to_value(value: &impl Serialize) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
+control_dtos! {
+    struct PullRequestRow @debug @clone { key: String, url: String, state: Option<PullRequestState> }
+    struct WorktreeFacts @debug @clone { cwd: PathBuf, kind: &'static str, ?branch: String, ?base: String, dirty: Option<bool>, ?git_error: String }
+    struct ThreadRow @debug @clone {
+        id: String, title: String, project_id: Option<String>, provider: &'static str,
+        ?profile_id: String, ?acp_agent_id: String, model: Option<String>, state: ThreadState,
+        settled_at: Option<u64>, archived_at: Option<u64>, pinned: bool, follow_up: Option<FollowUp>,
+        parked: bool, last_activity_at: Option<u64>, last_human_message_at: Option<u64>,
+        parent_session_id: Option<String>, pull_requests: Vec<PullRequestRow>,
+        started_by: Option<StartedBy>, ?worktree: WorktreeFacts,
+    }
+    struct ThreadPage @debug { threads: Vec<ThreadRow>, total: usize, next_cursor: Option<String>, omitted: Vec<String> }
+    struct SettlementRuleFacts @debug @clone {
+        after_days: Option<f64>, after_days_source: &'static str,
+        on_merge: bool, on_merge_source: &'static str,
+    }
+    pub(super) struct SettlementExplanation @debug @clone {
+        would_auto_settle: bool, due_at: Option<u64>, reasons: Vec<&'static str>,
+        *running_on_machines: String, rule: SettlementRuleFacts,
+    }
+    struct QueueCounts @debug @default { human: usize, agent: usize, server: usize, scheduled: usize }
+    struct PendingApproval @debug { id: String, kind: &'static str, options: Vec<ApprovalChoice> }
+    struct ApprovalChoice @debug { id: String, label: String, kind: agent::ApprovalOptionKind }
+    struct PendingInput @debug { request_id: String, questions: usize }
+    struct Lineage @debug {
+        parent_session_id: Option<String>, children: Vec<String>, pending_fork: bool,
+        forked_from: Option<String>, imported_from: Option<String>, native_subagent: bool,
+        ?remote_parent: tcode_core::control::RemoteParent, *remote_children: tcode_core::control::RemoteChild,
+    }
+    struct TerminalRow @debug { id: u64, label: String }
+    struct ThreadDetail @debug {
+        #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
+        activity: SessionActivity, queue: QueueCounts, pending_approvals: Vec<PendingApproval>,
+        pending_input: Option<PendingInput>, control: Option<tcode_protocol::ControlStatus>,
+        lineage: Lineage, ?report: tcode_core::settlement::AgentReport,
+        *watches: tcode_core::control::ControlWatch, terminals: Vec<TerminalRow>, omitted: Vec<String>,
+    }
+    struct SearchHitRow @debug { anchor: String, thread_id: String, title: String, turn: usize, kind: SearchKind, snippet: String }
+    struct ThreadCount @debug { thread_id: String, hits: usize, *turns: TurnCount }
+    struct TurnCount @debug { turn: usize, hits: usize }
+    struct SearchAnswer @debug {
+        query: String, hits: Vec<SearchHitRow>, threads: Vec<ThreadCount>, total: usize,
+        truncated: bool, next_cursor: Option<String>, redacted: usize, omitted: Vec<String>,
+    }
+    struct DiffFile @debug { path: String, kind: agent::FileChangeKind }
+    struct GitAnswer @debug @default {
+        ?thread_id: String, ?project_id: String, cwd: PathBuf, ?status: GitStatus,
+        ?files: Vec<DiffFile>, ?diff: String, ?branches: Vec<String>, ?current_branch: String,
+        ?error: String, redacted: usize, omitted: Vec<String>,
+    }
+    struct PullRequestAnswer<'a> @debug { key: String, pull_request: &'a ThreadPullRequestLink, omitted: Vec<String> }
+    struct GoalFacts @debug { pause: bool, live: bool }
+    struct RewindFacts @debug {
+        modes: &'static [agent::RewindMode], first_turn_conversation: bool,
+        steer_targets: bool, later_history: agent::LaterHistory,
+    }
+    struct CapsFacts @debug {
+        steering: bool, fork: bool, fork_at: bool, native_rewind: Option<RewindFacts>,
+        manual_compaction: bool, goals: Option<GoalFacts>, per_turn_effort: bool,
+        mcp_servers: bool, native_computer_use: bool,
+    }
+    struct ModelRow @debug { id: String, display_name: String, is_default: bool }
+    struct ProfileRow @debug {
+        id: String, display_name: String, enabled: bool, status: Option<ProviderSnapshot>,
+        usage: Option<tcode_core::usage::ProviderUsage>, env_names: Vec<String>,
+        custom_models: Vec<String>, hidden_models: Vec<String>, ?startable_models: Vec<String>,
+    }
+    struct AcpAgentRow @debug { id: String, name: String, version: String, enabled: bool }
+    struct ProviderRow @debug {
+        kind: &'static str, caps: CapsFacts, version: Option<ProtocolProviderVersionStatus>,
+        models: Vec<ModelRow>, models_loading: bool, ?models_error: String,
+        profiles: Vec<ProfileRow>, *acp_agents: AcpAgentRow,
+    }
+    struct TerminalAnswer @debug {
+        terminal_id: u64, thread_id: String, title: String, exited: bool,
+        exit_code: Option<i32>, text: String, redacted: usize, omitted: Vec<String>,
+    }
+    struct LastTurn @debug @clone { status: Option<TurnStatus>, assistant_message: Option<String> }
+    struct ReviewCandidate @debug {
+        #[serde(flatten)] thread: ThreadRow, settlement: SettlementExplanation,
+        last_turn: Option<LastTurn>, pending_approval: bool, pending_input: bool,
+        manual_unsettle: bool, idle_days: Option<u64>,
+    }
+    struct CollapsedRow @debug { id: String, title: String, reason: &'static str, ?parent_session_id: String }
+    struct Coverage @debug { projects: usize, threads: usize, without_enough_data: usize, window_since: u64 }
+    struct UnattributedWorktree @debug { project_id: String, root: PathBuf }
+    struct ReviewAnswer @debug {
+        candidates: Vec<ReviewCandidate>, collapsed: Vec<CollapsedRow>,
+        unattributed_dirty_worktrees: Vec<UnattributedWorktree>, coverage: Coverage,
+        redacted: usize, omitted: Vec<String>,
+    }
 }
 
 fn fit_search(answer: &mut SearchAnswer, offset: usize, threads: Vec<ThreadHits>) {
@@ -854,7 +599,7 @@ impl AppState {
             .collect();
         let total = matching.len();
         if !include_worktree {
-            return Answer::Now(to_value(&ThreadPage {
+            return Answer::Now(to_json(&ThreadPage {
                 threads,
                 total,
                 next_cursor,
@@ -870,7 +615,7 @@ impl AppState {
             for worktree in threads.iter_mut().filter_map(|row| row.worktree.as_mut()) {
                 worktree.read_dirty(&dirty);
             }
-            to_value(&ThreadPage {
+            to_json(&ThreadPage {
                 threads,
                 total,
                 next_cursor,
@@ -965,7 +710,7 @@ impl AppState {
             ],
             thread,
         };
-        to_value(&detail)
+        to_json(&detail)
     }
 
     pub(super) fn op_search(
@@ -1020,7 +765,7 @@ impl AppState {
             offset,
         };
         if filter.kinds.as_ref().is_some_and(Vec::is_empty) {
-            return Answer::Now(to_value(&SearchAnswer {
+            return Answer::Now(to_json(&SearchAnswer {
                 query,
                 hits: Vec::new(),
                 threads: Vec::new(),
@@ -1070,7 +815,7 @@ impl AppState {
             };
             fit_search(&mut answer, filter.offset, results.threads);
             answer.redacted = redactions.iter().take(answer.hits.len()).sum();
-            to_value(&answer)
+            to_json(&answer)
         }))
     }
 
@@ -1171,7 +916,7 @@ impl AppState {
                     );
                 }
             }
-            to_value(&answer)
+            to_json(&answer)
         }))
     }
 
@@ -1190,7 +935,7 @@ impl AppState {
                 params.key, params.thread_id
             )
         })?;
-        to_value(&PullRequestAnswer {
+        to_json(&PullRequestAnswer {
             key: pull_request_label(&link.key),
             pull_request: link,
             omitted: vec![
@@ -1319,7 +1064,7 @@ impl AppState {
                 (caller.space.is_none() && control_agents.is_every()) || !row.profiles.is_empty()
             })
             .collect();
-        Ok(serde_json::json!({ "providers": to_value(&providers)? }))
+        Ok(serde_json::json!({ "providers": to_json(&providers)? }))
     }
 
     pub(super) fn op_get_settings(
@@ -1330,7 +1075,7 @@ impl AppState {
     ) -> Result<serde_json::Value, String> {
         let mut settings = self.settings.clone();
         settings.unknown.clear();
-        let mut settings = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
+        let mut settings = to_json(&settings)?;
         strip_env_values(&mut settings);
         if let Some(keys) = params.keys
             && let serde_json::Value::Object(fields) = &mut settings
@@ -1385,7 +1130,7 @@ impl AppState {
                 "the screen was cut to its last {RESPONSE_CAP} bytes"
             ));
         }
-        to_value(&TerminalAnswer {
+        to_json(&TerminalAnswer {
             terminal_id: id,
             thread_id: owner,
             title: meta.title,
@@ -1562,7 +1307,7 @@ impl AppState {
                     }
                 ));
             }
-            to_value(&ReviewAnswer {
+            to_json(&ReviewAnswer {
                 candidates,
                 collapsed,
                 unattributed_dirty_worktrees,

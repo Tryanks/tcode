@@ -11,12 +11,6 @@ use tcode_protocol::{Command, Principal};
 
 const UNSETTLE_NOTE: &str = "override becomes active; nothing is restored";
 
-#[derive(Serialize)]
-struct UpdateThreadsAnswer {
-    dry_run: bool,
-    results: Vec<BatchResult>,
-}
-
 impl AppState {
     pub(super) fn op_update_threads(
         &mut self,
@@ -71,13 +65,12 @@ impl AppState {
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
         let dry_run = params.dry_run.unwrap_or(false);
-        let results = params
+        let results: Vec<_> = params
             .changes
             .into_iter()
             .map(|change| self.update_thread(caller, change, dry_run, log_ends, cx))
             .collect();
-        serde_json::to_value(UpdateThreadsAnswer { dry_run, results })
-            .map_err(|error| error.to_string())
+        Ok(serde_json::json!({ "dry_run": dry_run, "results": results }))
     }
 
     fn update_thread(

@@ -13,10 +13,6 @@ fn anchor(thread_id: &str, position: u64) -> String {
     format!("{thread_id}#{position}")
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
-
 fn fit<T: Serialize>(cap: usize, budget: usize, mut build: impl FnMut(usize) -> T) -> T {
     let mut budget = budget.min(cap);
     let mut answer = build(budget);
@@ -35,120 +31,25 @@ fn join_notes(notes: Vec<String>) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join("; "))
 }
 
-#[derive(Serialize)]
-struct ThreadOutline<'a> {
-    thread_id: &'a str,
-    title: &'a str,
-    as_of: String,
-    note: String,
-    #[serde(flatten)]
-    outline: thread_index::Outline,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    lifecycle: &'a [LifecycleMarker],
-    lineage: &'a Lineage,
-}
-
-#[derive(Serialize)]
-struct LifecycleMarker {
-    kind: &'static str,
-    at: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    after: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Lineage {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parent: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    children: Vec<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    fork_pending_start: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    forked_from: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    started_by: Option<String>,
-}
-
-#[derive(Serialize)]
-struct ReadAnswer {
-    as_of: Vec<AsOf>,
-    entries: Vec<ReadEntry>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct AsOf {
-    thread_id: String,
-    position: u64,
-}
-
-#[derive(Serialize)]
-struct ReadEntry {
-    anchor: String,
-    turn: usize,
-    kind: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ts: Option<u64>,
-    text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truncated: Option<Truncation>,
-}
-
-#[derive(Serialize)]
-struct Truncation {
-    total_bytes: usize,
-    offset: usize,
-    shown_head_bytes: usize,
-    shown_tail_bytes: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cursor: Option<String>,
-}
-
-#[derive(Serialize)]
-struct SearchInItemAnswer {
-    anchor: String,
-    as_of_position: u64,
-    total_lines: usize,
-    hits: Vec<LineHit>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct LineHit {
-    line_no: usize,
-    excerpt: String,
-}
-
-#[derive(Serialize)]
-struct FileHistoryAnswer {
-    thread_id: String,
-    path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    project_root: Option<PathBuf>,
-    cwd: PathBuf,
-    as_of_position: u64,
-    edits: Vec<FileEdit>,
-    redacted: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    omitted: Option<String>,
-}
-
-#[derive(Serialize)]
-struct FileEdit {
-    anchor: String,
-    turn: usize,
-    path: String,
-    kind: agent::FileChangeKind,
-    status: agent::ItemStatus,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ts: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    diff_head: Option<String>,
+control_dtos! {
+    struct ThreadOutline<'a> {
+        thread_id: &'a str, title: &'a str, as_of: String, note: String,
+        #[serde(flatten)] outline: thread_index::Outline,
+        ~lifecycle: &'a [LifecycleMarker], lineage: &'a Lineage,
+    }
+    struct LifecycleMarker { kind: &'static str, at: u64, ?after: String }
+    struct Lineage { ?parent: String, *children: String, !fork_pending_start: bool, ?forked_from: String, ?started_by: String }
+    struct ReadAnswer { as_of: Vec<AsOf>, entries: Vec<ReadEntry>, redacted: usize, ?omitted: String }
+    struct AsOf { thread_id: String, position: u64 }
+    struct ReadEntry { anchor: String, turn: usize, kind: &'static str, ?ts: u64, text: String, ?truncated: Truncation }
+    struct Truncation { total_bytes: usize, offset: usize, shown_head_bytes: usize, shown_tail_bytes: usize, ?cursor: String }
+    struct SearchInItemAnswer { anchor: String, as_of_position: u64, total_lines: usize, hits: Vec<LineHit>, redacted: usize, ?omitted: String }
+    struct LineHit { line_no: usize, excerpt: String }
+    struct FileHistoryAnswer {
+        thread_id: String, path: String, ?project_root: PathBuf, cwd: PathBuf,
+        as_of_position: u64, edits: Vec<FileEdit>, redacted: usize, ?omitted: String,
+    }
+    struct FileEdit { anchor: String, turn: usize, path: String, kind: agent::FileChangeKind, status: agent::ItemStatus, ?ts: u64, ?diff_head: String }
 }
 
 struct ThreadSelection {
@@ -313,11 +214,7 @@ impl AppState {
         let store = self.store.clone();
         let host_cx = cx.clone();
         Logs::Reading(cx.spawn_background(async move {
-            match barrier.recv().await {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => return Err(error),
-                Err(_) => return Err("the session store writer has stopped".into()),
-            }
+            crate::host::await_barrier(barrier, "the session store writer has stopped").await?;
             host_cx
                 .unblock(move || {
                     thread_ids

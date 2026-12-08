@@ -38,10 +38,6 @@ fn batch(target: &str, outcome: Outcome, reason: impl Into<String>) -> BatchResu
     }
 }
 
-fn to_json(value: impl serde::Serialize) -> Result<serde_json::Value, String> {
-    serde_json::to_value(value).map_err(|error| error.to_string())
-}
-
 fn request_key(caller: &Caller, tool: &str, request_id: &str) -> String {
     match &caller.machine {
         Some(remote) => format!(
@@ -53,7 +49,7 @@ fn request_key(caller: &Caller, tool: &str, request_id: &str) -> String {
 }
 
 fn action_now(thread_id: &str, outcome: Outcome, reason: impl Into<String>) -> Answer {
-    Answer::Now(to_json(ActionResponse {
+    Answer::Now(to_json(&ActionResponse {
         thread_id: thread_id.to_owned(),
         outcome,
         reason: Some(reason.into()),
@@ -77,7 +73,7 @@ fn action_later(thread_id: String, work: ActionWork, cx: &HostCx) -> Answer {
                 output: None,
             },
         };
-        to_json(response)
+        to_json(&response)
     }))
 }
 
@@ -105,14 +101,8 @@ pub(super) fn settings_patch_never_exposed(patch: &SettingsPatch) -> bool {
     !patch.is_display_preference()
 }
 
-#[derive(Serialize)]
-struct TerminalAnswer {
-    thread_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    terminal_id: Option<u64>,
-    status: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<&'static str>,
+control_dtos! {
+    struct TerminalAnswer { thread_id: String, ?terminal_id: u64, status: &'static str, ?note: &'static str }
 }
 
 fn cwd_inside(root: &Path, cwd: &str) -> Result<PathBuf, String> {
@@ -196,6 +186,24 @@ impl AppState {
         }
     }
 
+    fn idempotent(
+        &mut self,
+        caller: &Caller,
+        tool: &str,
+        request_id: Option<&str>,
+        build: impl FnOnce(&mut Self) -> Result<serde_json::Value, String>,
+    ) -> Result<serde_json::Value, String> {
+        let key = request_id.map(|id| request_key(caller, tool, id));
+        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
+            return Ok(answer);
+        }
+        let answer = build(self)?;
+        if let Some(key) = key {
+            self.remember_answer(key, answer.clone());
+        }
+        Ok(answer)
+    }
+
     pub(super) fn op_start_thread(
         &mut self,
         caller: &Caller,
@@ -204,7 +212,7 @@ impl AppState {
     ) -> Answer {
         match self.prepare_start_thread(caller, params, cx) {
             Err(error) => Answer::Now(Err(error)),
-            Ok(StartPlan::Started(response)) => Answer::Now(to_json(response)),
+            Ok(StartPlan::Started(response)) => Answer::Now(to_json(&response)),
             Ok(StartPlan::Install {
                 meta,
                 message,
@@ -536,7 +544,7 @@ impl AppState {
         if let Some(by) = &meta.started_by
             && let Some(started) = self.started_by_request(caller, &by.request_id)
         {
-            return to_json(started);
+            return to_json(&started);
         }
         if caller.machine.is_none()
             && !self
@@ -552,7 +560,7 @@ impl AppState {
             self.install_background_thread(meta, message, attachments, cx)
         };
         self.audit(caller, &id, action::START_THREAD, None, cx);
-        to_json(response)
+        to_json(&response)
     }
 
     pub(super) fn op_send_message(
@@ -561,34 +569,30 @@ impl AppState {
         params: SendMessageParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "send_message", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let attachment_paths = self.agent_attachments(caller, params.attachments, cx)?;
-        if params.text.trim().is_empty() && attachment_paths.is_empty() {
-            return Err("text is empty".into());
-        }
-        let attachments = read_attachments(attachment_paths)?;
-        let mut results = Vec::new();
-        for target in &params.thread_ids {
-            results.push(self.send_agent_message(
-                caller,
-                target,
-                params.text.clone(),
-                attachments.clone(),
-                &params.mode,
-                cx,
-            ));
-        }
-        let answer = to_json(BatchResponse { results })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "send_message",
+            params.request_id.as_deref(),
+            |this| {
+                let attachment_paths = this.agent_attachments(caller, params.attachments, cx)?;
+                if params.text.trim().is_empty() && attachment_paths.is_empty() {
+                    return Err("text is empty".into());
+                }
+                let attachments = read_attachments(attachment_paths)?;
+                let mut results = Vec::new();
+                for target in &params.thread_ids {
+                    results.push(this.send_agent_message(
+                        caller,
+                        target,
+                        params.text.clone(),
+                        attachments.clone(),
+                        &params.mode,
+                        cx,
+                    ));
+                }
+                to_json(&BatchResponse { results })
+            },
+        )
     }
 
     fn send_agent_message(
@@ -758,22 +762,18 @@ impl AppState {
         params: ControlThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "control_thread", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let mut results = Vec::new();
-        for change in params.changes {
-            results.push(self.run_change(caller, change, cx));
-        }
-        let answer = to_json(ControlThreadResponse { results })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "control_thread",
+            params.request_id.as_deref(),
+            |this| {
+                let mut results = Vec::new();
+                for change in params.changes {
+                    results.push(this.run_change(caller, change, cx));
+                }
+                to_json(&ControlThreadResponse { results })
+            },
+        )
     }
 
     fn run_change(&mut self, caller: &Caller, change: RunChange, cx: &mut HostCx) -> RunResult {
@@ -1043,7 +1043,7 @@ impl AppState {
                 thread,
                 Box::pin(async move {
                     let response = linking.await.map_err(|error| error.message)?;
-                    Ok(Some(to_json(response)?))
+                    Ok(Some(to_json(&response)?))
                 }),
                 cx,
             );
@@ -1095,7 +1095,7 @@ impl AppState {
                 return match result {
                     Ok(()) => {
                         self.audit(caller, &thread, audit_key, label, cx);
-                        Answer::Now(to_json(ActionResponse {
+                        Answer::Now(to_json(&ActionResponse {
                             thread_id: thread,
                             outcome: Outcome::Applied,
                             reason: None,
@@ -1151,7 +1151,7 @@ impl AppState {
                 {
                     return Err(format!("rejected: {}", to_json(rejection)?));
                 }
-                Ok(Some(to_json(response)?))
+                Ok(Some(to_json(&response)?))
             }),
             cx,
         )
@@ -1212,7 +1212,7 @@ impl AppState {
                             RuntimeNotice::WorktreeMergeFailed { .. } => {
                                 Err(to_json(&notice)?.to_string())
                             }
-                            notice => Ok(Some(to_json(notice)?)),
+                            notice => Ok(Some(to_json(&notice)?)),
                         }
                     }),
                     cx,
@@ -1289,7 +1289,7 @@ impl AppState {
                 cx,
             );
         }
-        to_json(CreateProjectResponse {
+        to_json(&CreateProjectResponse {
             project_id: project.id,
             name: project.name,
             root: project.root.display().to_string(),
@@ -1303,48 +1303,44 @@ impl AppState {
         params: MoveThreadParams,
         cx: &mut HostCx,
     ) -> Result<serde_json::Value, String> {
-        let key = params
-            .request_id
-            .as_deref()
-            .map(|id| request_key(caller, "move_thread", id));
-        if let Some(answer) = key.as_deref().and_then(|key| self.answered(key)) {
-            return Ok(answer);
-        }
-        let project = self
-            .projects
-            .iter()
-            .find(|project| project.id == params.project_id)
-            .cloned()
-            .ok_or_else(|| format!("unknown project: {}", params.project_id))?;
-        let cwd = cwd_inside(&project.root, params.cwd.as_deref().unwrap_or("."))?;
-        let before = self
-            .find_meta(&params.thread_id)
-            .map(|meta| (meta.project_id, meta.cwd));
-        let by_own_turn = params.thread_id == caller.thread_id;
-        self.move_session_by(&params.thread_id, &project.id, cwd, by_own_turn, cx)
-            .map_err(refusal)?;
-        let meta = self
-            .find_meta(&params.thread_id)
-            .ok_or("the thread disappeared")?;
-        if before != Some((meta.project_id.clone(), meta.cwd.clone())) {
-            self.audit(
-                caller,
-                &params.thread_id,
-                action::MOVE,
-                Some(format!("{} ({})", project.name, project.root.display())),
-                cx,
-            );
-        }
-        let answer = to_json(MoveThreadResponse {
-            thread_id: meta.id,
-            project_id: project.id,
-            project_name: project.name,
-            cwd: meta.cwd.display().to_string(),
-        })?;
-        if let Some(key) = key {
-            self.remember_answer(key, answer.clone());
-        }
-        Ok(answer)
+        self.idempotent(
+            caller,
+            "move_thread",
+            params.request_id.as_deref(),
+            |this| {
+                let project = this
+                    .projects
+                    .iter()
+                    .find(|project| project.id == params.project_id)
+                    .cloned()
+                    .ok_or_else(|| format!("unknown project: {}", params.project_id))?;
+                let cwd = cwd_inside(&project.root, params.cwd.as_deref().unwrap_or("."))?;
+                let before = this
+                    .find_meta(&params.thread_id)
+                    .map(|meta| (meta.project_id, meta.cwd));
+                let by_own_turn = params.thread_id == caller.thread_id;
+                this.move_session_by(&params.thread_id, &project.id, cwd, by_own_turn, cx)
+                    .map_err(refusal)?;
+                let meta = this
+                    .find_meta(&params.thread_id)
+                    .ok_or("the thread disappeared")?;
+                if before != Some((meta.project_id.clone(), meta.cwd.clone())) {
+                    this.audit(
+                        caller,
+                        &params.thread_id,
+                        action::MOVE,
+                        Some(format!("{} ({})", project.name, project.root.display())),
+                        cx,
+                    );
+                }
+                to_json(&MoveThreadResponse {
+                    thread_id: meta.id,
+                    project_id: project.id,
+                    project_name: project.name,
+                    cwd: meta.cwd.display().to_string(),
+                })
+            },
+        )
     }
 
     pub(super) fn op_terminal(

@@ -23,6 +23,53 @@ fn json_len<T: serde::Serialize>(value: &T) -> usize {
     serde_json::to_vec(value).map_or(0, |json| json.len())
 }
 
+pub(super) fn to_json<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
+}
+
+macro_rules! control_dtos {
+    () => {};
+    ($v:vis struct $n:ident <$lt:lifetime> $(@$f:ident)* { $($b:tt)* } $($r:tt)*) => {
+        crate::app::control::control_dtos!(@flags [$lt] $v $n [] ($($f)*) { $($b)* });
+        crate::app::control::control_dtos!($($r)*);
+    };
+    ($v:vis struct $n:ident $(@$f:ident)* { $($b:tt)* } $($r:tt)*) => {
+        crate::app::control::control_dtos!(@flags [] $v $n [] ($($f)*) { $($b)* });
+        crate::app::control::control_dtos!($($r)*);
+    };
+    (@flags $lt:tt $v:vis $n:ident [$($d:ident,)*] (debug $($f:ident)*) $b:tt) => {
+        crate::app::control::control_dtos!(@flags $lt $v $n [$($d,)* Debug,] ($($f)*) $b);
+    };
+    (@flags $lt:tt $v:vis $n:ident [$($d:ident,)*] (clone $($f:ident)*) $b:tt) => {
+        crate::app::control::control_dtos!(@flags $lt $v $n [$($d,)* Clone,] ($($f)*) $b);
+    };
+    (@flags $lt:tt $v:vis $n:ident [$($d:ident,)*] (default $($f:ident)*) $b:tt) => {
+        crate::app::control::control_dtos!(@flags $lt $v $n [$($d,)* Default,] ($($f)*) $b);
+    };
+    (@flags [$($lt:lifetime)?] $v:vis $n:ident [$($d:ident,)*] () { $($b:tt)* }) => {
+        crate::app::control::control_dtos!(@fields [#[derive($($d,)* ::serde::Serialize)]] [$($lt)?] $v $n [] $($b)*);
+    };
+    (@fields [$(#[$der:meta])*] [$($lt:lifetime)?] $v:vis $n:ident [$($acc:tt)*]) => {
+        $(#[$der])* $v struct $n $(<$lt>)? { $($acc)* }
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ? $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "Option::is_none")] $fn: Option<$ft>,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* * $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "Vec::is_empty")] $fn: Vec<$ft>,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ~ $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "<[_]>::is_empty")] $fn: $ft,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* ! $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* #[serde(skip_serializing_if = "std::ops::Not::not")] $fn: $ft,] $($($r)*)?);
+    };
+    (@fields $der:tt $lt:tt $v:vis $n:ident [$($acc:tt)*] $(#[$fm:meta])* $fn:ident : $ft:ty $(, $($r:tt)*)?) => {
+        crate::app::control::control_dtos!(@fields $der $lt $v $n [$($acc)* $(#[$fm])* $fn: $ft,] $($($r)*)?);
+    };
+}
+pub(super) use control_dtos;
+
 pub(super) struct ControlState {
     activity: VecDeque<ControlActivityEntry>,
     activity_unreadable: Option<UnreadableFile>,
