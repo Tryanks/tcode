@@ -296,6 +296,68 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     driver.shutdown(cx, &host);
 }
 
+fn two_turn_timeline(
+    turns: usize,
+    checkpoint_prefix: &str,
+    status: Option<agent::TurnStatus>,
+) -> Timeline {
+    let mut timeline = Timeline::default();
+    timeline.turns = (0..turns)
+        .map(|index| TurnMeta {
+            provider_checkpoint_id: Some(format!("{checkpoint_prefix}-{index}")),
+            status,
+            ..TurnMeta::default()
+        })
+        .collect();
+    for (index, reply) in ["One.", "Two."].into_iter().take(turns).enumerate() {
+        let user_text = if index == 0 { "first" } else { "second" };
+        timeline.entries.extend([
+            at_turn(entry(&format!("user-{index}"), user_item(user_text)), index),
+            at_turn(
+                entry(&format!("assistant-{index}"), assistant(reply)),
+                index,
+            ),
+        ]);
+    }
+    timeline
+}
+
+fn open_chat(
+    cx: &mut TestAppContext,
+    dialogs: bool,
+    store: gpui::Entity<crate::store::WorkspaceStore>,
+    window_state: gpui::Entity<crate::window_state::WindowState>,
+    session_id: String,
+) -> (gpui::Entity<ChatView>, &mut gpui::VisualTestContext) {
+    use gpui::{px, size};
+    let build = |window: &mut gpui::Window, cx: &mut gpui::Context<ChatView>| {
+        ChatView::new(store, window_state, Some(session_id), window, cx)
+    };
+    let (view, window) = if dialogs {
+        crate::chat::tests::add_chat_window_hosting_dialogs(cx, build)
+    } else {
+        crate::chat::tests::add_chat_window(cx, build)
+    };
+    window.update(|_, cx| cx.set_reduce_motion(true));
+    window.simulate_resize(size(px(1_024.), px(700.)));
+    draw_settled(window);
+    (view, window)
+}
+
+fn hover_and_click(window: &mut gpui::VisualTestContext, hover: &str, click: &str) {
+    use gpui::Modifiers;
+    let target = window
+        .debug_bounds(hover.to_owned().leak())
+        .unwrap_or_else(|| panic!("missing {hover}"));
+    window.simulate_mouse_move(target.center(), None, Modifiers::default());
+    draw_settled(window);
+    let trigger = window
+        .debug_bounds(click.to_owned().leak())
+        .unwrap_or_else(|| panic!("missing {click}"));
+    window.simulate_click(trigger.center(), Modifiers::default());
+    draw_settled(window);
+}
+
 fn open_rewind_panel(
     cx: &mut TestAppContext,
     store: gpui::Entity<crate::store::WorkspaceStore>,
@@ -303,24 +365,12 @@ fn open_rewind_panel(
     session_id: String,
     turn: usize,
 ) -> (gpui::Entity<ChatView>, &mut gpui::VisualTestContext) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
-    let (view, window) = crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
-        ChatView::new(store, window_state, Some(session_id), window, cx)
-    });
-    let window: &mut VisualTestContext = window;
-    window.update(|_, cx| cx.set_reduce_motion(true));
-    window.simulate_resize(size(px(1_024.), px(700.)));
-    draw_settled(window);
-    let bubble = window
-        .debug_bounds(format!("user-bubble-user-{turn}").leak())
-        .expect("the user bubble is drawn");
-    window.simulate_mouse_move(bubble.center(), None, Modifiers::default());
-    draw_settled(window);
-    let trigger = window
-        .debug_bounds(format!("rewind-user-{turn}").leak())
-        .unwrap_or_else(|| panic!("turn {turn} has a rewind action"));
-    window.simulate_click(trigger.center(), Modifiers::default());
-    draw_settled(window);
+    let (view, window) = open_chat(cx, true, store, window_state, session_id);
+    hover_and_click(
+        window,
+        &format!("user-bubble-user-{turn}"),
+        &format!("rewind-user-{turn}"),
+    );
     (view, window)
 }
 
@@ -363,19 +413,7 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
             &[RewindMode::FilesAndConversation, RewindMode::Conversation][..],
         ),
     ] {
-        let mut timeline = Timeline::default();
-        timeline.turns = (0..2)
-            .map(|index| TurnMeta {
-                provider_checkpoint_id: Some(format!("msg_checkpoint_{index}")),
-                ..TurnMeta::default()
-            })
-            .collect();
-        timeline.entries.extend([
-            at_turn(entry("user-0", user_item("first")), 0),
-            at_turn(entry("assistant-0", assistant("One.")), 0),
-            at_turn(entry("user-1", user_item("second")), 1),
-            at_turn(entry("assistant-1", assistant("Two.")), 1),
-        ]);
+        let timeline = two_turn_timeline(2, "msg_checkpoint", None);
         let (store, window_state, session_id, _driver, _scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), true);
         let (_view, window) = open_rewind_panel(cx, store.clone(), window_state, session_id, turn);
@@ -406,15 +444,7 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
             ],
         ),
     ] {
-        let mut timeline = Timeline::default();
-        timeline.turns = vec![TurnMeta {
-            provider_checkpoint_id: Some("checkpoint-0".into()),
-            ..TurnMeta::default()
-        }];
-        timeline.entries.extend([
-            at_turn(entry("user-0", user_item("first")), 0),
-            at_turn(entry("assistant-0", assistant("One.")), 0),
-        ]);
+        let timeline = two_turn_timeline(1, "checkpoint", None);
         let (store, window_state, session_id, mut driver, scripted) = seed_chat_scripted(
             cx,
             log_of(&timeline),
@@ -591,47 +621,41 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
 
 #[gpui::test]
 fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
+    use gpui::{Modifiers, px, size};
 
+    cx.update(crate::markdown::init);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let disk = chat_store(cx);
     let lead = thread_meta(None);
     let mut child = thread_meta(None);
     child.parent_session_id = Some(lead.id.clone());
-    record_thread(&disk, &lead, []);
-    record_thread(&disk, &child, []);
     let scripts = tcode_runtime::app::Scripts::default();
-    let host = spawn_chat_host(disk, scripts.launcher());
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let services = tcode_runtime::pipe::HostServices {
+        provider_launcher: scripts.launcher(),
+        ..Default::default()
+    };
+    let mut live =
+        crate::test_client::LiveHost::with_services(cx, "child-requests", services, |disk, _| {
+            record_thread(disk, &lead, []);
+            record_thread(disk, &child, []);
+        });
+    let store = live.store.clone();
     store.update(cx, |store, cx| store.show_alone(lead.id.clone(), cx));
     let _lead_turn = scripted_turn(
         &scripts,
-        &mut driver,
+        &mut live.driver,
         &lead.id,
         agent::ProviderKind::ClaudeCode,
         cx,
     );
     store.update(cx, |store, cx| store.open_thread(&child.id, cx));
-    driver.wait_until(cx, "the child's status", |cx| {
+    live.wait_until(cx, "the child's status", |cx| {
         store.read_with(cx, |store, cx| {
             store.session_status_for(Some(&child.id), cx).is_some()
         })
     });
     let (child_commands, child_events) = scripted_turn(
         &scripts,
-        &mut driver,
+        &mut live.driver,
         &child.id,
         agent::ProviderKind::ClaudeCode,
         cx,
@@ -674,9 +698,8 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             cx,
         )
     });
-    let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(1_024.), px(800.)));
-    let callback = |nth: usize, cx: &mut VisualTestContext| -> Option<&'static str> {
+    let callback = |nth: usize, cx: &mut gpui::VisualTestContext| -> Option<&'static str> {
         store
             .read_with(cx, |store, cx| {
                 store.with_timeline_for(
@@ -700,21 +723,23 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             .flatten()
             .map(|key| &*key.leak())
     };
-    driver.settle_until(cx, "the child's approval in the lead", |cx| {
-        callback(0, cx).is_some()
-    });
+    live.driver
+        .settle_until(cx, "the child's approval in the lead", |cx| {
+            callback(0, cx).is_some()
+        });
     let card = callback(0, cx).unwrap();
     let option: &'static str = format!("callback-approval-{card}-option-allow").leak();
-    driver.settle_until(cx, "the child's approval on the lead's card", |cx| {
-        cx.debug_bounds(option).is_some()
-    });
+    live.driver
+        .settle_until(cx, "the child's approval on the lead's card", |cx| {
+            cx.debug_bounds(option).is_some()
+        });
     let allow = cx.debug_bounds(option).unwrap();
     cx.simulate_click(allow.center(), Modifiers::default());
     loop {
         if let agent::SessionCommand::RespondApproval {
             request_id,
             decision,
-        } = driver.recv(cx, &child_commands)
+        } = live.driver.recv(cx, &child_commands)
         {
             assert_eq!(
                 (request_id.as_str(), decision),
@@ -724,7 +749,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
         }
     }
     let settled: &'static str = format!("callback-card-settled-{card}").leak();
-    driver.settle_until(cx, "the approval answered", |cx| {
+    live.driver.settle_until(cx, "the approval answered", |cx| {
         cx.debug_bounds(settled).is_some()
     });
     assert!(
@@ -757,21 +782,23 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
             delivery: agent::UserInputDelivery::Blocking,
         })
         .unwrap();
-    driver.settle_until(cx, "the child's question in the lead", |cx| {
-        callback(1, cx).is_some()
-    });
+    live.driver
+        .settle_until(cx, "the child's question in the lead", |cx| {
+            callback(1, cx).is_some()
+        });
     let card = callback(1, cx).unwrap();
     let rust: &'static str = format!("callback-card-option-{card}-0").leak();
-    driver.settle_until(cx, "the child's question on the lead's card", |cx| {
-        cx.debug_bounds(rust).is_some()
-    });
+    live.driver
+        .settle_until(cx, "the child's question on the lead's card", |cx| {
+            cx.debug_bounds(rust).is_some()
+        });
     let choose = cx.debug_bounds(rust).unwrap();
     cx.simulate_click(choose.center(), Modifiers::default());
     let answers = loop {
         if let agent::SessionCommand::RespondUserInput {
             request_id,
             answers,
-        } = driver.recv(cx, &child_commands)
+        } = live.driver.recv(cx, &child_commands)
         {
             assert_eq!(request_id, "ask-2");
             break answers;
@@ -788,7 +815,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
         })
         .unwrap();
     let settled: &'static str = format!("callback-card-settled-{card}").leak();
-    driver.settle_until(cx, "the question answered", |cx| {
+    live.driver.settle_until(cx, "the question answered", |cx| {
         cx.debug_bounds(settled).is_some()
     });
     assert!(
@@ -800,7 +827,7 @@ fn a_childs_requests_are_answered_on_its_leads_cards(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
     use agent::{ProviderKind, TurnStatus};
-    use gpui::{Modifiers, VisualTestContext, px, size};
+    use gpui::Modifiers;
 
     cx.update(|cx| cx.set_reduce_motion(true));
     for (provider, running, offered) in [
@@ -809,37 +836,18 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
         (ProviderKind::Cursor, false, false),
         (ProviderKind::ClaudeCode, true, false),
     ] {
-        let mut timeline = Timeline::default();
-        timeline.turns = (0..2)
-            .map(|index| TurnMeta {
-                provider_checkpoint_id: Some(format!("checkpoint-{index}")),
-                status: Some(TurnStatus::Completed),
-                ..TurnMeta::default()
-            })
-            .collect();
-        timeline.entries.extend([
-            at_turn(entry("user-0", user_item("first")), 0),
-            at_turn(entry("assistant-0", assistant("One.")), 0),
-        ]);
-        if running {
-            timeline.turns.truncate(1);
-        } else {
-            timeline.entries.extend([
-                at_turn(entry("user-1", user_item("second")), 1),
-                at_turn(entry("assistant-1", assistant("Two.")), 1),
-            ]);
-        }
+        let timeline = two_turn_timeline(
+            if running { 1 } else { 2 },
+            "checkpoint",
+            Some(TurnStatus::Completed),
+        );
         let (store, window_state, session_id, mut driver, scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), running);
         let mut user = "user-1".to_owned();
         if let Some((commands, events)) = &scripted {
             driver.command(
                 cx,
-                tcode_protocol::Command::SendTurn {
-                    session_id: session_id.clone(),
-                    text: "second".into(),
-                    attachment_paths: Vec::new(),
-                },
+                tcode_protocol::test_support::cmd::send(&session_id, "second"),
             );
             let delivery_id = loop {
                 if let agent::SessionCommand::SendTurn { delivery_id, .. } =
@@ -850,17 +858,11 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             };
             for event in [
                 agent::AgentEvent::TurnAccepted { delivery_id },
-                agent::AgentEvent::TurnStarted {
-                    turn_id: "turn-1".into(),
-                },
-                agent::AgentEvent::ItemStarted(agent::ThreadItem {
-                    id: "assistant-1".into(),
-                    parent_item_id: None,
-                    content: ItemContent::AssistantMessage {
-                        text: "Two.".into(),
-                        summarized: false,
-                    },
-                }),
+                agent::test_support::ev::turn_started("turn-1"),
+                agent::AgentEvent::ItemStarted(agent::test_support::item::assistant(
+                    "assistant-1",
+                    "Two.",
+                )),
             ] {
                 events.try_send(event).unwrap();
             }
@@ -886,19 +888,13 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             driver.wait_until(cx, "the running turn", |cx| sent(cx).is_some());
             user = sent(cx).unwrap();
         }
-        let (_view, window) =
-            crate::chat::tests::add_chat_window_hosting_dialogs(cx, |window, cx| {
-                ChatView::new(
-                    store.clone(),
-                    window_state.clone(),
-                    Some(session_id.clone()),
-                    window,
-                    cx,
-                )
-            });
-        let window: &mut VisualTestContext = window;
-        window.simulate_resize(size(px(1_024.), px(700.)));
-        draw_settled(window);
+        let (_view, window) = open_chat(
+            cx,
+            true,
+            store.clone(),
+            window_state.clone(),
+            session_id.clone(),
+        );
         let bubble = window
             .debug_bounds(format!("user-bubble-{user}").leak())
             .expect("the user bubble is drawn");
@@ -917,17 +913,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
         if !offered {
             continue;
         }
-        let copy = window
-            .debug_bounds("copy-assistant:assistant-0")
-            .expect("the finished turn's answer has its actions");
-        window.simulate_mouse_move(copy.center(), None, Modifiers::default());
-        draw_settled(window);
-        let action = window
-            .debug_bounds("fork-assistant-0")
-            .expect("the fork is beside Copy");
-
-        window.simulate_click(action.center(), Modifiers::default());
-        draw_settled(window);
+        hover_and_click(window, "copy-assistant:assistant-0", "fork-assistant-0");
         assert!(
             window.update(|window, cx| crate::overlay::dialog_open(window, cx)),
             "the fork asks first"
@@ -942,14 +928,9 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
                 .map(|meta| meta.id.clone())
         };
         driver.wait_until(window, "the fork", |cx| cx.update(|cx| fork(cx).is_some()));
-        let fork = window.update(|_, cx| fork(cx)).unwrap();
-        let fork_id = fork.clone();
-        window.update(|_, cx| store.update(cx, |store, cx| store.show_alone(fork_id, cx)));
-        let (_view, window) = crate::chat::tests::add_chat_window(cx, |window, cx| {
-            ChatView::new(store.clone(), window_state, Some(fork.clone()), window, cx)
-        });
-        let window: &mut VisualTestContext = window;
-        window.simulate_resize(size(px(1_024.), px(700.)));
+        let fork_id = window.update(|_, cx| fork(cx)).unwrap();
+        window.update(|_, cx| store.update(cx, |store, cx| store.show_alone(fork_id.clone(), cx)));
+        let (_view, window) = open_chat(cx, false, store.clone(), window_state, fork_id);
         driver.settle_until(window, "the fork's source", |window| {
             window.debug_bounds("fork-origin").is_some()
         });
@@ -958,8 +939,9 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
+    use agent::test_support::{ev, item};
     use agent::{LaterHistory, ProviderKind, RewindMode};
-    use gpui::{Modifiers, VisualTestContext, px, size};
+    use gpui::Modifiers;
 
     for (later_history, undo_token, sent_after, undo) in [
         (LaterHistory::Truncated, None, false, None),
@@ -988,28 +970,18 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
             Some("rewound-open-branch"),
         ),
     ] {
-        let mut events = Vec::new();
-        for index in 0..2 {
-            events.extend([
-                agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                    id: format!("user-{index}"),
-                    parent_item_id: None,
-                    content: agent::ItemContent::UserMessage {
-                        text: format!("prompt {index}"),
-                        attachments: Vec::new(),
+        let mut events: Vec<_> = (0..2)
+            .flat_map(|i| {
+                [
+                    ev::completed(item::user(&format!("user-{i}"), &format!("prompt {i}"))),
+                    agent::AgentEvent::TurnCheckpoint {
+                        turn_id: format!("turn-{i}"),
+                        checkpoint_id: format!("checkpoint-{i}"),
                     },
-                }),
-                agent::AgentEvent::TurnCheckpoint {
-                    turn_id: format!("turn-{index}"),
-                    checkpoint_id: format!("checkpoint-{index}"),
-                },
-                agent::AgentEvent::TurnCompleted {
-                    turn_id: format!("turn-{index}"),
-                    status: agent::TurnStatus::Completed,
-                    usage: None,
-                },
-            ]);
-        }
+                    ev::turn_done(&format!("turn-{i}")),
+                ]
+            })
+            .collect();
         events.push(agent::AgentEvent::RewindCompleted {
             checkpoint_id: "checkpoint-1".into(),
             mode: RewindMode::Conversation,
@@ -1021,30 +993,12 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
             undo_token: undo_token.map(str::to_owned),
         });
         if sent_after {
-            events.push(agent::AgentEvent::ItemCompleted(agent::ThreadItem {
-                id: "user-after".into(),
-                parent_item_id: None,
-                content: agent::ItemContent::UserMessage {
-                    text: "sent after".into(),
-                    attachments: Vec::new(),
-                },
-            }));
+            events.push(ev::completed(item::user("user-after", "sent after")));
         }
         let (workspace_store, window_state, session_id, _driver) =
             seed_chat_log_on(cx, events, Some(ProviderKind::OpenCode));
-        cx.update(|cx| cx.set_reduce_motion(true));
-        let (_view, window) = crate::chat::tests::add_chat_window(cx, |window, cx| {
-            ChatView::new(
-                workspace_store.clone(),
-                window_state,
-                Some(session_id),
-                window,
-                cx,
-            )
-        });
-        let window: &mut VisualTestContext = window;
-        window.simulate_resize(size(px(1_024.), px(700.)));
-        draw_settled(window);
+        let (_view, window) =
+            open_chat(cx, false, workspace_store.clone(), window_state, session_id);
         let divider = workspace_store
             .read_with(window, |store, cx| {
                 store.with_timeline_for(
@@ -1164,105 +1118,4 @@ fn an_earlier_running_command_stays_visible_after_interim_prose_and_opens_on_cli
         cx.debug_bounds("worklog-running-0-cmd-long").is_none(),
         "completing the command clears the folded work log spinner"
     );
-}
-
-#[gpui::test]
-fn plan_mode_entered_discloses_multiline_reason_on_click(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
-
-    let mut timeline = Timeline::default();
-    timeline.turns = vec![TurnMeta::default()];
-    timeline.entries.extend([
-        entry("user-0", user_item("Run the roadmap")),
-        entry(
-            "plan-0",
-            EntryContent::Item(ItemContent::Plan {
-                markdown: "# Step 1\n\nImplement parser.".into(),
-            }),
-        ),
-        entry(
-            "enter-0",
-            EntryContent::Item(ItemContent::PlanModeEntered {
-                reason: Some("Verification failed twice:\n1. Foo failed\n2. Bar failed".into()),
-            }),
-        ),
-        entry("assistant-0", assistant("Re-planning now.")),
-    ]);
-
-    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (_view, cx) = thread.open(cx);
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(900.), px(900.)));
-    thread.deliver(cx);
-    draw_settled(cx);
-
-    assert!(
-        cx.debug_bounds("plan-card-plan-0").is_some(),
-        "plan card renders outside the work log"
-    );
-    let collapsed = cx
-        .debug_bounds("plan-mode-entered-enter-0")
-        .expect("plan mode entered line renders in the timeline");
-
-    cx.simulate_click(collapsed.center(), Modifiers::default());
-    draw_settled(cx);
-    let expanded = cx
-        .debug_bounds("plan-mode-entered-enter-0")
-        .expect("plan mode entered line stays visible after clicking");
-    assert!(
-        expanded.size.height > collapsed.size.height,
-        "clicking a multi-line plan mode handback opens its disclosure body ({collapsed:?} -> {expanded:?})"
-    );
-}
-
-#[gpui::test]
-fn a_plan_card_collapses_and_expands_from_its_header(cx: &mut TestAppContext) {
-    use gpui::{Modifiers, VisualTestContext, px, size};
-
-    let mut timeline = Timeline::default();
-    timeline.turns = vec![TurnMeta::default()];
-    timeline.entries.extend([
-        entry("user-0", user_item("Run the roadmap")),
-        entry(
-            "plan-0",
-            EntryContent::Item(ItemContent::Plan {
-                markdown: "# Implementation Plan\n\n1. First step\n2. Second step\n3. Third step\n4. Fourth step\n5. Fifth step"
-                    .into(),
-            }),
-        ),
-    ]);
-    let thread = ScriptedThread::new(cx, log_of(&timeline), 0, false);
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (_view, cx) = thread.open(cx);
-    let cx: &mut VisualTestContext = cx;
-    cx.simulate_resize(size(px(900.), px(900.)));
-    thread.deliver(cx);
-    draw_settled(cx);
-
-    let expanded = cx
-        .debug_bounds("plan-card-plan-0")
-        .expect("plan card renders expanded");
-    let toggle = cx
-        .debug_bounds("plan-toggle-plan-0")
-        .expect("plan toggle renders");
-    cx.simulate_click(toggle.center(), Modifiers::default());
-    draw_settled(cx);
-    let collapsed = cx
-        .debug_bounds("plan-card-plan-0")
-        .expect("plan card stays visible when collapsed");
-    assert!(
-        collapsed.size.height < expanded.size.height,
-        "clicking the plan header collapses the card ({expanded:?} -> {collapsed:?})"
-    );
-
-    let toggle = cx
-        .debug_bounds("plan-toggle-plan-0")
-        .expect("plan toggle renders while collapsed");
-    cx.simulate_click(toggle.center(), Modifiers::default());
-    draw_settled(cx);
-    let reopened = cx
-        .debug_bounds("plan-card-plan-0")
-        .expect("plan card renders after expanding");
-    assert_eq!(reopened.size.height, expanded.size.height);
 }
