@@ -49,14 +49,13 @@ pub(crate) async fn serve(
 }
 
 async fn connect_failed(mut send: SendStream, reason: &str) -> io::Result<()> {
-    wire::write_line(
+    wire::finish_line(
         &mut send,
         &HostLine::ConnectFailed {
             reason: reason.into(),
         },
     )
-    .await?;
-    send.finish().map_err(io::Error::other)
+    .await
 }
 
 async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(

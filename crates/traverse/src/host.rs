@@ -29,8 +29,8 @@ use crate::{
         JoiningDevice, JoiningMachine, MAX_GROUP_LINE, Membership, Roster,
     },
     identity::{
-        DEVICE_FILE, DeviceGrant, DeviceRecord, HostIdentity, SpaceRecord, existing_device,
-        now_unix,
+        DEVICE_FILE, DeviceGrant, DeviceRecord, HostIdentity, SpaceRecord, constant_time_eq,
+        existing_device, now_unix,
     },
     lan,
     manifest::{Manifest, ManifestLoader, ManifestSource, live},
@@ -98,6 +98,35 @@ struct ActiveInvitation {
     failures: u8,
 }
 
+struct Broadcaster<T>(Mutex<Vec<async_channel::Sender<T>>>);
+
+impl<T: Clone> Broadcaster<T> {
+    fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+
+    fn subscribe(&self) -> async_channel::Receiver<T> {
+        let (sender, receiver) = async_channel::unbounded();
+        self.0.lock().unwrap().push(sender);
+        receiver
+    }
+
+    fn send(&self, value: &T) {
+        self.0
+            .lock()
+            .unwrap()
+            .retain(|listener| listener.try_send(value.clone()).is_ok());
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.lock().unwrap().is_empty()
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
 struct State {
     identity: HostIdentity,
     invitation: Option<ActiveInvitation>,
@@ -111,18 +140,18 @@ struct Shared {
     state: Mutex<State>,
     relays: RelayMap,
     manifests: tokio::sync::Mutex<Vec<Option<Arc<Manifest>>>>,
-    listeners: Mutex<Vec<async_channel::Sender<Option<Invitation>>>>,
+    listeners: Broadcaster<Option<Invitation>>,
     expiry: Mutex<Option<tokio::task::AbortHandle>>,
     traverse: Vec<String>,
     loaders: Vec<ManifestLoader>,
     lookup_checks: Arc<live::LookupChecks>,
     status_changed: Arc<tokio::sync::Notify>,
-    status_listeners: Mutex<Vec<async_channel::Sender<Vec<TraverseSourceStatus>>>>,
+    status_listeners: Broadcaster<Vec<TraverseSourceStatus>>,
     allow_pairing: bool,
     data_dir: PathBuf,
     group_wake: Arc<tokio::sync::Notify>,
     hosting_changed: Arc<tokio::sync::Notify>,
-    hosting_listeners: Mutex<Vec<async_channel::Sender<HostingState>>>,
+    hosting_listeners: Broadcaster<HostingState>,
     outbound: Mutex<HashMap<String, Connection>>,
     #[cfg(feature = "ssh")]
     ssh: Mutex<Option<crate::ssh::Server>>,
@@ -219,18 +248,18 @@ impl TraverseHost {
                 }),
                 relays,
                 manifests: tokio::sync::Mutex::new(manifests),
-                listeners: Mutex::new(Vec::new()),
+                listeners: Broadcaster::new(),
                 expiry: Mutex::new(None),
                 traverse,
                 loaders,
                 lookup_checks,
                 status_changed,
-                status_listeners: Mutex::new(Vec::new()),
+                status_listeners: Broadcaster::new(),
                 allow_pairing: config.pairing_enabled,
                 data_dir: config.data_dir.clone(),
                 group_wake: Arc::new(tokio::sync::Notify::new()),
                 hosting_changed: Arc::new(tokio::sync::Notify::new()),
-                hosting_listeners: Mutex::new(Vec::new()),
+                hosting_listeners: Broadcaster::new(),
                 outbound: Mutex::new(HashMap::new()),
                 #[cfg(feature = "ssh")]
                 ssh: Mutex::new(None),
@@ -307,9 +336,7 @@ impl TraverseHost {
     }
 
     pub fn invitation_events(&self) -> async_channel::Receiver<Option<Invitation>> {
-        let (sender, receiver) = async_channel::unbounded();
-        self.shared.listeners.lock().unwrap().push(sender);
-        receiver
+        self.shared.listeners.subscribe()
     }
 
     pub fn pairing_enabled(&self) -> bool {
@@ -329,9 +356,7 @@ impl TraverseHost {
     }
 
     pub fn traverse_events(&self) -> async_channel::Receiver<Vec<TraverseSourceStatus>> {
-        let (sender, receiver) = async_channel::unbounded();
-        self.shared.status_listeners.lock().unwrap().push(sender);
-        receiver
+        self.shared.status_listeners.subscribe()
     }
 
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, ProtocolError> {
@@ -339,7 +364,7 @@ impl TraverseHost {
     }
 
     pub fn hosting_events(&self) -> async_channel::Receiver<HostingState> {
-        self.shared.hosting_events()
+        self.shared.hosting_listeners.subscribe()
     }
 
     pub fn hosting_handle(&self) -> HostingHandle {
@@ -348,7 +373,7 @@ impl TraverseHost {
 
     pub fn shutdown(self) {
         drop(self.advertisement);
-        self.shared.hosting_listeners.lock().unwrap().clear();
+        self.shared.hosting_listeners.clear();
         let router = self.router;
         let tasks = self.shared.tasks.clone();
         block_on(async move {
@@ -431,11 +456,7 @@ async fn watch_status(shared: std::sync::Weak<Shared>) {
         };
         let status = shared.traverse_status();
         if last.as_ref() != Some(&status) {
-            shared
-                .status_listeners
-                .lock()
-                .unwrap()
-                .retain(|listener| listener.try_send(status.clone()).is_ok());
+            shared.status_listeners.send(&status);
             last = Some(status);
         }
     }
@@ -482,7 +503,7 @@ async fn watch_hosting(shared: std::sync::Weak<Shared>) {
         let Some(shared) = shared.upgrade() else {
             return;
         };
-        if shared.hosting_listeners.lock().unwrap().is_empty() {
+        if shared.hosting_listeners.is_empty() {
             last = None;
             continue;
         }
@@ -492,11 +513,7 @@ async fn watch_hosting(shared: std::sync::Weak<Shared>) {
         if last.as_ref().is_some_and(|last| same_hosting(last, &state)) {
             continue;
         }
-        shared
-            .hosting_listeners
-            .lock()
-            .unwrap()
-            .retain(|listener| listener.try_send(state.clone()).is_ok());
+        shared.hosting_listeners.send(&state);
         last = Some(state);
     }
 }
@@ -644,22 +661,13 @@ impl Shared {
     }
 
     fn notify(&self, invitation: Option<Invitation>) {
-        self.listeners
-            .lock()
-            .unwrap()
-            .retain(|listener| listener.try_send(invitation.clone()).is_ok());
+        self.listeners.send(&invitation);
         self.hosting_changed.notify_one();
     }
 
     fn revise(&self, identity: &mut HostIdentity) {
         identity.policy_revision += 1;
         self.hosting_changed.notify_one();
-    }
-
-    fn hosting_events(&self) -> async_channel::Receiver<HostingState> {
-        let (sender, receiver) = async_channel::unbounded();
-        self.hosting_listeners.lock().unwrap().push(sender);
-        receiver
     }
 
     fn current_invitation(
@@ -1094,11 +1102,10 @@ impl Shared {
         device: &DeviceClaim,
         space: Option<&str>,
     ) -> HostLine {
+        let reject = |reason| HostLine::PairRejected { reason };
         let mut state = self.state.lock().unwrap();
         if !self.allow_pairing || !state.identity.pairing_enabled {
-            return HostLine::PairRejected {
-                reason: PairRejection::Disabled,
-            };
+            return reject(PairRejection::Disabled);
         }
         if let Some(space_id) = space {
             let Some(index) = state
@@ -1107,20 +1114,14 @@ impl Shared {
                 .iter()
                 .position(|space| space.id == space_id)
             else {
-                return HostLine::PairRejected {
-                    reason: PairRejection::SpaceUnavailable,
-                };
+                return reject(PairRejection::SpaceUnavailable);
             };
             let space = &state.identity.spaces[index];
             if !space.link_enabled || space.link_failures >= MAX_PAIRING_FAILURES {
-                return HostLine::PairRejected {
-                    reason: PairRejection::SpaceUnavailable,
-                };
+                return reject(PairRejection::SpaceUnavailable);
             }
             if state.identity.is_paired(&remote) {
-                return HostLine::PairRejected {
-                    reason: PairRejection::AlreadyMember,
-                };
+                return reject(PairRejection::AlreadyMember);
             }
             if !constant_time_eq(space.secret.as_bytes(), secret.as_bytes()) {
                 if let Err(error) = self.mutate_identity(&mut state, |identity| {
@@ -1128,13 +1129,9 @@ impl Shared {
                     Ok(())
                 }) {
                     log::error!("could not record the space link failure: {error}");
-                    return HostLine::PairRejected {
-                        reason: PairRejection::Busy,
-                    };
+                    return reject(PairRejection::Busy);
                 }
-                return HostLine::PairRejected {
-                    reason: PairRejection::Invalid,
-                };
+                return reject(PairRejection::Invalid);
             }
             let space_name = space.name.clone();
             let (name, platform) = device.normalized();
@@ -1149,9 +1146,7 @@ impl Shared {
                 Ok(())
             }) {
                 log::error!("could not record the space member: {error}");
-                return HostLine::PairRejected {
-                    reason: PairRejection::Busy,
-                };
+                return reject(PairRejection::Busy);
             }
             return HostLine::Paired {
                 host_name: state.identity.host_name.clone(),
@@ -1160,9 +1155,7 @@ impl Shared {
             };
         }
         if !self.take_invitation(&mut state, secret) {
-            return HostLine::PairRejected {
-                reason: PairRejection::Invalid,
-            };
+            return reject(PairRejection::Invalid);
         }
         let (name, platform) = device.normalized();
         let previous = state.identity.clone();
@@ -1170,9 +1163,7 @@ impl Shared {
         self.introduce(&mut state.identity, &remote.to_string());
         if let Err(error) = self.commit(&mut state, previous) {
             log::error!("could not record the paired device: {error}");
-            return HostLine::PairRejected {
-                reason: PairRejection::Busy,
-            };
+            return reject(PairRejection::Busy);
         }
         HostLine::Paired {
             host_name: state.identity.host_name.clone(),
@@ -1620,20 +1611,21 @@ impl Shared {
                     return Err(missing("machine"));
                 }
             }
-            GroupAction::SetAcceptThreads(accept) => {
+            GroupAction::SetAcceptThreads(_)
+            | GroupAction::SetAcceptProjects(_)
+            | GroupAction::SetDeviceAccess(_) => {
                 state.identity.group.as_ref().ok_or_else(no_group)?;
-                state.identity.accept_threads = accept;
-                switched = true;
-            }
-            GroupAction::SetAcceptProjects(accept) => {
-                state.identity.group.as_ref().ok_or_else(no_group)?;
-                state.identity.accept_projects = accept;
-                switched = true;
-            }
-            GroupAction::SetDeviceAccess(access) => {
-                state.identity.group.as_ref().ok_or_else(no_group)?;
-                access_changed = state.identity.device_access != access;
-                state.identity.device_access = access;
+                match action {
+                    GroupAction::SetAcceptThreads(accept) => state.identity.accept_threads = accept,
+                    GroupAction::SetAcceptProjects(accept) => {
+                        state.identity.accept_projects = accept
+                    }
+                    GroupAction::SetDeviceAccess(access) => {
+                        access_changed = state.identity.device_access != access;
+                        state.identity.device_access = access;
+                    }
+                    _ => unreachable!(),
+                }
                 switched = true;
             }
             GroupAction::Join { .. } | GroupAction::Leave => unreachable!(),
@@ -1832,8 +1824,7 @@ impl Shared {
                 .await
                 .map_err(|error| io::Error::other(format!("{error:#}")))?;
             let (mut send, recv) = connection.open_bi().await.map_err(io::Error::other)?;
-            wire::write_line(&mut send, line).await?;
-            send.finish().map_err(io::Error::other)?;
+            wire::finish_line(&mut send, line).await?;
             let mut reader = wire::reader(recv);
             let reply = wire::read_control_within::<GroupLine>(&mut reader, MAX_GROUP_LINE).await;
             let hints = connection_hints(&connection);
@@ -2016,23 +2007,16 @@ impl Shared {
     }
 
     fn accept_sync(&self, remote: &str, theirs: GroupState, hints: Hints) -> GroupLine {
+        let rejected = |reason| GroupLine::Rejected { reason };
         let mut state = self.state.lock().unwrap();
         let Some(group) = &state.identity.group else {
-            return GroupLine::Rejected {
-                reason: GroupRejection::NotMember,
-            };
+            return rejected(GroupRejection::NotMember);
         };
         if theirs.id != group.state.id {
-            return GroupLine::Rejected {
-                reason: GroupRejection::NotMember,
-            };
+            return rejected(GroupRejection::NotMember);
         }
         match group.state.machine(remote) {
-            None => {
-                return GroupLine::Rejected {
-                    reason: GroupRejection::NotMember,
-                };
-            }
+            None => return rejected(GroupRejection::NotMember),
             Some(machine) if !machine.entry.is_member() => {
                 return GroupLine::Sync {
                     state: GroupState {
@@ -2046,17 +2030,13 @@ impl Shared {
         }
         if let Err(error) = self.absorb(&mut state, remote, theirs, hints) {
             log::error!("could not record the group state from {remote}: {error}");
-            return GroupLine::Rejected {
-                reason: GroupRejection::Busy,
-            };
+            return rejected(GroupRejection::Busy);
         }
         match &state.identity.group {
             Some(group) => GroupLine::Sync {
                 state: group.state.clone(),
             },
-            None => GroupLine::Rejected {
-                reason: GroupRejection::NotMember,
-            },
+            None => rejected(GroupRejection::NotMember),
         }
     }
 }
@@ -2196,13 +2176,6 @@ fn on_own_network(ip: std::net::IpAddr) -> bool {
     }
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 macro_rules! impl_debug_handler {
     ($($name:ident)*) => {
         $(
@@ -2224,71 +2197,81 @@ async fn finish_control_bi<T: serde::Serialize>(
     mut send: SendStream,
     reply: &T,
 ) -> Result<(), AcceptError> {
-    wire::write_line(&mut send, reply).await?;
-    send.finish()?;
+    wire::finish_line(&mut send, reply).await?;
     let _ = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.closed()).await;
     connection.close(0_u32.into(), b"done");
     Ok(())
 }
 
+async fn accept_control_bi<T: serde::de::DeserializeOwned, R: serde::Serialize>(
+    connection: &Connection,
+    label: &str,
+    max: usize,
+    handle: impl FnOnce(T) -> R,
+) -> Result<(), AcceptError> {
+    let (send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
+        .await
+        .map_err(|_| AcceptError::from_err(timed_out(label)))??;
+    let mut reader = wire::reader(recv);
+    let line = match wire::read_control_within::<T>(&mut reader, max).await {
+        Ok(line) => line,
+        Err(error) => {
+            connection.close(2_u32.into(), b"protocol");
+            return Err(AcceptError::from_err(error));
+        }
+    };
+    finish_control_bi(connection, send, &handle(line)).await
+}
+
 impl ProtocolHandler for PairHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id();
-        let (send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
-            .await
-            .map_err(|_| AcceptError::from_err(timed_out("pairing stream")))??;
-        let mut reader = wire::reader(recv);
-        let reply = match wire::read_control::<ClientLine>(&mut reader).await {
-            Ok(ClientLine::Pair {
-                secret,
-                device,
-                space,
-            }) if device.is_valid()
-                && space
-                    .as_deref()
-                    .is_none_or(tcode_client::pairing::valid_space_id) =>
-            {
-                self.0.pair(remote, &secret, &device, space.as_deref())
-            }
-            Ok(_) => HostLine::Refused {
-                reason: "expected a pair line".into(),
+        accept_control_bi(
+            &connection,
+            "pairing stream",
+            wire::MAX_CONTROL_LINE,
+            |line: ClientLine| match line {
+                ClientLine::Pair {
+                    secret,
+                    device,
+                    space,
+                } if device.is_valid()
+                    && space
+                        .as_deref()
+                        .is_none_or(tcode_client::pairing::valid_space_id) =>
+                {
+                    self.0.pair(remote, &secret, &device, space.as_deref())
+                }
+                _ => HostLine::Refused {
+                    reason: "expected a pair line".into(),
+                },
             },
-            Err(error) => {
-                connection.close(2_u32.into(), b"protocol");
-                return Err(AcceptError::from_err(error));
-            }
-        };
-        finish_control_bi(&connection, send, &reply).await
+        )
+        .await
     }
 }
 
 impl ProtocolHandler for GroupHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let remote = connection.remote_id().to_string();
-        let (send, recv) = tokio::time::timeout(wire::CONTROL_TIMEOUT, connection.accept_bi())
-            .await
-            .map_err(|_| AcceptError::from_err(timed_out("group stream")))??;
-        let mut reader = wire::reader(recv);
-        let line = match wire::read_control_within::<GroupLine>(&mut reader, MAX_GROUP_LINE).await {
-            Ok(line) => line,
-            Err(error) => {
-                connection.close(2_u32.into(), b"protocol");
-                return Err(AcceptError::from_err(error));
-            }
-        };
         let hints = connection_hints(&connection);
-        let reply = match line {
-            GroupLine::Join {
-                group,
-                secret,
-                machine,
-            } => self.0.accept_join(&remote, &group, &secret, machine, hints),
-            GroupLine::Sync { state } => self.0.accept_sync(&remote, state, hints),
-            _ => GroupLine::Rejected {
-                reason: GroupRejection::NotMember,
+        accept_control_bi(
+            &connection,
+            "group stream",
+            MAX_GROUP_LINE,
+            |line: GroupLine| match line {
+                GroupLine::Join {
+                    group,
+                    secret,
+                    machine,
+                } => self.0.accept_join(&remote, &group, &secret, machine, hints),
+                GroupLine::Sync { state } => self.0.accept_sync(&remote, state, hints),
+                _ => GroupLine::Rejected {
+                    reason: GroupRejection::NotMember,
+                },
             },
-        };
-        finish_control_bi(&connection, send, &reply).await
+        )
+        .await
     }
 }
 
@@ -2444,15 +2427,13 @@ impl StreamTask {
                 device,
             } => {
                 if protocol_version != tcode_protocol::PROTOCOL_VERSION {
-                    wire::write_line(
+                    return wire::finish_line(
                         &mut send,
                         &HostLine::HelloRejected {
                             reason: HelloRejection::Protocol,
                         },
                     )
-                    .await?;
-                    send.finish()?;
-                    return Ok(());
+                    .await;
                 }
                 if self.hello_done.swap(true, Ordering::AcqRel) {
                     return refuse(send, "one main stream per connection").await;
@@ -2462,9 +2443,8 @@ impl StreamTask {
                 let principal = match self.shared.principal(self.connection.remote_id()) {
                     Ok(principal) => principal,
                     Err(reason) => {
-                        wire::write_line(&mut send, &HostLine::HelloRejected { reason }).await?;
-                        send.finish()?;
-                        return Ok(());
+                        return wire::finish_line(&mut send, &HostLine::HelloRejected { reason })
+                            .await;
                     }
                 };
                 *self.principal.lock().unwrap() = Some(principal.clone());
@@ -2615,7 +2595,7 @@ impl StreamTask {
                             topic: Topic::Hosting,
                             ..
                         }) if full => {
-                            let events = self.shared.hosting_events();
+                            let events = self.shared.hosting_listeners.subscribe();
                             let reply = tcode_protocol::encode_line(&hosting_reply(
                                 id,
                                 self.shared.hosting(HostingAction::State),
@@ -2733,15 +2713,13 @@ pub(crate) fn hosting_event(
 }
 
 async fn refuse(mut send: SendStream, reason: &str) -> io::Result<()> {
-    wire::write_line(
+    wire::finish_line(
         &mut send,
         &HostLine::Refused {
             reason: reason.into(),
         },
     )
-    .await?;
-    send.finish()?;
-    Ok(())
+    .await
 }
 
 fn timed_out(what: &str) -> io::Error {

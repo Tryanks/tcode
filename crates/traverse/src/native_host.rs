@@ -130,20 +130,14 @@ impl NativeClientHost {
     }
 
     fn prefs(&self) -> Result<serde_json::Value, FileFailure> {
-        let read = match fs::read(self.prefs_path()) {
-            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
-                .map_err(io::Error::other)
-                .and_then(|value| {
-                    if value.is_object() {
-                        Ok(value)
-                    } else {
-                        Err(io::Error::new(io::ErrorKind::InvalidData, "not an object"))
-                    }
-                }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(serde_json::json!({})),
-            Err(error) => Err(error),
-        };
-        read.map_err(|error| FileFailure::new(PREFS_FILE, error))
+        crate::identity::read_json_if_present::<serde_json::Value>(&self.prefs_path())
+            .and_then(|value| match value {
+                Some(v) if !v.is_object() => {
+                    Err(io::Error::new(io::ErrorKind::InvalidData, "not an object"))
+                }
+                v => Ok(v.unwrap_or_else(|| serde_json::json!({}))),
+            })
+            .map_err(|error| FileFailure::new(PREFS_FILE, error))
     }
 
     fn update_prefs(&self, update: impl FnOnce(&mut serde_json::Value)) -> Result<(), FileFailure> {
@@ -153,6 +147,12 @@ impl NativeClientHost {
             .map_err(io::Error::other)
             .and_then(|bytes| write_private(&self.data_dir, &self.prefs_path(), &bytes))
             .map_err(|error| FileFailure::new(PREFS_FILE, error))
+    }
+
+    fn finish_hosts(&self, res: io::Result<()>) -> Result<(), FileFailure> {
+        let out = res.map_err(|error| FileFailure::new(HOSTS_FILE, error));
+        self.hosts_changed();
+        out
     }
 }
 
@@ -208,11 +208,7 @@ impl ClientHost for NativeClientHost {
     }
 
     fn outbox_storage(&self, host_id: &str) -> Option<Arc<dyn tcode_client::outbox::Storage>> {
-        let name: String = host_id
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let name = crate::identity::encode_hex(host_id.as_bytes());
         Some(Arc::new(FileOutbox {
             data_dir: self.data_dir.clone(),
             name: format!("outbox-{name}.json"),
@@ -225,10 +221,7 @@ impl ClientHost for NativeClientHost {
     }
 
     fn save_hosts(&self, hosts: &[PairedHost]) -> Result<(), FileFailure> {
-        let saved = crate::hosts::save_hosts(&self.data_dir, hosts)
-            .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        saved
+        self.finish_hosts(crate::hosts::save_hosts(&self.data_dir, hosts))
     }
 
     fn saved_hosts_changes(&self) -> Option<async_channel::Receiver<()>> {
@@ -236,21 +229,15 @@ impl ClientHost for NativeClientHost {
     }
 
     fn remember_host(&self, host: PairedHost) -> Result<(), FileFailure> {
-        let saved = crate::hosts::update_hosts(&self.data_dir, |hosts| {
+        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
             tcode_client::pairing::remember_host(hosts, host);
-        })
-        .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        saved
+        }))
     }
 
     fn remove_host(&self, host_id: &str) -> Result<(), FileFailure> {
-        let removed = crate::hosts::update_hosts(&self.data_dir, |hosts| {
+        self.finish_hosts(crate::hosts::update_hosts(&self.data_dir, |hosts| {
             hosts.retain(|host| host.host_id != host_id);
-        })
-        .map_err(|error| FileFailure::new(HOSTS_FILE, error));
-        self.hosts_changed();
-        removed
+        }))
     }
 
     fn stamp_connected(&self, host_id: &str, timestamp: u64) {
@@ -546,13 +533,9 @@ struct FileOutbox {
 
 impl tcode_client::outbox::Storage for FileOutbox {
     fn load(&self) -> Result<Vec<tcode_client::outbox::Entry>, tcode_protocol::ProtocolError> {
-        match fs::read(self.data_dir.join(&self.name)) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(tcode_client::outbox::storage_error)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(error) => Err(tcode_client::outbox::storage_error(error)),
-        }
+        crate::identity::read_json_if_present(&self.data_dir.join(&self.name))
+            .map(Option::unwrap_or_default)
+            .map_err(tcode_client::outbox::storage_error)
     }
     fn save(
         &self,

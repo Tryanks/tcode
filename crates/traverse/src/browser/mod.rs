@@ -460,15 +460,16 @@ where
         .and_then(|first| first["protocol_version"].as_u64())
         && received != u64::from(tcode_protocol::PROTOCOL_VERSION)
     {
-        let rejected = serde_json::json!({
-            "type": "hello_rejected",
-            "reason": "protocol",
-            "expected": tcode_protocol::PROTOCOL_VERSION,
-            "received": received
-        });
-        let _ = websocket
-            .send(Message::Text(rejected.to_string().into()))
-            .await;
+        let _ = ws_send_json(
+            &mut websocket,
+            &serde_json::json!({
+                "type": "hello_rejected",
+                "reason": "protocol",
+                "expected": tcode_protocol::PROTOCOL_VERSION,
+                "received": received
+            }),
+        )
+        .await;
         let _ = websocket.close(None).await;
         return Ok(());
     }
@@ -483,10 +484,11 @@ where
             .device_id_for_token(&hello.token)
     });
     let (Some(hello), Some(device)) = (hello, device) else {
-        let rejected = serde_json::json!({"type": "hello_rejected", "reason": "token"});
-        let _ = websocket
-            .send(Message::Text(rejected.to_string().into()))
-            .await;
+        let _ = ws_send_json(
+            &mut websocket,
+            &serde_json::json!({"type": "hello_rejected", "reason": "token"}),
+        )
+        .await;
         let _ = websocket.close(None).await;
         return Ok(());
     };
@@ -518,10 +520,7 @@ where
             "protocol_version": tcode_protocol::PROTOCOL_VERSION,
         })
     };
-    websocket
-        .send(Message::Text(hello_ok.to_string().into()))
-        .await
-        .map_err(io::Error::other)?;
+    ws_send_json(&mut websocket, &hello_ok).await?;
     let _live = Live::new(shared.clone(), device);
     let connection = shared
         .mux
@@ -556,14 +555,7 @@ where
                         break;
                     };
                     if let Some(reply) = answer(&shared, &value, &mut following) {
-                        websocket
-                            .send(Message::Text(
-                                serde_json::to_string(&reply)
-                                    .map_err(io::Error::other)?
-                                    .into(),
-                            ))
-                            .await
-                            .map_err(io::Error::other)?;
+                        ws_send_json(&mut websocket, &reply).await?;
                         continue;
                     }
                     if let Some(key) = value.get("key").and_then(serde_json::Value::as_str) {
@@ -601,14 +593,7 @@ where
                     }
                     follow.last = state.clone();
                     let event = crate::host::hosting_event(None, state);
-                    websocket
-                        .send(Message::Text(
-                            serde_json::to_string(&event)
-                                .map_err(io::Error::other)?
-                                .into(),
-                        ))
-                        .await
-                        .map_err(io::Error::other)?;
+                    ws_send_json(&mut websocket, &event).await?;
                 }
                 Input::Ping => {
                     if unanswered_pings >= 2 {
@@ -635,6 +620,18 @@ where
     };
     connection.to_host.close();
     result
+}
+
+async fn ws_send_json<S, T>(websocket: &mut WebSocketStream<S>, value: &T) -> io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+    T: Serialize,
+{
+    let text = serde_json::to_string(value).map_err(io::Error::other)?;
+    websocket
+        .send(Message::Text(text.into()))
+        .await
+        .map_err(io::Error::other)
 }
 
 fn answer(

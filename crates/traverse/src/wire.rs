@@ -215,6 +215,11 @@ pub async fn write_line<T: Serialize>(send: &mut SendStream, value: &T) -> io::R
     Ok(())
 }
 
+pub(crate) async fn finish_line<T: Serialize>(send: &mut SendStream, value: &T) -> io::Result<()> {
+    write_line(send, value).await?;
+    send.finish().map_err(io::Error::other)
+}
+
 pub struct LineWriter {
     send: SendStream,
     deflate: Compress,

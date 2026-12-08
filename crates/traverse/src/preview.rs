@@ -578,11 +578,7 @@ async fn proxy(browser: TcpStream, connection: &PreviewConnection) -> io::Result
 
 fn origin_form(request: &Request, target: &Url, upgrade: bool) -> String {
     let path = &target[url::Position::BeforePath..url::Position::AfterQuery];
-    let authority = format!(
-        "{}:{}",
-        target.host_str().unwrap(),
-        target.port_or_known_default().unwrap()
-    );
+    let authority = authority(target).unwrap();
     let connection = if upgrade { "Upgrade" } else { "close" };
     let mut head = format!(
         "{} {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: {connection}\r\n",

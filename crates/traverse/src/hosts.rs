@@ -7,11 +7,8 @@ use std::{
 use tcode_client::pairing::{MAX_ADDRS, PairedHost, valid_host_id};
 
 pub fn load_hosts(data_dir: &Path) -> io::Result<Vec<PairedHost>> {
-    let hosts: Vec<PairedHost> = match fs::read(data_dir.join("hosts.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
+    let hosts: Vec<PairedHost> =
+        crate::identity::read_json_if_present(&data_dir.join("hosts.json"))?.unwrap_or_default();
     Ok(hosts
         .into_iter()
         .filter(|host| {

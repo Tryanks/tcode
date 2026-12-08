@@ -23,7 +23,7 @@ use tcode_client::{
     ConnectionFailure, ConnectionState,
     host::{LiveHost, StreamTarget, Transport, Tunnel, TunnelFuture, TunnelOpener},
     outgoing::{Outgoing, OutgoingReceiver, subscription_key},
-    pairing::{MAX_ADDRS, PairInvite, PairedHost},
+    pairing::{PairInvite, PairedHost},
     recovery::{Backoff, Wake},
 };
 use tcode_protocol::PathInfo;
@@ -454,11 +454,7 @@ pub async fn pair(
         client.lookups.reconcile().await;
     }
     result.map(|mut host| {
-        for addr in typed {
-            host.addrs.retain(|known| *known != addr);
-            host.addrs.insert(0, addr);
-        }
-        host.addrs.truncate(MAX_ADDRS);
+        crate::identity::push_addrs(&mut host.addrs, typed);
         host
     })
 }
@@ -480,7 +476,7 @@ async fn pair_exchange(
             .open_bi()
             .await
             .map_err(|error| PairError::Lost(error.to_string()))?;
-        wire::write_line(
+        wire::finish_line(
             &mut send,
             &ClientLine::Pair {
                 secret: invite.secret.clone(),
@@ -490,8 +486,6 @@ async fn pair_exchange(
         )
         .await
         .map_err(|error| PairError::Lost(error.to_string()))?;
-        send.finish()
-            .map_err(|error| PairError::Lost(error.to_string()))?;
         let mut reader = wire::reader(recv);
         match wire::read_control_within::<HostLine>(&mut reader, crate::group::MAX_ROSTER_LINE)
             .await
@@ -988,18 +982,15 @@ fn close_failure(reason: &ConnectionError) -> ConnectionFailure {
 fn learn_addresses(host: &mut PairedHost, connection: &Connection) -> bool {
     let before = (host.addrs.clone(), host.relay.clone());
     let paths = connection.paths();
+    let mut addrs = Vec::new();
     for path in paths.iter() {
         match path.remote_addr() {
-            TransportAddr::Ip(addr) => {
-                let addr = addr.to_string();
-                host.addrs.retain(|known| *known != addr);
-                host.addrs.insert(0, addr);
-            }
+            TransportAddr::Ip(addr) => addrs.push(addr.to_string()),
             TransportAddr::Relay(url) => host.relay = Some(url.to_string()),
             _ => {}
         }
     }
-    host.addrs.truncate(MAX_ADDRS);
+    crate::identity::push_addrs(&mut host.addrs, addrs);
     (host.addrs.clone(), host.relay.clone()) != before
 }
 

@@ -376,11 +376,7 @@ impl GroupState {
         if relay.is_some() {
             machine.relay = relay;
         }
-        for addr in addrs.into_iter().rev() {
-            machine.addrs.retain(|known| *known != addr);
-            machine.addrs.insert(0, addr);
-        }
-        machine.addrs.truncate(MAX_ADDRS);
+        crate::identity::push_addrs(&mut machine.addrs, addrs.into_iter().rev());
         (machine.relay.clone(), machine.addrs.clone()) != before
     }
 

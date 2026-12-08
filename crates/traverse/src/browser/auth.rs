@@ -53,31 +53,25 @@ impl AuthStore {
     pub fn open(data_dir: &Path, host_name: &str) -> io::Result<Self> {
         fs::create_dir_all(data_dir)?;
         let path = data_dir.join("remote.json");
-        match fs::read(&path) {
-            Ok(bytes) => {
-                let mut store: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                store.path = path;
-                if store.host_name != host_name {
-                    store.host_name = host_name.to_owned();
-                    store.save()?;
-                }
-                Ok(store)
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let store = Self {
-                    host_id: Uuid::new_v4(),
-                    host_name: host_name.to_owned(),
-                    devices: Vec::new(),
-                    password: None,
-                    failures: 0,
-                    locked_until: None,
-                    path,
-                };
+        if let Some(mut store) = crate::identity::read_json_if_present::<Self>(&path)? {
+            store.path = path;
+            if store.host_name != host_name {
+                store.host_name = host_name.to_owned();
                 store.save()?;
-                Ok(store)
             }
-            Err(error) => Err(error),
+            return Ok(store);
         }
+        let store = Self {
+            host_id: Uuid::new_v4(),
+            host_name: host_name.to_owned(),
+            devices: Vec::new(),
+            password: None,
+            failures: 0,
+            locked_until: None,
+            path,
+        };
+        store.save()?;
+        Ok(store)
     }
 
     pub fn password_configured(&self) -> bool {
@@ -85,14 +79,10 @@ impl AuthStore {
     }
 
     pub fn password_configured_at(data_dir: &Path) -> io::Result<bool> {
-        match fs::read(data_dir.join("remote.json")) {
-            Ok(bytes) => {
-                let store: Self = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-                Ok(store.password_configured())
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        Ok(
+            crate::identity::read_json_if_present::<Self>(&data_dir.join("remote.json"))?
+                .is_some_and(|store| store.password_configured()),
+        )
     }
 
     fn mutate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> io::Result<R> {
@@ -241,37 +231,10 @@ impl AuthStore {
 }
 
 pub(crate) fn hex_hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    crate::identity::encode_hex(&Sha256::digest(bytes))
 }
 
-fn decode_hex(value: &str) -> Option<Vec<u8>> {
-    if !value.len().is_multiple_of(2) {
-        return None;
-    }
-    let (pairs, _) = value.as_bytes().as_chunks::<2>();
-    pairs
-        .iter()
-        .map(|pair| {
-            let pair = std::str::from_utf8(pair).ok()?;
-            u8::from_str_radix(pair, 16).ok()
-        })
-        .collect()
-}
-
-pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0_u8, |difference, (left, right)| {
-            difference | (left ^ right)
-        })
-        == 0
-}
+pub(crate) use crate::identity::{constant_time_eq, decode_hex_bytes as decode_hex};
 
 #[cfg(test)]
 mod tests {

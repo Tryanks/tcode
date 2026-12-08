@@ -34,8 +34,7 @@ pub(crate) async fn serve(
             let admitted = match mux.open_original(device, principal, target, policy).await {
                 Ok(source) => source,
                 Err(error) => {
-                    wire::write_line(&mut send, &OriginalReply::OriginalFailed { error }).await?;
-                    send.finish()?;
+                    wire::finish_line(&mut send, &OriginalReply::OriginalFailed { error }).await?;
                     return Ok(());
                 }
             };
@@ -51,8 +50,7 @@ pub(crate) async fn serve(
                 write_progress(&mut send, &block).await?;
             }
             if sent != source.metadata.len { return Err(io::Error::other("original ended short")); }
-            wire::write_line(&mut send, &OriginalReply::OriginalComplete).await?;
-            send.finish()?;
+            wire::finish_line(&mut send, &OriginalReply::OriginalComplete).await?;
             if send.stopped().await.map_err(io::Error::other)?.is_some() {
                 return Err(io::Error::other("original cancelled"));
             }
@@ -107,11 +105,10 @@ pub(crate) async fn open(
         .await
         .map_err(error)?;
     let mut reader = wire::reader(recv);
-    let line = wire::read_line(&mut reader, wire::MAX_CONTROL_LINE)
+    let metadata = match wire::read_first(&mut reader, wire::MAX_CONTROL_LINE)
         .await
         .map_err(error)?
-        .ok_or_else(|| error("original ended before metadata"))?;
-    let metadata = match serde_json::from_str(&line).map_err(error)? {
+    {
         OriginalReply::OriginalReady {
             len,
             mime,

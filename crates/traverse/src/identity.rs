@@ -411,10 +411,9 @@ impl DeviceIdentity {
 pub fn existing_device(
     data_dir: &Path,
 ) -> io::Result<Option<(EndpointId, crate::wire::DeviceClaim)>> {
-    let Some(bytes) = read_if_present(&data_dir.join(DEVICE_FILE))? else {
+    let Some(file) = read_json_if_present::<DeviceFile>(&data_dir.join(DEVICE_FILE))? else {
         return Ok(None);
     };
-    let file: DeviceFile = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let id = parse_secret_key(&file.secret_key)?.public();
     Ok(Some((
         id,
@@ -426,10 +425,9 @@ pub fn existing_device(
 }
 
 pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
-    let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
+    let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let secret_key = value["secret_key"]
         .as_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no secret key"))?;
@@ -437,10 +435,9 @@ pub fn existing_machine_id(data_dir: &Path) -> io::Result<Option<EndpointId>> {
 }
 
 pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, String)>> {
-    let Some(bytes) = read_if_present(&data_dir.join(HOST_FILE))? else {
+    let Some(value) = read_json_if_present::<serde_json::Value>(&data_dir.join(HOST_FILE))? else {
         return Ok(None);
     };
-    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let Some(group) = value.get("group").filter(|group| !group.is_null()) else {
         return Ok(None);
     };
@@ -454,12 +451,28 @@ pub fn existing_machine_group(data_dir: &Path) -> io::Result<Option<(String, Str
     Ok(Some((id.to_owned(), name.to_owned())))
 }
 
-fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_if_present(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub(crate) fn read_json_if_present<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> io::Result<Option<T>> {
+    read_if_present(path)?
+        .map(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::other))
+        .transpose()
+}
+
+pub(crate) fn push_addrs(addrs: &mut Vec<String>, new: impl IntoIterator<Item = String>) {
+    for addr in new {
+        addrs.retain(|known| *known != addr);
+        addrs.insert(0, addr);
+    }
+    addrs.truncate(tcode_client::pairing::MAX_ADDRS);
 }
 
 pub(crate) fn now_unix() -> u64 {
@@ -470,24 +483,37 @@ pub(crate) fn now_unix() -> u64 {
 }
 
 fn parse_secret_key(hex: &str) -> io::Result<SecretKey> {
-    let bytes = decode_hex(hex)
+    let bytes: [u8; 32] = decode_hex_bytes(hex)
+        .and_then(|bytes| bytes.try_into().ok())
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid secret key"))?;
     Ok(SecretKey::from_bytes(&bytes))
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+pub(crate) fn encode_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn decode_hex(hex: &str) -> Option<[u8; 32]> {
-    if hex.len() != 64 {
+pub(crate) fn decode_hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.len().is_multiple_of(2) {
         return None;
     }
-    let mut bytes = [0; 32];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).ok()?;
-    }
-    Some(bytes)
+    let (pairs, _) = hex.as_bytes().as_chunks::<2>();
+    pairs
+        .iter()
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).ok()?;
+            u8::from_str_radix(pair, 16).ok()
+        })
+        .collect()
+}
+
+pub(crate) fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0_u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
 }
 
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {

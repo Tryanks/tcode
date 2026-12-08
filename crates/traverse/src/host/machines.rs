@@ -224,14 +224,9 @@ impl Shared {
             },
         )
         .await?;
-        wire::write_line(&mut send, &request).await?;
-        send.finish().map_err(io::Error::other)?;
+        wire::finish_line(&mut send, &request).await?;
         let mut reader = wire::reader(recv);
-        let line = wire::read_line(&mut reader, wire::MAX_LINE)
-            .await?
-            .ok_or_else(|| io::Error::new(io::ErrorKind::UnexpectedEof, "no machine reply"))?;
-        let reply: HostLine = serde_json::from_str(&line)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let reply: HostLine = wire::read_first(&mut reader, wire::MAX_LINE).await?;
         Ok(match reply {
             HostLine::MachineReply { result } => result,
             HostLine::HelloRejected { .. } | HostLine::Refused { .. } => Err(error(
