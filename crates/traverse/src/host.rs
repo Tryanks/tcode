@@ -2750,10 +2750,37 @@ fn timed_out(what: &str) -> io::Error {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use tcode_protocol::TraverseManifestState;
     use url::Url;
 
     use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("tcode-host-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn start_test(name: &str, dir: &Path, traverse: Vec<ManifestSource>) -> TraverseHost {
+        let (to_host, _host_rx) =
+            async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
+        let (_host_tx, from_host) = async_channel::unbounded::<String>();
+        let cfg = HostConfig {
+            host_name: name.into(),
+            data_dir: dir.to_owned(),
+            traverse,
+            pairing_enabled: true,
+            bind_port: None,
+        };
+        TraverseHost::start(HostMux::new(to_host, from_host), cfg).expect("machine starts")
+    }
 
     #[test]
     fn native_loopback_connections_report_lan_on_both_sides() {
@@ -2782,15 +2809,16 @@ mod tests {
             })
             .await
             .expect("the loopback connection establishes");
-            let outgoing = outgoing.unwrap();
             let expected = PathInfo {
                 direct: true,
                 relay: None,
                 lan: true,
                 probing_direct: false,
             };
-            assert_eq!(path_info(&outgoing), expected);
-            assert_eq!(path_info(&incoming), expected);
+            assert_eq!(
+                (path_info(&outgoing.unwrap()), path_info(&incoming)),
+                (expected.clone(), expected)
+            );
             client.close().await;
             server.close().await;
         });
@@ -2798,70 +2826,40 @@ mod tests {
 
     #[test]
     fn a_self_hosted_machine_starts_without_its_manifest_and_says_why() {
-        let dir = std::env::temp_dir().join(format!(
-            "tcode-host-late-manifest-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("late-manifest");
         let manifest_path = dir.join("relays.json");
-        let (to_host, _host_rx) =
-            async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let host = TraverseHost::start(
-            HostMux::new(to_host, from_host),
-            HostConfig {
-                host_name: "Late".into(),
-                data_dir: dir.clone(),
-                traverse: vec![ManifestSource::Custom(
-                    Url::from_file_path(&manifest_path).unwrap(),
-                )],
-                pairing_enabled: true,
-                bind_port: None,
-            },
-        )
-        .expect("the machine starts without its manifest");
-        let endpoint = host.shared.endpoint.clone();
-        assert!(host.shared.relays.is_empty(), "no relay to dial yet");
-        assert_eq!(endpoint.address_lookup().unwrap().len(), 0, "no lookup yet");
-        let source = Url::from_file_path(&manifest_path).unwrap().to_string();
+        let src_url = Url::from_file_path(&manifest_path).unwrap();
+        let host = start_test("Late", &dir, vec![ManifestSource::Custom(src_url.clone())]);
+        assert!(host.shared.relays.is_empty());
+        assert_eq!(host.shared.endpoint.address_lookup().unwrap().len(), 0);
+        let source = src_url.to_string();
         assert_eq!(
             host.new_invitation().invite.traverse,
             std::slice::from_ref(&source)
         );
         let [status] = <[_; 1]>::try_from(host.hosting(HostingAction::State).unwrap().traverse)
             .expect("one source");
-        assert_eq!(status.source, source);
-        assert_eq!(status.manifest.state, TraverseManifestState::Failed);
+        assert_eq!(
+            (status.source, status.manifest.state),
+            (source, TraverseManifestState::Failed)
+        );
         assert!(
             status
                 .manifest
                 .error
                 .as_deref()
-                .is_some_and(|error| error.contains("relays.json")),
+                .is_some_and(|e| e.contains("relays.json")),
             "{:?}",
             status.manifest.error
         );
         assert!(status.relays.is_empty() && status.lookups.is_empty());
-
         host.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn several_sources_serve_the_union_of_their_relays_and_every_lookup() {
-        let dir = std::env::temp_dir().join(format!(
-            "tcode-host-sources-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("sources");
         let manifest = |name: &str| {
             format!(
                 r#"{{"version":1,"relays":[{{"url":"https://{name}.test/"}},{{"url":"https://shared.test/"}}],"pkarr":["https://{name}.test/pkarr"]}}"#
@@ -2870,45 +2868,24 @@ mod tests {
         let paths = ["a", "b", "late"].map(|name| dir.join(format!("{name}.json")));
         std::fs::write(&paths[0], manifest("a")).unwrap();
         std::fs::write(&paths[1], manifest("b")).unwrap();
-        let relay_urls = |host: &TraverseHost| {
-            let mut urls: Vec<String> = host
-                .shared
-                .relays
-                .urls::<Vec<_>>()
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            urls.sort();
-            urls
-        };
-        let (to_host, _host_rx) =
-            async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let host = TraverseHost::start(
-            HostMux::new(to_host, from_host),
-            HostConfig {
-                host_name: "Sources".into(),
-                data_dir: dir.clone(),
-                traverse: paths
-                    .iter()
-                    .map(|path| ManifestSource::Custom(Url::from_file_path(path).unwrap()))
-                    .collect(),
-                pairing_enabled: true,
-                bind_port: None,
-            },
-        )
-        .expect("the machine starts without one source's manifest");
-        let endpoint = host.shared.endpoint.clone();
+        let sources = paths
+            .iter()
+            .map(|p| ManifestSource::Custom(Url::from_file_path(p).unwrap()))
+            .collect();
+        let host = start_test("Sources", &dir, sources);
+        let mut urls: Vec<String> = host
+            .shared
+            .relays
+            .urls::<Vec<_>>()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        urls.sort();
         assert_eq!(
-            relay_urls(&host),
+            urls,
             ["https://a.test/", "https://b.test/", "https://shared.test/"]
         );
-        assert_eq!(
-            endpoint.address_lookup().unwrap().len(),
-            4,
-            "a pkarr publisher and resolver for each answering source"
-        );
-
+        assert_eq!(host.shared.endpoint.address_lookup().unwrap().len(), 4);
         host.shutdown();
         let _ = std::fs::remove_dir_all(dir);
     }

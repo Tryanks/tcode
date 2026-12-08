@@ -421,50 +421,44 @@ mod tests {
     fn concurrent_changes_converge_on_the_removal_and_a_later_pairing_wins() {
         let mut origin = state();
         origin.set_device(PHONE, "Phone", None, Membership::Member, A);
-        let mut on_a = origin.clone();
-        let mut on_b = origin.clone();
-        on_a.set_device(PHONE, "Phone", None, Membership::Member, A);
+        let (on_a, mut on_b) = (origin.clone(), origin.clone());
         on_b.set_device(PHONE, "Phone", None, Membership::Removed, B);
 
         let mut a_then_b = on_a.clone();
         assert!(a_then_b.merge(on_b.clone()));
-        let mut b_then_a = on_b.clone();
-        assert!(
-            !b_then_a.merge(on_a.clone()),
-            "the removal already outranks"
-        );
+        let mut b_then_a = on_b;
+        assert!(!b_then_a.merge(on_a), "the removal already outranks");
         assert_eq!(a_then_b, b_then_a);
         assert!(!a_then_b.device(PHONE).unwrap().entry.is_member());
 
         a_then_b.set_device(PHONE, "Phone", None, Membership::Member, A);
-        assert!(b_then_a.merge(a_then_b.clone()));
+        assert!(b_then_a.merge(a_then_b));
         assert!(b_then_a.device(PHONE).unwrap().entry.is_member());
     }
 
     fn with_machines() -> GroupState {
-        let mut state = state();
+        let mut st = state();
         for id in [A, B] {
-            state.set_machine(
+            st.set_machine(
                 GroupMachine::new(id.into(), "Machine".into(), Vec::new(), None, Vec::new()),
                 Membership::Member,
                 id,
             );
         }
-        state
+        st
     }
 
     #[test]
     fn concurrent_labels_converge_and_a_later_clearing_wins() {
         let origin = with_machines();
-        let mut on_a = origin.clone();
-        let mut on_b = origin.clone();
-        assert!(on_a.set_label(A, Some("NAS".into()), A));
-        assert!(on_b.set_label(A, Some("Attic".into()), B));
+        let (mut on_a, mut on_b) = (origin.clone(), origin);
+        assert!(
+            on_a.set_label(A, Some("NAS".into()), A) && on_b.set_label(A, Some("Attic".into()), B)
+        );
 
-        let mut a_then_b = on_a.clone();
-        a_then_b.merge(on_b.clone());
-        let mut b_then_a = on_b.clone();
-        b_then_a.merge(on_a.clone());
+        let (mut a_then_b, mut b_then_a) = (on_a.clone(), on_b.clone());
+        a_then_b.merge(on_b);
+        b_then_a.merge(on_a);
         assert_eq!(a_then_b, b_then_a);
 
         a_then_b.set_label(A, None, A);
@@ -484,9 +478,7 @@ mod tests {
             "id": "AAAAAAAAAAAAAAAAAAAAAA",
             "name": "Home",
             "machines": [{
-                "id": B,
-                "name": "Renamed",
-                "relay": "https://relay.example/",
+                "id": B, "name": "Renamed", "relay": "https://relay.example/",
                 "entry": {"state": "member", "counter": 7, "by": B, "changed_unix": 1}
             }],
             "devices": []
@@ -495,14 +487,14 @@ mod tests {
         assert_eq!(older.machine(B).unwrap().accepts, None);
 
         assert!(ours.merge(older));
-        let machine = ours.machine(B).unwrap();
+        let m = ours.machine(B).unwrap();
         assert_eq!(
-            (machine.name.as_str(), machine.entry.counter),
-            ("Renamed", 7)
-        );
-        assert_eq!(
-            machine.label.as_ref().unwrap().text.as_deref(),
-            Some("Laptop")
+            (
+                m.name.as_str(),
+                m.entry.counter,
+                m.label.as_ref().unwrap().text.as_deref()
+            ),
+            ("Renamed", 7, Some("Laptop"))
         );
 
         ours.set_machine(
@@ -510,8 +502,15 @@ mod tests {
             Membership::Member,
             B,
         );
-        let roster = ours.roster();
-        let listed = roster.machines.iter().find(|machine| machine.id == B);
-        assert_eq!(listed.unwrap().label.as_deref(), Some("Laptop"));
+        assert_eq!(
+            ours.roster()
+                .machines
+                .iter()
+                .find(|m| m.id == B)
+                .unwrap()
+                .label
+                .as_deref(),
+            Some("Laptop")
+        );
     }
 }

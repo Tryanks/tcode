@@ -1,3 +1,4 @@
+mod common;
 #[path = "common/host.rs"]
 mod real_host;
 
@@ -5,54 +6,19 @@ use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 
+use common::{TestDir, silent_host};
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tcode_traverse::HostMux;
 use tcode_traverse::browser::{BrowserConfig, serve};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tcode-browser-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-struct Silent {
-    mux: HostMux,
-    _host: (
-        async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-        async_channel::Sender<String>,
-    ),
-}
-
-fn silent_host() -> Silent {
-    let (to_host, host_rx) = async_channel::unbounded();
-    let (host_tx, from_host) = async_channel::unbounded();
-    Silent {
-        mux: HostMux::new(to_host, from_host),
-        _host: (host_rx, host_tx),
-    }
+fn dir(tag: &str) -> TestDir {
+    TestDir::new("tcode-browser", tag)
 }
 
 fn configure_password(data_dir: &std::path::Path, password: &str) {
-    let salt = [7_u8; 16];
-    let mut hash = [0_u8; 32];
+    let (salt, mut hash) = ([7_u8; 16], [0_u8; 32]);
     pbkdf2::pbkdf2_hmac::<sha2::Sha256>(password.as_bytes(), &salt, 1, &mut hash);
     std::fs::write(
         data_dir.join("remote.json"),
@@ -96,15 +62,14 @@ fn http(addr: SocketAddr, method: &str, path: &str, body: &str) -> (String, Vec<
     )
 }
 
-fn login(addr: SocketAddr, password: &str, device_name: &str) -> (String, Value) {
-    let body = json!({"password": password, "device_name": device_name, "device_id": format!("{device_name}-id")});
-    let (status, body) = http(addr, "POST", "/auth/login", &body.to_string());
-    (status, serde_json::from_slice(&body).unwrap_or_default())
+fn login(addr: SocketAddr, password: &str, name: &str) -> (String, Value) {
+    let body =
+        json!({"password": password, "device_name": name, "device_id": format!("{name}-id")});
+    let (status, bytes) = http(addr, "POST", "/auth/login", &body.to_string());
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
 }
 
-type Socket = WebSocketStream<tokio::net::TcpStream>;
-
-struct Browser(Socket);
+struct Browser(WebSocketStream<tokio::net::TcpStream>);
 
 impl Browser {
     async fn open(addr: SocketAddr) -> Self {
@@ -140,28 +105,27 @@ impl Browser {
     }
 }
 
-fn hello(token: &str, device_name: &str) -> Value {
-    json!({"type":"hello","protocol_version":tcode_protocol::PROTOCOL_VERSION,"token":token,"device":{"name":device_name,"platform":"macOS"}})
+fn hello(token: &str, name: &str) -> Value {
+    json!({"type":"hello","protocol_version":tcode_protocol::PROTOCOL_VERSION,"token":token,"device":{"name":name,"platform":"macOS"}})
 }
 
 #[test]
 fn static_bundle_get_and_head_share_headers() {
-    let dir = TestDir::new("static");
-    let mut config = config(dir.0.clone());
-    const BUNDLE: &[(&str, &[u8])] = &[
+    let dir = dir("static");
+    let mut cfg = config(dir.0.clone());
+    cfg.static_bundle = Some(&[
         ("/index.html", b"<html>tcode</html>"),
         ("/tcode_web_bg.wasm", b"\0asm"),
-    ];
-    config.static_bundle = Some(BUNDLE);
+    ]);
     let silent = silent_host();
-    let server = serve(silent.mux.clone(), config).unwrap();
+    let server = serve(silent.mux.clone(), cfg).unwrap();
     for (path, status, content_type, length) in [
         ("/", "200 OK", "text/html; charset=utf-8", 18),
         ("/index.html", "200 OK", "text/html; charset=utf-8", 18),
         ("/tcode_web_bg.wasm", "200 OK", "application/wasm", 4),
         ("/missing", "404 Not Found", "text/plain; charset=utf-8", 9),
     ] {
-        let request = |method| {
+        let req = |method| {
             let mut stream = TcpStream::connect(server.local_addr()).unwrap();
             write!(
                 stream,
@@ -173,8 +137,7 @@ fn static_bundle_get_and_head_share_headers() {
             assert!(read.is_ok() || read.unwrap_err().kind() == std::io::ErrorKind::UnexpectedEof);
             String::from_utf8(result).unwrap()
         };
-        let get = request("GET");
-        let head = request("HEAD");
+        let (get, head) = (req("GET"), req("HEAD"));
         let (headers, body) = get.split_once("\r\n\r\n").unwrap();
         assert_eq!(head, format!("{headers}\r\n\r\n"));
         assert!(headers.starts_with(&format!("HTTP/1.1 {status}")));
@@ -187,7 +150,7 @@ fn static_bundle_get_and_head_share_headers() {
 
 #[test]
 fn setup_takes_the_password_alone_and_login_names_the_device() {
-    let dir = TestDir::new("setup");
+    let dir = dir("setup");
     configure_password(&dir.0, "secret password");
     let silent = silent_host();
     let server = serve(silent.mux.clone(), config(dir.0.clone())).unwrap();
@@ -213,7 +176,7 @@ fn setup_takes_the_password_alone_and_login_names_the_device() {
 
 #[test]
 fn an_upload_chunk_crosses_the_socket_after_the_hello() {
-    let dir = TestDir::new("chunk");
+    let dir = dir("chunk");
     let (runtime, mux) = real_host::spawn(&dir.0, Default::default(), |_| {});
     configure_password(&dir.0, "secret password");
     let server = serve(mux.clone(), config(dir.0.clone())).unwrap();
@@ -252,7 +215,7 @@ fn an_upload_chunk_crosses_the_socket_after_the_hello() {
 
 #[test]
 fn a_browser_following_hosting_hears_another_connect() {
-    let dir = TestDir::new("follow");
+    let dir = dir("follow");
     configure_password(&dir.0, "secret password");
     let silent = silent_host();
     let server = serve(silent.mux.clone(), config(dir.0.clone())).unwrap();
@@ -269,7 +232,7 @@ fn a_browser_following_hosting_hears_another_connect() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|device| device["name"] == name && !device["path"].is_null())
+            .any(|d| d["name"] == name && !d["path"].is_null())
     };
     tcode_traverse::block_on(async {
         let (mut one, _) = Browser::hello(addr, hello(&chrome, "Chrome")).await;
@@ -278,8 +241,13 @@ fn a_browser_following_hosting_hears_another_connect() {
         )
         .await;
         let reply = one.recv().await;
-        assert_eq!(reply["content"]["request_id"], 7);
-        assert_eq!(reply["content"]["event"]["type"], "hosting_replaced");
+        assert_eq!(
+            (
+                &reply["content"]["request_id"],
+                &reply["content"]["event"]["type"]
+            ),
+            (&json!(7), &json!("hosting_replaced"))
+        );
         assert!(online(&reply, "Chrome") && !online(&reply, "Firefox"));
 
         let (_two, _) = Browser::hello(addr, hello(&firefox, "Firefox")).await;
@@ -296,15 +264,14 @@ fn a_browser_following_hosting_hears_another_connect() {
 
 #[test]
 fn a_bind_beyond_loopback_needs_a_password_first() {
-    let dir = TestDir::new("lan");
+    let dir = dir("lan");
     let silent = silent_host();
-    let mux = silent.mux.clone();
     let lan = || BrowserConfig {
         listen: "0.0.0.0:0".parse().unwrap(),
         ..config(dir.0.clone())
     };
-    let Err(error) = serve(mux.clone(), lan()) else {
-        panic!("a LAN bind without a password must be refused");
+    let Err(error) = serve(silent.mux.clone(), lan()) else {
+        panic!("a LAN bind without a password must be refused")
     };
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert!(error.to_string().contains("--password"), "{error}");
@@ -314,13 +281,12 @@ fn a_bind_beyond_loopback_needs_a_password_first() {
     );
     let early = tcode_traverse::browser::check_bind(lan().listen, &dir.0);
     assert_eq!(
-        early.as_ref().map_err(|error| error.kind()),
-        Err(std::io::ErrorKind::InvalidInput),
-        "the same rule answers before anything is started"
+        early.as_ref().map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::InvalidInput)
     );
     configure_password(&dir.0, "secret password");
     tcode_traverse::browser::check_bind(lan().listen, &dir.0).unwrap();
-    let server = serve(mux, lan()).unwrap();
+    let server = serve(silent.mux.clone(), lan()).unwrap();
     assert!(server.password_configured());
     server.shutdown();
 }

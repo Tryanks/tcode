@@ -2,10 +2,10 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use tcode_client::ConnectionState;
 use tcode_client::attachment::AttachmentMessage;
 use tcode_client::host::Transport;
 use tcode_client::pairing::{PairInvite, PairedHost};
+use tcode_client::{ConnectionFailure, ConnectionState};
 use tcode_protocol::{HostingAction, HostingState, ProtocolError, SpaceAction, SpaceInfo};
 use tcode_traverse::{DeviceIdentity, HostConfig, HostMux, PairError, TraverseHost};
 
@@ -35,10 +35,20 @@ pub type SilentChannels = (
     async_channel::Sender<String>,
 );
 
+pub struct Silent {
+    pub mux: HostMux,
+    pub channels: SilentChannels,
+}
+
 pub fn silent_mux() -> (HostMux, SilentChannels) {
     let (to_host, host_rx) = async_channel::unbounded();
     let (host_tx, from_host) = async_channel::unbounded();
     (HostMux::new(to_host, from_host), (host_rx, host_tx))
+}
+
+pub fn silent_host() -> Silent {
+    let (mux, channels) = silent_mux();
+    Silent { mux, channels }
 }
 
 pub fn start_host(mux: HostMux, dir: &TestDir, name: &str, bind_port: Option<u16>) -> TraverseHost {
@@ -61,6 +71,15 @@ pub fn device(dir: &TestDir, name: &str) -> DeviceIdentity {
     device
 }
 
+pub fn offline_device(dir: &TestDir, name: &str) -> DeviceIdentity {
+    let d = device(dir, name);
+    d.set_lan_options(tcode_traverse::lan::LanOptions {
+        browse: tcode_traverse::lan::Browse::Off,
+        multicast_lock: None,
+    });
+    d
+}
+
 pub fn pair_local(invite: &PairInvite, device: &DeviceIdentity) -> Result<PairedHost, PairError> {
     tcode_traverse::pair_blocking(invite, Some(std::net::Ipv4Addr::LOCALHOST.into()), device)
 }
@@ -80,10 +99,42 @@ pub fn wait_state(transport: &Transport, wanted: impl Fn(&ConnectionState) -> bo
     panic!("did not observe the wanted state; saw {seen:?}");
 }
 
+pub fn wait_syncing(t: &Transport) {
+    wait_state(t, |s| matches!(s, ConnectionState::Syncing { .. }));
+}
+
+pub fn wait_reconnecting(t: &Transport) {
+    wait_state(t, |s| matches!(s, ConnectionState::Reconnecting { .. }));
+}
+
+pub fn wait_rejected(t: &Transport, reason: ConnectionFailure) {
+    wait_state(
+        t,
+        |s| matches!(s, ConnectionState::Offline { reason: r } if r == &reason),
+    );
+}
+
 pub fn up(state: &ConnectionState) -> bool {
     matches!(
         state,
         ConnectionState::Syncing { .. } | ConnectionState::Connected { .. }
+    )
+}
+
+pub fn is_direct(state: &ConnectionState, connected: bool) -> bool {
+    let path = match (connected, state) {
+        (true, ConnectionState::Connected { path }) => path,
+        (false, ConnectionState::Syncing { path }) => path,
+        _ => return false,
+    };
+    matches!(
+        path,
+        Some(tcode_protocol::PathInfo {
+            direct: true,
+            relay: None,
+            probing_direct: false,
+            ..
+        })
     )
 }
 

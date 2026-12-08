@@ -1,43 +1,21 @@
+mod common;
+
 use std::{
     io::{Read, Write as _},
     net::{Shutdown, TcpListener, TcpStream},
-    path::PathBuf,
     sync::Arc,
 };
 
-use tcode_client::{ConnectionState, host::Transport, host::TunnelOpener, pairing::PairedHost};
+use common::{Silent, TestDir, device, pair_local, silent_host, start_host, wait_syncing};
+use tcode_client::{host::Transport, host::TunnelOpener, pairing::PairedHost};
 use tcode_traverse::{
-    DeviceIdentity, HostConfig, HostMux, TraverseHost,
+    TraverseHost,
     preview::{NativeProxy, PreviewEndpoint, PreviewRoutes},
 };
 
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(tag: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "tcode-preview-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 struct Machine {
     host: Option<TraverseHost>,
-    _backend: (
-        async_channel::Receiver<tcode_client::attachment::AttachmentMessage>,
-        async_channel::Sender<String>,
-    ),
+    _backend: Silent,
     paired: PairedHost,
     _transport: Transport,
     tunnels: Arc<dyn TunnelOpener>,
@@ -46,44 +24,24 @@ struct Machine {
 
 impl Machine {
     fn start() -> Self {
-        let host_dir = TestDir::new("host");
-        let (to_host, host_rx) =
-            async_channel::unbounded::<tcode_client::attachment::AttachmentMessage>();
-        let (host_tx, from_host) = async_channel::unbounded::<String>();
-        let host = TraverseHost::start(
-            HostMux::new(to_host, from_host),
-            HostConfig {
-                host_name: "Preview Host".into(),
-                data_dir: host_dir.0.clone(),
-                traverse: Vec::new(),
-                pairing_enabled: true,
-                bind_port: None,
-            },
-        )
-        .unwrap();
-        let device_dir = TestDir::new("device");
-        let device = DeviceIdentity::load_or_create(&device_dir.0).unwrap();
-        device.set_details("laptop".into(), None);
-        let minted = host.new_invitation();
-        let paired = tcode_traverse::pair_blocking(
-            &minted.invite,
-            Some(std::net::Ipv4Addr::LOCALHOST.into()),
-            &device,
-        )
-        .unwrap();
-        let transport = tcode_traverse::connect(&paired, &device);
-        while !matches!(
-            transport.state.recv_blocking().unwrap(),
-            ConnectionState::Syncing { .. }
-        ) {}
+        let (host_dir, dev_dir) = (
+            TestDir::new("tcode-preview", "host"),
+            TestDir::new("tcode-preview", "device"),
+        );
+        let silent = silent_host();
+        let host = start_host(silent.mux.clone(), &host_dir, "Preview Host", None);
+        let dev = device(&dev_dir, "laptop");
+        let paired = pair_local(&host.new_invitation().invite, &dev).unwrap();
+        let transport = tcode_traverse::connect(&paired, &dev);
+        wait_syncing(&transport);
         let tunnels = transport.current_host.as_ref().unwrap().tunnels().unwrap();
         Self {
             host: Some(host),
-            _backend: (host_rx, host_tx),
+            _backend: silent,
             paired,
             _transport: transport,
             tunnels,
-            _dirs: [host_dir, device_dir],
+            _dirs: [host_dir, dev_dir],
         }
     }
 
@@ -121,6 +79,12 @@ fn head(stream: &mut impl Read) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+fn refusal(port: u16) -> String {
+    let err = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionRefused);
+    err.to_string()
+}
+
 #[test]
 fn absolute_form_requests_reach_the_origin_in_origin_form_without_proxy_headers() {
     let machine = Machine::start();
@@ -129,17 +93,20 @@ fn absolute_form_requests_reach_the_origin_in_origin_form_without_proxy_headers(
     let port = origin.local_addr().unwrap().port();
     let origin = std::thread::spawn(move || {
         let (mut stream, _) = origin.accept().unwrap();
-        let request = head(&mut stream);
+        let req = head(&mut stream);
         assert!(
-            request.starts_with("GET /page?source=host HTTP/1.1\r\n"),
-            "{request}"
+            req.starts_with("GET /page?source=host HTTP/1.1\r\n"),
+            "{req}"
         );
-        assert!(request.contains(&format!("\r\nHost: localhost:{port}\r\n")));
-        assert!(request.contains("\r\nConnection: close\r\n"));
-        assert!(request.contains("\r\naccept: text/html\r\n"));
-        let lowered = request.to_ascii_lowercase();
-        assert!(!lowered.contains("proxy-"), "{request}");
-        assert!(!lowered.contains("keep-alive"), "{request}");
+        assert!(req.contains(&format!("\r\nHost: localhost:{port}\r\n")));
+        assert!(
+            req.contains("\r\nConnection: close\r\n") && req.contains("\r\naccept: text/html\r\n")
+        );
+        let lowered = req.to_ascii_lowercase();
+        assert!(
+            !lowered.contains("proxy-") && !lowered.contains("keep-alive"),
+            "{req}"
+        );
         stream
             .write_all(
                 b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nserved on host",
@@ -150,8 +117,7 @@ fn absolute_form_requests_reach_the_origin_in_origin_form_without_proxy_headers(
     browser.write_all(format!("GET http://localhost:{port}/page?source=host HTTP/1.1\r\nHost: wrong.example\r\nProxy-Connection: keep-alive\r\nProxy-Authorization: Basic dGNvZGU6c2VjcmV0\r\nAccept: text/html\r\n\r\n").as_bytes()).unwrap();
     let mut response = String::new();
     browser.read_to_string(&mut response).unwrap();
-    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"));
-    assert!(response.ends_with("served on host"));
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n") && response.ends_with("served on host"));
     origin.join().unwrap();
 }
 
@@ -184,31 +150,22 @@ fn pipelined_requests_and_chunk_trailers_never_reach_the_origin_and_bad_framing_
                 "pipelined bytes leaked to origin: {extra:?}"
             );
         });
-        let framing = if chunked {
-            "Transfer-Encoding: chunked"
+        let (framing, body) = if chunked {
+            (
+                "Transfer-Encoding: chunked",
+                "3\r\nabc\r\n0\r\nX-Smuggled: trailer\r\n\r\n",
+            )
         } else {
-            "Content-Length: 3"
-        };
-        let body = if chunked {
-            "3\r\nabc\r\n0\r\nX-Smuggled: trailer\r\n\r\n"
-        } else {
-            "abc"
+            ("Content-Length: 3", "abc")
         };
         let mut browser = socket(&address);
-        browser
-            .write_all(
-                format!(
-                    "POST http://localhost:{port}/ HTTP/1.1\r\n{framing}\r\n\r\n{body}GET http://evil/ HTTP/1.1\r\n\r\n"
-                )
-                .as_bytes(),
-            )
-            .unwrap();
+        browser.write_all(format!("POST http://localhost:{port}/ HTTP/1.1\r\n{framing}\r\n\r\n{body}GET http://evil/ HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
         assert!(head(&mut browser).starts_with("HTTP/1.1 200 OK"));
         assert!(browser.read_to_end(&mut Vec::new()).is_ok());
         drop(browser);
         origin.join().unwrap();
     }
-    for request in [
+    for req in [
         "POST http://localhost:1/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 3\r\n\r\n",
         "POST http://localhost:1/ HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
         "GET /origin-form HTTP/1.1\r\nHost: localhost:1\r\n\r\n",
@@ -216,10 +173,10 @@ fn pipelined_requests_and_chunk_trailers_never_reach_the_origin_and_bad_framing_
         "GET http://user:secret@localhost:1/ HTTP/1.1\r\n\r\n",
     ] {
         let mut browser = socket(&address);
-        browser.write_all(request.as_bytes()).unwrap();
+        browser.write_all(req.as_bytes()).unwrap();
         assert!(
             head(&mut browser).starts_with("HTTP/1.1 400 "),
-            "{request:?} was not rejected"
+            "{req:?} was not rejected"
         );
     }
 }
@@ -229,20 +186,18 @@ fn connect_tunnels_preserve_half_close_and_die_with_the_proxy() {
     let machine = Machine::start();
     let (proxy, address) = machine.proxy();
     let origin = TcpListener::bind("127.0.0.1:0").unwrap();
-    let destination = origin.local_addr().unwrap();
+    let dest = origin.local_addr().unwrap();
     let origin = std::thread::spawn(move || {
         let (mut stream, _) = origin.accept().unwrap();
         stream.write_all(b"response first").unwrap();
         stream.shutdown(Shutdown::Write).unwrap();
-        let mut request = String::new();
-        stream.read_to_string(&mut request).unwrap();
-        assert_eq!(request, "request after remote EOF");
+        let mut req = String::new();
+        stream.read_to_string(&mut req).unwrap();
+        assert_eq!(req, "request after remote EOF");
     });
     let mut browser = socket(&address);
     browser
-        .write_all(
-            format!("CONNECT {destination} HTTP/1.1\r\nHost: {destination}\r\n\r\n").as_bytes(),
-        )
+        .write_all(format!("CONNECT {dest} HTTP/1.1\r\nHost: {dest}\r\n\r\n").as_bytes())
         .unwrap();
     assert!(head(&mut browser).starts_with("HTTP/1.1 200 "));
     let mut reply = String::new();
@@ -253,10 +208,10 @@ fn connect_tunnels_preserve_half_close_and_die_with_the_proxy() {
     origin.join().unwrap();
 
     let origin = TcpListener::bind("127.0.0.1:0").unwrap();
-    let destination = origin.local_addr().unwrap();
+    let dest = origin.local_addr().unwrap();
     let mut browser = socket(&address);
     browser
-        .write_all(format!("CONNECT {destination} HTTP/1.1\r\n\r\n").as_bytes())
+        .write_all(format!("CONNECT {dest} HTTP/1.1\r\n\r\n").as_bytes())
         .unwrap();
     assert!(head(&mut browser).starts_with("HTTP/1.1 200 "));
     let (mut target, _) = origin.accept().unwrap();
@@ -267,15 +222,15 @@ fn connect_tunnels_preserve_half_close_and_die_with_the_proxy() {
     let mut pending = socket(&address);
     pending.write_all(b"GET ").unwrap();
     drop(proxy);
-    for socket in [&mut browser, &mut pending] {
-        match socket.read(&mut [0]) {
+    for sock in [&mut browser, &mut pending] {
+        match sock.read(&mut [0]) {
             Ok(0) => {}
-            Err(error)
+            Err(e)
                 if matches!(
-                    error.kind(),
+                    e.kind(),
                     std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
                 ) => {}
-            result => panic!("the proxy did not close its connection: {result:?}"),
+            other => panic!("the proxy did not close its connection: {other:?}"),
         }
     }
     assert_eq!(
@@ -293,22 +248,20 @@ fn websocket_upgrades_pass_through_an_absolute_form_request() {
     let port = origin.local_addr().unwrap().port();
     let origin = std::thread::spawn(move || {
         let (mut stream, _) = origin.accept().unwrap();
-        let request = head(&mut stream);
-        assert!(request.starts_with("GET /ws HTTP/1.1\r\n"), "{request}");
-        assert!(request.contains("\r\nConnection: Upgrade\r\n"), "{request}");
-        assert!(request.contains("\r\nupgrade: websocket\r\n"), "{request}");
-        assert!(
-            request.contains("\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n"),
-            "{request}"
-        );
-        stream
-            .write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-            .unwrap();
-        let mut frame = [0; 5];
+        let req = head(&mut stream);
+        assert!(req.starts_with("GET /ws HTTP/1.1\r\n"), "{req}");
+        for hdr in [
+            "\r\nConnection: Upgrade\r\n",
+            "\r\nupgrade: websocket\r\n",
+            "\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+        ] {
+            assert!(req.contains(hdr), "{req}");
+        }
+        stream.write_all(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n").unwrap();
+        let (mut frame, mut close) = ([0; 5], [0; 2]);
         stream.read_exact(&mut frame).unwrap();
         assert_eq!(&frame, b"\x81\x03abc");
         stream.write_all(b"\x81\x03xyz").unwrap();
-        let mut close = [0; 2];
         stream.read_exact(&mut close).unwrap();
         assert_eq!(&close, b"\x88\x00");
         stream.shutdown(Shutdown::Write).unwrap();
@@ -323,12 +276,6 @@ fn websocket_upgrades_pass_through_an_absolute_form_request() {
     browser.write_all(b"\x88\x00").unwrap();
     assert_eq!(browser.read(&mut [0]).unwrap(), 0);
     origin.join().unwrap();
-}
-
-fn refusal(port: u16) -> String {
-    let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::ConnectionRefused);
-    error.to_string()
 }
 
 #[test]
@@ -347,10 +294,10 @@ fn unreachable_targets_answer_502_from_the_proxy() {
     let mut response = String::new();
     browser.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 502 "), "{response}");
-    let refused = refusal(port);
     assert!(
         response.ends_with(&format!(
-            "Preview Host could not connect to 127.0.0.1:{port}: {refused}"
+            "Preview Host could not connect to 127.0.0.1:{port}: {}",
+            refusal(port)
         )),
         "{response}"
     );

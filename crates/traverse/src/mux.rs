@@ -608,62 +608,75 @@ fn subscription_change(value: &serde_json::Value) -> Option<(&str, String)> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_subscribers_receive_events_and_last_unsubscribe_releases_topic() {
+    type HostRx = async_channel::Receiver<tcode_client::attachment::AttachmentMessage>;
+
+    fn mux_setup() -> (HostMux, HostRx, async_channel::Sender<String>) {
         let (to_host, host_rx) = async_channel::unbounded();
         let (host_tx, from_host) = async_channel::unbounded();
-        let mux = HostMux::new(to_host, from_host);
-        let one = mux.attach(
-            tcode_protocol::Principal::Full,
+        (HostMux::new(to_host, from_host), host_rx, host_tx)
+    }
+
+    fn net(mux: &HostMux, principal: Principal) -> Connection {
+        mux.attach(
+            principal,
             tcode_client::attachment::AttachmentPolicy::network(),
-        );
-        let two = mux.attach(
-            tcode_protocol::Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
+        )
+    }
+
+    fn send_sub(conn: &Connection, kind: &str, id: u64, topic: &serde_json::Value) {
+        let msg =
+            serde_json::json!({"id": id, "payload": {"type": kind, "content": {"topic": topic}}});
+        conn.to_host
+            .send_blocking(encode_line(&msg).unwrap())
+            .unwrap();
+    }
+
+    fn next_fwd(host_rx: &HostRx) -> serde_json::Value {
+        serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap()
+    }
+
+    fn send_ack(
+        host_tx: &async_channel::Sender<String>,
+        id: u64,
+        result: Result<tcode_protocol::CommandResponse, tcode_protocol::ProtocolError>,
+    ) {
+        host_tx
+            .send_blocking(encode_line(&tcode_protocol::HostMessage::Ack { id, result }).unwrap())
+            .unwrap();
+    }
+
+    fn recv_msg(conn: &Connection) -> tcode_protocol::HostMessage {
+        tcode_protocol::decode_host_line(&conn.from_host.recv_blocking().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn only_subscribers_receive_events_and_last_unsubscribe_releases_topic() {
+        let (mux, host_rx, host_tx) = mux_setup();
+        let (one, two) = (net(&mux, Principal::Full), net(&mux, Principal::Full));
         let session_topic =
             serde_json::json!({"type":"session_events","content":{"session_id":"one"}});
-        let send = |connection: &Connection, kind: &str, id: u64, topic: &serde_json::Value| {
-            connection
-                .to_host
-                .send_blocking(
-                    encode_line(&serde_json::json!({
-                        "id": id,
-                        "payload": {"type": kind, "content": {"topic": topic}},
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
-        };
-        let approve = |connection: &Connection| {
-            let forwarded: serde_json::Value =
-                serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-            host_tx
-                .send_blocking(
-                    encode_line(&tcode_protocol::HostMessage::Ack {
-                        id: forwarded["id"].as_u64().unwrap(),
-                        result: Ok(tcode_protocol::CommandResponse::Unit),
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
+        let approve = |c: &Connection| {
+            let fwd = next_fwd(&host_rx);
+            send_ack(
+                &host_tx,
+                fwd["id"].as_u64().unwrap(),
+                Ok(tcode_protocol::CommandResponse::Unit),
+            );
             assert!(matches!(
-                tcode_protocol::decode_host_line(&connection.from_host.recv_blocking().unwrap())
-                    .unwrap(),
+                recv_msg(c),
                 tcode_protocol::HostMessage::Ack { result: Ok(_), .. }
             ));
         };
-        send(&one, "subscribe", 1, &session_topic);
+        send_sub(&one, "subscribe", 1, &session_topic);
         approve(&one);
         let event = r#"{"type":"event","content":{"topic":{"type":"session_events","content":{"session_id":"one"}},"event":{"type":"session_snapshot","content":{"from":0,"end":0,"records":[],"total":0,"total_turns":0,"truncated":false}}}}"#;
         host_tx.send_blocking(event.into()).unwrap();
         assert_eq!(one.from_host.recv_blocking().unwrap(), event);
         assert!(two.from_host.try_recv().is_err());
-        send(&two, "subscribe", 2, &session_topic);
+        send_sub(&two, "subscribe", 2, &session_topic);
         approve(&two);
-        send(&one, "unsubscribe", 3, &session_topic);
-        let ack = one.from_host.recv_blocking().unwrap();
-        assert!(ack.contains("ack"));
+        send_sub(&one, "unsubscribe", 3, &session_topic);
+        assert!(one.from_host.recv_blocking().unwrap().contains("ack"));
         assert!(
             host_rx.try_recv().is_err(),
             "another client still owns this subscription"
@@ -674,7 +687,7 @@ mod tests {
 
         let index_topic = serde_json::json!({"type":"index"});
         for client in [&one, &two] {
-            send(client, "subscribe", 4, &index_topic);
+            send_sub(client, "subscribe", 4, &index_topic);
             approve(client);
         }
         drop(one.to_host);
@@ -684,73 +697,65 @@ mod tests {
         assert_eq!(two.from_host.recv_blocking().unwrap(), index_event);
         assert!(
             host_rx.try_recv().is_err(),
-            "disconnecting one client keeps the other's Index subscription"
+            "disconnecting keeps other Index subscription"
         );
-        let pending = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
+
+        let pending = net(&mux, Principal::Full);
         let pending_topic =
             serde_json::json!({"type":"session_events","content":{"session_id":"cold"}});
-        send(&pending, "subscribe", 5, &pending_topic);
+        send_sub(&pending, "subscribe", 5, &pending_topic);
         let _ = host_rx.recv_blocking().unwrap();
         drop(pending.to_host);
-        let unsubscribe: serde_json::Value =
-            serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-        assert_eq!(unsubscribe["payload"]["type"], "unsubscribe");
-        assert_eq!(unsubscribe["payload"]["content"]["topic"], pending_topic);
-        assert_eq!(unsubscribe["principal"], serde_json::json!({"type":"full"}));
-        assert!(pending.from_host.recv_blocking().is_err());
-        let delayed = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
-        let refused = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
-        send(&delayed, "subscribe", 6, &pending_topic);
-        let _ = host_rx.recv_blocking().unwrap();
-        send(&refused, "subscribe", 7, &pending_topic);
-        let forwarded: serde_json::Value =
-            serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-        drop(delayed.to_host);
-        assert!(delayed.from_host.recv_blocking().is_err());
-        assert!(
-            host_rx.try_recv().is_err(),
-            "the other subscription reply is still pending"
-        );
-        host_tx
-            .send_blocking(
-                encode_line(&tcode_protocol::HostMessage::Ack {
-                    id: forwarded["id"].as_u64().unwrap(),
-                    result: Err(tcode_protocol::ProtocolError::out_of_scope("cold thread")),
-                })
-                .unwrap(),
+        let unsub = next_fwd(&host_rx);
+        assert_eq!(
+            (
+                &unsub["payload"]["type"],
+                &unsub["payload"]["content"]["topic"],
+                &unsub["principal"]
+            ),
+            (
+                &serde_json::json!("unsubscribe"),
+                &pending_topic,
+                &serde_json::json!({"type":"full"})
             )
-            .unwrap();
-        let reply =
-            tcode_protocol::decode_host_line(&refused.from_host.recv_blocking().unwrap()).unwrap();
+        );
+        assert!(pending.from_host.recv_blocking().is_err());
+
+        let (delayed, refused) = (net(&mux, Principal::Full), net(&mux, Principal::Full));
+        send_sub(&delayed, "subscribe", 6, &pending_topic);
+        let _ = host_rx.recv_blocking().unwrap();
+        send_sub(&refused, "subscribe", 7, &pending_topic);
+        let forwarded = next_fwd(&host_rx);
+        drop(delayed.to_host);
+        assert!(delayed.from_host.recv_blocking().is_err() && host_rx.try_recv().is_err());
+        send_ack(
+            &host_tx,
+            forwarded["id"].as_u64().unwrap(),
+            Err(tcode_protocol::ProtocolError::out_of_scope("cold thread")),
+        );
         assert!(matches!(
-            reply,
+            recv_msg(&refused),
             tcode_protocol::HostMessage::Ack {
                 id: 7,
                 result: Err(_)
             }
         ));
-        let unsubscribe: serde_json::Value =
-            serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-        assert_eq!(unsubscribe["payload"]["type"], "unsubscribe");
-        assert_eq!(unsubscribe["payload"]["content"]["topic"], pending_topic);
+        let unsub = next_fwd(&host_rx);
+        assert_eq!(
+            (
+                &unsub["payload"]["type"],
+                &unsub["payload"]["content"]["topic"]
+            ),
+            (&serde_json::json!("unsubscribe"), &pending_topic)
+        );
         drop(refused.to_host);
         assert!(refused.from_host.recv_blocking().is_err());
         drop(two.to_host);
         let mut released = HashSet::new();
         for _ in 0..2 {
-            let unsubscribe: serde_json::Value =
-                serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-            assert_eq!(unsubscribe["payload"]["type"], "unsubscribe");
-            released.insert(unsubscribe["payload"]["content"]["topic"].to_string());
+            let unsub = next_fwd(&host_rx);
+            assert_eq!(unsub["payload"]["type"], "unsubscribe");
+            released.insert(unsub["payload"]["content"]["topic"].to_string());
         }
         assert_eq!(
             released,
@@ -760,29 +765,20 @@ mod tests {
 
     #[test]
     fn lines_queued_before_a_client_ends_reach_the_host() {
-        let (to_host, host_rx) = async_channel::unbounded();
-        let (_host_tx, from_host) = async_channel::unbounded();
-        let mux = HostMux::new(to_host, from_host);
+        let (mux, host_rx, _host_tx) = mux_setup();
         let ping = |key: &str| {
-            encode_line(&serde_json::json!({
-                "id": 1,
-                "key": key,
-                "payload": {"type": "query", "content": {"type": "ping"}},
-            }))
-            .unwrap()
+            encode_line(&serde_json::json!({"id": 1, "key": key, "payload": {"type": "query", "content": {"type": "ping"}}})).unwrap()
         };
-        let leaving = mux.attach(Principal::Full, AttachmentPolicy::network());
+        let leaving = net(&mux, Principal::Full);
         leaving.to_host.send_blocking(ping("first")).unwrap();
         leaving.to_host.send_blocking(ping("second")).unwrap();
         leaving.to_host.close();
         assert!(leaving.from_host.recv_blocking().is_err());
-        let marker = mux.attach(Principal::Full, AttachmentPolicy::network());
+        let marker = net(&mux, Principal::Full);
         marker.to_host.send_blocking(ping("marker")).unwrap();
         let mut forwarded = Vec::new();
-        while forwarded.last().is_none_or(|key| key != "marker") {
-            let line: serde_json::Value =
-                serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-            forwarded.push(line["key"].as_str().unwrap().to_owned());
+        while forwarded.last().is_none_or(|k| k != "marker") {
+            forwarded.push(next_fwd(&host_rx)["key"].as_str().unwrap().to_owned());
         }
         assert_eq!(forwarded, ["first", "second", "marker"]);
     }
@@ -792,32 +788,18 @@ mod tests {
         use tcode_protocol::terminal::{TerminalDelta, TerminalFrame};
         use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic};
 
-        let (to_host, host_rx) = async_channel::unbounded();
-        let (host_tx, from_host) = async_channel::unbounded();
-        let mux = HostMux::new(to_host, from_host);
+        let (mux, host_rx, host_tx) = mux_setup();
         let topic = Topic::Terminal { terminal_id: 3 };
-        let clients: Vec<_> = (0..2)
-            .map(|_| mux.attach(Principal::Full, AttachmentPolicy::network()))
-            .collect();
+        let clients: Vec<_> = (0..2).map(|_| net(&mux, Principal::Full)).collect();
         let frame = TerminalFrame {
             cols: 80,
             rows: 24,
             ..TerminalFrame::default()
         };
+        let topic_json = serde_json::to_value(&topic).unwrap();
         for (local_id, client) in [(7, &clients[0]), (8, &clients[1])] {
-            client
-                .to_host
-                .send_blocking(
-                    encode_line(&serde_json::json!({
-                        "id": local_id,
-                        "payload": {"type": "subscribe", "content": {"topic": topic}},
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
-            let forwarded: serde_json::Value =
-                serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-            let global_id = forwarded["id"].as_u64().unwrap();
+            send_sub(client, "subscribe", local_id, &topic_json);
+            let global_id = next_fwd(&host_rx)["id"].as_u64().unwrap();
             let reply = |request_id| {
                 HostMessage::Event(EventEnvelope {
                     request_id,
@@ -831,30 +813,20 @@ mod tests {
             host_tx
                 .send_blocking(encode_line(&reply(Some(global_id))).unwrap())
                 .unwrap();
-            assert_eq!(
-                tcode_protocol::decode_host_line(&client.from_host.recv_blocking().unwrap())
-                    .unwrap(),
-                reply(Some(local_id))
+            assert_eq!(recv_msg(client), reply(Some(local_id)));
+            send_ack(
+                &host_tx,
+                global_id,
+                Ok(tcode_protocol::CommandResponse::Unit),
             );
-            host_tx
-                .send_blocking(
-                    encode_line(&HostMessage::Ack {
-                        id: global_id,
-                        result: Ok(tcode_protocol::CommandResponse::Unit),
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
-            assert!(matches!(
-                tcode_protocol::decode_host_line(&client.from_host.recv_blocking().unwrap())
-                    .unwrap(),
-                HostMessage::Ack { id, result: Ok(_) } if id == local_id
-            ));
+            assert!(
+                matches!(recv_msg(client), HostMessage::Ack { id, result: Ok(_) } if id == local_id)
+            );
         }
 
         let delta = HostMessage::Event(EventEnvelope {
             request_id: None,
-            topic: topic.clone(),
+            topic,
             event: ServerEvent::TerminalDelta {
                 terminal_id: 3,
                 delta: Box::new(TerminalDelta {
@@ -867,11 +839,7 @@ mod tests {
         });
         host_tx.send_blocking(encode_line(&delta).unwrap()).unwrap();
         for client in &clients {
-            assert_eq!(
-                tcode_protocol::decode_host_line(&client.from_host.recv_blocking().unwrap())
-                    .unwrap(),
-                delta
-            );
+            assert_eq!(recv_msg(client), delta);
         }
     }
 
@@ -882,17 +850,8 @@ mod tests {
             ProtocolError, ServerEvent, Subscription, Topic,
         };
 
-        let (to_host, host_rx) = async_channel::unbounded();
-        let (host_tx, from_host) = async_channel::unbounded();
-        let mux = HostMux::new(to_host, from_host);
-        let one = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
-        let two = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
+        let (mux, host_rx, host_tx) = mux_setup();
+        let (one, two) = (net(&mux, Principal::Full), net(&mux, Principal::Full));
         let topic = Topic::SessionEvents {
             session_id: "private".into(),
         };
@@ -900,38 +859,24 @@ mod tests {
             (&one, Ok(CommandResponse::Unit)),
             (&two, Err(ProtocolError::out_of_scope("private thread"))),
         ] {
+            let msg = ClientMessage {
+                id: 1,
+                key: None,
+                principal: None,
+                payload: ClientPayload::Subscribe(Subscription {
+                    known_index: None,
+                    topic: topic.clone(),
+                    after: None,
+                }),
+            };
             client
                 .to_host
-                .send_blocking(
-                    encode_line(&ClientMessage {
-                        id: 1,
-                        key: None,
-                        principal: None,
-                        payload: ClientPayload::Subscribe(Subscription {
-                            known_index: None,
-                            topic: topic.clone(),
-                            after: None,
-                        }),
-                    })
-                    .unwrap(),
-                )
+                .send_blocking(encode_line(&msg).unwrap())
                 .unwrap();
-            let request =
+            let req =
                 tcode_protocol::decode_client_line(&host_rx.recv_blocking().unwrap().line).unwrap();
-            host_tx
-                .send_blocking(
-                    encode_line(&HostMessage::Ack {
-                        id: request.id,
-                        result: result.clone(),
-                    })
-                    .unwrap(),
-                )
-                .unwrap();
-            assert_eq!(
-                tcode_protocol::decode_host_line(&client.from_host.recv_blocking().unwrap())
-                    .unwrap(),
-                HostMessage::Ack { id: 1, result }
-            );
+            send_ack(&host_tx, req.id, result.clone());
+            assert_eq!(recv_msg(client), HostMessage::Ack { id: 1, result });
         }
         let broadcast = HostMessage::Event(EventEnvelope {
             request_id: None,
@@ -948,34 +893,21 @@ mod tests {
         host_tx
             .send_blocking(encode_line(&broadcast).unwrap())
             .unwrap();
-        assert_eq!(
-            tcode_protocol::decode_host_line(&one.from_host.recv_blocking().unwrap()).unwrap(),
-            broadcast
-        );
+        assert_eq!(recv_msg(&one), broadcast);
+        let msg = ClientMessage {
+            id: 2,
+            key: None,
+            principal: None,
+            payload: ClientPayload::Command(Command::CycleProjectSort),
+        };
         two.to_host
-            .send_blocking(
-                encode_line(&ClientMessage {
-                    id: 2,
-                    key: None,
-                    principal: None,
-                    payload: ClientPayload::Command(Command::CycleProjectSort),
-                })
-                .unwrap(),
-            )
+            .send_blocking(encode_line(&msg).unwrap())
             .unwrap();
-        let request =
+        let req =
             tcode_protocol::decode_client_line(&host_rx.recv_blocking().unwrap().line).unwrap();
-        host_tx
-            .send_blocking(
-                encode_line(&HostMessage::Ack {
-                    id: request.id,
-                    result: Ok(CommandResponse::Unit),
-                })
-                .unwrap(),
-            )
-            .unwrap();
+        send_ack(&host_tx, req.id, Ok(CommandResponse::Unit));
         assert_eq!(
-            tcode_protocol::decode_host_line(&two.from_host.recv_blocking().unwrap()).unwrap(),
+            recv_msg(&two),
             HostMessage::Ack {
                 id: 2,
                 result: Ok(CommandResponse::Unit)
@@ -987,9 +919,7 @@ mod tests {
     #[test]
     fn colliding_client_ids_route_to_the_owner_without_rewriting_nested_payloads() {
         for local_id in [7, u64::MAX] {
-            let (to_host, host_rx) = async_channel::unbounded();
-            let (host_tx, from_host) = async_channel::unbounded();
-            let mux = HostMux::new(to_host, from_host);
+            let (mux, host_rx, host_tx) = mux_setup();
             let principals = [
                 Principal::Full,
                 Principal::Space {
@@ -1002,12 +932,7 @@ mod tests {
                     policy: tcode_protocol::SpacePolicy::unrestricted(),
                 },
             ];
-            let clients = principals.clone().map(|principal| {
-                mux.attach(
-                    principal,
-                    tcode_client::attachment::AttachmentPolicy::network(),
-                )
-            });
+            let clients = principals.clone().map(|p| net(&mux, p));
             let requests = ["index", "providers"].map(|topic| {
                 serde_json::json!({
                     "id": local_id,
@@ -1018,33 +943,33 @@ mod tests {
                     },
                 })
             });
-            for (client, request) in clients.iter().zip(&requests) {
+            for (client, req) in clients.iter().zip(&requests) {
                 client
                     .to_host
-                    .send_blocking(encode_line(request).unwrap())
+                    .send_blocking(encode_line(req).unwrap())
                     .unwrap();
             }
             let mut ids = HashMap::new();
             for _ in 0..2 {
-                let forwarded = host_rx.recv_blocking().unwrap().line;
-                assert!(forwarded.ends_with('\n'));
-                let mut forwarded: serde_json::Value = serde_json::from_str(&forwarded).unwrap();
-                let topic = forwarded["payload"]["content"]["topic"]["type"]
+                let raw = host_rx.recv_blocking().unwrap().line;
+                assert!(raw.ends_with('\n'));
+                let mut fwd: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                let topic = fwd["payload"]["content"]["topic"]["type"]
                     .as_str()
                     .unwrap()
                     .to_owned();
-                ids.insert(topic.clone(), forwarded["id"].as_u64().unwrap());
-                forwarded["id"] = local_id.into();
-                let index = usize::from(topic == "providers");
+                ids.insert(topic.clone(), fwd["id"].as_u64().unwrap());
+                fwd["id"] = local_id.into();
+                let idx = usize::from(topic == "providers");
                 assert_eq!(
-                    forwarded["principal"],
-                    serde_json::to_value(&principals[index]).unwrap()
+                    fwd["principal"],
+                    serde_json::to_value(&principals[idx]).unwrap()
                 );
-                forwarded["principal"] = requests[index]["principal"].clone();
-                assert_eq!(forwarded, requests[index]);
+                fwd["principal"] = requests[idx]["principal"].clone();
+                assert_eq!(fwd, requests[idx]);
             }
             assert_ne!(ids["index"], ids["providers"]);
-            for (index, topic) in ["index", "providers"].into_iter().enumerate().rev() {
+            for (idx, topic) in ["index", "providers"].into_iter().enumerate().rev() {
                 for (kind, id_field) in [("event", "request_id"), ("ack", "id")] {
                     let message = serde_json::json!({
                         "type": kind,
@@ -1058,13 +983,13 @@ mod tests {
                     host_tx
                         .send_blocking(encode_line(&message).unwrap())
                         .unwrap();
-                    let reply = clients[index].from_host.recv_blocking().unwrap();
-                    assert!(reply.ends_with('\n'));
-                    let mut reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+                    let raw = clients[idx].from_host.recv_blocking().unwrap();
+                    assert!(raw.ends_with('\n'));
+                    let mut reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
                     assert_eq!(reply["content"][id_field], local_id);
                     reply["content"][id_field] = ids[topic].into();
                     assert_eq!(reply, message);
-                    assert!(clients[1 - index].from_host.try_recv().is_err());
+                    assert!(clients[1 - idx].from_host.try_recv().is_err());
                 }
             }
         }
@@ -1072,15 +997,10 @@ mod tests {
 
     #[test]
     fn a_reply_longer_than_the_line_fails_its_request_and_the_connection_stays() {
-        let (to_host, host_rx) = async_channel::unbounded();
-        let (host_tx, from_host) = async_channel::unbounded();
-        let mux = HostMux::new(to_host, from_host);
-        let client = mux.attach(
-            Principal::Full,
-            tcode_client::attachment::AttachmentPolicy::network(),
-        );
+        let (mux, host_rx, host_tx) = mux_setup();
+        let client = net(&mux, Principal::Full);
         let ask = |id: u64| {
-            let query = tcode_protocol::ClientMessage {
+            let q = tcode_protocol::ClientMessage {
                 id,
                 key: None,
                 payload: tcode_protocol::ClientPayload::Query(tcode_protocol::Query::Ping),
@@ -1088,11 +1008,9 @@ mod tests {
             };
             client
                 .to_host
-                .send_blocking(encode_line(&query).unwrap())
+                .send_blocking(encode_line(&q).unwrap())
                 .unwrap();
-            let forwarded: serde_json::Value =
-                serde_json::from_str(&host_rx.recv_blocking().unwrap().line).unwrap();
-            forwarded["id"].as_u64().unwrap()
+            next_fwd(&host_rx)["id"].as_u64().unwrap()
         };
         let answer = |id: u64, response: tcode_protocol::QueryResponse| {
             let reply = tcode_protocol::HostMessage::QueryResult {
@@ -1100,7 +1018,7 @@ mod tests {
                 result: Ok(response),
             };
             host_tx.send_blocking(encode_line(&reply).unwrap()).unwrap();
-            tcode_protocol::decode_host_line(&client.from_host.recv_blocking().unwrap()).unwrap()
+            recv_msg(&client)
         };
         let routed = ask(1);
         let tcode_protocol::HostMessage::QueryResult { id, result } = answer(
@@ -1109,14 +1027,16 @@ mod tests {
         ) else {
             panic!("not a query result");
         };
-        assert_eq!(id, 1);
-        assert_eq!(result.unwrap_err().code, "reply_too_large");
+        assert_eq!(
+            (id, result.unwrap_err().code.as_str()),
+            (1, "reply_too_large")
+        );
         let routed = ask(2);
         assert_eq!(
             answer(routed, tcode_protocol::QueryResponse::Pong),
             tcode_protocol::HostMessage::QueryResult {
                 id: 2,
-                result: Ok(tcode_protocol::QueryResponse::Pong),
+                result: Ok(tcode_protocol::QueryResponse::Pong)
             }
         );
     }

@@ -358,13 +358,55 @@ mod tests {
             serde_json::to_value(&pair).unwrap(),
             serde_json::json!({"type":"pair","secret":"AAECAwQFBgcICQoLDA0ODw","device":{"name":"Phone","platform":"Android 15"}})
         );
-        assert_eq!(
-            serde_json::to_value(HostLine::PairRejected {
-                reason: PairRejection::Invalid
-            })
-            .unwrap(),
-            serde_json::json!({"type":"pair_rejected","reason":"invalid"})
-        );
+        for (line, json) in [
+            (
+                HostLine::PairRejected {
+                    reason: PairRejection::Invalid,
+                },
+                serde_json::json!({"type":"pair_rejected","reason":"invalid"}),
+            ),
+            (
+                HostLine::PairRejected {
+                    reason: PairRejection::Disabled,
+                },
+                serde_json::json!({"type":"pair_rejected","reason":"disabled"}),
+            ),
+            (
+                HostLine::HelloRejected {
+                    reason: HelloRejection::Unpaired,
+                },
+                serde_json::json!({"type":"hello_rejected","reason":"unpaired"}),
+            ),
+            (
+                HostLine::HelloRejected {
+                    reason: HelloRejection::Closed,
+                },
+                serde_json::json!({"type":"hello_rejected","reason":"closed"}),
+            ),
+            (
+                HostLine::HelloOk {
+                    host_name: "Desk".into(),
+                    protocol_version: 5,
+                    group: None,
+                },
+                serde_json::json!({"type":"hello_ok","host_name":"Desk","protocol_version":5}),
+            ),
+            (HostLine::Connected, serde_json::json!({"type":"connected"})),
+            (
+                HostLine::ConnectFailed {
+                    reason: "refused".into(),
+                },
+                serde_json::json!({"type":"connect_failed","reason":"refused"}),
+            ),
+            (
+                HostLine::MachineReply {
+                    result: Ok(tcode_protocol::MachineResponse::Pong),
+                },
+                serde_json::json!({"type":"machine_reply","result":{"Ok":{"type":"pong"}}}),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&line).unwrap(), json);
+        }
         assert_eq!(
             serde_json::from_str::<ClientLine>(
                 r#"{"type":"hello","protocol_version":5,"device":{"name":"Phone"}}"#
@@ -379,29 +421,6 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::to_value(HostLine::PairRejected {
-                reason: PairRejection::Disabled
-            })
-            .unwrap(),
-            serde_json::json!({"type":"pair_rejected","reason":"disabled"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloRejected {
-                reason: HelloRejection::Unpaired
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_rejected","reason":"unpaired"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloOk {
-                host_name: "Desk".into(),
-                protocol_version: 5,
-                group: None,
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_ok","host_name":"Desk","protocol_version":5})
-        );
-        assert_eq!(
             serde_json::from_str::<ClientLine>(
                 r#"{"type":"connect","host":"localhost","port":5173}"#
             )
@@ -412,41 +431,18 @@ mod tests {
             }
         );
         assert_eq!(
-            serde_json::to_value(HostLine::Connected).unwrap(),
-            serde_json::json!({"type":"connected"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::ConnectFailed {
-                reason: "refused".into()
-            })
-            .unwrap(),
-            serde_json::json!({"type":"connect_failed","reason":"refused"})
-        );
-        assert_eq!(
             serde_json::from_str::<ClientLine>(r#"{"type":"machine","protocol_version":33}"#)
                 .unwrap(),
             ClientLine::Machine {
                 protocol_version: 33
             }
         );
-        assert_eq!(
-            serde_json::to_value(HostLine::HelloRejected {
-                reason: HelloRejection::Closed
-            })
-            .unwrap(),
-            serde_json::json!({"type":"hello_rejected","reason":"closed"})
-        );
-        assert_eq!(
-            serde_json::to_value(HostLine::MachineReply {
-                result: Ok(tcode_protocol::MachineResponse::Pong)
-            })
-            .unwrap(),
-            serde_json::json!({"type":"machine_reply","result":{"Ok":{"type":"pong"}}})
-        );
         assert!(valid_tunnel_target("::1", 80));
-        assert!(!valid_tunnel_target("[::1]", 80));
-        assert!(!valid_tunnel_target("localhost", 0));
-        assert!(!valid_tunnel_target("", 80));
+        assert!(
+            !valid_tunnel_target("[::1]", 80)
+                && !valid_tunnel_target("localhost", 0)
+                && !valid_tunnel_target("", 80)
+        );
         assert!(
             !DeviceClaim {
                 name: " ".into(),

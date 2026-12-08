@@ -5,13 +5,11 @@ use std::{
     net::TcpListener,
 };
 
-use common::{TestDir, device, pair_local, silent_mux, start_host, wait_state};
-use futures_lite::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tcode_client::{
-    ConnectionState,
-    host::{StreamTarget, Transport, Tunnel, TunnelOpener},
-    pairing::PairedHost,
+use common::{
+    Silent, TestDir, device, pair_local, silent_host, start_host, wait_reconnecting, wait_syncing,
 };
+use futures_lite::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tcode_client::host::{StreamTarget, Transport, Tunnel, TunnelOpener};
 use tcode_traverse::{
     TraverseHost,
     wire::{self, ClientLine, DeviceClaim, HostLine},
@@ -19,18 +17,18 @@ use tcode_traverse::{
 
 struct Machine {
     host: Option<TraverseHost>,
-    _backend: common::SilentChannels,
+    _backend: Silent,
     _dir: TestDir,
 }
 
 impl Machine {
     fn start() -> Self {
         let dir = TestDir::new("tcode-tunnel", "host");
-        let (mux, _backend) = silent_mux();
-        let host = start_host(mux, &dir, "Tunnel Host", None);
+        let silent = silent_host();
+        let host = start_host(silent.mux.clone(), &dir, "Tunnel Host", None);
         Self {
             host: Some(host),
-            _backend,
+            _backend: silent,
             _dir: dir,
         }
     }
@@ -56,10 +54,9 @@ struct Device {
 
 fn attach(machine: &Machine) -> Device {
     let dir = TestDir::new("tcode-tunnel", "device");
-    let device = device(&dir, "phone");
-    let minted = machine.host().new_invitation();
-    let paired: PairedHost = pair_local(&minted.invite, &device).unwrap();
-    let transport = tcode_traverse::connect(&paired, &device);
+    let dev = device(&dir, "phone");
+    let paired = pair_local(&machine.host().new_invitation().invite, &dev).unwrap();
+    let transport = tcode_traverse::connect(&paired, &dev);
     wait_syncing(&transport);
     let tunnels = transport.current_host.as_ref().unwrap().tunnels().unwrap();
     Device {
@@ -69,21 +66,9 @@ fn attach(machine: &Machine) -> Device {
     }
 }
 
-fn wait_syncing(transport: &Transport) {
-    wait_state(transport, |state| {
-        matches!(state, ConnectionState::Syncing { .. })
-    });
-}
-
-fn wait_reconnecting(transport: &Transport) {
-    wait_state(transport, |state| {
-        matches!(state, ConnectionState::Reconnecting { .. })
-    });
-}
-
 fn open(device: &Device, host: &str, port: u16) -> io::Result<Tunnel> {
     tcode_traverse::block_on(device.tunnels.open(StreamTarget::Tcp {
-        host: host.to_owned(),
+        host: host.into(),
         port,
     }))
 }
@@ -143,20 +128,28 @@ fn tunnel_carries_bytes_both_ways_and_preserves_half_close_in_each_direction() {
 fn closed_ports_answer_connect_failed_and_a_reconnecting_attachment_fails_fast() {
     let machine = Machine::start();
     let device = attach(&machine);
-    let port = {
-        let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
-        reserved.local_addr().unwrap().port()
-    };
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let error = open(&device, "127.0.0.1", port).unwrap_err();
     let refused = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap_err();
-    assert_eq!(refused.kind(), io::ErrorKind::ConnectionRefused);
-    assert_eq!(error.kind(), io::ErrorKind::ConnectionRefused);
+    assert_eq!(
+        (refused.kind(), error.kind()),
+        (
+            io::ErrorKind::ConnectionRefused,
+            io::ErrorKind::ConnectionRefused
+        )
+    );
     assert_eq!(error.to_string(), refused.to_string());
 
     drop(machine);
     wait_reconnecting(&device.transport);
-    let error = open(&device, "127.0.0.1", port).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::NotConnected);
+    assert_eq!(
+        open(&device, "127.0.0.1", port).unwrap_err().kind(),
+        io::ErrorKind::NotConnected
+    );
 }
 
 #[test]
@@ -180,8 +173,8 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
         )))],
     );
     tcode_traverse::block_on(async {
-        let connection = raw.connect(addr.clone(), wire::ALPN_PAIR).await.unwrap();
-        let (mut send, recv) = connection.open_bi().await.unwrap();
+        let conn = raw.connect(addr.clone(), wire::ALPN_PAIR).await.unwrap();
+        let (mut send, recv) = conn.open_bi().await.unwrap();
         wire::write_line(
             &mut send,
             &ClientLine::Pair {
@@ -201,10 +194,10 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
             wire::read_control::<HostLine>(&mut reader).await.unwrap(),
             HostLine::Paired { .. }
         ));
-        connection.close(0_u32.into(), b"done");
+        conn.close(0_u32.into(), b"done");
 
-        let connection = raw.connect(addr, wire::ALPN_MAIN).await.unwrap();
-        let (mut send, recv) = connection.open_bi().await.unwrap();
+        let conn = raw.connect(addr, wire::ALPN_MAIN).await.unwrap();
+        let (mut send, recv) = conn.open_bi().await.unwrap();
         wire::write_line(
             &mut send,
             &ClientLine::Connect {
@@ -221,7 +214,7 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
                 reason: "hello required".into()
             }
         );
-        connection.close(0_u32.into(), b"done");
+        conn.close(0_u32.into(), b"done");
     });
     tcode_traverse::block_on(raw.close());
 
@@ -229,18 +222,18 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = service.local_addr().unwrap().port();
     let held = std::thread::spawn(move || {
-        let mut streams = Vec::new();
-        for _ in 0..wire::MAX_TUNNELS {
-            streams.push(service.accept().unwrap().0);
-        }
-        streams
+        (0..wire::MAX_TUNNELS)
+            .map(|_| service.accept().unwrap().0)
+            .collect::<Vec<_>>()
     });
-    let tunnels: Vec<Tunnel> = (0..wire::MAX_TUNNELS)
+    let tunnels: Vec<_> = (0..wire::MAX_TUNNELS)
         .map(|_| open(&device, "127.0.0.1", port).unwrap())
         .collect();
     let error = open(&device, "127.0.0.1", port).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-    assert_eq!(error.to_string(), "too many tunnels");
+    assert_eq!(
+        (error.kind(), error.to_string().as_str()),
+        (io::ErrorKind::PermissionDenied, "too many tunnels")
+    );
     drop(tunnels);
     drop(held.join().unwrap());
     let service = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -248,9 +241,9 @@ fn a_connect_before_hello_is_refused_and_tunnels_per_connection_are_bounded() {
     let accepted = std::thread::spawn(move || service.accept().map(drop));
     let reopened = loop {
         match open(&device, "127.0.0.1", port) {
-            Ok(tunnel) => break tunnel,
-            Err(error) if error.to_string() == "too many tunnels" => {}
-            Err(error) => panic!("{error}"),
+            Ok(t) => break t,
+            Err(e) if e.to_string() == "too many tunnels" => {}
+            Err(e) => panic!("{e}"),
         }
     };
     accepted.join().unwrap().unwrap();
@@ -265,12 +258,12 @@ impl tokio::io::AsyncRead for TokioTunnel {
         cx: &mut std::task::Context<'_>,
         buf: &mut tokio::io::ReadBuf<'_>,
     ) -> std::task::Poll<io::Result<()>> {
-        let read = std::task::ready!(futures_lite::AsyncRead::poll_read(
+        let n = std::task::ready!(futures_lite::AsyncRead::poll_read(
             std::pin::Pin::new(&mut self.get_mut().0.read),
             cx,
-            buf.initialize_unfilled(),
+            buf.initialize_unfilled()
         ))?;
-        buf.advance(read);
+        buf.advance(n);
         std::task::Poll::Ready(Ok(()))
     }
 }
@@ -287,14 +280,12 @@ impl tokio::io::AsyncWrite for TokioTunnel {
             buf,
         )
     }
-
     fn poll_flush(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<io::Result<()>> {
         futures_lite::AsyncWrite::poll_flush(std::pin::Pin::new(&mut self.get_mut().0.write), cx)
     }
-
     fn poll_shutdown(
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -307,7 +298,6 @@ struct TrustingClient;
 
 impl russh::client::Handler for TrustingClient {
     type Error = russh::Error;
-
     async fn check_server_key(
         &mut self,
         _key: &russh::keys::PublicKeyOrCertificate,
@@ -338,20 +328,18 @@ fn an_ssh_stream_runs_commands_through_the_machine_shell_and_takes_sftp_writes()
             .await
             .unwrap();
         let (mut stdout, mut stderr, mut exit_status) = (Vec::new(), Vec::new(), None);
-        while let Some(message) = exec.wait().await {
-            match message {
+        while let Some(msg) = exec.wait().await {
+            match msg {
                 russh::ChannelMsg::Data { data } => stdout.extend_from_slice(&data),
                 russh::ChannelMsg::ExtendedData { data, ext: 1 } => stderr.extend_from_slice(&data),
-                russh::ChannelMsg::ExitStatus {
-                    exit_status: status,
-                } => exit_status = Some(status),
+                russh::ChannelMsg::ExitStatus { exit_status: s } => exit_status = Some(s),
                 _ => {}
             }
         }
 
-        let sftp_channel = ssh.channel_open_session().await.unwrap();
-        sftp_channel.request_subsystem(true, "sftp").await.unwrap();
-        let sftp = russh_sftp::client::SftpSession::new(sftp_channel.into_stream())
+        let sftp_ch = ssh.channel_open_session().await.unwrap();
+        sftp_ch.request_subsystem(true, "sftp").await.unwrap();
+        let sftp = russh_sftp::client::SftpSession::new(sftp_ch.into_stream())
             .await
             .unwrap();
         let mut file = sftp
@@ -366,11 +354,15 @@ fn an_ssh_stream_runs_commands_through_the_machine_shell_and_takes_sftp_writes()
         sftp.close().await.unwrap();
         (stdout, stderr, exit_status)
     });
-    assert_eq!(String::from_utf8_lossy(&stdout).trim(), "hello");
-    assert_eq!(String::from_utf8_lossy(&stderr).trim(), "oops");
-    assert_eq!(exit_status, Some(3));
     assert_eq!(
-        std::fs::read(&uploaded).unwrap(),
-        b"zed-remote-server\0\xff"
+        (
+            String::from_utf8_lossy(&stdout).trim(),
+            String::from_utf8_lossy(&stderr).trim()
+        ),
+        ("hello", "oops")
+    );
+    assert_eq!(
+        (exit_status, std::fs::read(&uploaded).unwrap().as_slice()),
+        (Some(3), b"zed-remote-server\0\xff".as_slice())
     );
 }
