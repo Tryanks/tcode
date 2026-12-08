@@ -129,4 +129,41 @@ impl HostCx {
     pub fn spawn_detached(&self, fut: impl Future<Output = ()> + Send + 'static) {
         self.spawn_background(fut).detach();
     }
+
+    pub(crate) fn ready<T: Send + 'static>(&self, value: T) -> HostTask<T> {
+        self.spawn_background(async move { value })
+    }
+
+    pub(crate) fn unblock_then<T, F, G>(&self, work: F, apply: G)
+    where
+        T: Send + 'static,
+        F: FnOnce() -> T + Send + 'static,
+        G: FnOnce(&mut AppState, T, &mut HostCx) + Send + 'static,
+    {
+        let host = self.clone();
+        self.spawn_detached(async move {
+            let result = host.unblock(work).await;
+            host.enqueue(move |state, cx| apply(state, result, cx));
+        });
+    }
+
+    pub(crate) async fn enqueue_or_closed<R: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut AppState, &mut HostCx) -> R + Send + 'static,
+        message: &str,
+    ) -> Result<R, tcode_protocol::ProtocolError> {
+        self.enqueue_and_wait(f)
+            .await
+            .map_err(|()| tcode_protocol::ProtocolError::new("transport_closed", message))
+    }
+}
+
+pub(crate) async fn await_barrier(
+    rx: smol::channel::Receiver<Result<(), String>>,
+    closed: &str,
+) -> Result<(), String> {
+    match rx.recv().await {
+        Ok(res) => res,
+        Err(_) => Err(closed.to_owned()),
+    }
 }

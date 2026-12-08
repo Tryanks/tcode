@@ -723,11 +723,7 @@ impl AppState {
                 cx,
             );
         }
-        if let Some(meta) = self.meta_mut(session_id) {
-            meta.updated_at = cx.clock().unix_secs();
-            let meta = meta.clone();
-            self.persist_meta(&meta, cx);
-        }
+        self.mutate_resident_meta(session_id, true, cx, |_| {});
         for waiter in request.into_iter().flat_map(|request| request.waiters) {
             let _ = waiter.try_send(event.clone());
         }

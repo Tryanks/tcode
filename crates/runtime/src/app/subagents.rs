@@ -33,13 +33,7 @@ impl AppState {
             if let Some(mirror_id) =
                 self.ensure_native_subagent_mirror(parent_session_id, parent_item_id, None, cx)
             {
-                let meta = self.resident_mut(&mirror_id).map(|mirror| {
-                    mirror.meta.cwd = to.clone();
-                    mirror.meta.clone()
-                });
-                if let Some(meta) = meta {
-                    self.persist_meta(&meta, cx);
-                }
+                self.mutate_resident_meta(&mirror_id, false, cx, |meta| meta.cwd = to.clone());
                 let moved = AgentEvent::SessionMoved {
                     from: from.clone(),
                     to: to.clone(),
@@ -91,12 +85,14 @@ impl AppState {
                 let nested = match self.find_native_subagent_mirror(parent_session_id, &item.id, cx)
                 {
                     Some(nested) => {
-                        if let Some(mut meta) = self.find_meta(&nested)
-                            && meta.parent_session_id.as_deref() != Some(mirror_id.as_str())
-                        {
-                            meta.parent_session_id = Some(mirror_id.clone());
-                            self.persist_meta(&meta, cx);
-                        }
+                        self.mutate_meta(&nested, false, false, cx, |meta| {
+                            if meta.parent_session_id.as_deref() != Some(mirror_id.as_str()) {
+                                meta.parent_session_id = Some(mirror_id.clone());
+                                true
+                            } else {
+                                false
+                            }
+                        });
                         Some(nested)
                     }
                     None => self.ensure_native_subagent_mirror(

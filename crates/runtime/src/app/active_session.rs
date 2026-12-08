@@ -239,26 +239,34 @@ impl ActiveSession {
             .or(Some(descriptor))
     }
 
+    pub(super) fn option_value(
+        descriptor: &OptionDescriptor,
+        selections: &[OptionSelection],
+    ) -> Option<serde_json::Value> {
+        selections
+            .iter()
+            .find(|selection| selection.id == descriptor.id())
+            .map(|selection| selection.value.clone())
+            .or_else(|| descriptor.default_value())
+    }
+
+    pub(super) fn permission_restart_id(&self, incoming: &[OptionSelection]) -> Option<String> {
+        let descriptor = self.permission_descriptor()?;
+        let selected = Self::option_value(&descriptor, &self.meta.option_selections);
+        let incoming = Self::option_value(&descriptor, incoming);
+        (descriptor.value_requires_restart(selected.as_ref())
+            || descriptor.value_requires_restart(incoming.as_ref()))
+        .then(|| descriptor.id().to_owned())
+    }
+
     fn permission_restart_pending(&self) -> bool {
-        if !matches!(self.runtime, Runtime::Live(_)) {
-            return false;
-        }
-        let permission = self.permission_descriptor();
-        let permission_id = permission.as_ref().map(OptionDescriptor::id);
-        permission.as_ref().is_some_and(|descriptor| {
-            let default = descriptor.default_value();
-            let value = |selections: &[OptionSelection]| {
-                selections
-                    .iter()
-                    .find(|selection| Some(selection.id.as_str()) == permission_id)
-                    .map(|selection| selection.value.clone())
-                    .or_else(|| default.clone())
-            };
-            descriptor.requires_restart(
-                value(&self.live_option_selections).as_ref(),
-                value(&self.meta.option_selections).as_ref(),
-            )
-        })
+        matches!(self.runtime, Runtime::Live(_))
+            && self.permission_descriptor().is_some_and(|descriptor| {
+                descriptor.requires_restart(
+                    Self::option_value(&descriptor, &self.live_option_selections).as_ref(),
+                    Self::option_value(&descriptor, &self.meta.option_selections).as_ref(),
+                )
+            })
     }
 
     pub(super) fn options_changed_while_live(&self) -> bool {

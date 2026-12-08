@@ -319,13 +319,7 @@ impl AppState {
             .as_deref()
             .and_then(|id| self.settings.acp_agent(id))
             .map(|agent| agent.name.clone())
-            .unwrap_or_else(|| {
-                self.profile_display_name(
-                    meta.profile_id
-                        .as_deref()
-                        .unwrap_or(Settings::builtin_profile_id(meta.provider)),
-                )
-            })
+            .unwrap_or_else(|| self.profile_display_name(meta.effective_profile_id()))
     }
 
     pub(super) fn close_abandoned_turn(&mut self, session_id: &str, cx: &mut HostCx) {
@@ -516,12 +510,11 @@ impl AppState {
             .conversation(target_id)
             .is_some_and(has_meaningful_history)
         {
-            let active = self.resident_mut(target_id).unwrap();
-            active.meta.moved_from = None;
-            active.meta.session_transfer_from = None;
-            active.meta.handoff_due = false;
-            let meta = active.meta.clone();
-            self.persist_meta(&meta, cx);
+            self.mutate_resident_meta(target_id, false, cx, |meta| {
+                meta.moved_from = None;
+                meta.session_transfer_from = None;
+                meta.handoff_due = false;
+            });
             return true;
         }
         let from_profile = match &active.meta.session_transfer_from {
@@ -666,11 +659,7 @@ impl AppState {
         );
         cx.author = author;
         cx.origin = origin;
-        if let Some(meta) = self.meta_mut(session_id) {
-            meta.updated_at = cx.clock().unix_secs();
-            let meta = meta.clone();
-            self.persist_meta(&meta, cx);
-        }
+        self.mutate_resident_meta(session_id, true, cx, |_| {});
         if let QueuedMessageKind::PullRequestWake { key, id } = &message.kind {
             self.acknowledge_pull_request_wake(session_id, key, id, &message.text, cx);
         }

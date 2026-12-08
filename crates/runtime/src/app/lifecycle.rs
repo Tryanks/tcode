@@ -252,37 +252,31 @@ impl AppState {
                                 state.on_event_stream_ended(&pump_session, &pump_commands, cx);
                             });
                         });
-                        if handle.started_anew
-                            && let Some(resident) = state.resident_mut(&session_id)
-                        {
-                            resident.meta.handoff_due = true;
-                            let meta = resident.meta.clone();
-                            state.persist_meta(&meta, cx);
+                        if handle.started_anew {
+                            state.mutate_resident_meta(&session_id, false, cx, |meta| {
+                                meta.handoff_due = true;
+                            });
                         }
                         if let Some(resident) = state.resident_mut(&session_id) {
                             resident.runtime = Runtime::Live(commands.clone());
                             resident._pump = Some(pump);
                             if let Some(descriptor) = resident.permission_descriptor() {
-                                let id = descriptor.id().to_owned();
-                                let default = descriptor.default_value();
-                                let selected = resident
-                                    .meta
-                                    .option_selections
-                                    .iter()
-                                    .find(|selection| selection.id == id);
-                                let live = resident
-                                    .live_option_selections
-                                    .iter()
-                                    .find(|selection| selection.id == id);
-                                let selected_value = selected
-                                    .map(|selection| selection.value.clone())
-                                    .or_else(|| default.clone());
-                                let live_value = live
-                                    .map(|selection| selection.value.clone())
-                                    .or(default);
+                                let id = descriptor.id();
+                                let selected =
+                                    resident.meta.option_selections.iter().find(|s| s.id == id);
+                                let live =
+                                    resident.live_option_selections.iter().find(|s| s.id == id);
                                 if !descriptor.requires_restart(
-                                    live_value.as_ref(),
-                                    selected_value.as_ref(),
+                                    ActiveSession::option_value(
+                                        &descriptor,
+                                        &resident.live_option_selections,
+                                    )
+                                    .as_ref(),
+                                    ActiveSession::option_value(
+                                        &descriptor,
+                                        &resident.meta.option_selections,
+                                    )
+                                    .as_ref(),
                                 ) && let Some(selection) = selected
                                     && Some(selection) != live
                                 {

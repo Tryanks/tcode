@@ -34,6 +34,12 @@ impl ResidentSessions {
             .chain(self.parked.keys())
             .map(String::as_str)
     }
+    pub(super) fn values(&self) -> impl Iterator<Item = &ActiveSession> {
+        self.live.values().chain(self.parked.values())
+    }
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut ActiveSession> {
+        self.live.values_mut().chain(self.parked.values_mut())
+    }
     pub(super) fn touched_since(&self, revision: u64) -> impl Iterator<Item = &str> {
         self.live
             .touched_since(revision)
@@ -186,6 +192,14 @@ impl AppState {
         Ok(())
     }
 
+    pub(super) fn require_project(&self, id: &str) -> Result<Project, ProtocolError> {
+        self.projects
+            .iter()
+            .find(|project| project.id == id)
+            .cloned()
+            .ok_or_else(unknown_project)
+    }
+
     pub fn create_project(
         &mut self,
         root: PathBuf,
@@ -194,23 +208,23 @@ impl AppState {
         let root = self
             .user_directories
             .resolve_host_path(&root)
-            .map_err(|error| ProtocolError {
-                code: "invalid_project_root".into(),
-                message: match error.kind() {
+            .map_err(|error| {
+                let message = match error.kind() {
                     std::io::ErrorKind::InvalidInput => {
                         format!("{} is not an absolute path on this host", root.display())
                     }
                     _ => error.to_string(),
-                },
+                };
+                ProtocolError::new("invalid_project_root", message)
             })?;
         if let Some(existing) = self.projects.iter().find(|p| p.root == root) {
             return Ok(existing.id.clone());
         }
         if !root.is_dir() {
-            return Err(ProtocolError {
-                code: "invalid_project_root".into(),
-                message: format!("{} is not a directory on this host", root.display()),
-            });
+            return Err(ProtocolError::new(
+                "invalid_project_root",
+                format!("{} is not a directory on this host", root.display()),
+            ));
         }
         let quick_chat = self.user_directories.scratch_root().ok().as_ref() == Some(&root);
         let mut project = Project::from_root(root);
@@ -248,19 +262,16 @@ impl AppState {
                 })
                 .await;
             let repaired = changed.map_err(project_root_error)?;
-            host.enqueue_and_wait(move |app, cx| {
-                if let Err(error) = repaired {
-                    app.report_error(RuntimeError::External(error.to_string()), cx);
-                }
-                app.apply_project_root(&project_id, root, cx)
-            })
-            .await
-            .map_err(|_| {
-                ProtocolError::new(
-                    "transport_closed",
-                    "Host stopped before the project root changed.",
-                )
-            })?
+            host.enqueue_or_closed(
+                move |app, cx| {
+                    if let Err(error) = repaired {
+                        app.report_error(RuntimeError::External(error.to_string()), cx);
+                    }
+                    app.apply_project_root(&project_id, root, cx)
+                },
+                "Host stopped before the project root changed.",
+            )
+            .await?
         })
     }
 
@@ -271,38 +282,30 @@ impl AppState {
         move_files: bool,
         cx: &mut HostCx,
     ) -> Result<(PathBuf, Vec<PathBuf>), ProtocolError> {
-        let project = self
-            .projects
-            .iter()
-            .find(|project| project.id == project_id)
-            .ok_or_else(|| {
-                ProtocolError::new("unknown_project", "This project is no longer available.")
-            })?;
+        let project = self.require_project(project_id)?;
         if !root.is_absolute() {
-            return Err(ProtocolError {
-                code: "invalid_project_root".into(),
-                message: format!("{} is not an absolute path on this host", root.display()),
-            });
+            return Err(ProtocolError::new(
+                "invalid_project_root",
+                format!("{} is not an absolute path on this host", root.display()),
+            ));
         }
-        let old_root = project.root.clone();
+        let old_root = project.root;
         if move_files && root.starts_with(&old_root) {
-            return Err(ProtocolError {
-                code: "invalid_project_root".into(),
-                message: format!(
+            return Err(ProtocolError::new(
+                "invalid_project_root",
+                format!(
                     "cannot move {} into itself at {}",
                     old_root.display(),
                     root.display()
                 ),
-            });
+            ));
         }
         let in_project = |meta: &SessionMeta| {
             meta.project_id.as_deref() == Some(project_id) || meta.cwd.starts_with(&old_root)
         };
         let resident_ids: Vec<String> = self
             .residents
-            .live
             .values()
-            .chain(self.residents.parked.values())
             .filter(|active| in_project(&active.meta))
             .map(|active| active.meta.id.clone())
             .collect();
@@ -310,10 +313,10 @@ impl AppState {
             self.resident(id)
                 .is_some_and(|active| active.has_work() && !active.queue_stranded())
         }) {
-            return Err(ProtocolError {
-                code: "project_busy".into(),
-                message: "A thread of this project is still running; wait for it to finish.".into(),
-            });
+            return Err(ProtocolError::new(
+                "project_busy",
+                "A thread of this project is still running; wait for it to finish.",
+            ));
         }
         for id in &resident_ids {
             if self.resident(id).is_some_and(ActiveSession::queue_stranded) {
@@ -329,13 +332,7 @@ impl AppState {
             .sessions
             .iter()
             .filter(|meta| in_project(meta))
-            .flat_map(|meta| {
-                meta.worktree
-                    .as_ref()
-                    .map(|_| meta.cwd.clone())
-                    .into_iter()
-                    .chain(meta.other_worktrees.iter().map(|owned| owned.path.clone()))
-            })
+            .flat_map(SessionMeta::owned_worktree_paths)
             .collect();
         Ok((old_root, worktrees))
     }
@@ -346,17 +343,7 @@ impl AppState {
         root: PathBuf,
         cx: &mut HostCx,
     ) -> Result<(), ProtocolError> {
-        let Some(project) = self
-            .projects
-            .iter()
-            .find(|project| project.id == project_id)
-            .cloned()
-        else {
-            return Err(ProtocolError::new(
-                "unknown_project",
-                "This project is no longer available.",
-            ));
-        };
+        let project = self.require_project(project_id)?;
         let old_root = project.root.clone();
         let absorbing = self
             .projects
@@ -482,16 +469,11 @@ impl AppState {
         cx.spawn_background(async move {
             let root = root.ok_or_else(unknown_project)?;
             let cwd = host.unblock(move || project_directory(&root, cwd)).await?;
-            host.enqueue_and_wait(move |app, cx| {
-                app.move_session_by(&session_id, &project_id, cwd, false, cx)
-            })
-            .await
-            .unwrap_or_else(|()| {
-                Err(ProtocolError::new(
-                    "transport_closed",
-                    "Host stopped before moving the thread.",
-                ))
-            })
+            host.enqueue_or_closed(
+                move |app, cx| app.move_session_by(&session_id, &project_id, cwd, false, cx),
+                "Host stopped before moving the thread.",
+            )
+            .await?
         })
     }
 
@@ -503,57 +485,50 @@ impl AppState {
         by_own_turn: bool,
         cx: &mut HostCx,
     ) -> Result<(), ProtocolError> {
-        let error = |code: &str, message: String| ProtocolError {
-            code: code.into(),
-            message,
-        };
         let resident_meta = self
             .resident(session_id)
             .map(|session| session.meta.clone());
         let Some(mut meta) = resident_meta.or_else(|| self.find_meta(session_id)) else {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "unknown_session",
-                "This thread is no longer available on the host.".into(),
+                "This thread is no longer available on the host.",
             ));
         };
-        let Some(project) = self.projects.iter().find(|p| p.id == project_id).cloned() else {
-            return Err(unknown_project());
-        };
+        let project = self.require_project(project_id)?;
         if meta.archived_at.is_some() {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "archived_session",
-                "Unarchive this thread before moving it.".into(),
+                "Unarchive this thread before moving it.",
             ));
         }
         if self
             .resident(session_id)
             .is_some_and(|session| session.draft)
         {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "draft_session",
-                "An unsent draft is not a thread yet; start it in the other project instead."
-                    .into(),
+                "An unsent draft is not a thread yet; start it in the other project instead.",
             ));
         }
         if Self::conversation_read_only(&meta) {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "read_only_session",
-                "A native subagent's mirror cannot be moved.".into(),
+                "A native subagent's mirror cannot be moved.",
             ));
         }
         if meta.worktree.is_some() {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "worktree_session",
-                "This thread runs in its own worktree; move the worktree's branch instead.".into(),
+                "This thread runs in its own worktree; move the worktree's branch instead.",
             ));
         }
         if meta.project_id.as_deref() == Some(project_id) && meta.cwd == cwd {
             return Ok(());
         }
         if !by_own_turn && self.thread_busy(session_id) {
-            return Err(error(
+            return Err(ProtocolError::new(
                 "thread_busy",
-                "This thread is busy; wait for it to finish before moving it.".into(),
+                "This thread is busy; wait for it to finish before moving it.",
             ));
         }
 
@@ -630,14 +605,11 @@ impl AppState {
         let host = cx.clone();
         cx.spawn_background(async move {
             let root = task.await.map_err(project_directory_error)?;
-            host.enqueue_and_wait(move |app, cx| app.create_project(root, cx))
-                .await
-                .map_err(|_| {
-                    ProtocolError::new(
-                        "transport_closed",
-                        "Host stopped before creating the project.",
-                    )
-                })?
+            host.enqueue_or_closed(
+                move |app, cx| app.create_project(root, cx),
+                "Host stopped before creating the project.",
+            )
+            .await?
         })
     }
 
@@ -648,17 +620,14 @@ impl AppState {
         let host = cx.clone();
         cx.spawn_background(async move {
             let (root, cwd) = task.await.map_err(project_directory_error)?;
-            host.enqueue_and_wait(move |app, cx| {
-                let project_id = app.create_project(root, cx)?;
-                app.start_draft(project_id, cwd, cx)
-            })
-            .await
-            .map_err(|_| {
-                ProtocolError::new(
-                    "transport_closed",
-                    "Host stopped before creating the project.",
-                )
-            })?
+            host.enqueue_or_closed(
+                move |app, cx| {
+                    let project_id = app.create_project(root, cx)?;
+                    app.start_draft(project_id, cwd, cx)
+                },
+                "Host stopped before creating the project.",
+            )
+            .await?
         })
     }
 
@@ -702,10 +671,10 @@ impl AppState {
         if let Some(status) = self.external_imports.get(project_id)
             && matches!(status.state, ExternalImportState::Progress { .. })
         {
-            return Err(ProtocolError {
-                code: "import_in_progress".into(),
-                message: format!("an import is already running for project {project_id}"),
-            });
+            return Err(ProtocolError::new(
+                "import_in_progress",
+                format!("an import is already running for project {project_id}"),
+            ));
         }
         let run_id = self.next_import_run_id;
         self.next_import_run_id += 1;
@@ -872,10 +841,7 @@ impl AppState {
     pub(crate) fn index_session_search(&self, cx: &mut HostCx) {
         let search = self.session_search.clone();
         let ids: Vec<_> = self.sessions.iter().map(|meta| meta.id.clone()).collect();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            host_cx.unblock(move || search.index(&ids)).await;
-        });
+        cx.unblock(move || search.index(&ids)).detach();
     }
 
     pub(crate) fn list_workspace(
@@ -884,21 +850,15 @@ impl AppState {
         cx: &HostCx,
     ) -> HostTask<Result<QueryResponse, ProtocolError>> {
         let Some(cwd) = self.current_meta(session_id).map(|meta| meta.cwd.clone()) else {
-            let session_id = session_id.to_owned();
-            return cx.spawn_background(async move {
-                Err(ProtocolError {
-                    code: "unknown_session".into(),
-                    message: format!("unknown session {session_id}"),
-                })
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "unknown_session",
+                format!("unknown session {session_id}"),
+            )));
         };
         cx.unblock(move || {
             list_workspace(&cwd)
                 .map(QueryResponse::ActiveWorkspace)
-                .map_err(|message| ProtocolError {
-                    code: "workspace_unreadable".into(),
-                    message,
-                })
+                .map_err(|message| ProtocolError::new("workspace_unreadable", message))
         })
     }
 
@@ -944,13 +904,10 @@ impl AppState {
         cx: &mut HostCx,
     ) -> HostTask<Result<QueryResponse, ProtocolError>> {
         let Some(meta) = self.find_meta(session_id) else {
-            let session_id = session_id.to_owned();
-            return cx.spawn_background(async move {
-                Err(ProtocolError {
-                    code: "unknown_session".into(),
-                    message: format!("unknown session {session_id}"),
-                })
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "unknown_session",
+                format!("unknown session {session_id}"),
+            )));
         };
         let barrier = self.store_write_barrier(cx);
         let store = self.store.clone();
@@ -959,28 +916,27 @@ impl AppState {
             barrier
                 .recv()
                 .await
-                .map_err(|error| ProtocolError {
-                    code: "store_barrier_closed".into(),
-                    message: format!("session-store flush failed: {error}"),
+                .map_err(|error| {
+                    ProtocolError::new(
+                        "store_barrier_closed",
+                        format!("session-store flush failed: {error}"),
+                    )
                 })?
-                .map_err(|message| ProtocolError {
-                    code: "store_flush_failed".into(),
-                    message,
-                })?;
+                .map_err(|message| ProtocolError::new("store_flush_failed", message))?;
             let suggested_name = export::export_file_name(&meta.title, format);
             let bytes = host_cx
                 .unblock(move || export::render_thread(&store, &meta, format))
                 .await
                 .map_err(|error| ProtocolError::new("export_failed", error.to_string()))?;
             if bytes.len() > tcode_protocol::MAX_THREAD_EXPORT_BYTES {
-                return Err(ProtocolError {
-                    code: "export_too_large".into(),
-                    message: format!(
+                return Err(ProtocolError::new(
+                    "export_too_large",
+                    format!(
                         "the rendered export is {} bytes, over the {} byte transfer limit",
                         bytes.len(),
                         tcode_protocol::MAX_THREAD_EXPORT_BYTES
                     ),
-                });
+                ));
             }
             Ok(QueryResponse::ThreadExport {
                 bytes,
@@ -1284,10 +1240,11 @@ impl AppState {
         Some(effects)
     }
 
-    pub(super) fn update_meta(
+    pub(in crate::app) fn mutate_meta(
         &mut self,
         id: &str,
         unarchived_only: bool,
+        touch_updated_at: bool,
         cx: &mut HostCx,
         f: impl FnOnce(&mut SessionMeta) -> bool,
     ) -> bool {
@@ -1300,8 +1257,28 @@ impl AppState {
         if !f(&mut meta) {
             return false;
         }
+        if touch_updated_at {
+            meta.updated_at = cx.clock().unix_secs();
+        }
         self.store_meta(meta, cx);
         true
+    }
+
+    pub(in crate::app) fn mutate_resident_meta(
+        &mut self,
+        id: &str,
+        touch_updated_at: bool,
+        cx: &mut HostCx,
+        f: impl FnOnce(&mut SessionMeta),
+    ) {
+        if let Some(meta) = self.meta_mut(id) {
+            f(meta);
+            if touch_updated_at {
+                meta.updated_at = cx.clock().unix_secs();
+            }
+            let meta = meta.clone();
+            self.persist_meta(&meta, cx);
+        }
     }
 
     pub(super) fn update_unarchived_meta(
@@ -1310,7 +1287,7 @@ impl AppState {
         cx: &mut HostCx,
         f: impl FnOnce(&mut SessionMeta) -> bool,
     ) -> bool {
-        self.update_meta(id, true, cx, f)
+        self.mutate_meta(id, true, false, cx, f)
     }
 
     pub fn unsettle_session(&mut self, id: &str, cx: &mut HostCx) {
@@ -1646,34 +1623,26 @@ impl AppState {
         self.persist_settings(cx);
         let uploads = self.remove_thread_uploads(ids.to_vec(), cx);
         let journals: Vec<PathBuf> = ids.iter().map(|id| self.write_journal_dir(id)).collect();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            host_cx
-                .unblock(move || {
-                    for journal in journals {
-                        match std::fs::remove_dir_all(&journal) {
-                            Ok(()) => {}
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => log::warn!(
-                                "could not remove a deleted thread's write journal {}: {error}",
-                                journal.display()
-                            ),
-                        }
-                    }
-                })
-                .await;
-        });
+        cx.unblock(move || {
+            for journal in journals {
+                match std::fs::remove_dir_all(&journal) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => log::warn!(
+                        "could not remove a deleted thread's write journal {}: {error}",
+                        journal.display()
+                    ),
+                }
+            }
+        })
+        .detach();
         for (deleted_id, root, cwd) in worktree_removals {
-            let host_cx = cx.clone();
-            HostCx::spawn_detached(cx, async move {
-                let result = host_cx
-                    .unblock(move || remove_git_worktree(&root, &cwd))
-                    .await;
-                host_cx.enqueue(move |state, cx| {
+            cx.unblock_then(
+                move || remove_git_worktree(&root, &cwd),
+                move |state, result, cx| {
                     if let Err(err) = result
                         && !state.sessions.iter().any(|meta| meta.id == deleted_id)
-                        && !state.residents.live.contains_key(&deleted_id)
-                        && !state.residents.parked.contains_key(&deleted_id)
+                        && state.resident(&deleted_id).is_none()
                     {
                         state.report_error(
                             RuntimeError::WorktreeRemove {
@@ -1682,8 +1651,8 @@ impl AppState {
                             cx,
                         );
                     }
-                });
-            });
+                },
+            );
         }
         uploads
     }
@@ -1786,9 +1755,11 @@ impl AppState {
         cx.unblock(move || {
             directories
                 .remove_thread_uploads(&session_ids)
-                .map_err(|error| ProtocolError {
-                    code: "uploads_not_removed".into(),
-                    message: format!("could not remove a deleted thread's uploads: {error}"),
+                .map_err(|error| {
+                    ProtocolError::new(
+                        "uploads_not_removed",
+                        format!("could not remove a deleted thread's uploads: {error}"),
+                    )
                 })
         })
     }
@@ -1839,23 +1810,25 @@ impl AppState {
     pub(crate) fn recover_orphaned_worktrees(&self, cx: &mut HostCx) {
         let store = self.store.clone();
         let now = cx.clock().wall();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let error = match host_cx.unblock(move || cleanup_orphans(&store, now)).await {
-                Ok(summary) if summary.failed.is_empty() => return,
-                Ok(summary) => RuntimeError::OrphansLeft {
-                    left: summary
-                        .failed
-                        .into_iter()
-                        .map(|(path, error)| tcode_protocol::LeftOrphan { path, error })
-                        .collect(),
-                },
-                Err(error) => RuntimeError::OrphanSweepSkipped {
-                    error: error.to_string(),
-                },
-            };
-            host_cx.enqueue(move |state, cx| state.report_error(error, cx));
-        });
+        cx.unblock_then(
+            move || cleanup_orphans(&store, now),
+            |state, result, cx| {
+                let error = match result {
+                    Ok(summary) if summary.failed.is_empty() => return,
+                    Ok(summary) => RuntimeError::OrphansLeft {
+                        left: summary
+                            .failed
+                            .into_iter()
+                            .map(|(path, error)| tcode_protocol::LeftOrphan { path, error })
+                            .collect(),
+                    },
+                    Err(error) => RuntimeError::OrphanSweepSkipped {
+                        error: error.to_string(),
+                    },
+                };
+                state.report_error(error, cx);
+            },
+        );
     }
 
     pub fn set_draft_workspace(&mut self, target_id: &str, mode: WorkspaceMode, _cx: &mut HostCx) {
@@ -1958,14 +1931,9 @@ impl AppState {
         let delivery_key = cx.delivery_key.clone();
         let author = cx.author.clone();
         let space = cx.space.clone();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let result = host_cx
-                .unblock(move || {
-                    provision(&root_for_task, &session_id_for_task, Some(&base), &data_dir)
-                })
-                .await;
-            host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            move || provision(&root_for_task, &session_id_for_task, Some(&base), &data_dir),
+            move |state, result, cx| {
                 if state
                     .resident(&target_id)
                     .is_some_and(|active| state.archived_sharing_affected(&active.meta))
@@ -2016,8 +1984,8 @@ impl AppState {
                         );
                     }
                 }
-            });
-        });
+            },
+        );
     }
 
     pub(super) fn build_draft_session(
@@ -2396,17 +2364,14 @@ impl AppState {
         cx: &mut HostCx,
     ) {
         let mark_idle = load.mark_idle();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let timeline = host_cx
-                .unblock(move || {
-                    if mark_idle {
-                        fold.mark_idle();
-                    }
-                    fold
-                })
-                .await;
-            host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            move || {
+                if mark_idle {
+                    fold.mark_idle();
+                }
+                fold
+            },
+            move |state, mut timeline, cx| {
                 let generation_matches = state.timeline_load_generations.get(&session_id).copied()
                     == Some(load.generation);
                 let target_matches = match load.target {
@@ -2424,7 +2389,6 @@ impl AppState {
                 if !target_matches {
                     return;
                 }
-                let mut timeline = timeline;
                 if let Some(log) = state.event_records.get(&session_id) {
                     for record in log.records_from(cursor) {
                         timeline.apply_at(record.ts, &record.event);
@@ -2435,8 +2399,8 @@ impl AppState {
                 }
                 state.repair_orphaned_turn(&session_id, cx);
                 state.interrupt_unowned_background_work(&session_id, cx);
-            });
-        });
+            },
+        );
     }
 
     pub(super) fn repair_orphaned_turn(&mut self, id: &str, cx: &mut HostCx) {
@@ -2585,28 +2549,22 @@ fn move_meta(meta: &mut SessionMeta, cwd: PathBuf) -> Option<AgentEvent> {
 }
 
 fn project_root_error(error: std::io::Error) -> ProtocolError {
-    ProtocolError {
-        code: match error.kind() {
-            std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists => {
-                "invalid_project_root"
-            }
-            _ => "move_project_failed",
+    let code = match error.kind() {
+        std::io::ErrorKind::InvalidInput | std::io::ErrorKind::AlreadyExists => {
+            "invalid_project_root"
         }
-        .into(),
-        message: error.to_string(),
-    }
+        _ => "move_project_failed",
+    };
+    ProtocolError::new(code, error.to_string())
 }
 
 fn project_directory_error(error: std::io::Error) -> ProtocolError {
-    ProtocolError {
-        code: if error.kind() == std::io::ErrorKind::InvalidInput {
-            "invalid_project_root"
-        } else {
-            "create_project_failed"
-        }
-        .into(),
-        message: error.to_string(),
-    }
+    let code = if error.kind() == std::io::ErrorKind::InvalidInput {
+        "invalid_project_root"
+    } else {
+        "create_project_failed"
+    };
+    ProtocolError::new(code, error.to_string())
 }
 
 pub(super) fn read_attachments(paths: Vec<PathBuf>) -> Result<Vec<Attachment>, String> {
@@ -2645,20 +2603,20 @@ fn project_directory(root: &Path, cwd: Option<PathBuf>) -> Result<PathBuf, Proto
         Some(cwd) => cwd,
     };
     match directory_within(root, &cwd) {
-        None => Err(ProtocolError {
-            code: "invalid_cwd".into(),
-            message: format!("{} is not a directory on this host.", cwd.display()),
-        }),
+        None => Err(ProtocolError::new(
+            "invalid_cwd",
+            format!("{} is not a directory on this host.", cwd.display()),
+        )),
         Some(true) => Ok(cwd),
         Some(false) if within_repository_worktree(root, &cwd) => Ok(cwd),
-        Some(false) => Err(ProtocolError {
-            code: "cwd_outside_project".into(),
-            message: format!(
+        Some(false) => Err(ProtocolError::new(
+            "cwd_outside_project",
+            format!(
                 "{} is not inside {} or a worktree of its repository.",
                 cwd.display(),
                 root.display()
             ),
-        }),
+        )),
     }
 }
 

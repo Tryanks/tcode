@@ -27,9 +27,9 @@ impl AppState {
             MachineRequest::MoveBegin { .. } | MachineRequest::MoveCommit { .. }
         ) && let Some(error) = self.move_records_refusal(cx)
         {
-            return cx.spawn_background(async move { Err(error) });
+            return cx.ready(Err(error));
         }
-        let now = |result| cx.spawn_background(async move { result });
+        let now = |result| cx.ready(result);
         match request {
             MachineRequest::MovePreflight {
                 project_name,

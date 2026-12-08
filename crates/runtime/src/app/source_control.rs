@@ -7,15 +7,14 @@ impl AppState {
         self.host_generation += 1;
         let generation = self.host_generation;
         let forge = self.forge.clone();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let status = host_cx.unblock(move || forge.credential_status()).await;
-            host_cx.enqueue(move |state, _| {
+        cx.unblock_then(
+            move || forge.credential_status(),
+            move |state, status, _| {
                 if generation == state.host_generation {
                     state.settings.source_control.status = status;
                 }
-            });
-        });
+            },
+        );
     }
 
     pub fn identify_host_credentials(&mut self, cx: &HostCx) {
@@ -82,9 +81,10 @@ impl AppState {
             .map(|email| email.trim().to_owned())
             .filter(|email| !email.is_empty());
         if token.is_empty() {
-            return cx.spawn_background(async {
-                Err(ProtocolError::new("invalid_token", "The token is empty."))
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "invalid_token",
+                "The token is empty.",
+            )));
         }
         let forge = self.forge.clone();
         let (asked_host, asked_token, asked_email) = (host.clone(), token.clone(), email.clone());
@@ -117,12 +117,10 @@ impl AppState {
     ) -> HostTask<Result<(), ProtocolError>> {
         let host = host.trim().to_ascii_lowercase();
         let Some(kind) = self.settings.source_control.kind(&host) else {
-            return cx.spawn_background(async {
-                Err(ProtocolError::new(
-                    "unknown_host_kind",
-                    "Choose what kind of host this is before giving it a token.",
-                ))
-            });
+            return cx.ready(Err(ProtocolError::new(
+                "unknown_host_kind",
+                "Choose what kind of host this is before giving it a token.",
+            )));
         };
         let (completion, receiver) = smol::channel::bounded(1);
         self.enqueue_store_write(

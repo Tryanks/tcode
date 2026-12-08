@@ -1417,11 +1417,9 @@ impl AppState {
             self.enqueue_store_write(StoreWrite::Flush(completion), cx);
             let host_cx = cx.clone();
             HostCx::spawn_detached(cx, async move {
-                let flushed_ok = match completed.recv().await {
-                    Ok(Ok(())) => Ok(()),
-                    Ok(Err(error)) => Err(error),
-                    Err(_) => Err("the session store writer has stopped".to_owned()),
-                };
+                let flushed_ok =
+                    crate::host::await_barrier(completed, "the session store writer has stopped")
+                        .await;
                 host_cx.enqueue(move |state, cx| {
                     let Some(log) = state.event_records.get_mut(&session_id) else {
                         return;

@@ -27,10 +27,7 @@ impl AppState {
             meta.profile_id.as_deref(),
             meta.model.as_deref().or(acp_default),
         )?;
-        let profile = meta
-            .profile_id
-            .as_deref()
-            .unwrap_or_else(|| Settings::builtin_profile_id(meta.provider));
+        let profile = meta.effective_profile_id();
         if meta.provider == ProviderKind::Acp
             && !policy
                 .agent(profile)

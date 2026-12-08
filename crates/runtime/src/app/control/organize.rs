@@ -43,20 +43,17 @@ impl AppState {
         let host_cx = cx.clone();
         let caller = caller.clone();
         Answer::Later(cx.spawn_background(async move {
-            let ends = match flush.recv().await {
-                Ok(Ok(())) => host_cx
+            let ends = match crate::host::await_barrier(flush, "channel closed").await {
+                Ok(()) => host_cx
                     .unblock(move || {
                         positioned
                             .into_iter()
-                            .map(|id| {
-                                let end = store.snapshot_log(&id)?.end;
-                                Ok((id, end))
-                            })
+                            .map(|id| Ok((id.clone(), store.snapshot_log(&id)?.end)))
                             .collect::<std::io::Result<HashMap<_, _>>>()
                     })
                     .await
                     .map_err(|error| error.to_string()),
-                error => Err(format!("store write barrier failed: {error:?}")),
+                Err(error) => Err(format!("store write barrier failed: {error}")),
             };
             finish_on_host(host_cx, move |state, cx| {
                 ends.map_err(|error| format!("could not read the threads' logs: {error}"))
@@ -500,16 +497,11 @@ impl AppState {
         cx: &mut HostCx,
         change: impl FnOnce(&mut SessionMeta),
     ) {
-        let Some(before) = self.find_meta(session_id) else {
-            return;
-        };
-        let mut meta = before.clone();
-        change(&mut meta);
-        if meta == before {
-            return;
-        }
-        meta.updated_at = cx.clock().unix_secs();
-        self.store_meta(meta, cx);
+        self.mutate_meta(session_id, false, true, cx, |meta| {
+            let before = meta.clone();
+            change(meta);
+            *meta != before
+        });
     }
 }
 

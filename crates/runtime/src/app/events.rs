@@ -241,26 +241,7 @@ impl AppState {
                             active.provider_options.push(descriptor.clone());
                         }
                     }
-                    let launch_permission_id =
-                        active.permission_descriptor().and_then(|descriptor| {
-                            let id = descriptor.id().to_owned();
-                            let default = descriptor.default_value();
-                            let selected = active
-                                .meta
-                                .option_selections
-                                .iter()
-                                .find(|selection| selection.id == id)
-                                .map(|selection| selection.value.clone())
-                                .or_else(|| default.clone());
-                            let incoming = selections
-                                .iter()
-                                .find(|selection| selection.id == id)
-                                .map(|selection| selection.value.clone())
-                                .or(default);
-                            (descriptor.value_requires_restart(selected.as_ref())
-                                || descriptor.value_requires_restart(incoming.as_ref()))
-                            .then_some(id)
-                        });
+                    let launch_permission_id = active.permission_restart_id(selections);
                     let wire = matches!(
                         active.meta.provider.caps().option_descriptors,
                         OptionDescriptors::Wire
@@ -325,7 +306,7 @@ impl AppState {
                 let carried = self
                     .resident(session_id)
                     .is_some_and(|resident| resident.live_profile_id == resident.meta.profile_id);
-                if let Some(meta) = self.meta_mut(session_id) {
+                self.mutate_resident_meta(session_id, true, cx, |meta| {
                     meta.resume_cursor = Some(resume.clone());
                     if carried {
                         meta.session_transfer_from = None;
@@ -335,10 +316,7 @@ impl AppState {
                         meta.model = model.clone();
                         filled_default_model = model.is_some();
                     }
-                    meta.updated_at = cx.clock().unix_secs();
-                    let meta = meta.clone();
-                    self.persist_meta(&meta, cx);
-                }
+                });
                 if let Some(resident) = self.resident_mut(session_id) {
                     if filled_default_model {
                         resident.live_model = model.clone();
@@ -356,11 +334,7 @@ impl AppState {
                 }
             }
             AgentEvent::TurnCompleted { .. } => {
-                if let Some(meta) = self.meta_mut(session_id) {
-                    meta.updated_at = cx.clock().unix_secs();
-                    let meta = meta.clone();
-                    self.persist_meta(&meta, cx);
-                }
+                self.mutate_resident_meta(session_id, true, cx, |_| {});
                 if let Some((session_id, cwd)) = self
                     .residents
                     .live
@@ -1048,19 +1022,14 @@ impl AppState {
         if generated == fallback {
             return;
         }
-        let Some(mut meta) = self
-            .sessions
-            .iter()
-            .find(|meta| meta.id == session_id && meta.title == fallback)
-            .cloned()
-        else {
-            return;
-        };
-        meta.title = generated.to_string();
-        if let Some(session) = self.resident_mut(session_id) {
-            session.meta.title = meta.title.clone();
-        }
-        self.persist_meta(&meta, cx);
+        self.mutate_meta(session_id, false, false, cx, |meta| {
+            if meta.title == fallback {
+                meta.title = generated.to_string();
+                true
+            } else {
+                false
+            }
+        });
     }
 }
 

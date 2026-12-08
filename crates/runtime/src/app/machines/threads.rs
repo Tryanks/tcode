@@ -12,10 +12,7 @@ fn refused(message: impl Into<String>) -> ProtocolError {
 }
 
 fn failed(message: String) -> ProtocolError {
-    ProtocolError {
-        code: "control_failed".into(),
-        message,
-    }
+    ProtocolError::new("control_failed", message)
 }
 
 fn agent_cx(cx: &HostCx) -> HostCx {
@@ -58,7 +55,7 @@ impl AppState {
         })();
         let answer = match answer {
             Ok(answer) => answer,
-            Err(error) => return cx.spawn_background(async move { Err(error) }),
+            Err(error) => return cx.ready(Err(error)),
         };
         cx.spawn_background(async move {
             let result = match answer {
@@ -203,7 +200,7 @@ impl AppState {
                 other.kind()
             ))),
         };
-        host_cx.spawn_background(async move { answer })
+        host_cx.ready(answer)
     }
 
     fn report_taken_by_lead(

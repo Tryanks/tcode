@@ -190,14 +190,11 @@ impl AppState {
         if !left {
             return;
         }
-        let Some(session) = self.resident_mut(id) else {
-            return;
-        };
-        if let Some(origin) = &mut session.meta.fork_origin {
-            origin.branch = None;
-        }
-        let meta = session.meta.clone();
-        self.persist_meta(&meta, cx);
+        self.mutate_resident_meta(id, false, cx, |meta| {
+            if let Some(origin) = &mut meta.fork_origin {
+                origin.branch = None;
+            }
+        });
     }
 
     fn make_fork(&mut self, source: &SessionMeta, plan: ForkPlan, cx: &mut HostCx) -> String {
@@ -247,10 +244,8 @@ impl AppState {
         self.queue_activity_load(&fork_id, cx);
         let host_cx = cx.clone();
         HostCx::spawn_detached(cx, async move {
-            let result = completed
-                .recv()
-                .await
-                .unwrap_or_else(|_| Err("session store writer stopped".into()));
+            let result =
+                crate::host::await_barrier(completed, "session store writer stopped").await;
             host_cx.enqueue(move |state, cx| match result {
                 Ok(()) => {
                     let closing = if new_session {

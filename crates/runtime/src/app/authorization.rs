@@ -59,8 +59,7 @@ impl AppState {
     ) -> impl Iterator<Item = &'a SessionMeta> {
         self.sessions
             .iter()
-            .chain(self.residents.live.values().map(|session| &session.meta))
-            .chain(self.residents.parked.values().map(|session| &session.meta))
+            .chain(self.residents.values().map(|session| &session.meta))
             .filter(|meta| {
                 meta.project_id
                     .as_ref()

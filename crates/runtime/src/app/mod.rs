@@ -467,6 +467,34 @@ fn emit_runtime(cx: &mut HostCx, event: RuntimeEvent) {
     cx.emit(HostEvent::Runtime(event));
 }
 
+pub(super) trait SessionMetaExt {
+    fn effective_profile_id(&self) -> &str;
+    fn upsert_option(&mut self, id: String, value: serde_json::Value);
+    fn owned_worktree_paths(&self) -> Vec<PathBuf>;
+}
+
+impl SessionMetaExt for SessionMeta {
+    fn effective_profile_id(&self) -> &str {
+        self.profile_id
+            .as_deref()
+            .unwrap_or_else(|| Settings::builtin_profile_id(self.provider))
+    }
+
+    fn upsert_option(&mut self, id: String, value: serde_json::Value) {
+        self.option_selections.retain(|s| s.id != id);
+        self.option_selections.push(OptionSelection { id, value });
+    }
+
+    fn owned_worktree_paths(&self) -> Vec<PathBuf> {
+        self.worktree
+            .as_ref()
+            .map(|_| self.cwd.clone())
+            .into_iter()
+            .chain(self.other_worktrees.iter().map(|owned| owned.path.clone()))
+            .collect()
+    }
+}
+
 fn permission_relaunch_marker(
     marker: Option<tcode_services::relaunch::RelaunchMarker>,
     permissions: computer_use_mcp::permissions::PermissionStatus,
@@ -551,99 +579,58 @@ impl AppState {
         let (store_write_failures, store_write_failure_receiver) = smol::channel::unbounded();
         let session_search = Arc::new(SessionSearch::new(store.clone()));
         let collaboration_templates = tcode_services::collaboration_templates::stored(store.root());
-        let mut state = Self {
-            store,
-            user_directories,
-            settings_store,
-            forge: forge.clone(),
-            releases,
-            host_generation: 0,
-            pull_requests: pull_requests::PullRequestRuntime::new(forge.clone()),
-            pull_request_watches: pull_request_watch::WatchRuntime::new(forge),
-            store_writes,
-            store_write_receiver: Some(store_write_receiver),
-            store_write_failures,
-            store_write_failure_receiver: Some(store_write_failure_receiver),
-            store_writer: None,
-            store_failed: false,
-            settings_unreadable,
-            sessions: sessions.into(),
-            projects,
-            archived_revision: 0,
-            activity_backfill_started: (!activity_pending.is_empty()).then(Instant::now),
-            activity_queued: activity_pending.iter().cloned().collect(),
-            activity_pending,
-            activity_priority: VecDeque::new(),
-            activity_in_flight: HashSet::new(),
-            activity_deferred: HashSet::new(),
-            settlement_deadlines: HashMap::new(),
-            settlement_timer: None,
-            decision_revisions: HashMap::new(),
-            thread_activity: thread_activity.into(),
-            space_scopes: HashMap::new(),
-            space_policies: HashMap::new(),
-            space_policy_revisions: HashMap::new(),
-            machine_link: None,
-            moves: Default::default(),
-            machine_work: Default::default(),
-            space_archives_revision: None,
-            space_archives: HashMap::new(),
-            space_archive_revisions: HashMap::new(),
-            decision_authors: HashMap::new(),
-            residents: ResidentSessions::default(),
-            terminal_workspaces: HashMap::new(),
-            terminal_registry: TerminalRegistry::default(),
-            terminal_projections: HashMap::new(),
-            command_output_feeds: HashMap::new(),
-            next_command_output_feed: 0,
-            previews: Default::default(),
-            dev_servers: Default::default(),
-            rewind_requests: HashMap::new(),
-            rewind_previews: HashMap::new(),
-            native_subagent_sessions: HashMap::new(),
-            native_subagent_turns: HashMap::new(),
-            native_subagent_streams: HashMap::new(),
-            settings,
-            collaboration_templates,
-            providers: ProviderCatalog::new(model_catalogs, acp_catalogs, provider_secret_names)
-                .into(),
-            next_terminal_spawn_id: 0,
-            pending_terminal_spawns: HashMap::new(),
-            next_start_generation: 0,
-            scheduler_generation: 0,
-            ai_title_generation_enabled,
-            title_generating: Default::default(),
-            provider_launcher: ProviderLauncher::default(),
-            executions: ProviderExecutions::default(),
-            acp_registry: None.into(),
-            acp_registry_loading: false,
-            acp_registry_error: None,
-            acp_installing: HashMap::new(),
-            plugin_catalogs: HashMap::new().into(),
-            mcp: McpWiring::default(),
-            usage_limits_told: HashMap::new(),
-            control: control::ControlState::new(control_activity, activity_unreadable),
-            callback_approval_requests: HashSet::new(),
-            callback_user_input_requests: HashSet::new(),
-            approvals: Default::default(),
-            git_status: HashMap::new(),
-            git_busy: HashSet::new(),
-            next_operation_id: 1,
-            git_status_generation: HashMap::new(),
-            timeline_load_generations: HashMap::new(),
-            timeline_loads: HashMap::new(),
-            subscriptions: HashSet::new(),
-            event_records: HashMap::new(),
-            log_hydrations: HashMap::new(),
-            storage_pass: None,
-            storage_migration: None,
-            disk_usage: Default::default(),
-            deleted_drafts: Vec::new(),
-            review_comment_drafts: HashMap::new(),
-            pending_relaunch,
-            external_imports: HashMap::new(),
-            next_import_run_id: 1,
-            session_search,
+        macro_rules! app_state {
+            ([$($f:ident : $v:expr;)*] [$($z:ident)*]) => {
+                Self { $($f: $v,)* $($z: Default::default(),)* }
+            };
+        }
+        let mut state = app_state! {
+            [
+                store: store;
+                user_directories: user_directories;
+                settings_store: settings_store;
+                forge: forge.clone();
+                releases: releases;
+                pull_requests: pull_requests::PullRequestRuntime::new(forge.clone());
+                pull_request_watches: pull_request_watch::WatchRuntime::new(forge);
+                store_writes: store_writes;
+                store_write_receiver: Some(store_write_receiver);
+                store_write_failures: store_write_failures;
+                store_write_failure_receiver: Some(store_write_failure_receiver);
+                settings_unreadable: settings_unreadable;
+                sessions: sessions.into();
+                projects: projects;
+                activity_backfill_started: (!activity_pending.is_empty()).then(Instant::now);
+                activity_queued: activity_pending.iter().cloned().collect();
+                activity_pending: activity_pending;
+                thread_activity: thread_activity.into();
+                settings: settings;
+                collaboration_templates: collaboration_templates;
+                providers: ProviderCatalog::new(model_catalogs, acp_catalogs, provider_secret_names).into();
+                ai_title_generation_enabled: ai_title_generation_enabled;
+                control: control::ControlState::new(control_activity, activity_unreadable);
+                next_operation_id: 1;
+                pending_relaunch: pending_relaunch;
+                next_import_run_id: 1;
+                session_search: session_search;
+            ]
+            [
+                host_generation store_writer store_failed archived_revision activity_priority
+                activity_in_flight activity_deferred settlement_deadlines settlement_timer
+                decision_revisions space_scopes space_policies space_policy_revisions machine_link
+                moves machine_work space_archives_revision space_archives space_archive_revisions
+                decision_authors residents terminal_workspaces terminal_registry
+                terminal_projections command_output_feeds next_command_output_feed previews
+                dev_servers rewind_requests rewind_previews native_subagent_sessions
+                native_subagent_turns native_subagent_streams next_terminal_spawn_id
+                pending_terminal_spawns next_start_generation scheduler_generation title_generating
+                provider_launcher executions acp_registry acp_registry_loading acp_registry_error
+                acp_installing plugin_catalogs mcp usage_limits_told callback_approval_requests
+                callback_user_input_requests approvals git_status git_busy git_status_generation
+                timeline_load_generations timeline_loads subscriptions event_records log_hydrations
+                storage_pass storage_migration disk_usage deleted_drafts review_comment_drafts
+                external_imports
+            ]
         };
         for meta in drafts {
             state

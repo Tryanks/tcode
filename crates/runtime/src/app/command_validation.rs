@@ -109,150 +109,58 @@ impl AppState {
         {
             return Err(error("invalid_host", &kind.rule()));
         }
-        match command {
-            Command::DeleteProfile { profile_id }
-                if Settings::is_builtin_profile_id(profile_id) =>
-            {
-                return Err(error(
-                    "builtin_profile",
-                    "Built-in provider profiles cannot be deleted.",
-                ));
-            }
-            Command::CreateAccountProfile { provider, .. } if !provider.caps().account_login => {
-                return Err(error(
-                    "no_account_login",
-                    "This provider has no account to sign in to.",
-                ));
-            }
-            Command::CreateAccountProfile { provider, .. }
-                if provider.harness().config_dir_env.is_none() =>
-            {
-                return Err(error(
-                    "one_account",
-                    "This provider keeps one account for every profile.",
-                ));
-            }
-            Command::TerminalInput { terminal_id, .. }
-            | Command::ClearTerminal { terminal_id }
-            | Command::ResizeTerminal { terminal_id, .. }
-                if self.terminal_handle(*terminal_id).is_none() =>
-            {
-                return Err(unknown_terminal());
-            }
-            Command::CancelAgent { session_id }
-                if !self
-                    .sessions
-                    .iter()
-                    .any(|m| &m.id == session_id && m.is_dispatched()) =>
-            {
-                return Err(error(
-                    "not_an_agent",
-                    "This thread is not an agent dispatched by another thread.",
-                ));
-            }
-            Command::ControlRemoteChild {
-                session_id,
-                machine,
-                thread_id,
-                ..
-            } if !self.find_meta(session_id).is_some_and(|m| {
-                m.remote_children
-                    .iter()
-                    .any(|c| &c.machine == machine && &c.thread_id == thread_id)
-            }) =>
-            {
-                return Err(error(
-                    "not_a_remote_child",
-                    "This thread did not start that thread on that machine.",
-                ));
-            }
-            Command::ToggleProjectCollapsed { project_id }
-            | Command::MoveSession { project_id, .. }
-            | Command::SetProjectIcon { project_id, .. }
-            | Command::SetProjectRoot { project_id, .. }
-            | Command::DeleteProject { project_id }
-                if !self.projects.iter().any(|p| &p.id == project_id) =>
-            {
-                return Err(unknown_project());
-            }
-            Command::CreateThirdPartyProfile { provider, .. }
-                if !provider.harness().endpoint.is_some_and(|e| e.profiles) =>
-            {
-                return Err(error(
-                    "no_endpoint_profiles",
-                    "This provider has no endpoint profiles.",
-                ));
-            }
-            Command::SetProfileSecret { profile_id, .. }
-                if !self.settings.owns_secrets(profile_id) =>
-            {
-                return Err(unknown_profile());
-            }
-            Command::UpdateProfileSettings { profile_id, .. }
-            | Command::DeleteProfile { profile_id }
-            | Command::StartProviderLogin { profile_id }
-            | Command::SubmitProviderLoginCode { profile_id, .. }
-            | Command::CancelProviderLogin { profile_id }
-            | Command::LogoutProvider { profile_id }
-                if self.settings.resolved_profile(profile_id).is_none() =>
-            {
-                return Err(unknown_profile());
-            }
-            Command::InstallAcpAgent { id } if self.acp_installing.contains_key(id) => {
-                return Err(error(
-                    "acp_installing",
-                    "This agent is already being installed.",
-                ));
-            }
-            Command::InstallAcpAgent { id }
-                if !self.acp_marketplace().iter().any(|agent| &agent.id == id) =>
-            {
-                return Err(error(
-                    "unknown_acp_agent",
-                    "This agent is not in the registry.",
-                ));
-            }
-            Command::UpdateAcpAgent { id, .. }
-            | Command::RefreshAcpCatalog { id }
-            | Command::SetActiveAcpAgent { id, .. }
-                if !self.settings.acp_agents.contains_key(id) =>
-            {
-                return Err(error("unknown_acp_agent", "This agent is not installed."));
-            }
+        macro_rules! guard_rules {
+            ($cmd:expr; $($pat:pat $(if $cond:expr)? => $err:expr;)*) => {
+                $(if matches!($cmd, $pat $(if $cond)?) { return Err($err); })*
+            };
+        }
+        guard_rules! {
+            command;
+            Command::DeleteProfile { profile_id } if Settings::is_builtin_profile_id(profile_id) =>
+                error("builtin_profile", "Built-in provider profiles cannot be deleted.");
+            Command::CreateAccountProfile { provider, .. } if !provider.caps().account_login =>
+                error("no_account_login", "This provider has no account to sign in to.");
+            Command::CreateAccountProfile { provider, .. } if provider.harness().config_dir_env.is_none() =>
+                error("one_account", "This provider keeps one account for every profile.");
+            Command::TerminalInput { terminal_id, .. } | Command::ClearTerminal { terminal_id } | Command::ResizeTerminal { terminal_id, .. }
+                if self.terminal_handle(*terminal_id).is_none() => unknown_terminal();
+            Command::CancelAgent { session_id } if !self.sessions.iter().any(|m| &m.id == session_id && m.is_dispatched()) =>
+                error("not_an_agent", "This thread is not an agent dispatched by another thread.");
+            Command::ControlRemoteChild { session_id, machine, thread_id, .. }
+                if !self.find_meta(session_id).is_some_and(|m| m.remote_children.iter().any(|c| &c.machine == machine && &c.thread_id == thread_id)) =>
+                error("not_a_remote_child", "This thread did not start that thread on that machine.");
+            Command::ToggleProjectCollapsed { project_id } | Command::MoveSession { project_id, .. }
+                | Command::SetProjectIcon { project_id, .. } | Command::SetProjectRoot { project_id, .. }
+                | Command::DeleteProject { project_id } if !self.projects.iter().any(|p| &p.id == project_id) => unknown_project();
+            Command::CreateThirdPartyProfile { provider, .. } if !provider.harness().endpoint.is_some_and(|e| e.profiles) =>
+                error("no_endpoint_profiles", "This provider has no endpoint profiles.");
+            Command::SetProfileSecret { profile_id, .. } if !self.settings.owns_secrets(profile_id) => unknown_profile();
+            Command::UpdateProfileSettings { profile_id, .. } | Command::DeleteProfile { profile_id }
+                | Command::StartProviderLogin { profile_id } | Command::SubmitProviderLoginCode { profile_id, .. }
+                | Command::CancelProviderLogin { profile_id } | Command::LogoutProvider { profile_id }
+                if self.settings.resolved_profile(profile_id).is_none() => unknown_profile();
+            Command::InstallAcpAgent { id } if self.acp_installing.contains_key(id) =>
+                error("acp_installing", "This agent is already being installed.");
+            Command::InstallAcpAgent { id } if !self.acp_marketplace().iter().any(|agent| &agent.id == id) =>
+                error("unknown_acp_agent", "This agent is not in the registry.");
+            Command::UpdateAcpAgent { id, .. } | Command::RefreshAcpCatalog { id } | Command::SetActiveAcpAgent { id, .. }
+                if !self.settings.acp_agents.contains_key(id) => error("unknown_acp_agent", "This agent is not installed.");
             Command::SetActiveAcpAgent { session_id, id, .. }
-                if self
-                    .settings
-                    .acp_agents
-                    .get(id)
-                    .is_some_and(|a| !a.offered_for_new_sessions())
-                    && self
-                        .resident(session_id)
-                        .is_none_or(|s| s.meta.acp_agent_id.as_deref() != Some(id.as_str())) =>
-            {
-                return Err(error(
-                    "native_acp_agent",
-                    "This agent duplicates a native provider; use that provider for new sessions.",
-                ));
-            }
-            Command::SetActiveCollaboration {
-                collaboration_id, ..
-            } if self.settings.collaboration(collaboration_id).is_none() => {
-                return Err(error(
-                    "unknown_collaboration",
-                    "That collaboration is no longer there.",
-                ));
-            }
-            Command::MergeWorktree { session_id } => {
-                return match self.find_meta(session_id) {
-                    None => Err(unknown_session()),
-                    Some(meta) if meta.worktree.is_none() => Err(error(
-                        "no_worktree",
-                        "This thread has no worktree to merge.",
-                    )),
-                    Some(_) => Ok(()),
-                };
-            }
-            _ => {}
+                if self.settings.acp_agents.get(id).is_some_and(|a| !a.offered_for_new_sessions())
+                    && self.resident(session_id).is_none_or(|s| s.meta.acp_agent_id.as_deref() != Some(id.as_str())) =>
+                error("native_acp_agent", "This agent duplicates a native provider; use that provider for new sessions.");
+            Command::SetActiveCollaboration { collaboration_id, .. } if self.settings.collaboration(collaboration_id).is_none() =>
+                error("unknown_collaboration", "That collaboration is no longer there.");
+        }
+        if let Command::MergeWorktree { session_id } = command {
+            return match self.find_meta(session_id) {
+                None => Err(unknown_session()),
+                Some(meta) if meta.worktree.is_none() => Err(error(
+                    "no_worktree",
+                    "This thread has no worktree to merge.",
+                )),
+                Some(_) => Ok(()),
+            };
         }
         let Some(session_id) = command.session_id() else {
             return Ok(());
@@ -344,160 +252,59 @@ impl AppState {
                 commands.input_allowed()?;
             }
         }
-        match command {
-            Command::SetDraftWorkspace { .. } if !active.draft => {
-                return Err(error("not_a_draft", "Only a draft can change workspace."));
-            }
-            Command::CheckoutBranch { .. } if Self::checkout_blocked(active) => {
-                return Err(error(
-                    "turn_running",
-                    "Wait for the running turn before changing branches.",
-                ));
-            }
-            Command::CaptureTerminalSelection {
-                selection: None, ..
-            } => {
-                return Err(error("no_selection", "Select terminal text first."));
-            }
-            Command::NewTerminal { .. } | Command::SplitTerminal { .. }
-                if self.terminal_limit_reached(active) =>
-            {
-                return Err(error(
-                    "terminal_limit",
-                    "This thread has reached its terminal limit.",
-                ));
-            }
-            Command::SplitTerminal { .. } if !self.terminal_split_available(active) => {
-                return Err(error(
-                    "terminal_split_unavailable",
-                    "There is no terminal available to split.",
-                ));
-            }
-            Command::RewindTurn {
-                turn,
-                steer,
-                checkpoint_id,
-                mode,
-                ..
-            }
-            | Command::PreviewRewind {
-                turn,
-                steer,
-                checkpoint_id,
-                mode,
-                ..
-            } if self
-                .rewind_checkpoint(
-                    active,
-                    &super::rewind::RewindAt {
-                        turn: *turn,
-                        steer: steer.as_deref(),
-                        checkpoint: checkpoint_id.as_deref(),
-                    },
-                    *mode,
-                )
-                .is_none() =>
-            {
-                return Err(error(
-                    "rewind_unavailable",
-                    "This message cannot be rewound to now.",
-                ));
-            }
-            Command::UndoRewind { checkpoint_id, .. }
-                if self.rewind_undo_token(active, checkpoint_id).is_none() =>
-            {
-                return Err(error(
-                    "rewind_unavailable",
-                    "This rewind cannot be undone now.",
-                ));
-            }
-            Command::OpenRewoundBranch {
-                turn,
-                checkpoint_id,
-                ..
-            } if Self::rewound_branch(active, *turn, checkpoint_id).is_none() => {
-                return Err(error(
-                    "rewind_unavailable",
-                    "This rewind left no branch to open now.",
-                ));
-            }
-            Command::ActivateTerminal { terminal_id, .. }
-            | Command::CloseTerminal { terminal_id, .. }
-            | Command::CaptureTerminalSelection { terminal_id, .. }
-                if active.terminal_workspace.terminal(*terminal_id).is_none() =>
-            {
-                return Err(unknown_terminal());
-            }
-            Command::RemoveTerminalContext { context_id, .. }
-                if !active
-                    .terminal_workspace
-                    .contexts
-                    .iter()
-                    .any(|c| c.id == *context_id) =>
-            {
-                return Err(error(
-                    "unknown_terminal_context",
-                    "This terminal selection is no longer available.",
-                ));
-            }
-            Command::RemoveReviewComment { index, .. }
-                if *index >= self.review_comments(session_id).len() =>
-            {
-                return Err(error(
-                    "unknown_review_comment",
-                    "This review comment is no longer available.",
-                ));
-            }
-            Command::RunGitAction { .. } if self.git_busy.contains(session_id) => {
-                return Err(error("git_busy", "A Git operation is already running."));
-            }
-            Command::RespondApproval {
-                request_id,
-                decision,
-                ..
-            } => {
-                let request = self
-                    .approval_requests(session_id)
-                    .iter()
-                    .find(|request| &request.id == request_id)
-                    .ok_or_else(|| {
-                        error("unknown_approval", "This approval is no longer pending.")
-                    })?;
-                if let ApprovalDecision::Option(option) = decision
-                    && !request.options.iter().any(|offered| &offered.id == option)
-                {
-                    return Err(error(
-                        "unknown_approval_option",
-                        "This approval does not offer that choice.",
-                    ));
-                }
-            }
+        guard_rules! {
+            command;
+            Command::SetDraftWorkspace { .. } if !active.draft => error("not_a_draft", "Only a draft can change workspace.");
+            Command::CheckoutBranch { .. } if Self::checkout_blocked(active) => error("turn_running", "Wait for the running turn before changing branches.");
+            Command::CaptureTerminalSelection { selection: None, .. } => error("no_selection", "Select terminal text first.");
+            Command::NewTerminal { .. } | Command::SplitTerminal { .. } if self.terminal_limit_reached(active) =>
+                error("terminal_limit", "This thread has reached its terminal limit.");
+            Command::SplitTerminal { .. } if !self.terminal_split_available(active) =>
+                error("terminal_split_unavailable", "There is no terminal available to split.");
+            Command::RewindTurn { turn, steer, checkpoint_id, mode, .. }
+                | Command::PreviewRewind { turn, steer, checkpoint_id, mode, .. }
+                if self.rewind_checkpoint(active, &super::rewind::RewindAt { turn: *turn, steer: steer.as_deref(), checkpoint: checkpoint_id.as_deref() }, *mode).is_none() =>
+                error("rewind_unavailable", "This message cannot be rewound to now.");
+            Command::UndoRewind { checkpoint_id, .. } if self.rewind_undo_token(active, checkpoint_id).is_none() =>
+                error("rewind_unavailable", "This rewind cannot be undone now.");
+            Command::OpenRewoundBranch { turn, checkpoint_id, .. } if Self::rewound_branch(active, *turn, checkpoint_id).is_none() =>
+                error("rewind_unavailable", "This rewind left no branch to open now.");
+            Command::ActivateTerminal { terminal_id, .. } | Command::CloseTerminal { terminal_id, .. } | Command::CaptureTerminalSelection { terminal_id, .. }
+                if active.terminal_workspace.terminal(*terminal_id).is_none() => unknown_terminal();
+            Command::RemoveTerminalContext { context_id, .. } if !active.terminal_workspace.contexts.iter().any(|c| c.id == *context_id) =>
+                error("unknown_terminal_context", "This terminal selection is no longer available.");
+            Command::RemoveReviewComment { index, .. } if *index >= self.review_comments(session_id).len() =>
+                error("unknown_review_comment", "This review comment is no longer available.");
+            Command::RunGitAction { .. } if self.git_busy.contains(session_id) =>
+                error("git_busy", "A Git operation is already running.");
             Command::RespondUserInput { request_id, .. }
-                if active
-                    .timeline
-                    .pending_user_input
-                    .as_ref()
-                    .is_none_or(|pending| pending.request_id != *request_id) =>
-            {
-                return Err(error(
-                    "unknown_user_input",
-                    "This question is no longer pending.",
-                ));
-            }
-            Command::SteerQueued { id, .. }
-            | Command::DropQueued { id, .. }
-            | Command::MoveQueued { id, .. }
+                if active.timeline.pending_user_input.as_ref().is_none_or(|pending| pending.request_id != *request_id) =>
+                error("unknown_user_input", "This question is no longer pending.");
+            Command::SteerQueued { id, .. } | Command::DropQueued { id, .. } | Command::MoveQueued { id, .. }
                 if !active.queue.iter().any(|message| message.id == *id)
                     || !Self::queued_message_editable(active, *id)
-                    || matches!(command, Command::MoveQueued { before: Some(before), .. }
-                        if !active.queue.iter().any(|message| message.id == *before)) =>
+                    || matches!(command, Command::MoveQueued { before: Some(before), .. } if !active.queue.iter().any(|message| message.id == *before)) =>
+                error("unknown_queued_message", "This message is no longer editable in the queue.");
+        }
+        if let Command::RespondApproval {
+            request_id,
+            decision,
+            ..
+        } = command
+        {
+            let request = self
+                .approval_requests(session_id)
+                .iter()
+                .find(|request| &request.id == request_id)
+                .ok_or_else(|| error("unknown_approval", "This approval is no longer pending."))?;
+            if let ApprovalDecision::Option(option) = decision
+                && !request.options.iter().any(|offered| &offered.id == option)
             {
                 return Err(error(
-                    "unknown_queued_message",
-                    "This message is no longer editable in the queue.",
+                    "unknown_approval_option",
+                    "This approval does not offer that choice.",
                 ));
             }
-            _ => {}
         }
         bail_if!(
             matches!(command, Command::Interrupt { .. })

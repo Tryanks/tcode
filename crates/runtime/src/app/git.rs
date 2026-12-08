@@ -19,17 +19,16 @@ impl AppState {
             .or_default();
         *generation += 1;
         let generation = *generation;
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let status = host_cx.unblock(move || read_status(&cwd)).await;
-            host_cx.enqueue(move |state, _cx| {
+        cx.unblock_then(
+            move || read_status(&cwd),
+            move |state, status, _cx| {
                 if state.git_status_generation.get(&session_id) == Some(&generation)
                     && state.resident(&session_id).is_some()
                 {
                     state.git_status.insert(session_id, status);
                 }
-            });
-        });
+            },
+        );
     }
 
     pub(super) fn refresh_session_git_branch(
@@ -38,15 +37,14 @@ impl AppState {
         cwd: PathBuf,
         cx: &mut HostCx,
     ) {
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let branch = host_cx.unblock(move || read_git_branch(&cwd)).await;
-            host_cx.enqueue(move |state, _cx| {
+        cx.unblock_then(
+            move || read_git_branch(&cwd),
+            move |state, branch, _cx| {
                 if let Some(session) = state.resident_mut(&session_id) {
                     session.git_branch = branch;
                 }
-            });
-        });
+            },
+        );
     }
 
     pub(crate) fn git_branch_name(&self, target_id: &str) -> Option<String> {
@@ -62,7 +60,7 @@ impl AppState {
         cx: &HostCx,
     ) -> HostTask<Result<String, String>> {
         let Some(cwd) = self.resident(target_id).map(|a| a.meta.cwd.clone()) else {
-            return HostCx::spawn_background(cx, async { Err("no active session".to_string()) });
+            return cx.ready(Err("no active session".to_string()));
         };
         let binary = self.settings.provider(ProviderKind::ClaudeCode).binary_path;
         cx.unblock(move || {
@@ -113,23 +111,19 @@ impl AppState {
         );
 
         let target_id = target_id.to_string();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let (result, git_branch) = host_cx
-                .unblock(move || {
-                    let result = perform_action(
-                        &cwd,
-                        action,
-                        message.as_deref(),
-                        included.as_deref(),
-                        feature_branch.as_deref(),
-                        current_branch.as_deref(),
-                    );
-                    let git_branch = read_git_branch(&cwd);
-                    (result, git_branch)
-                })
-                .await;
-            host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            move || {
+                let result = perform_action(
+                    &cwd,
+                    action,
+                    message.as_deref(),
+                    included.as_deref(),
+                    feature_branch.as_deref(),
+                    current_branch.as_deref(),
+                );
+                (result, read_git_branch(&cwd))
+            },
+            move |state, (result, git_branch), cx| {
                 state.git_busy.remove(&target_id);
                 match &result {
                     Ok(_) => emit_runtime(
@@ -150,8 +144,8 @@ impl AppState {
                 }
                 state.refresh_git_status(&target_id, cx);
                 let _ = done.try_send(result);
-            });
-        });
+            },
+        );
         outcome
     }
 }

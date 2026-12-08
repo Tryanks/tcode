@@ -805,28 +805,24 @@ impl AppState {
         cx.spawn_background(async move {
             let prepared = prepared.await;
             host_cx
-                .enqueue_and_wait(move |state, cx| {
-                    let prepared = prepared.map_err(|message| ProtocolError {
-                        code: "profile_config".into(),
-                        message,
-                    })?;
-                    let Some(id) = state.install_prepared_profile(provider, prepared, settings, cx)
-                    else {
-                        return Err(ProtocolError::new(
-                            "profile_exists",
-                            "A profile with this name was just added.",
-                        ));
-                    };
-                    state.start_provider_login(&id, cx);
-                    Ok(id)
-                })
-                .await
-                .map_err(|_| {
-                    ProtocolError::new(
-                        "transport_closed",
-                        "Host stopped before creating the profile.",
-                    )
-                })?
+                .enqueue_or_closed(
+                    move |state, cx| {
+                        let prepared = prepared
+                            .map_err(|message| ProtocolError::new("profile_config", message))?;
+                        let Some(id) =
+                            state.install_prepared_profile(provider, prepared, settings, cx)
+                        else {
+                            return Err(ProtocolError::new(
+                                "profile_exists",
+                                "A profile with this name was just added.",
+                            ));
+                        };
+                        state.start_provider_login(&id, cx);
+                        Ok(id)
+                    },
+                    "Host stopped before creating the profile.",
+                )
+                .await?
         })
     }
 
@@ -1228,13 +1224,10 @@ impl AppState {
         let Some(session) = self.resident(session_id) else {
             return;
         };
-        let Some(profile) = self.settings.resolved_profile(
-            session
-                .meta
-                .profile_id
-                .as_deref()
-                .unwrap_or_else(|| Settings::builtin_profile_id(session.meta.provider)),
-        ) else {
+        let Some(profile) = self
+            .settings
+            .resolved_profile(session.meta.effective_profile_id())
+        else {
             return;
         };
         let live = match &session.runtime {
@@ -1435,15 +1428,16 @@ impl AppState {
         self.providers.tcode_update.checking = true;
         let current = self.providers.tcode_update.current.clone();
         let releases = self.releases.clone();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let fetched = host_cx.unblock(move || releases.latest_json()).await;
-            let fetched = match &fetched {
-                Ok(bytes) => Ok(bytes.as_slice()),
-                Err(error) => Err(error.as_str()),
-            };
-            let assessment = app_releases::check(&current, fetched);
-            host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            move || {
+                let fetched = releases.latest_json();
+                let fetched = match &fetched {
+                    Ok(bytes) => Ok(bytes.as_slice()),
+                    Err(error) => Err(error.as_str()),
+                };
+                app_releases::check(&current, fetched)
+            },
+            |state, assessment, cx| {
                 let already = state.providers.tcode_update.update_available;
                 let status = &mut state.providers.tcode_update;
                 status.checking = false;
@@ -1462,8 +1456,8 @@ impl AppState {
                         }),
                     );
                 }
-            });
-        });
+            },
+        );
     }
 
     pub fn update_providers(&mut self, providers: Vec<ProviderKind>, cx: &mut HostCx) {
@@ -2079,13 +2073,7 @@ pub(super) fn session_options(
             launch: agent.launch.clone(),
         }),
         instructions: None,
-        worktrees: meta
-            .worktree
-            .as_ref()
-            .map(|_| meta.cwd.clone())
-            .into_iter()
-            .chain(meta.other_worktrees.iter().map(|owned| owned.path.clone()))
-            .collect(),
+        worktrees: meta.owned_worktree_paths(),
         write_journal: None,
         processes: Default::default(),
         clock: Default::default(),

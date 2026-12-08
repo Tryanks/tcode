@@ -164,27 +164,13 @@ impl AppState {
         });
         active.meta.option_selections.retain(|s| s.id != id);
         if let Some(value) = value {
-            active.meta.option_selections.push(OptionSelection {
-                id: id.to_string(),
-                value,
-            });
+            active.meta.upsert_option(id.to_string(), value);
         }
         let is_permission = permission.as_ref().is_some_and(|d| d.id() == id);
-        let permission_restart = permission.as_ref().is_some_and(|descriptor| {
-            if !is_permission {
-                return false;
-            }
-            let default = descriptor.default_value();
-            let pick = |selections: &[OptionSelection]| {
-                selections
-                    .iter()
-                    .find(|selection| selection.id == id)
-                    .map(|selection| selection.value.clone())
-                    .or_else(|| default.clone())
-            };
-            descriptor.value_requires_restart(pick(&active.meta.option_selections).as_ref())
-                || descriptor.value_requires_restart(pick(&active.live_option_selections).as_ref())
-        });
+        let permission_restart = is_permission
+            && active
+                .permission_restart_id(&active.live_option_selections)
+                .is_some();
         let permission_push = is_permission && !permission_restart;
         if (permission_push
             || (!permission_restart && active.meta.provider.caps().live_option_push.supports(id)))
@@ -211,7 +197,7 @@ impl AppState {
         cx: &mut HostCx,
     ) -> HostTask<Result<(), tcode_protocol::ProtocolError>> {
         let Some(active) = self.resident(target_id) else {
-            return cx.spawn_background(async { Ok(()) });
+            return cx.ready(Ok(()));
         };
         let cwd = active.meta.cwd.clone();
         let session_id = active.meta.id.clone();
@@ -221,10 +207,7 @@ impl AppState {
             let branches = host_cx
                 .unblock(move || list_git_branches(&cwd))
                 .await
-                .map_err(|message| tcode_protocol::ProtocolError {
-                    code: "git_failed".into(),
-                    message,
-                })?;
+                .map_err(|message| tcode_protocol::ProtocolError::new("git_failed", message))?;
             host_cx.enqueue(move |state, _cx| {
                 if let Some(active) = state.resident_mut(&target_id)
                     && active.meta.id == session_id
@@ -255,12 +238,9 @@ impl AppState {
         let session_id = active.meta.id.clone();
         let branch_for_task = branch.clone();
         let target_id = target_id.to_string();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let result = host_cx
-                .unblock(move || checkout_if_clean(&cwd, &branch_for_task))
-                .await;
-            host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            move || checkout_if_clean(&cwd, &branch_for_task),
+            move |state, result, cx| {
                 let checked_out = match result {
                     Ok(()) => {
                         if let Some(cwd) = state
@@ -289,8 +269,8 @@ impl AppState {
                     }
                 };
                 let _ = done.try_send(checked_out);
-            });
-        });
+            },
+        );
         outcome
     }
 

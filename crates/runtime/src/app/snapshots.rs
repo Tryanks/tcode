@@ -79,7 +79,7 @@ impl DomainDiff {
         };
         let emit_events = |topic: &Topic, events: Vec<ServerEvent>, cx: &mut HostCx| {
             for event in events {
-                emit_replacement(topic.clone(), event, cx);
+                cx.emit_domain(topic.clone(), event);
             }
         };
         if state.subscriptions.contains(&Topic::Index) {
@@ -187,11 +187,7 @@ impl DomainDiff {
         }
         if settings_changed {
             let settings = state.settings_snapshot();
-            emit_replacement(
-                Topic::Settings,
-                settings_change(&self.settings, &settings),
-                cx,
-            );
+            cx.emit_domain(Topic::Settings, settings_change(&self.settings, &settings));
             self.settings = settings;
         }
 
@@ -222,7 +218,7 @@ impl DomainDiff {
                     } else {
                         ServerEvent::ProvidersReplaced(providers.clone())
                     };
-                    emit_replacement(Topic::Providers, event, cx);
+                    cx.emit_domain(Topic::Providers, event);
                 }
                 self.providers = Some(providers);
             } else {
@@ -256,7 +252,7 @@ impl DomainDiff {
                 session_id: id.to_string(),
             },
             |topic, _, status| {
-                emit_replacement(topic, ServerEvent::GitStatusReplaced(status.clone()), cx);
+                cx.emit_domain(topic, ServerEvent::GitStatusReplaced(status.clone()))
             },
         );
         self.git_status = git_status;
@@ -283,7 +279,7 @@ impl DomainDiff {
                 } else {
                     ServerEvent::SessionStatusReplaced(Box::new(status.clone()))
                 };
-                emit_replacement(topic, event, cx);
+                cx.emit_domain(topic, event);
             },
         );
         self.session_statuses = session_statuses;
@@ -295,9 +291,7 @@ impl DomainDiff {
             |id| Topic::SessionPlan {
                 session_id: id.to_string(),
             },
-            |topic, _, plan| {
-                emit_replacement(topic, ServerEvent::SessionPlanReplaced(plan.clone()), cx);
-            },
+            |topic, _, plan| cx.emit_domain(topic, ServerEvent::SessionPlanReplaced(plan.clone())),
         );
         self.session_plans = session_plans;
         self.summary_revisions = summary_revisions;
@@ -321,13 +315,12 @@ impl DomainDiff {
                     .iter()
                     .map(|(id, activity)| (id.clone(), activity.clone())),
             );
-            emit_replacement(
+            cx.emit_domain(
                 Topic::Index,
                 ServerEvent::IndexActivitiesChanged {
                     upserts,
                     removed: Vec::new(),
                 },
-                cx,
             );
         }
         #[cfg(debug_assertions)]
@@ -532,14 +525,6 @@ fn settings_change(old: &Settings, new: &Settings) -> ServerEvent {
             .map(|(id, at)| (id.clone(), *at))
             .collect(),
     )
-}
-
-fn emit_replacement(topic: Topic, event: ServerEvent, cx: &mut HostCx) {
-    cx.emit(HostEvent::Domain(EventEnvelope {
-        request_id: None,
-        topic,
-        event,
-    }));
 }
 
 pub(super) struct ActivityProjection<'a> {

@@ -508,13 +508,11 @@ impl AppState {
         expectation: Option<ChildExpectation>,
         cx: &mut HostCx,
     ) {
-        let now = cx.clock().unix_secs();
-        self.update_meta(thread_id, false, cx, |meta| {
+        self.mutate_meta(thread_id, false, true, cx, |meta| {
             if meta.expectation == expectation {
                 return false;
             }
             meta.expectation = expectation;
-            meta.updated_at = now;
             true
         });
     }

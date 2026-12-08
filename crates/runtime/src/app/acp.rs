@@ -122,7 +122,6 @@ impl AppState {
                 cancelled: cancelled.clone(),
             },
         );
-        let data_dir = self.store.root().clone();
         emit_runtime(
             cx,
             RuntimeEvent::Toast(RuntimeToast::AcpInstallStarted {
@@ -131,12 +130,10 @@ impl AppState {
                 name: agent.name.clone(),
             }),
         );
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let result = host_cx
-                .unblock(move || install(&agent, &data_dir, &cancelled))
-                .await;
-            host_cx.enqueue(move |state, cx| {
+        let data_dir = self.store.root().clone();
+        cx.unblock_then(
+            move || install(&agent, &data_dir, &cancelled),
+            move |state, result, cx| {
                 if state
                     .acp_installing
                     .get(&id)
@@ -175,8 +172,8 @@ impl AppState {
                         }),
                     ),
                 }
-            });
-        });
+            },
+        );
     }
 
     pub(crate) fn cancel_acp_install(&mut self, id: &str, cx: &mut HostCx) {
@@ -212,28 +209,25 @@ impl AppState {
         self.providers.acp_catalogs.remove(id);
         let store = self.store.clone();
         let id = id.to_string();
-        let host_cx = cx.clone();
-        HostCx::spawn_detached(cx, async move {
-            let removed = host_cx
-                .unblock({
-                    let id = id.clone();
-                    move || {
-                        let uninstalled = uninstall(store.root(), &id);
-                        store.remove_acp_catalog(&id).and(uninstalled)
-                    }
-                })
-                .await;
-            if let Err(err) = removed {
-                host_cx.enqueue(move |state, cx| {
+        cx.unblock_then(
+            {
+                let id = id.clone();
+                move || {
+                    let uninstalled = uninstall(store.root(), &id);
+                    store.remove_acp_catalog(&id).and(uninstalled)
+                }
+            },
+            move |state, removed, cx| {
+                if let Err(err) = removed {
                     state.report_error(
                         RuntimeError::External(format!(
                             "could not remove the files of ACP agent {id}: {err}"
                         )),
                         cx,
-                    )
-                });
-            }
-        });
+                    );
+                }
+            },
+        );
     }
 
     pub fn add_custom_acp_agent(
@@ -406,9 +400,7 @@ impl AppState {
         };
         for active in self
             .residents
-            .live
             .values_mut()
-            .chain(self.residents.parked.values_mut())
             .filter(|active| active.draft && active.meta.acp_agent_id.as_deref() == Some(id))
         {
             seed_from_catalog(active, &catalog);
@@ -427,15 +419,9 @@ impl AppState {
     }
 
     pub(super) fn preview_draft_or_persist_active(&mut self, target_id: &str, cx: &mut HostCx) {
-        let Some(active) = self.resident_mut(target_id) else {
-            return;
-        };
-        if active.draft {
-            return;
+        if self.resident(target_id).is_some_and(|a| !a.draft) {
+            self.mutate_resident_meta(target_id, true, cx, |_| {});
         }
-        active.meta.updated_at = cx.clock().unix_secs();
-        let meta = active.meta.clone();
-        self.persist_meta(&meta, cx);
     }
 
     pub fn set_active_acp_agent(
