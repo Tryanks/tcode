@@ -21,10 +21,8 @@ pub struct CheckoutSnapshot {
 }
 
 fn git(cwd: &Path) -> std::process::Command {
-    let mut command = crate::process::command("git");
+    let mut command = crate::git::git_command(cwd);
     command
-        .current_dir(cwd)
-        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_AUTHOR_NAME", "Tcode")
         .env("GIT_AUTHOR_EMAIL", "tcode@localhost")
         .env("GIT_COMMITTER_NAME", "Tcode")
@@ -34,29 +32,12 @@ fn git(cwd: &Path) -> std::process::Command {
     command
 }
 
-fn run(mut command: std::process::Command, what: &str) -> Result<String, String> {
-    let output = command
-        .output()
-        .map_err(|error| format!("git {what}: {error}"))?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {what} failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
+fn run(command: std::process::Command, what: &str) -> Result<String, String> {
+    crate::git::run_output(command, what)
 }
 
 fn run_args<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<String, String> {
-    let what = args
-        .iter()
-        .map(|arg| arg.as_ref().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let mut command = git(cwd);
-    command.args(args);
-    run(command, &what)
+    crate::git::run_git_os(cwd, args)
 }
 
 fn verify(cwd: &Path, name: &str) -> Result<Option<String>, String> {

@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use agent::JsonValueExt as _;
 
 use super::InstallSource;
 use super::installation::{
-    Context, Installation, LatestQuery, UpdateCommand, canonical, env_value, output, read, run,
-    unread, which,
+    Context, Installation, LatestQuery, UpdateCommand, canonical, env_value, output, read,
+    read_json, run, unread, which,
 };
 
 #[derive(Debug, Clone)]
@@ -71,15 +71,10 @@ pub(super) async fn latest(query: &Query) -> Result<Option<String>, String> {
                     .then(|| available.to_string())
             }))
         }
-        Query::ScoopManifest(path) => {
-            let manifest =
-                read(path).ok_or_else(|| format!("could not read {}", path.display()))?;
-            serde_json::from_str::<Value>(&manifest)
-                .ok()
-                .and_then(|manifest| manifest.get("version")?.as_str().map(str::to_string))
-                .map(Some)
-                .ok_or_else(|| unread(&path.display().to_string()))
-        }
+        Query::ScoopManifest(path) => read_json(path)
+            .and_then(|manifest| manifest.str_at("version").map(str::to_string))
+            .map(Some)
+            .ok_or_else(|| unread(&path.display().to_string())),
     }
 }
 
@@ -96,14 +91,18 @@ pub(super) async fn resolve(ctx: &Context<'_>) -> Option<Installation> {
     None
 }
 
+async fn probe_out(ctx: &Context<'_>, program: &str, args: &[&str]) -> Option<String> {
+    output(&ctx.command(program, args)?).await
+}
+
 async fn linux(ctx: &Context<'_>) -> Option<Installation> {
     for path in [&ctx.canonical, &ctx.binary] {
         let path = path.to_str()?;
-        if let Some(query) = ctx.command("dpkg-query", &["--search", "--", path])
-            && let Some(out) = output(&query).await
+        if let Some(out) = probe_out(ctx, "dpkg-query", &["--search", "--", path]).await
             && let Some(package) = debian_owner(&out, path)
         {
-            let selection = ctx.command(
+            let update_allowed = probe_out(
+                ctx,
                 "dpkg-query",
                 &[
                     "--show",
@@ -112,14 +111,9 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
                     "--",
                     package,
                 ],
-            );
-            let update_allowed = if let Some(selection) = selection {
-                output(&selection)
-                    .await
-                    .is_some_and(|out| out.trim() == "install installed")
-            } else {
-                false
-            };
+            )
+            .await
+            .is_some_and(|out| out.trim() == "install installed");
             if !update_allowed {
                 return Some(ctx.managed(InstallSource::System, None));
             }
@@ -137,26 +131,29 @@ async fn linux(ctx: &Context<'_>) -> Option<Installation> {
                 .unwrap_or(LatestQuery::None);
             return Some(ctx.installation(InstallSource::System, update, latest));
         }
-        if let Some(query) = ctx.command("rpm", &["-qf", "--queryformat", "%{NAME}\n", "--", path])
-            && let Some(out) = output(&query).await
+        if let Some(out) = probe_out(
+            ctx,
+            "rpm",
+            &["-qf", "--queryformat", "%{NAME}\n", "--", path],
+        )
+        .await
             && let Some(package) = single_package(&out)
         {
-            let update = terminal(ctx, "dnf", &["upgrade", "--", package])
-                .or_else(|| terminal(ctx, "yum", &["upgrade", "--", package]))
-                .or_else(|| terminal(ctx, "zypper", &["update", "--", package]));
+            let update = [("dnf", "upgrade"), ("yum", "upgrade"), ("zypper", "update")]
+                .into_iter()
+                .find_map(|(mgr, verb)| terminal(ctx, mgr, &[verb, "--", package]));
             return Some(ctx.managed(InstallSource::System, update));
         }
-        if let Some(query) = ctx.command("pacman", &["-Qoq", "--", path])
-            && let Some(out) = output(&query).await
+        if let Some(out) = probe_out(ctx, "pacman", &["-Qoq", "--", path]).await
             && single_package(&out).is_some()
         {
             return Some(ctx.managed(InstallSource::System, None));
         }
-        if let Some(query) = ctx.command("apk", &["info", "--who-owns", "--quiet", "--", path])
-            && let Some(out) = output(&query).await
+        if let Some(out) =
+            probe_out(ctx, "apk", &["info", "--who-owns", "--quiet", "--", path]).await
             && let Some(package) = single_package(&out)
-            && let Some(verify) = ctx.command("apk", &["info", "--installed", "--", package])
-            && let Some(installed) = output(&verify).await
+            && let Some(installed) =
+                probe_out(ctx, "apk", &["info", "--installed", "--", package]).await
             && installed.trim() == package
         {
             let update = terminal(ctx, "apk", &["upgrade", "--", package]);
@@ -265,32 +262,29 @@ fn scoop(ctx: &Context<'_>) -> Option<Installation> {
             continue;
         }
         let installed = apps.join(package).join(version);
-        let Some(manifest) = json(ctx, &installed.join("manifest.json")) else {
+        let Some(manifest) = read_json(&installed.join("manifest.json")) else {
             continue;
         };
-        let Some(info) = json(ctx, &installed.join("install.json")) else {
+        let Some(info) = read_json(&installed.join("install.json")) else {
             continue;
         };
-        if manifest.get("version").and_then(Value::as_str).is_none()
-            || info.get("architecture").and_then(Value::as_str).is_none()
-        {
+        if manifest.str_at("version").is_none() || info.str_at("architecture").is_none() {
             continue;
         }
-        let mut command = if global {
-            ctx.command("scoop", &["update", "--global", package])
-        } else {
-            ctx.command("scoop", &["update", package])
-        };
-        let held = info.get("hold").and_then(Value::as_bool) == Some(true);
-        if held {
-            command = None;
-        }
-        if let Some(command) = &mut command {
-            command.requires_terminal = true;
-        }
+        let held = info.flag("hold");
+        let command = (!held)
+            .then(|| {
+                let args: &[&str] = if global {
+                    &["update", "--global", package]
+                } else {
+                    &["update", package]
+                };
+                ctx.command("scoop", args).map(UpdateCommand::terminal)
+            })
+            .flatten();
         let latest = (!held)
             .then(|| {
-                let bucket = info.get("bucket")?.as_str()?;
+                let bucket = info.str_at("bucket")?;
                 if !valid_package(bucket) {
                     return None;
                 }
@@ -300,7 +294,7 @@ fn scoop(ctx: &Context<'_>) -> Option<Installation> {
                     bucket.join(format!("{package}.json")),
                 ]
                 .into_iter()
-                .find(|path| json(ctx, path).is_some())
+                .find(|path| read_json(path).is_some())
                 .map(|path| LatestQuery::System(Query::ScoopManifest(path)))
             })
             .flatten()
@@ -327,10 +321,9 @@ fn chocolatey(ctx: &Context<'_>) -> Option<Installation> {
     if !id.eq_ignore_ascii_case(package) {
         return None;
     }
-    let mut command = ctx.command("choco", &["upgrade", package]);
-    if let Some(command) = &mut command {
-        command.requires_terminal = true;
-    }
+    let command = ctx
+        .command("choco", &["upgrade", package])
+        .map(UpdateCommand::terminal);
     Some(ctx.managed(InstallSource::Chocolatey, command))
 }
 
@@ -346,7 +339,8 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
         if !valid_package(package) || canonical(&directory.join(format!("{name}.db"))).is_none() {
             continue;
         }
-        let query = ctx.command(
+        let output = probe_out(
+            ctx,
             "winget",
             &[
                 "list",
@@ -357,26 +351,21 @@ async fn winget(ctx: &Context<'_>) -> Option<Installation> {
                 "winget",
                 "--disable-interactivity",
             ],
-        )?;
-        let output = output(&query).await?;
+        )
+        .await?;
         if !output.lines().any(|line| {
             line.split_whitespace()
                 .any(|word| word.eq_ignore_ascii_case(package))
         }) {
             return None;
         }
-        let mut command = ctx.command(
-            "winget",
-            &["upgrade", "--id", package, "--exact", "--source", "winget"],
-        );
-        if let Some(command) = &mut command {
-            command.requires_terminal = true;
-        }
+        let command = ctx
+            .command(
+                "winget",
+                &["upgrade", "--id", package, "--exact", "--source", "winget"],
+            )
+            .map(UpdateCommand::terminal);
         return Some(ctx.managed(InstallSource::Winget, command));
     }
     None
-}
-
-fn json(_ctx: &Context<'_>, path: &Path) -> Option<Value> {
-    serde_json::from_str(&read(path)?).ok()
 }

@@ -24,6 +24,11 @@ pub struct UpdateCommand {
 }
 
 impl UpdateCommand {
+    pub(super) fn terminal(mut self) -> Self {
+        self.requires_terminal = true;
+        self
+    }
+
     pub fn display(&self) -> String {
         self.display_for_shell(cfg!(windows))
     }
@@ -171,6 +176,10 @@ pub(super) fn canonical(path: &Path) -> Option<PathBuf> {
 
 pub(super) fn read(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
+}
+
+pub(super) fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&read(path)?).ok()
 }
 
 pub(super) fn which(name: &str, env: &[(String, String)]) -> Option<PathBuf> {
@@ -377,7 +386,7 @@ fn http_get_json_version(url: &str) -> Result<Option<String>, String> {
     let body = http_get_string(url)?;
     serde_json::from_str::<Value>(&body)
         .ok()
-        .and_then(|json| json.get("version")?.as_str().map(str::to_string))
+        .and_then(|json| json.str_at("version").map(str::to_string))
         .map(Some)
         .ok_or_else(|| unread(url))
 }
@@ -747,26 +756,22 @@ fn recognized_package(provider: ProviderKind, name: &str) -> bool {
 
 fn package_for_binary(context: &Context<'_>, binary: &Path) -> Option<Package> {
     for root in binary.ancestors().skip(1) {
-        let Some(json) = read(&root.join("package.json")) else {
+        let Some(manifest) = read_json(&root.join("package.json")) else {
             continue;
         };
-        let Ok(manifest) = serde_json::from_str::<Value>(&json) else {
-            continue;
-        };
-        let Some(name) = manifest.get("name").and_then(Value::as_str) else {
+        let Some(name) = manifest.str_at("name") else {
             continue;
         };
         if !recognized_package(context.provider, name) {
             continue;
         }
-        let Some(bin) = manifest.get("bin") else {
+        let Some(path) = manifest.get("bin").and_then(|bin| {
+            bin.as_str()
+                .or_else(|| bin.str_at(binary_name(context.provider)))
+        }) else {
             continue;
         };
-        let path = bin.as_str().or_else(|| {
-            bin.get(binary_name(context.provider))
-                .and_then(Value::as_str)
-        });
-        if path.is_some_and(|path| context.same(&root.join(path), binary)) {
+        if context.same(&root.join(path), binary) {
             return Some(Package {
                 name: name.to_string(),
                 root: root.to_path_buf(),
@@ -868,16 +873,13 @@ fn bun_global_directory<'a>(context: &Context<'_>, package: &'a Package) -> Opti
         .filter(|root| root.file_name().is_some_and(|name| name == "node_modules"))
         .filter_map(Path::parent)
         .find(|directory| {
-            read(&directory.join("package.json"))
-                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .is_some_and(|json| {
-                    json.get("dependencies")
-                        .is_some_and(|dependencies| dependencies.get(&package.name).is_some())
-                })
-                && context.same(
-                    &directory.join("node_modules").join(&package.name),
-                    &package.root,
-                )
+            read_json(&directory.join("package.json")).is_some_and(|json| {
+                json.get("dependencies")
+                    .is_some_and(|dependencies| dependencies.get(&package.name).is_some())
+            }) && context.same(
+                &directory.join("node_modules").join(&package.name),
+                &package.root,
+            )
         })
 }
 
@@ -1003,10 +1005,7 @@ async fn javascript_windows(context: &Context<'_>) -> Option<Installation> {
             continue;
         }
         let package_root = root.join(name);
-        let Some(json) = read(&package_root.join("package.json")) else {
-            continue;
-        };
-        let Ok(manifest) = serde_json::from_str::<Value>(&json) else {
+        let Some(manifest) = read_json(&package_root.join("package.json")) else {
             continue;
         };
         if manifest.str_at("name") != Some(name) {

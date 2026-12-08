@@ -87,15 +87,9 @@ fn remote(known: &[String], value: &str) -> Option<Repository> {
 }
 
 pub fn git_read(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = crate::process::command("git")
-        .args(args)
-        .current_dir(cwd)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    crate::git::run_git(cwd, args)
+        .ok()
+        .map(|stdout| stdout.trim().to_string())
 }
 
 fn remotes(checkout: &crate::forge::Checkout<'_>, known: &[String]) -> Vec<(String, Repository)> {

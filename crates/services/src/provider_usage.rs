@@ -14,24 +14,21 @@ fn error_usage(fetched_at: u64, message: impl Into<String>) -> ProviderUsage {
     }
 }
 
-fn unix_seconds(value: &Value) -> Option<u64> {
-    value.as_u64()
-}
-
-fn rfc3339_seconds(value: &Value) -> Option<u64> {
-    let timestamp = DateTime::parse_from_rfc3339(value.as_str()?)
-        .ok()?
-        .timestamp();
-    u64::try_from(timestamp).ok()
+fn sort_windows(windows: &mut [UsageWindow]) {
+    windows.sort_by_key(|window| match window.kind {
+        UsageWindowKind::FiveHour => 0,
+        UsageWindowKind::Weekly => 1,
+        UsageWindowKind::Other { .. } => 2,
+    });
 }
 
 fn codex_window(value: &Value) -> Option<UsageWindow> {
-    let minutes = u32::try_from(value.get("windowDurationMins")?.as_u64()?).ok()?;
+    let minutes = u32::try_from(value.u64_at("windowDurationMins")?).ok()?;
     Some(UsageWindow {
         kind: UsageWindowKind::from_minutes(minutes),
         scope: None,
-        used_percent: value.get("usedPercent")?.as_f64()? as f32,
-        resets_at: value.get("resetsAt").and_then(unix_seconds),
+        used_percent: value.f64_at("usedPercent")? as f32,
+        resets_at: value.u64_at("resetsAt"),
     })
 }
 
@@ -39,17 +36,13 @@ pub fn parse_codex_rate_limits(value: &Value, fetched_at: u64) -> ProviderUsage 
     let Some(rate_limits) = value.get("rateLimits").filter(|value| !value.is_null()) else {
         return error_usage(fetched_at, "no rate limits reported");
     };
-    let plan = rate_limits.str_at("planType").map(str::to_owned);
+    let plan = rate_limits.str_owned("planType");
     let mut windows: Vec<_> = ["primary", "secondary"]
         .into_iter()
         .filter_map(|key| rate_limits.get(key).filter(|value| !value.is_null()))
         .filter_map(codex_window)
         .collect();
-    windows.sort_by_key(|window| match window.kind {
-        UsageWindowKind::FiveHour => 0,
-        UsageWindowKind::Weekly => 1,
-        UsageWindowKind::Other { .. } => 2,
-    });
+    sort_windows(&mut windows);
     ProviderUsage {
         fetched_at,
         plan,
@@ -64,15 +57,23 @@ fn claude_window(
     scope: Option<String>,
 ) -> Option<UsageWindow> {
     let used_percent = value
-        .get("percent")
-        .or_else(|| value.get("utilization"))?
-        .as_f64()? as f32;
+        .f64_at("percent")
+        .or_else(|| value.f64_at("utilization"))? as f32;
     Some(UsageWindow {
         kind,
         scope,
         used_percent,
         resets_at: value.get("resets_at").and_then(rfc3339_seconds),
     })
+}
+
+fn rfc3339_seconds(value: &Value) -> Option<u64> {
+    u64::try_from(
+        DateTime::parse_from_rfc3339(value.as_str()?)
+            .ok()?
+            .timestamp(),
+    )
+    .ok()
 }
 
 pub fn parse_claude_usage(value: &Value, fetched_at: u64) -> ProviderUsage {
@@ -184,11 +185,7 @@ pub fn parse_antigravity_usage(value: &Value, fetched_at: u64) -> ProviderUsage 
                 resets_at: bucket.get("reset_time").and_then(rfc3339_seconds),
             });
         }
-        group_windows.sort_by_key(|window| match window.kind {
-            UsageWindowKind::FiveHour => 0,
-            UsageWindowKind::Weekly => 1,
-            UsageWindowKind::Other { .. } => 2,
-        });
+        sort_windows(&mut group_windows);
         windows.extend(group_windows);
     }
     if windows.is_empty() {

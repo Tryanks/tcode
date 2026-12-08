@@ -41,12 +41,8 @@ impl ViewedMarks {
 
     fn with<T>(&self, change: impl FnOnce(&mut Marks) -> T) -> T {
         let mut marks = self.marks.lock().unwrap();
-        let marks = marks.get_or_insert_with(|| {
-            std::fs::read(&self.path)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-                .unwrap_or_default()
-        });
+        let marks =
+            marks.get_or_insert_with(|| crate::fs_tree::read_json(&self.path).unwrap_or_default());
         change(marks)
     }
 
@@ -101,10 +97,7 @@ impl ViewedMarks {
             if pulls.is_empty() {
                 marks.remove(account);
             }
-            let bytes = serde_json::to_vec(marks).map_err(std::io::Error::other)?;
-            let partial = self.path.with_extension("json.tmp");
-            std::fs::write(&partial, bytes)?;
-            std::fs::rename(partial, &self.path)
+            crate::fs_tree::write_json_atomic(&self.path, marks, false)
         })
     }
 }

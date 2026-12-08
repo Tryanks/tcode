@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::path::Path;
 
 use agent::{FileChange, FileChangeKind};
@@ -22,13 +23,13 @@ struct ParsedFileChange {
     new_path: Option<String>,
 }
 
-fn git_command(cwd: &Path) -> std::process::Command {
+pub(crate) fn git_command(cwd: &Path) -> std::process::Command {
     let mut command = crate::process::command("git");
     command.env("GIT_OPTIONAL_LOCKS", "0").current_dir(cwd);
     command
 }
 
-fn git_output(cwd: &Path, args: &[String]) -> Result<std::process::Output, String> {
+fn git_output<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<std::process::Output, String> {
     git_command(cwd)
         .args(args)
         .output()
@@ -42,6 +43,31 @@ fn git_raw(cwd: &Path, args: &[String]) -> Result<Vec<u8>, String> {
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
+}
+
+pub(crate) fn run_output(mut command: std::process::Command, what: &str) -> Result<String, String> {
+    let out = command.output().map_err(|e| format!("git {what}: {e}"))?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {what} failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))
+    }
+}
+
+pub(crate) fn run_git_os<S: AsRef<OsStr>>(cwd: &Path, args: &[S]) -> Result<String, String> {
+    let mut command = git_command(cwd);
+    command.args(args);
+    run_output(command, &format_args(args))
+}
+
+fn format_args<S: AsRef<OsStr>>(args: &[S]) -> String {
+    args.iter()
+        .map(|arg| arg.as_ref().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn append_capped(raw: &mut Vec<u8>, bytes: &[u8], truncated: &mut bool) {
@@ -282,7 +308,7 @@ pub fn load_git_diff(
     let mut truncated = false;
     append_capped(&mut raw, &stdout, &mut truncated);
     if scope == GitDiffScope::WorkingTree && !truncated {
-        let untracked_args = vec![
+        let untracked_args: Vec<String> = vec![
             "ls-files".into(),
             "--others".into(),
             "--exclude-standard".into(),
@@ -385,19 +411,7 @@ pub fn checkout_if_clean(cwd: &Path, branch: &str) -> Result<(), CheckoutError> 
 }
 
 pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
-    let out = git_command(cwd)
-        .args(args)
-        .output()
-        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
-    if out.status.success() {
-        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-    } else {
-        Err(format!(
-            "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
-    }
+    run_git_os(cwd, args)
 }
 
 pub(crate) fn is_git_repo(cwd: &Path) -> Result<bool, String> {

@@ -193,12 +193,19 @@ fn provision_at(
     let seed_plan = read_seed_plan(root)?;
     std::fs::create_dir_all(worktrees_root).map_err(io_error)?;
     let branch = available_branch(root, &requested_branch)?;
-    let output = add(root, &path, &branch, base)?;
-    if !output.status.success() {
+    if let Err(error) = wt_git(
+        root,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &branch,
+            &path.to_string_lossy(),
+            base,
+        ],
+    ) {
         delete_branch_without_own_commits(root, &branch);
-        return Err(WorktreeError(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ));
+        return Err(error);
     }
 
     let seed_summary = match seed(&path, seed_plan) {
@@ -221,26 +228,6 @@ fn provision_at(
     })
 }
 
-fn add(
-    root: &Path,
-    path: &Path,
-    branch: &str,
-    base: &str,
-) -> Result<std::process::Output, WorktreeError> {
-    crate::process::command("git")
-        .current_dir(root)
-        .args([
-            "worktree",
-            "add",
-            "-b",
-            branch,
-            &path.to_string_lossy(),
-            base,
-        ])
-        .output()
-        .map_err(io_error)
-}
-
 fn available_branch(root: &Path, requested: &str) -> Result<String, WorktreeError> {
     for suffix in 1_u64.. {
         let candidate = if suffix == 1 {
@@ -248,8 +235,7 @@ fn available_branch(root: &Path, requested: &str) -> Result<String, WorktreeErro
         } else {
             format!("{requested}-{suffix}")
         };
-        let status = crate::process::command("git")
-            .current_dir(root)
+        let status = crate::git::git_command(root)
             .args([
                 "show-ref",
                 "--verify",
@@ -272,18 +258,7 @@ struct RegisteredWorktree {
 }
 
 fn wt_git<S: AsRef<std::ffi::OsStr>>(root: &Path, args: &[S]) -> Result<String, WorktreeError> {
-    let output = crate::process::command("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .map_err(io_error)?;
-    if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        Err(WorktreeError(
-            String::from_utf8_lossy(&output.stderr).trim().to_string(),
-        ))
-    }
+    crate::git::run_git_os(root, args).map_err(WorktreeError)
 }
 
 fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, WorktreeError> {

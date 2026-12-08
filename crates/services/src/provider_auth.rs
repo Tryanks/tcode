@@ -1,3 +1,4 @@
+use agent::JsonValueExt as _;
 use serde::Deserialize;
 use tcode_core::provider_status::{AuthStatus, ProviderAuth};
 
@@ -74,14 +75,10 @@ fn normalize_claude_plan(raw: &str) -> Option<&'static str> {
 pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
     let mode = value
-        .get("auth_mode")
-        .and_then(|m| m.as_str())
+        .str_at("auth_mode")
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let has_api_key = value
-        .get("OPENAI_API_KEY")
-        .and_then(|k| k.as_str())
-        .is_some_and(|k| !k.is_empty());
+    let has_api_key = value.non_empty_str("OPENAI_API_KEY").is_some();
 
     if mode == "apikey" || (mode.is_empty() && has_api_key) {
         return Some(ProviderAuth {
@@ -90,11 +87,7 @@ pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
             email: None,
         });
     }
-    let Some(id_token) = value
-        .get("tokens")
-        .and_then(|t| t.get("id_token"))
-        .and_then(|t| t.as_str())
-    else {
+    let Some(id_token) = value.str_ptr("/tokens/id_token") else {
         return Some(ProviderAuth {
             status: AuthStatus::Unauthenticated,
             label: None,
@@ -102,15 +95,10 @@ pub fn parse_codex_auth(json: &str) -> Option<ProviderAuth> {
         });
     };
     let claims = decode_jwt_claims(id_token)?;
-    let email = claims
-        .get("email")
-        .and_then(|e| e.as_str())
-        .filter(|e| !e.is_empty())
-        .map(str::to_string);
+    let email = claims.non_empty_owned("email");
     let plan = claims
         .get("https://api.openai.com/auth")
-        .and_then(|a| a.get("chatgpt_plan_type"))
-        .and_then(|p| p.as_str())
+        .and_then(|a| a.str_at("chatgpt_plan_type"))
         .and_then(normalize_chatgpt_plan);
     Some(ProviderAuth {
         status: AuthStatus::Authenticated,
@@ -154,18 +142,16 @@ fn decode_jwt_claims(token: &str) -> Option<serde_json::Value> {
 
 pub fn parse_aggregator_auth(json: &str) -> Option<ProviderAuth> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    let object = value.as_object()?;
     upstream_providers_auth(
-        object
+        value
+            .as_object()?
             .iter()
-            .filter_map(|(provider, credential)| {
+            .filter(|(_, credential)| {
                 credential
-                    .as_object()?
-                    .get("type")
-                    .and_then(|value| value.as_str())
-                    .filter(|kind| !kind.trim().is_empty())
-                    .map(|_| provider.as_str())
+                    .str_at("type")
+                    .is_some_and(|kind| !kind.trim().is_empty())
             })
+            .map(|(provider, _)| provider.as_str())
             .collect(),
     )
 }
@@ -176,13 +162,8 @@ pub fn parse_opencode_auth(json: &str) -> Option<ProviderAuth> {
         value
             .as_array()?
             .iter()
-            .filter(|integration| {
-                integration
-                    .get("connections")
-                    .and_then(|connections| connections.as_array())
-                    .is_some_and(|connections| !connections.is_empty())
-            })
-            .filter_map(|integration| integration.get("id")?.as_str())
+            .filter(|integration| !integration.arr_slice("connections").is_empty())
+            .filter_map(|integration| integration.str_at("id"))
             .collect(),
     )
 }
