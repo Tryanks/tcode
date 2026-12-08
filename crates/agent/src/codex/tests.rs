@@ -1,11 +1,7 @@
 use super::*;
-use crate::test_support::ev::select;
+use crate::test_support::{ev::select, j, sample_mcp_registrations};
 use crate::{assert_any_ev, assert_ev, extract_ev};
 use std::process::Stdio;
-
-fn j(s: &str) -> Value {
-    serde_json::from_str(s).expect("valid json")
-}
 
 struct TestActor(Actor);
 
@@ -627,23 +623,7 @@ fn selected_context_window_rides_thread_config() {
 
 #[test]
 fn mcp_builder_handles_both_one_and_none() {
-    let regs = [
-        crate::McpRegistration {
-            name: "tcode_preview".into(),
-            url: "http://p".into(),
-            bearer_token: "p".into(),
-        },
-        crate::McpRegistration {
-            name: "tcode_control".into(),
-            url: "http://o".into(),
-            bearer_token: "o".into(),
-        },
-        crate::McpRegistration {
-            name: "tcode_computer_use".into(),
-            url: "http://c".into(),
-            bearer_token: "c".into(),
-        },
-    ];
+    let regs = sample_mcp_registrations();
     for count in [0, 1, 3] {
         let args = mcp_args(&regs[..count]);
         assert_eq!(args.len(), count * 2);

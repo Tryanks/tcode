@@ -6,6 +6,32 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+pub fn j(s: &str) -> serde_json::Value {
+    serde_json::from_str(s).expect("valid json")
+}
+
+pub fn attachment(media_type: &str, bytes: &str, path: &str) -> crate::Attachment {
+    use base64::Engine as _;
+    crate::Attachment {
+        media_type: media_type.into(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+        source_path: Some(path.into()),
+    }
+}
+
+pub fn sample_mcp_registrations() -> [crate::McpRegistration; 3] {
+    [
+        ("tcode_preview", "p"),
+        ("tcode_control", "o"),
+        ("tcode_computer_use", "c"),
+    ]
+    .map(|(name, tag)| crate::McpRegistration {
+        name: name.into(),
+        url: format!("http://{tag}"),
+        bearer_token: tag.into(),
+    })
+}
+
 pub struct TempDir(pub PathBuf);
 
 impl TempDir {

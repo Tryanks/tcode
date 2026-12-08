@@ -1,10 +1,6 @@
 use super::*;
-use crate::test_support::{TempDir, ev::select};
+use crate::test_support::{TempDir, attachment as file, ev::select, j, sample_mcp_registrations};
 use crate::{PlanStepStatus, UserInputQuestion, assert_any_ev, assert_ev, extract_ev};
-
-fn j(s: &str) -> Value {
-    serde_json::from_str(s).expect("valid json")
-}
 
 fn ctrl_ok(request_id: &str, response: Value) -> Value {
     json!({"type":"control_response","response":{"subtype":"success","request_id":request_id,"response":response}})
@@ -562,23 +558,7 @@ fn a_launch_passes_the_selected_mode_and_leaves_the_users_arguments_last() {
 
 #[test]
 fn mcp_builder_handles_both_one_and_none() {
-    let regs = [
-        crate::McpRegistration {
-            name: "tcode_preview".into(),
-            url: "http://p".into(),
-            bearer_token: "p".into(),
-        },
-        crate::McpRegistration {
-            name: "tcode_control".into(),
-            url: "http://o".into(),
-            bearer_token: "o".into(),
-        },
-        crate::McpRegistration {
-            name: "tcode_computer_use".into(),
-            url: "http://c".into(),
-            bearer_token: "c".into(),
-        },
-    ];
+    let regs = sample_mcp_registrations();
     for count in [0, 1, 3] {
         let args = mcp_args(&regs[..count]);
         if count == 0 {
@@ -1021,12 +1001,6 @@ fn todo_write_maps_to_plan_updated() {
 
 #[test]
 fn user_message_carries_images_and_documents_and_other_files_by_path() {
-    use base64::Engine as _;
-    let file = |media_type: &str, bytes: &str, path: &str| Attachment {
-        media_type: media_type.into(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        source_path: Some(path.into()),
-    };
     let msg = user_message(
         "read these",
         &[

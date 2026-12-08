@@ -1,14 +1,10 @@
 use super::*;
-use crate::test_support::{TempDir, ev::select};
+use crate::test_support::{TempDir, attachment as file, ev::select, j};
 use crate::{assert_any_ev, assert_ev, extract_ev};
 use serde_json::json;
 
 fn state() -> State {
     State::new(ProviderKind::Acp, PathBuf::from("/tmp/tcode-acp-test"))
-}
-
-fn j(s: &str) -> Value {
-    serde_json::from_str(s).unwrap()
 }
 
 fn apply(state: &mut State, value: Value) -> Vec<AgentEvent> {
@@ -747,12 +743,6 @@ fn approvals_classify_by_tool_kind() {
 
 #[test]
 fn attachments_go_as_the_blocks_the_agent_takes_and_the_rest_as_paths() {
-    use base64::Engine as _;
-    let file = |media_type: &str, bytes: &str, path: &str| Attachment {
-        media_type: media_type.into(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
-        source_path: Some(path.into()),
-    };
     let attachments = [
         file("image/png", "png", "/up/a.png"),
         file("application/pdf", "%PDF-", "/up/b.pdf"),

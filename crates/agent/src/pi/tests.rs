@@ -1,9 +1,6 @@
 use super::*;
+use crate::test_support::j;
 use crate::{TurnStatus, assert_any_ev, assert_ev, extract_ev};
-
-fn j(s: &str) -> Value {
-    serde_json::from_str(s).unwrap()
-}
 
 fn assistant_msg(stop_reason: &str, extra: &str) -> Value {
     let usage = r#"{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}"#;

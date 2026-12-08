@@ -216,13 +216,29 @@ async fn run_actor(
     events: Sender<AgentEvent>,
     ready: Sender<Result<(), AgentError>>,
 ) {
-    let binary = match crate::resolve_binary(opts.binary_path.as_deref(), "pi") {
-        Ok(binary) => binary,
+    let mut actor = match build_actor(&opts, events).await {
+        Ok(actor) => actor,
         Err(err) => {
             let _ = ready.send(Err(err)).await;
             return;
         }
     };
+    if ready.send(Ok(())).await.is_err() {
+        actor.stop();
+        return;
+    }
+    for (request, arrived) in std::mem::take(&mut actor.early_requests) {
+        actor.handle_extension_ui(&request, arrived).await;
+    }
+
+    actor::run(actor, &commands).await;
+}
+
+async fn build_actor(
+    opts: &SessionOptions,
+    events: Sender<AgentEvent>,
+) -> Result<PiActor, AgentError> {
+    let binary = crate::resolve_binary(opts.binary_path.as_deref(), "pi")?;
     let mut cmd = crate::process::harness_command(&binary);
     cmd.args(&opts.extra_args).arg("--mode").arg("rpc");
     let fork_at = match &opts.fork {
@@ -237,12 +253,9 @@ async fn run_actor(
     let session = match &opts.fork {
         Some(ForkPoint::Branch { token }) => {
             if !Path::new(token).is_file() {
-                let _ = ready
-                    .send(Err(AgentError::Provider(format!(
-                        "pi no longer has the session {token}"
-                    ))))
-                    .await;
-                return;
+                return Err(AgentError::Provider(format!(
+                    "pi no longer has the session {token}"
+                )));
             }
             Some(token.as_str())
         }
@@ -251,17 +264,12 @@ async fn run_actor(
     if let Some(session) = session {
         cmd.arg("--session").arg(session);
     }
-    let launch_files = match LaunchFiles::write(&opts.mcp_servers, opts.instructions.as_deref()) {
-        Ok(files) => files,
-        Err(err) => {
-            let _ = ready
-                .send(Err(AgentError::Spawn(format!(
-                    "writing Tcode's MCP servers and instructions for pi: {err}"
-                ))))
-                .await;
-            return;
-        }
-    };
+    let launch_files = LaunchFiles::write(&opts.mcp_servers, opts.instructions.as_deref())
+        .map_err(|err| {
+            AgentError::Spawn(format!(
+                "writing Tcode's MCP servers and instructions for pi: {err}"
+            ))
+        })?;
     if let Some(extension) = &launch_files.extension {
         cmd.arg("--extension").arg(extension.path());
     }
@@ -271,20 +279,14 @@ async fn run_actor(
         stdin,
         stdout,
         stderr,
-    } = match crate::process::spawn_piped_sync(
+    } = crate::process::spawn_piped_sync(
         &mut cmd,
         ProviderKind::Pi,
         &opts.launch_env,
         &binary,
         "pi",
         Some(&opts.processes),
-    ) {
-        Ok(pipes) => pipes,
-        Err(err) => {
-            let _ = ready.send(Err(err)).await;
-            return;
-        }
-    };
+    )?;
     let stdin = BufWriter::new(stdin);
     let (line_rx, _) = spawn_line_reader(stdout, "pi-rpc-stdout", None, true);
     let stderr_tail = crate::process::StderrTail::default();
@@ -312,22 +314,12 @@ async fn run_actor(
         session_file: None,
         launch_files,
     };
-    let startup = actor.initialize().await;
-    if let Err(err) = startup {
+    if let Err(err) = actor.initialize().await {
         actor.stop();
         let details = actor.stderr_tail.append_to(err.to_string(), "\nstderr:\n");
-        let _ = ready.send(Err(AgentError::Provider(details))).await;
-        return;
+        return Err(AgentError::Provider(details));
     }
-    if ready.send(Ok(())).await.is_err() {
-        actor.stop();
-        return;
-    }
-    for (request, arrived) in std::mem::take(&mut actor.early_requests) {
-        actor.handle_extension_ui(&request, arrived).await;
-    }
-
-    actor::run(actor, &commands).await;
+    Ok(actor)
 }
 
 struct PiActor {
