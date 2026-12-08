@@ -158,89 +158,43 @@ impl Render for HostPermissions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
-    use tcode_client::{ConnectionState, HostLink};
-    use tcode_protocol::{
-        ClientPayload, EventEnvelope, HostMessage, IndexSnapshot, Query, ServerEvent, Topic,
-        decode_client_line, encode_line,
-    };
+    use crate::test_client::ScriptedHost;
+    use gpui::TestAppContext;
+    use tcode_client::ConnectionState;
+    use tcode_protocol::{ClientPayload, ProtocolError, Query, QueryResponse, Subscription, Topic};
 
     #[gpui::test]
     fn host_grants_refresh_and_never_survive_disconnect_or_failed_recheck(cx: &mut TestAppContext) {
-        let (to_host, requests) = async_channel::unbounded();
-        let (replies, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link.clone(),
-                crate::store::WorkspaceAttachment::Remote {
-                    host_id: "permission-host".into(),
-                    host_name: "Agent Mac".into(),
-                },
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &replies, deferred, cx);
-        let pump_link = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump_link.pump().await;
-        });
+        let host = ScriptedHost::remote("permission-host", "Agent Mac", cx);
         let baseline = || {
-            for (topic, event) in [
-                (
-                    Topic::Index,
-                    ServerEvent::IndexSnapshot(IndexSnapshot {
-                        summary: Default::default(),
-                        projects: vec![],
-                        sessions: vec![],
-                    }),
-                ),
-                (
-                    Topic::Settings,
-                    ServerEvent::SettingsSnapshot(Default::default()),
-                ),
-            ] {
-                replies
-                    .send_blocking(
-                        encode_line(&HostMessage::Event(EventEnvelope {
-                            request_id: None,
-                            topic,
-                            event,
-                        }))
-                        .unwrap(),
-                    )
-                    .unwrap();
-            }
+            host.seed_index(vec![], vec![]);
+            host.seed_settings(Default::default());
         };
         baseline();
         cx.run_until_parked();
         cx.run_until_parked();
-        let panel = cx.new(|cx| HostPermissions::new(store.clone(), cx));
+        let panel = cx.new(|cx| HostPermissions::new(host.store.clone(), cx));
         cx.run_until_parked();
         let next_query = || {
-            while let Ok(line) = requests.try_recv() {
-                let message = decode_client_line(&line).unwrap();
-                if let ClientPayload::Query(query) = message.payload {
-                    assert_eq!(query, Query::ComputerUsePermissions);
-                    return message.id;
-                }
-            }
-            panic!("expected host permission query");
+            host.queries()
+                .into_iter()
+                .map(|(id, q)| {
+                    assert_eq!(q, Query::ComputerUsePermissions);
+                    id
+                })
+                .next()
+                .expect("expected host permission query")
         };
-        let reply = |id, result: &str| {
-            replies
-                .send_blocking(format!(
-                    "{{\"type\":\"query_result\",\"content\":{{\"id\":{id},\"result\":{result}}}}}\n"
-                ))
-                .unwrap();
-        };
+        let reply = |id, result| host.reply_query(id, result);
         let id = next_query();
         reply(
             id,
-            r#"{"Ok":{"type":"computer_use_permissions","content":{"platform":"mac_os","status":{"accessibility":true,"screen_recording":false}}}}"#,
+            Ok(QueryResponse::ComputerUsePermissions(
+                ComputerUsePermissions::MacOs(tcode_core::permissions::PermissionStatus {
+                    accessibility: true,
+                    screen_recording: false,
+                }),
+            )),
         );
         cx.run_until_parked();
         panel.read_with(cx, |panel, _| {
@@ -257,14 +211,17 @@ mod tests {
         panel.update(cx, |panel, cx| panel.refresh(cx));
         cx.run_until_parked();
         let stale_id = next_query();
-        link.set_connection_state(ConnectionState::Reconnecting {
-            attempt: 1,
-            reason: None,
-        });
+        host.link
+            .set_connection_state(ConnectionState::Reconnecting {
+                attempt: 1,
+                reason: None,
+            });
         cx.run_until_parked();
         reply(
             stale_id,
-            r#"{"Ok":{"type":"computer_use_permissions","content":{"platform":"not_required"}}}"#,
+            Ok(QueryResponse::ComputerUsePermissions(
+                ComputerUsePermissions::NotRequired,
+            )),
         );
         cx.run_until_parked();
         panel.read_with(cx, |panel, _| {
@@ -273,24 +230,22 @@ mod tests {
                 "late success must not overwrite disconnection"
             );
         });
-        link.set_connection_state(ConnectionState::Connected { path: None });
+        host.link
+            .set_connection_state(ConnectionState::Connected { path: None });
         cx.run_until_parked();
-        let mut scope_request = None;
-        while let Ok(line) = requests.try_recv() {
-            let message = decode_client_line(&line).unwrap();
-            if matches!(
-                message.payload,
-                ClientPayload::Subscribe(tcode_protocol::Subscription {
+        let scope_request = host.drain_outgoing().into_iter().find_map(|msg| {
+            matches!(
+                msg.payload,
+                ClientPayload::Subscribe(Subscription {
                     topic: Topic::Scope,
                     ..
                 })
-            ) {
-                scope_request = Some(message.id);
-            }
-        }
+            )
+            .then_some(msg.id)
+        });
         crate::store::tests::seed_full_scope_reply(
-            &store,
-            &replies,
+            &host.store,
+            &host.incoming,
             scope_request.expect("reconnected Scope subscription"),
             Vec::new(),
             cx,
@@ -301,7 +256,9 @@ mod tests {
         cx.run_until_parked();
         reply(
             next_query(),
-            r#"{"Ok":{"type":"computer_use_permissions","content":{"platform":"not_required"}}}"#,
+            Ok(QueryResponse::ComputerUsePermissions(
+                ComputerUsePermissions::NotRequired,
+            )),
         );
         cx.run_until_parked();
         panel.read_with(cx, |panel, _| {
@@ -311,7 +268,7 @@ mod tests {
         cx.run_until_parked();
         reply(
             next_query(),
-            r#"{"Err":{"code":"unsupported","message":"old host"}}"#,
+            Err(ProtocolError::new("unsupported", "old host")),
         );
         cx.run_until_parked();
         panel.read_with(cx, |panel, _| {

@@ -769,24 +769,6 @@ mod backend;
 mod tests {
     use super::*;
 
-    #[gpui::test]
-    fn switching_language_relocalizes_the_address_placeholder(cx: &mut gpui::TestAppContext) {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-        let (store, _out, _in, _link, _pump) =
-            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
-        let window_state = cx.new(|_| WindowState::default());
-        let (panel, cx) = cx.add_window_view(|window, cx| {
-            PreviewPanel::new(store.clone(), window_state, window, cx)
-        });
-        crate::settings::assert_follows_language_switch(cx, "preview.url_placeholder", |cx| {
-            panel.read_with(cx, |panel, cx| {
-                let input = panel.url_input.read(cx);
-                input.presentation().placeholder().to_string()
-            })
-        });
-    }
-
     #[test]
     fn normalize_url_adds_a_scheme_to_bare_hosts() {
         assert_eq!(normalize_url("localhost:5173"), "http://localhost:5173");

@@ -1839,36 +1839,47 @@ impl Render for DiffPanel {
 mod tests {
     use super::*;
     use crate::diff::list::build_list_items_with;
+    use crate::test_client::ScriptedHost;
     use agent::FileChangeKind;
+    use tcode_protocol::{ProtocolError, Query, QueryResponse};
+
+    fn test_panel(cx: &mut gpui::TestAppContext) -> (ScriptedHost, Entity<DiffPanel>) {
+        let host = ScriptedHost::unseeded(crate::store::WorkspaceAttachment::Local, cx);
+        let ws = cx.new(|_| WindowState::default());
+        let panel = cx.new(|cx| DiffPanel::new(host.store.clone(), ws, None, cx));
+        (host, panel)
+    }
+
+    fn render_key() -> RenderKey {
+        RenderKey {
+            session: "thread".into(),
+            scope: DiffScope::WorkingTree,
+            revision: 1,
+            dark: true,
+            ignore_ws: false,
+            show_invisibles: false,
+        }
+    }
+
+    fn appearance() -> RenderAppearance {
+        RenderAppearance {
+            theme: HighlightTheme::dark(gpui::white()),
+            colors: DiffColors {
+                added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
+                removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
+            },
+            whitespace_style: HighlightStyle::default(),
+        }
+    }
 
     #[gpui::test]
     fn supplied_added_text_and_binary_changes_render_without_fallback_reads(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (to_host, requests) = async_channel::unbounded();
-        let (_replies, from_host) = async_channel::unbounded();
-        let host = tcode_client::HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                host,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        let window_state = cx.new(|_| WindowState::default());
-        let panel = cx.new(|cx| DiffPanel::new(store, window_state, None, cx));
+        let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(
-                RenderKey {
-                    session: "thread".into(),
-                    scope: DiffScope::WorkingTree,
-                    revision: 1,
-                    dark: true,
-                    ignore_ws: false,
-                    show_invisibles: false,
-                },
+                render_key(),
                 vec![
                     FileChange {
                         path: "/workspace/added.rs".into(),
@@ -1895,27 +1906,14 @@ mod tests {
                     GitFileText::default(),
                 ],
                 PathBuf::from("/workspace"),
-                RenderAppearance {
-                    theme: HighlightTheme::dark(gpui::white()),
-                    colors: DiffColors {
-                        added_word_bg: gpui::hsla(0.3, 0.8, 0.5, 0.3),
-                        removed_word_bg: gpui::hsla(0., 0.8, 0.5, 0.28),
-                    },
-                    whitespace_style: HighlightStyle::default(),
-                },
+                appearance(),
                 cx,
             );
         });
         cx.run_until_parked();
-        while let Ok(line) = requests.try_recv() {
-            let request = tcode_protocol::decode_client_line(&line).unwrap();
+        for (_, query) in host.queries() {
             assert!(
-                !matches!(
-                    request.payload,
-                    tcode_protocol::ClientPayload::Query(
-                        tcode_protocol::Query::ReadFilePreview { .. }
-                    )
-                ),
+                !matches!(query, Query::ReadFilePreview { .. }),
                 "supplied added-file text and binary changes need no fallback file read"
             );
         }
@@ -1936,39 +1934,10 @@ mod tests {
 
     #[gpui::test]
     fn an_oversized_fallback_preview_keeps_the_stored_patch(cx: &mut gpui::TestAppContext) {
-        use tcode_protocol::{
-            ClientPayload, HostMessage, ProtocolError, Query, QueryResponse, decode_client_line,
-            encode_line,
-        };
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump.pump().await;
-        });
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        let window_state = cx.new(|_| WindowState::default());
-        let panel = cx.new(|cx| DiffPanel::new(store, window_state, None, cx));
+        let (host, panel) = test_panel(cx);
         panel.update(cx, |panel, cx| {
             panel.request_rendered_files(
-                RenderKey {
-                    session: "thread".into(),
-                    scope: DiffScope::WorkingTree,
-                    revision: 1,
-                    dark: true,
-                    ignore_ws: false,
-                    show_invisibles: false,
-                },
+                render_key(),
                 (0..2)
                     .map(|index| FileChange {
                         path: format!("file-{index}.rs"),
@@ -1978,14 +1947,7 @@ mod tests {
                     .collect(),
                 Vec::new(),
                 PathBuf::from("/workspace"),
-                RenderAppearance {
-                    theme: HighlightTheme::dark(gpui::white()),
-                    colors: DiffColors {
-                        added_word_bg: gpui::green(),
-                        removed_word_bg: gpui::red(),
-                    },
-                    whitespace_style: HighlightStyle::default(),
-                },
+                appearance(),
                 cx,
             )
         });
@@ -1994,33 +1956,30 @@ mod tests {
             if panel.read_with(cx, |panel, _| panel.cache.is_some()) {
                 break;
             }
-            let reads = std::iter::from_fn(|| requests.try_recv().ok())
-                .filter_map(|line| {
-                    let request = decode_client_line(&line).unwrap();
-                    match request.payload {
-                        ClientPayload::Query(Query::ReadFilePreview { path }) => {
-                            Some((request.id, path))
-                        }
-                        _ => None,
-                    }
+            let reads: Vec<_> = host
+                .queries()
+                .into_iter()
+                .filter_map(|(id, q)| match q {
+                    Query::ReadFilePreview { path } => Some((id, path)),
+                    _ => None,
                 })
-                .collect::<Vec<_>>();
+                .collect();
             assert!(
                 !reads.is_empty(),
                 "loading waits for outstanding host previews"
             );
             for (id, path) in reads {
-                let result = if path.ends_with("file-1.rs") {
-                    Err(ProtocolError::new(
-                        "file_too_large",
-                        "preview exceeds the host limit",
-                    ))
-                } else {
-                    Ok(QueryResponse::FileBytes(b"new\n".to_vec()))
-                };
-                incoming
-                    .try_send(encode_line(&HostMessage::QueryResult { id, result }).unwrap())
-                    .unwrap();
+                host.reply_query(
+                    id,
+                    if path.ends_with("file-1.rs") {
+                        Err(ProtocolError::new(
+                            "file_too_large",
+                            "preview exceeds the host limit",
+                        ))
+                    } else {
+                        Ok(QueryResponse::FileBytes(b"new\n".to_vec()))
+                    },
+                );
             }
         }
         panel.read_with(cx, |panel, _| {

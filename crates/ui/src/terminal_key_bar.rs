@@ -336,7 +336,7 @@ pub(crate) fn should_show_terminal_key_bar(terminal_focused: bool, cx: &App) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, TestAppContext};
+    use gpui::TestAppContext;
 
     #[test]
     fn sticky_ctrl_applies_to_one_key_and_a_combo_never_leaves_it_armed() {
@@ -406,8 +406,7 @@ mod tests {
     #[gpui::test]
     fn bar_renders_only_for_a_focused_soft_keyboard_terminal(cx: &mut TestAppContext) {
         use gpui::Focusable as _;
-        use tcode_protocol::{EventEnvelope, HostMessage, ServerEvent, Topic, encode_line};
-        cx.update(crate::test_client::init);
+        use tcode_protocol::{ServerEvent, Topic};
         let mut status = crate::store::tests::draft_status();
         status.terminals = vec![tcode_protocol::TerminalStatus {
             id: 7,
@@ -417,23 +416,8 @@ mod tests {
         status.active_terminal_id = Some(7);
         status.terminal_open = true;
         let session_id = status.session_id.clone();
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let pump = link.clone();
-        let _pump = cx.background_executor.spawn(async move {
-            pump.pump().await;
-        });
-        let store = cx.new(|cx| {
-            crate::store::WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, Vec::new(), cx);
+        let host = crate::test_client::ScriptedHost::local(cx);
+        let store = host.store.clone();
         store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
         let (drawer, cx) = cx.add_window_view(|window, cx| {
             crate::terminal_drawer::TerminalDrawer::new(
@@ -468,16 +452,7 @@ mod tests {
                 },
             ),
         ] {
-            incoming
-                .try_send(
-                    encode_line(&HostMessage::Event(EventEnvelope {
-                        request_id: None,
-                        topic,
-                        event,
-                    }))
-                    .unwrap(),
-                )
-                .unwrap();
+            host.push(topic, event);
         }
         cx.run_until_parked();
         cx.run_until_parked();

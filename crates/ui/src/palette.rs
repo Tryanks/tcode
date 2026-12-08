@@ -1496,12 +1496,7 @@ mod tests {
         }
     }
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
-    }
+    use crate::test_frames::draw;
 
     fn dispatch_palette_key(
         palette: &Entity<CommandPalette>,

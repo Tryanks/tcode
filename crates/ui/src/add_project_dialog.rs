@@ -1200,14 +1200,6 @@ mod tests {
     use crate::test_client::{ScratchDir, ScriptedHost};
     use crate::test_frames::draw_settled;
 
-    struct Body;
-
-    impl Render for Body {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
-
     struct Host {
         scripted: ScriptedHost,
         unanswered: RefCell<Vec<tcode_protocol::ClientMessage>>,
@@ -1224,10 +1216,7 @@ mod tests {
                 cx.set_reduce_motion(true);
             });
             let store = scripted.store.clone();
-            let (_, cx) = cx.add_window_view(|window, cx| {
-                let body = cx.new(|_| Body);
-                gpui_base::Root::new(body, window, cx)
-            });
+            let (_, cx) = crate::test_client::open_empty_root(cx);
             cx.update(|window, cx| open(store, window, cx));
             draw_settled(cx);
             cx.simulate_keystrokes("tab");
@@ -1360,11 +1349,7 @@ mod tests {
         draw_settled(cx);
     }
 
-    const SELECT_ALL: &str = if cfg!(target_os = "macos") {
-        "cmd-a"
-    } else {
-        "ctrl-a"
-    };
+    use crate::test_frames::SELECT_ALL;
     const SECONDARY_ENTER: &str = if cfg!(target_os = "macos") {
         "cmd-enter"
     } else {
@@ -1577,16 +1562,10 @@ mod tests {
         driver.wait_until(cx, "host baseline", |cx| {
             store.read_with(cx, |store, _| store.baseline_ready())
         });
-        let built = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let capture = built.clone();
         let store_for_view = store.clone();
-        let (_root, cx) = cx.add_window_view(move |window, cx| {
-            let dialog = cx.new(|cx| AddProjectDialog::new(store_for_view.clone(), window, cx));
-            *capture.borrow_mut() = Some(dialog.clone());
-            gpui_base::Root::new(dialog, window, cx)
+        let (dialog, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
+            cx.new(|cx| AddProjectDialog::new(store_for_view.clone(), window, cx))
         });
-        let cx: &mut VisualTestContext = cx;
-        let dialog = built.borrow().clone().expect("dialog was built");
         cx.update(|window, cx| {
             let field = dialog.read(cx).path_input.clone();
             field.update(cx, |field, cx| field.focus(window, cx));

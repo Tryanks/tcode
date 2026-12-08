@@ -2198,13 +2198,7 @@ mod machines {
 mod tests {
     use super::*;
     use gpui::{BorrowAppContext as _, Render, TestAppContext, VisualTestContext, px};
-    use tcode_traverse::{DeviceIdentity, HostMux};
-
-    fn no_traverse() -> tcode_core::settings::TraverseSetting {
-        tcode_core::settings::TraverseSetting {
-            sources: Vec::new(),
-        }
-    }
+    use tcode_traverse::DeviceIdentity;
 
     struct Probe(Entity<SpacesSection>);
 
@@ -2215,21 +2209,11 @@ mod tests {
     }
 
     fn draw(cx: &mut VisualTestContext) {
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
-        }
+        crate::test_frames::draw_ticks(cx, 2);
     }
 
     fn click(selector: String, cx: &mut VisualTestContext) {
-        let selector: &'static str = selector.leak();
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        crate::test_frames::click_draw(cx, selector.leak());
         draw(cx);
     }
 
@@ -2238,22 +2222,9 @@ mod tests {
         cx.update(crate::test_client::init);
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("spaces-late-event");
-        std::fs::create_dir_all(&root).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mux = HostMux::new(attachments, from_host.clone());
+        let (controller, _mux, _link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, Some("Studio"));
         let spaces = cx.update(|cx| {
-            let mut controller = crate::remote::RemoteController::new(
-                mux,
-                root.clone(),
-                None,
-                tcode_client::HostLink::new(to_host, from_host),
-                Default::default(),
-            );
-            controller
-                .start_hosting(&no_traverse(), "Studio".into())
-                .unwrap();
             cx.set_global(controller);
             local(cx).expect("hosting")
         });
@@ -2293,20 +2264,8 @@ mod tests {
         let root = crate::store::tests::scratch_root("spaces-remove");
         let member_dir = root.join("member");
         std::fs::create_dir_all(&member_dir).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mux = HostMux::new(attachments, from_host.clone());
-        let mut controller = crate::remote::RemoteController::new(
-            mux,
-            root.clone(),
-            None,
-            tcode_client::HostLink::new(to_host.clone(), from_host.clone()),
-            Default::default(),
-        );
-        controller
-            .start_hosting(&no_traverse(), "Studio".into())
-            .unwrap();
+        let (controller, _mux, link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, Some("Studio"));
         let created = controller
             .hosting(HostingAction::Spaces(SpaceAction::Create {
                 name: "Design".into(),
@@ -2329,7 +2288,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let store = cx.new(|cx| {
                 WorkspaceStore::new_attached(
-                    tcode_client::HostLink::new(to_host, from_host),
+                    link,
                     crate::store::WorkspaceAttachment::Local,
                     None,
                     None,

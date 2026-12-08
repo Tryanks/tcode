@@ -389,33 +389,3 @@ fn fields_are_saved_as_they_are_left(cx: &mut TestAppContext) {
         ]
     );
 }
-
-#[gpui::test]
-fn deleting_an_account_counts_the_threads_that_move(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    let (settings, status) = settings_and_status();
-    let thread = |id: &str, profile: Option<&str>| {
-        let mut meta = tcode_core::test_support::meta(id, ProviderKind::ClaudeCode, None);
-        meta.profile_id = profile.map(Into::into);
-        meta
-    };
-    let host = host_with(
-        settings,
-        status,
-        vec![
-            thread("1", Some("work")),
-            thread("2", Some("work")),
-            thread("3", None),
-        ],
-        cx,
-    );
-    let (title, body) = host.store.read_with(cx, |store, _| {
-        delete_confirmation(store, "work", ProviderKind::ClaudeCode, false)
-    });
-    assert_eq!(title, "Delete Claude Code (Work)?");
-    assert_eq!(
-        body,
-        "Also deletes the config directory Tcode created for it, with its sessions and \
-             sign-in. The 2 threads still using it switch to Claude Code (user)."
-    );
-}

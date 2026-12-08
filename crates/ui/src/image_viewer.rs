@@ -830,38 +830,20 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::test_frames::draw;
     use gpui::{RenderImage, TestAppContext, VisualTestContext};
     use image::{Frame, ImageBuffer, Rgba};
-
-    struct Body;
-
-    impl Render for Body {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
 
     fn open_viewer(cx: &mut TestAppContext, width: u32, height: u32) -> &mut VisualTestContext {
         cx.update(crate::test_client::init);
         cx.update(init);
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
+        let (_, cx) = crate::test_client::open_empty_root(cx);
         cx.simulate_resize(size(px(800.), px(600.)));
         let frame = Frame::new(ImageBuffer::from_pixel(width, height, Rgba([0, 0, 0, 255])));
         let image = Arc::new(RenderImage::new(vec![frame]));
         cx.update(|window, cx| open(ImageSource::Render(image), "shot.png", window, cx));
         draw(cx);
         cx
-    }
-
-    fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
     }
 
     fn image(cx: &mut VisualTestContext) -> Bounds<Pixels> {

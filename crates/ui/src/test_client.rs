@@ -274,7 +274,7 @@ pub(crate) fn transport_pair() -> (
     (transport, outgoing, incoming, states)
 }
 
-pub(crate) fn push_request_event(
+fn push_request_event(
     incoming: &async_channel::Sender<String>,
     request_id: Option<u64>,
     topic: tcode_protocol::Topic,
@@ -351,7 +351,7 @@ pub(crate) fn manual_store(
     (store, outgoing, incoming, link)
 }
 
-pub(crate) fn unseeded_store(
+fn unseeded_store(
     attachment: WorkspaceAttachment,
     cx: &mut TestAppContext,
 ) -> (
@@ -1076,6 +1076,15 @@ pub(crate) fn add_root_view<V: Render + 'static>(
     (view, cx)
 }
 
+pub(crate) fn open_empty_root(
+    cx: &mut TestAppContext,
+) -> (Entity<gpui_base::Root>, &mut VisualTestContext) {
+    cx.add_window_view(|window, cx| {
+        let view = cx.new(|_| crate::test_frames::EmptyRoot);
+        gpui_base::Root::new(view, window, cx)
+    })
+}
+
 pub(crate) fn session_activity() -> tcode_protocol::SessionActivity {
     tcode_protocol::test_support::session_activity()
 }
@@ -1090,4 +1099,40 @@ pub(crate) fn session_status(session: &str, cwd: &std::path::Path) -> SessionSta
             .collect(),
         ..tcode_protocol::test_support::session_status(session, ProviderKind::ClaudeCode)
     }
+}
+
+pub(crate) fn remote_controller(
+    root: &std::path::Path,
+    host_name: Option<&str>,
+) -> (
+    crate::remote::RemoteController,
+    tcode_traverse::HostMux,
+    HostLink,
+    async_channel::Receiver<String>,
+    async_channel::Sender<String>,
+) {
+    std::fs::create_dir_all(root).unwrap();
+    let (to_host, host_rx) = async_channel::unbounded::<String>();
+    let (host_tx, from_host) = async_channel::unbounded::<String>();
+    let (attachments, _attachment_rx) = async_channel::unbounded();
+    let mux = tcode_traverse::HostMux::new(attachments, from_host.clone());
+    let link = HostLink::new(to_host, from_host);
+    let mut controller = crate::remote::RemoteController::new(
+        mux.clone(),
+        root.to_path_buf(),
+        None,
+        link.clone(),
+        Default::default(),
+    );
+    if let Some(name) = host_name {
+        controller
+            .start_hosting(
+                &tcode_core::settings::TraverseSetting {
+                    sources: Vec::new(),
+                },
+                name.into(),
+            )
+            .unwrap();
+    }
+    (controller, mux, link, host_rx, host_tx)
 }

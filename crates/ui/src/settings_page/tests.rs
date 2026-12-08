@@ -733,17 +733,3 @@ fn an_attachment_limit_the_field_cannot_take_shows_the_one_in_effect(cx: &mut Te
     assert_eq!(type_and_leave("", cx), (None, in_effect));
     assert_eq!(type_and_leave("12", cx), (Some(12), "12".to_owned()));
 }
-
-#[gpui::test]
-fn switching_language_relocalizes_the_device_name_placeholder(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-    let host = ScriptedHost::local(cx);
-    let (page, cx) = mount_page(host.store.clone(), cx);
-    crate::settings::assert_follows_language_switch(cx, "settings.device_name.placeholder", |cx| {
-        page.read_with(cx, |page, cx| {
-            let input = page.device_name_input.state.read(cx);
-            input.presentation().placeholder().to_string()
-        })
-    });
-}

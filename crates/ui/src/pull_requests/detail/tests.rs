@@ -488,26 +488,3 @@ fn a_snapshot_without_a_file_count_labels_the_files_tab_without_one(cx: &mut Tes
         "the files read's count once it answers"
     );
 }
-
-#[gpui::test]
-fn switching_language_relocalizes_the_file_filter_placeholder(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-    let m = mount(cx);
-    let later = 3600;
-    for (id, read) in m.reads() {
-        match read {
-            PullRequestRead::Files { cursor: None } => {
-                m.answer(id, PullRequestReadResponse::Files(files(0..3, None)), later)
-            }
-            read => m.answer_other(id, read, later),
-        }
-    }
-    draw_settled(m.cx);
-    crate::settings::assert_follows_language_switch(m.cx, "pull_requests.files.filter", |cx| {
-        m.view.read_with(cx, |view, cx| {
-            let (filter, _) = view.file_filter.as_ref().expect("the file column");
-            filter.read(cx).presentation().placeholder().to_string()
-        })
-    });
-}

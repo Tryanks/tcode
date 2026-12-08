@@ -1161,29 +1161,7 @@ mod tests {
         widgets::input::{Textarea, TextareaState},
     };
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-    }
-
-    fn tap(cx: &mut VisualTestContext, selector: &'static str) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        draw(cx);
-    }
-
-    fn long_press(cx: &mut VisualTestContext, position: Point<Pixels>) {
-        for phase in [TouchPhase::Started, TouchPhase::Ended] {
-            cx.simulate_event(LongPressEvent {
-                phase,
-                start_position: position,
-                position,
-            });
-            draw(cx);
-        }
-    }
+    use crate::test_frames::{click_draw as tap, draw, long_press_at as long_press};
 
     fn document_of(markdown: &Entity<MarkdownState>, cx: &App) -> Entity<SelectionDocument> {
         markdown

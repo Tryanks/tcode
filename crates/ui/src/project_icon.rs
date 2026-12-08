@@ -524,40 +524,20 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    struct EmptyView;
-    impl Render for EmptyView {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-        }
-    }
     fn draw(cx: &mut VisualTestContext) {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        crate::test_frames::draw(cx);
         cx.run_until_parked();
     }
 
     #[gpui::test]
     fn picker_returns_foreign_host_paths_unchanged(cx: &mut TestAppContext) {
-        use tcode_client::HostLink;
-        use tcode_protocol::{ClientPayload, Query, decode_client_line};
-        cx.update(crate::test_client::init);
-        let (to_host, requests) = async_channel::unbounded();
-        let (_replies, from_host) = async_channel::unbounded();
-        let link = HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
+        let host = crate::test_client::ScriptedHost::manual_unseeded(
+            crate::store::WorkspaceAttachment::Local,
+            cx,
+        );
         let (picker, cx) = cx.add_window_view(|window, cx| {
             Picker::new(
-                store.clone(),
+                host.store.clone(),
                 Project::from_root(PathBuf::from("/project")),
                 window,
                 cx,
@@ -580,15 +560,14 @@ mod tests {
                 Some(PathBuf::from(path))
             );
             draw(cx);
-            let read = std::iter::from_fn(|| requests.try_recv().ok())
-                .filter_map(|line| {
-                    let request = decode_client_line(&line).unwrap();
-                    match request.payload {
-                        ClientPayload::Query(Query::ReadIconImage { path }) => Some(path),
-                        _ => None,
-                    }
+            let read: Vec<_> = host
+                .queries()
+                .into_iter()
+                .filter_map(|(_, q)| match q {
+                    tcode_protocol::Query::ReadIconImage { path } => Some(path),
+                    _ => None,
                 })
-                .collect::<Vec<_>>();
+                .collect();
             assert!(
                 read.contains(&PathBuf::from(path)),
                 "thumbnail must use the host path: {read:?}"
@@ -664,10 +643,7 @@ mod tests {
                     .unwrap();
             }
         });
-        let (_, cx) = cx.add_window_view(|window, cx| {
-            let view = cx.new(|_| EmptyView);
-            gpui_base::Root::new(view, window, cx)
-        });
+        let (_, cx) = crate::test_client::open_empty_root(cx);
         cx.simulate_resize(size(px(390.), px(700.)));
         cx.update(|window, cx| open(store.clone(), project, window, cx));
         draw(cx);

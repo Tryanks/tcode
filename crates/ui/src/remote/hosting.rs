@@ -499,25 +499,15 @@ mod tests {
     fn a_machine_name_saved_on_one_page_shows_on_another(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         let root = crate::store::tests::scratch_root("hosting-name");
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
+        let (controller, _mux, link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
         cx.update(crate::test_client::init);
-        cx.update(|cx| {
-            cx.set_global(RemoteController::new(
-                HostMux::new(attachments, from_host.clone()),
-                root,
-                None,
-                HostLink::new(to_host.clone(), from_host.clone()),
-                Settings::default(),
-            ))
-        });
+        cx.update(|cx| cx.set_global(controller));
         let pages: Vec<gpui::WindowHandle<HostingPanel>> = (0..2)
             .map(|_| {
                 cx.add_window(|window, cx| {
                     let store = cx.new(|cx| {
                         WorkspaceStore::new_attached(
-                            HostLink::new(to_host.clone(), from_host.clone()),
+                            link.clone(),
                             crate::store::WorkspaceAttachment::Local,
                             None,
                             None,
@@ -549,25 +539,13 @@ mod tests {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("hosting-pairing");
-        std::fs::create_dir_all(&root).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mux = HostMux::new(attachments, from_host.clone());
+        let (controller, _mux, link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
         cx.update(crate::test_client::init);
-        cx.update(|cx| {
-            cx.set_global(RemoteController::new(
-                mux.clone(),
-                root.clone(),
-                None,
-                HostLink::new(to_host.clone(), from_host.clone()),
-                Settings::default(),
-            ))
-        });
+        cx.update(|cx| cx.set_global(controller));
         let (_, cx) = cx.add_window_view(|window, cx| {
             let store = cx.new(|cx| {
                 WorkspaceStore::new_attached(
-                    HostLink::new(to_host.clone(), from_host.clone()),
+                    link,
                     crate::store::WorkspaceAttachment::Local,
                     None,
                     None,

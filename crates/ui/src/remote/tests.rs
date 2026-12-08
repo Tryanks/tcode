@@ -149,28 +149,14 @@ fn a_link_that_found_no_path_asks_for_the_address_and_retries_with_it(cx: &mut T
 #[gpui::test]
 fn the_hosts_page_offers_this_machines_invitation(cx: &mut TestAppContext) {
     use gpui::BorrowAppContext as _;
-    use tcode_client::HostLink;
     use tcode_core::settings::TraverseSetting;
-    use tcode_traverse::HostMux;
     let _locale_guard = crate::settings::TestLocaleGuard::acquire();
     cx.executor().allow_parking();
     let dir = ScratchDir::new("hosts-invitation");
     let root = dir.as_path().to_path_buf();
-    std::fs::create_dir_all(&root).unwrap();
-    let (to_host, _host_rx) = async_channel::unbounded::<String>();
-    let (_host_tx, from_host) = async_channel::unbounded::<String>();
-    let (attachments, _attachment_rx) = async_channel::unbounded();
-    let mux = HostMux::new(attachments, from_host.clone());
+    let (controller, _mux, _link, _rx, _tx) = crate::test_client::remote_controller(&root, None);
     cx.update(crate::test_client::init);
-    cx.update(|cx| {
-        cx.set_global(RemoteController::new(
-            mux.clone(),
-            root.clone(),
-            None,
-            HostLink::new(to_host, from_host),
-            tcode_core::settings::Settings::default(),
-        ));
-    });
+    cx.update(|cx| cx.set_global(controller));
     let client = Rc::new(tcode_traverse::NativeClientHost::new(root, "desk"));
     let (_panel, cx) = mount_hosts(client, true, 1024., cx);
     let draw_tick = |cx: &mut gpui::VisualTestContext| {

@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_client::ScriptedHost;
-use crate::test_frames::{click_draw, draw_settled};
+use crate::test_frames::{click_settled as click, draw_settled};
 use gpui::{AppContext as _, TestAppContext, VisualTestContext};
 use std::collections::BTreeMap;
 use tcode_core::settings::{HostAccount, TokenCheck};
@@ -91,11 +91,6 @@ fn drawn(cx: &mut VisualTestContext, selector: String) -> bool {
         .is_some()
 }
 
-fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    click_draw(cx, selector);
-    draw_settled(cx);
-}
-
 #[gpui::test]
 fn rows_show_each_platforms_standing_and_one_action(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
@@ -138,7 +133,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
     remote.commands();
-    click("source-control-connect-gitlab.com", cx);
+    click(cx, "source-control-connect-gitlab.com");
     assert!(
         cx.debug_bounds("source-control-command").is_some(),
         "the glab sign-in is offered beside the token"
@@ -146,7 +141,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
     cx.simulate_input("glpat-typed");
     draw_settled(cx);
     let verify = |remote: &ScriptedHost, cx: &mut VisualTestContext, answer: TokenCheck| {
-        click("source-control-verify", cx);
+        click(cx, "source-control-verify");
         let sent = remote.commands();
         let [(id, command)] = sent.as_slice() else {
             panic!("one command per check: {sent:?}");
@@ -170,7 +165,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         cx.debug_bounds("source-control-check-unreachable")
             .is_some()
     );
-    click("source-control-save-anyway", cx);
+    click(cx, "source-control-save-anyway");
     assert_eq!(
         remote
             .commands()
@@ -188,7 +183,7 @@ fn connecting_verifies_the_token_before_the_machine_saves_it(cx: &mut TestAppCon
         "saving closes the dialog"
     );
 
-    click("source-control-connect-gitlab.com", cx);
+    click(cx, "source-control-connect-gitlab.com");
     cx.simulate_input("glpat-typed");
     draw_settled(cx);
     verify(
@@ -215,23 +210,23 @@ fn managing_chooses_an_account_and_disconnects_after_confirming(cx: &mut TestApp
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
     remote.commands();
-    click("source-control-manage-github.com", cx);
+    click(cx, "source-control-manage-github.com");
     assert!(
         cx.debug_bounds("source-control-disconnect").is_none(),
         "a gh login is not Tcode's to disconnect"
     );
-    click("source-control-account-lin-work", cx);
+    click(cx, "source-control-account-lin-work");
     assert!(remote.commands().iter().any(|(_, command)| matches!(
         command,
         Command::PatchSettings {
             patch: SettingsPatch::SourceControlHost { host, account: Some(Some(account)), .. }
         } if host == "github.com" && account == "lin-work"
     )));
-    click("source-control-done", cx);
+    click(cx, "source-control-done");
 
-    click("source-control-manage-git.example.dev", cx);
+    click(cx, "source-control-manage-git.example.dev");
     assert!(cx.debug_bounds("source-control-problem-rejected").is_some());
-    click("source-control-disconnect", cx);
+    click(cx, "source-control-disconnect");
     assert!(
         remote.commands().is_empty(),
         "nothing is deleted before confirming"
@@ -262,25 +257,21 @@ fn adding_a_platform_goes_on_to_connect_it(cx: &mut TestAppContext) {
     let _locale = crate::settings::TestLocaleGuard::acquire();
     crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
     let (remote, cx) = open_panel(cx);
-    let clear = if cfg!(target_os = "macos") {
-        "cmd-a backspace"
-    } else {
-        "ctrl-a backspace"
-    };
+    let clear = format!("{} backspace", crate::test_frames::SELECT_ALL);
     remote.commands();
-    click("source-control-add-host", cx);
-    click("source-control-kind-forgejo", cx);
-    cx.simulate_keystrokes(clear);
+    click(cx, "source-control-add-host");
+    click(cx, "source-control-kind-forgejo");
+    cx.simulate_keystrokes(&clear);
     cx.simulate_input("git.example.dev");
-    click("source-control-add-confirm", cx);
+    click(cx, "source-control-add-confirm");
     assert!(
         remote.commands().is_empty(),
         "an address already listed is not added"
     );
-    click("source-control-address", cx);
-    cx.simulate_keystrokes(clear);
+    click(cx, "source-control-address");
+    cx.simulate_keystrokes(&clear);
     cx.simulate_input("git.example.org");
-    click("source-control-add-confirm", cx);
+    click(cx, "source-control-add-confirm");
     assert_eq!(
         remote
             .commands()

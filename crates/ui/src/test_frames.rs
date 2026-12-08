@@ -84,6 +84,42 @@ pub(crate) fn resize_phone(cx: &mut VisualTestContext) {
     resize(cx, 393., 852.);
 }
 
+pub(crate) const SELECT_ALL: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
+
+pub(crate) struct EmptyRoot;
+
+impl Render for EmptyRoot {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full()
+    }
+}
+
+pub(crate) fn draw_ticks(cx: &mut VisualTestContext, ticks: usize) {
+    for _ in 0..ticks {
+        draw(cx);
+    }
+}
+
+pub(crate) fn click_settled(cx: &mut VisualTestContext, selector: &'static str) {
+    click_draw(cx, selector);
+    draw_settled(cx);
+}
+
+pub(crate) fn long_press_at(cx: &mut VisualTestContext, position: Point<Pixels>) {
+    for phase in [TouchPhase::Started, TouchPhase::Ended] {
+        cx.simulate_event(gpui::LongPressEvent {
+            phase,
+            start_position: position,
+            position,
+        });
+        draw(cx);
+    }
+}
+
 pub(crate) fn resize_desktop(cx: &mut VisualTestContext) {
     resize(cx, 1200., 800.);
 }

@@ -735,28 +735,15 @@ impl Render for TraversePanel {
 mod tests {
     use super::*;
     use gpui::TestAppContext;
-    use tcode_client::HostLink;
-    use tcode_core::settings::Settings;
-    use tcode_traverse::HostMux;
 
     #[gpui::test]
     fn traverse_edits_apply_themselves(cx: &mut TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         let root = crate::store::tests::scratch_root("traverse-edits");
-        std::fs::create_dir_all(&root).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
+        let (controller, _mux, _link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, None);
         cx.update(crate::test_client::init);
-        cx.update(|cx| {
-            cx.set_global(RemoteController::new(
-                HostMux::new(attachments, from_host.clone()),
-                root.clone(),
-                None,
-                HostLink::new(to_host, from_host),
-                Settings::default(),
-            ))
-        });
+        cx.update(|cx| cx.set_global(controller));
         let (panel, cx) = cx.add_window_view(TraversePanel::new);
         let saved = |cx: &mut gpui::VisualTestContext| {
             cx.read(|cx| {

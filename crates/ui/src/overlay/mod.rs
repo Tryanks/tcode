@@ -622,18 +622,10 @@ pub(crate) fn active_sheet(window: &Window, cx: &App) -> Option<Entity<SheetBack
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_client::{ScriptedHost, project_at};
+    use crate::test_client::{ScriptedHost, open_empty_root, project_at};
     use crate::test_frames::{draw, draw_settled, resize};
     use gpui::{TestAppContext, VisualTestContext};
     use tcode_protocol::{Command, CommandResponse, Query, QueryResponse};
-
-    struct Body;
-
-    impl Render for Body {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            div().size_full()
-        }
-    }
 
     fn overlays(root: &Entity<gpui_base::Root>, cx: &mut VisualTestContext) -> Entity<Overlays> {
         root.read_with(cx, |root, _| root.plugin::<Overlays>().unwrap())
@@ -642,10 +634,7 @@ mod tests {
     fn body_window(cx: &mut TestAppContext) -> (Entity<gpui_base::Root>, &mut VisualTestContext) {
         cx.update(crate::test_client::init);
         cx.update(crate::window_seam::force_mobile_layout);
-        cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        })
+        open_empty_root(cx)
     }
 
     fn answer_listings(host: &ScriptedHost, cx: &mut VisualTestContext) {
@@ -683,10 +672,7 @@ mod tests {
             seed(cx);
         }
         let store = host.store.clone();
-        let (root, cx) = cx.add_window_view(|window, cx| {
-            let body = cx.new(|_| Body);
-            gpui_base::Root::new(body, window, cx)
-        });
+        let (root, cx) = open_empty_root(cx);
         cx.update(|window, cx| {
             if kind == "change" {
                 crate::change_project_root_dialog::open(

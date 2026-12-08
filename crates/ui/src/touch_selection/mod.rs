@@ -126,9 +126,8 @@ impl TouchSelectionOverlay {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        AppContext as _, Context, Entity, IntoElement, LongPressEvent, Modifiers,
-        ParentElement as _, Render, Styled as _, TestAppContext, TouchDragEvent, TouchPhase,
-        VisualTestContext, Window, div, point, px,
+        AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+        TestAppContext, TouchDragEvent, TouchPhase, VisualTestContext, Window, div, point, px,
     };
     use gpui_base::{SelectionEdge, TouchHandle};
 
@@ -164,12 +163,7 @@ mod tests {
         };
     }
 
-    fn draw(cx: &mut VisualTestContext) {
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-    }
-
+    use crate::test_frames::{click_draw as tap, draw, long_press_at as long_press};
     fn mount(cx: &mut TestAppContext, multiline: bool) -> (Entity<Probe>, &mut VisualTestContext) {
         cx.update(crate::test_client::init);
         let (probe, cx) = cx.add_window_view(|window, cx| Probe {
@@ -182,26 +176,6 @@ mod tests {
         cx.run_until_parked();
         draw(cx);
         (probe, cx)
-    }
-
-    fn long_press(cx: &mut VisualTestContext, position: gpui::Point<gpui::Pixels>) {
-        for phase in [TouchPhase::Started, TouchPhase::Ended] {
-            cx.simulate_event(LongPressEvent {
-                phase,
-                start_position: position,
-                position,
-            });
-            draw(cx);
-        }
-    }
-
-    fn tap(cx: &mut VisualTestContext, selector: &'static str) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is shown"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        cx.run_until_parked();
-        draw(cx);
     }
 
     fn clipboard(cx: &mut VisualTestContext) -> Option<String> {

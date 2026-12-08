@@ -8,16 +8,8 @@ use tcode_protocol::{
 
 use super::*;
 use crate::store::WorkspaceAttachment;
-use crate::test_client::{ScriptedHost, project_at};
-use crate::test_frames::{click_draw, draw_settled};
-
-struct Body;
-
-impl Render for Body {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full()
-    }
-}
+use crate::test_client::{ScriptedHost, open_empty_root, project_at};
+use crate::test_frames::{click_settled, draw_settled};
 
 struct Holder {
     host: ScriptedHost,
@@ -101,8 +93,7 @@ fn preview(blockers: Vec<MoveBlocker>) -> ProjectMovePreview {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
-    click_draw(cx, selector);
-    draw_settled(cx);
+    click_settled(cx, selector);
 }
 
 fn holder_window(
@@ -125,7 +116,7 @@ fn holder_window(
         host,
         unanswered: RefCell::default(),
     };
-    let (_, cx) = crate::test_client::add_root_view(cx, |_, cx| cx.new(|_| Body));
+    let (_, cx) = open_empty_root(cx);
     holder.host.push(
         Topic::Index,
         ServerEvent::IndexUpsertProject(project_at("app", std::path::Path::new("/home/me/app"))),

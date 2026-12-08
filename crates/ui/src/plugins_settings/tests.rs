@@ -6,7 +6,7 @@ use tcode_protocol::{Command, CommandResponse, ProvidersStatus, ServerEvent, Top
 use super::*;
 use crate::settings_page::SettingsPage;
 use crate::test_client::{ScriptedHost, project_at};
-use crate::test_frames::{draw_settled, resize};
+use crate::test_frames::{click_draw, draw_settled, draw_ticks, resize};
 
 const ROOT: &str = "/host/work/tcode";
 
@@ -213,20 +213,11 @@ fn open_plugins(
 }
 
 fn draw(cx: &mut VisualTestContext) {
-    for _ in 0..2 {
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            window.refresh();
-            _ = window.draw(cx);
-        });
-    }
+    draw_ticks(cx, 2);
 }
 
 fn click(selector: &'static str, cx: &mut VisualTestContext) {
-    let bounds = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} is drawn"));
-    cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+    click_draw(cx, selector);
     draw(cx);
 }
 

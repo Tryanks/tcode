@@ -754,7 +754,6 @@ mod tests {
     use super::*;
     use gpui::{BorrowAppContext as _, Render, TestAppContext, VisualTestContext, px};
     use tcode_protocol::HostingAction;
-    use tcode_traverse::HostMux;
 
     struct Probe(Entity<GroupSection>);
 
@@ -765,20 +764,11 @@ mod tests {
     }
 
     fn draw(cx: &mut VisualTestContext) {
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| {
-                window.refresh();
-                _ = window.draw(cx);
-            });
-        }
+        crate::test_frames::draw_ticks(cx, 2);
     }
 
     fn click(selector: &'static str, cx: &mut VisualTestContext) {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector} is drawn"));
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        crate::test_frames::click_draw(cx, selector);
         draw(cx);
     }
 
@@ -807,25 +797,8 @@ mod tests {
         cx.update(crate::test_client::init);
         cx.executor().allow_parking();
         let root = crate::store::tests::scratch_root("group-accept");
-        std::fs::create_dir_all(&root).unwrap();
-        let (to_host, _host_rx) = async_channel::unbounded::<String>();
-        let (_host_tx, from_host) = async_channel::unbounded::<String>();
-        let (attachments, _attachment_rx) = async_channel::unbounded();
-        let mut controller = super::super::RemoteController::new(
-            HostMux::new(attachments, from_host.clone()),
-            root.clone(),
-            None,
-            tcode_client::HostLink::new(to_host.clone(), from_host.clone()),
-            Default::default(),
-        );
-        controller
-            .start_hosting(
-                &tcode_core::settings::TraverseSetting {
-                    sources: Vec::new(),
-                },
-                "Studio".into(),
-            )
-            .unwrap();
+        let (controller, _mux, link, _rx, _tx) =
+            crate::test_client::remote_controller(&root, Some("Studio"));
         controller
             .hosting(HostingAction::Group(GroupAction::Create {
                 name: "Home".into(),
@@ -835,7 +808,7 @@ mod tests {
         let (_, cx) = cx.add_window_view(|window, cx| {
             let store = cx.new(|cx| {
                 WorkspaceStore::new_attached(
-                    tcode_client::HostLink::new(to_host, from_host),
+                    link,
                     crate::store::WorkspaceAttachment::Local,
                     None,
                     None,
