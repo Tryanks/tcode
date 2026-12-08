@@ -433,13 +433,10 @@ fn provider_conversation_rewind_is_an_append_only_timeline_marker() {
     timeline.apply_at(None, &ev::user("user-4", "replacement prompt"));
     assert_eq!(timeline.turns.len(), 2);
     assert_ev!(&timeline.entries[2].content, EntryContent::Item(ItemContent::UserMessage { text, .. }) if text == "replacement prompt");
-}
 
-#[test]
-fn a_restore_point_lands_on_the_latest_turn_its_provider_named() {
-    let mut events = Vec::new();
+    let mut shared_id_events = Vec::new();
     for (prompt, cp) in [("first", "uuid-first"), ("second", "uuid-second")] {
-        events.extend([
+        shared_id_events.extend([
             ev::user(prompt, prompt),
             turn_started(),
             AgentEvent::TurnCheckpoint {
@@ -449,13 +446,12 @@ fn a_restore_point_lands_on_the_latest_turn_its_provider_named() {
             turn_done(),
         ]);
     }
-    let tl = Timeline::fold_events(events);
-    let cps: Vec<_> = tl
+    let cps: Vec<_> = Timeline::fold_events(shared_id_events)
         .turns
         .iter()
-        .map(|t| t.provider_checkpoint_id.as_deref())
+        .map(|t| t.provider_checkpoint_id.clone())
         .collect();
-    assert_eq!(cps, [Some("uuid-first"), Some("uuid-second")]);
+    assert_eq!(cps, [Some("uuid-first".into()), Some("uuid-second".into())]);
 }
 
 fn undoable_rewind(checkpoint: &str) -> AgentEvent {
@@ -1554,52 +1550,51 @@ fn streamed_deltas_follow_background_items_and_keep_reused_replies_in_their_turn
         entries(&suffix, 0),
         entries(&full, full.entries.len() - suffix.entries.len())
     );
-}
 
-#[test]
-fn a_restarted_provider_reusing_an_earlier_turns_item_ids_keeps_both_turns_replies() {
-    let process_turn = |n: u64, answer: &str| -> Vec<StoredEvent> {
-        [
-            ev::user(&format!("user-{n}"), "go"),
-            turn_started(),
-            ev::delta(
-                "thought-1",
-                DeltaKind::ReasoningText,
-                &format!("thinking {n}"),
-            ),
-            ev::completed(item::reasoning("thought-1", &format!("thinking {n}"))),
-            ev::delta("msg-2", DeltaKind::AssistantText, answer),
-            ev::assistant("msg-2", answer),
-            turn_done(),
-        ]
+    let reused: Vec<StoredEvent> = [(1, "first answer"), (2, "second answer")]
         .into_iter()
-        .enumerate()
-        .map(|(i, e)| at(n * 100 + i as u64, e))
-        .collect()
-    };
-    let log = [
-        process_turn(1, "first answer"),
-        process_turn(2, "second answer"),
-    ]
-    .concat();
-    let tl = Timeline::fold_events(log);
+        .flat_map(|(n, answer)| {
+            [
+                ev::user(&format!("user-{n}"), "go"),
+                turn_started(),
+                ev::delta(
+                    "thought-1",
+                    DeltaKind::ReasoningText,
+                    &format!("thinking {n}"),
+                ),
+                ev::completed(item::reasoning("thought-1", &format!("thinking {n}"))),
+                ev::delta("msg-2", DeltaKind::AssistantText, answer),
+                ev::assistant("msg-2", answer),
+                turn_done(),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(move |(i, e)| at(n * 100 + i as u64, e))
+        })
+        .collect();
+    let tl = Timeline::fold_events(reused);
     let rendered: Vec<_> = tl
         .entries
         .iter()
         .filter_map(|e| match &e.content {
             EntryContent::Item(
                 ItemContent::AssistantMessage { text, .. } | ItemContent::Reasoning { text },
-            ) => Some((e.turn, e.id.clone(), text.clone(), e.finished_ts.is_some())),
+            ) => Some((
+                e.turn,
+                e.id.as_str(),
+                text.as_str(),
+                e.finished_ts.is_some(),
+            )),
             _ => None,
         })
         .collect();
     assert_eq!(
         rendered,
         [
-            (0, "thought-1".into(), "thinking 1".into(), true),
-            (0, "msg-2".into(), "first answer".into(), true),
-            (1, "thought-1".into(), "thinking 2".into(), true),
-            (1, "msg-2".into(), "second answer".into(), true),
+            (0, "thought-1", "thinking 1", true),
+            (0, "msg-2", "first answer", true),
+            (1, "thought-1", "thinking 2", true),
+            (1, "msg-2", "second answer", true),
         ]
     );
 }
