@@ -1,11 +1,9 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use serde::Deserialize;
@@ -19,16 +17,14 @@ use tcode_protocol::{
 };
 
 use super::compose::{answer_of, rejection_reason};
+use crate::dsl::ui_prelude::*;
 use crate::{
     icon::{Icon, IconName},
     material,
-    overlay::{ConfirmSpec, Notification, OverlayExt as _},
-    sizing::Sizable as _,
+    overlay::{ConfirmSpec, Notification},
     store::WorkspaceStore,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
     widgets::{
-        button::{Button, ButtonVariant, ButtonVariants as _},
+        button::{Button, ButtonVariant},
         checkbox::Checkbox,
         choice::{Choice, ChoiceGroup},
         menu::{OpenUrl, PopupMenu},
@@ -36,6 +32,7 @@ use crate::{
     },
     window_state::{Destination, WindowState},
 };
+crate::tr_scope!("pull_requests.");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub(super) enum Lifecycle {
@@ -293,13 +290,13 @@ impl Offer {
                             action.merge_state == PullRequestMergeState::Blocked
                         });
                         menu = menu.menu_with_icon_and_enable(
-                            crate::tr_s!("pull_requests.actions.merge_now"),
+                            ts!("actions.merge_now"),
                             IconName::GitMerge,
                             self.item(Lifecycle::Merge),
                             !self.busy && !blocked,
                         );
                         if blocked {
-                            menu = menu.label(crate::tr!("pull_requests.actions.blocked"));
+                            menu = menu.label(t!("actions.blocked"));
                         }
                     }
                     if let Some(action) = action {
@@ -323,7 +320,7 @@ impl Offer {
                             );
                         }
                         if action.merge_methods.len() >= 2 {
-                            menu = menu.label(crate::tr!("pull_requests.actions.merge_method"));
+                            menu = menu.label(t!("actions.merge_method"));
                             for method in &action.merge_methods {
                                 menu = menu.menu_with_check(
                                     method_label(*method),
@@ -341,15 +338,12 @@ impl Offer {
                 PullRequestStackRoute::Unknown => {
                     menu = menu
                         .menu_with_icon_and_enable(
-                            crate::tr_s!("pull_requests.actions.merge_now"),
+                            ts!("actions.merge_now"),
                             IconName::GitMerge,
                             self.item(Lifecycle::Merge),
                             false,
                         )
-                        .label(crate::tr!(
-                            "pull_requests.actions.stack_checking",
-                            number = number
-                        ));
+                        .label(t!("actions.stack_checking", number = number));
                 }
             }
         }
@@ -421,7 +415,7 @@ impl Offer {
             && action.merge_methods.len() >= 2
             && stack.merge(Some(action)) != Avail::Hidden
         {
-            menu = menu.label(crate::tr!("pull_requests.actions.merge_method"));
+            menu = menu.label(t!("actions.merge_method"));
             for method in &action.merge_methods {
                 menu = menu.menu_with_check(
                     method_label(*method),
@@ -465,9 +459,7 @@ pub(super) fn segment_label(method: PullRequestMergeMethod) -> String {
     })
 }
 
-fn short(head: &str) -> String {
-    head.chars().take(7).collect()
-}
+use super::short;
 
 type Answered = Rc<dyn Fn(&PullRequestActionResult, &mut Window, &mut App)>;
 
@@ -623,16 +615,9 @@ impl Target {
             Lifecycle::Revert => {
                 let pr = self.offer.noun.pr.clone();
                 self.confirm(
-                    crate::tr!(
-                        "pull_requests.actions.revert_title",
-                        number = number.clone()
-                    ),
-                    crate::tr!(
-                        "pull_requests.actions.revert_desc",
-                        number = number,
-                        pr = &pr
-                    ),
-                    crate::tr!("pull_requests.actions.revert_confirm", pr = &pr),
+                    t!("actions.revert_title", number = number.clone()),
+                    t!("actions.revert_desc", number = number, pr = &pr),
+                    t!("actions.revert_confirm", pr = &pr),
                     ButtonVariant::Primary,
                     PullRequestAction::Revert,
                     kind,
@@ -644,20 +629,20 @@ impl Target {
                 let Some(head) = self.offer.action.as_ref().map(|a| a.head.clone()) else {
                     return;
                 };
-                let title = crate::tr!(
-                    "pull_requests.actions.rebase_title",
+                let title = t!(
+                    "actions.rebase_title",
                     head = self.head_branch.clone(),
                     base = self.base_branch.clone()
                 );
-                let description = crate::tr!(
-                    "pull_requests.actions.rebase_desc",
+                let description = t!(
+                    "actions.rebase_desc",
                     head = self.head_branch.clone(),
                     host_name = self.host_name.clone()
                 );
                 self.confirm(
                     title,
                     description,
-                    crate::tr!("pull_requests.actions.update_rebase"),
+                    t!("actions.update_rebase"),
                     ButtonVariant::Primary,
                     PullRequestAction::UpdateBranch { head, rebase: true },
                     kind,
@@ -676,8 +661,8 @@ impl Target {
     fn ask(self, kind: Lifecycle, cx: &mut App) {
         let number = self.number();
         let text = if kind == Lifecycle::AskConflicts {
-            crate::tr_s!(
-                "pull_requests.actions.ask_conflicts",
+            ts!(
+                "actions.ask_conflicts",
                 number = number,
                 head = self.head_branch.clone(),
                 base = self.base_branch.clone()
@@ -690,10 +675,10 @@ impl Target {
                 .map(|action| action.failing_checks.clone())
                 .unwrap_or_default();
             if failing.is_empty() {
-                crate::tr_s!("pull_requests.actions.ask_checks_unnamed", number = number)
+                ts!("actions.ask_checks_unnamed", number = number)
             } else {
-                crate::tr_s!(
-                    "pull_requests.actions.ask_checks",
+                ts!(
+                    "actions.ask_checks",
                     number = number,
                     names = crate::i18n::join_list(failing.iter())
                 )
@@ -717,25 +702,22 @@ impl Target {
         let number = self.number();
         let description = match reopen {
             Some(true) => {
-                crate::tr!("pull_requests.actions.close_desc", number = number.clone())
+                t!("actions.close_desc", number = number.clone())
             }
-            Some(false) => crate::tr!(
-                "pull_requests.actions.close_desc_final",
+            Some(false) => t!(
+                "actions.close_desc_final",
                 number = number.clone(),
                 host_name = self.host_name.clone()
             ),
-            None => crate::tr!(
-                "pull_requests.actions.close_desc_unknown",
+            None => t!(
+                "actions.close_desc_unknown",
                 number = number.clone(),
                 host_name = self.host_name.clone()
             ),
         };
-        let confirm = crate::tr!(
-            "pull_requests.actions.close_confirm",
-            pr = &self.offer.noun.pr
-        );
+        let confirm = t!("actions.close_confirm", pr = &self.offer.noun.pr);
         self.confirm(
-            crate::tr!("pull_requests.actions.close_title", number = number),
+            t!("actions.close_title", number = number),
             description,
             confirm,
             ButtonVariant::Danger,
@@ -768,7 +750,7 @@ impl Target {
                 true
             },
         )
-        .cancel_text(crate::tr!("pull_requests.actions.cancel"));
+        .cancel_text(t!("actions.cancel"));
         if variant == ButtonVariant::Danger {
             spec = spec.danger();
         }
@@ -785,7 +767,31 @@ impl Target {
             .detach();
     }
 
-    fn command(
+    pub(super) fn read_state<V: 'static, T: 'static>(
+        &self,
+        read: PullRequestRead,
+        extract: fn(PullRequestReadResponse) -> Option<T>,
+        cx: &mut Context<V>,
+        apply: impl FnOnce(&mut V, Result<T, String>, &mut Context<V>) + 'static,
+    ) {
+        let key = self.offer.key.clone();
+        let session = self.session.clone();
+        let task = self.store.update(cx, |store, cx| {
+            store.read_pull_request(session, key, read, extract, cx)
+        });
+        cx.spawn_then(task, move |this, result, cx| {
+            apply(
+                this,
+                result
+                    .map(|(value, _)| value)
+                    .map_err(|error| super::detail::reason(&error)),
+                cx,
+            );
+            cx.notify();
+        });
+    }
+
+    pub(super) fn command(
         &self,
         action: PullRequestAction,
         cx: &mut App,
@@ -842,57 +848,32 @@ impl Target {
             |note: Notification| open_on_host_note(note, "pr-result-open", &host_name, url.clone());
         let note = match result {
             PullRequestActionResult::Applied => match kind {
-                Lifecycle::Ready => {
-                    Notification::success(crate::tr!("pull_requests.result.ready", number = number))
+                Lifecycle::Ready => Notification::success(t!("result.ready", number = number)),
+                Lifecycle::Draft => Notification::success(t!("result.draft", number = number)),
+                Lifecycle::Close => Notification::info(t!("result.closed", number = number)),
+                Lifecycle::Reopen => Notification::success(t!("result.reopened", number = number)),
+                Lifecycle::DisableAutoMerge => {
+                    Notification::info(t!("result.auto_merge_off", number = number))
                 }
-                Lifecycle::Draft => {
-                    Notification::success(crate::tr!("pull_requests.result.draft", number = number))
-                }
-                Lifecycle::Close => {
-                    Notification::info(crate::tr!("pull_requests.result.closed", number = number))
-                }
-                Lifecycle::Reopen => Notification::success(crate::tr!(
-                    "pull_requests.result.reopened",
-                    number = number
-                )),
-                Lifecycle::DisableAutoMerge => Notification::info(crate::tr!(
-                    "pull_requests.result.auto_merge_off",
-                    number = number
-                )),
-                Lifecycle::UpdateBranch | Lifecycle::UpdateRebase => {
-                    Notification::success(crate::tr!("pull_requests.result.updated_body")).title(
-                        crate::tr!("pull_requests.result.updated", head = head, base = base),
-                    )
-                }
-                _ => Notification::success(crate::tr!(
-                    "pull_requests.result.merged",
-                    number = number
-                )),
+                Lifecycle::UpdateBranch | Lifecycle::UpdateRebase => Notification::success(t!(
+                    "result.updated_body"
+                ))
+                .title(t!("result.updated", head = head, base = base)),
+                _ => Notification::success(t!("result.merged", number = number)),
             },
-            PullRequestActionResult::UpToDate => Notification::info(crate::tr!(
-                "pull_requests.result.up_to_date",
-                head = head,
-                base = base
-            )),
-            PullRequestActionResult::Queued { .. } => {
-                Notification::info(crate::tr!("pull_requests.result.queued_body"))
-                    .title(crate::tr!("pull_requests.result.queued", number = number))
+            PullRequestActionResult::UpToDate => {
+                Notification::info(t!("result.up_to_date", head = head, base = base))
             }
-            PullRequestActionResult::AutoMergeEnabled { method } => Notification::info(crate::tr!(
-                "pull_requests.result.auto_merge_on_body",
+            PullRequestActionResult::Queued { .. } => Notification::info(t!("result.queued_body"))
+                .title(t!("result.queued", number = number)),
+            PullRequestActionResult::AutoMergeEnabled { method } => Notification::info(t!(
+                "result.auto_merge_on_body",
                 method = method_label(*method),
                 host_name = self.host_name.clone()
             ))
-            .title(crate::tr!(
-                "pull_requests.result.auto_merge_on",
-                number = number
-            )),
+            .title(t!("result.auto_merge_on", number = number)),
             PullRequestActionResult::Opened { number: new, url } => open_on_host_note(
-                Notification::success(crate::tr!(
-                    "pull_requests.result.reverted",
-                    new = new,
-                    number = number
-                )),
+                Notification::success(t!("result.reverted", new = new, number = number)),
                 "pr-result-open",
                 &host_name,
                 url.clone(),
@@ -900,8 +881,8 @@ impl Target {
             PullRequestActionResult::Rejected(PullRequestRejection::StaleHead { head: actual })
                 if merging =>
             {
-                Notification::error(crate::tr!(
-                    "pull_requests.result.stale_body",
+                Notification::error(t!(
+                    "result.stale_body",
                     expected = self
                         .offer
                         .action
@@ -910,28 +891,21 @@ impl Target {
                         .unwrap_or_default(),
                     actual = short(actual)
                 ))
-                .title(crate::tr!(
-                    "pull_requests.result.not_merged_stale",
-                    number = number
-                ))
+                .title(t!("result.not_merged_stale", number = number))
             }
             PullRequestActionResult::Rejected(rejection) => {
                 let reason = rejection_reason(rejection, &self.host_name);
                 if merging {
-                    return Some(Notification::error(reason).title(crate::tr!(
-                        "pull_requests.result.merge_failed",
-                        number = number
-                    )));
+                    return Some(
+                        Notification::error(reason)
+                            .title(t!("result.merge_failed", number = number)),
+                    );
                 }
                 Notification::error(if updating {
-                    crate::tr_s!(
-                        "pull_requests.result.update_failed",
-                        head = head,
-                        reason = reason
-                    )
+                    ts!("result.update_failed", head = head, reason = reason)
                 } else {
-                    crate::tr_s!(
-                        "pull_requests.result.action_failed",
+                    ts!(
+                        "result.action_failed",
                         verb = crate::tr!(match kind {
                             Lifecycle::Ready => "pull_requests.actions.verb_ready",
                             Lifecycle::Draft => "pull_requests.actions.verb_draft",
@@ -947,17 +921,12 @@ impl Target {
                 })
             }
             PullRequestActionResult::Uncertain => {
-                let message = crate::tr_s!(
-                    "pull_requests.result.uncertain_body",
-                    message = crate::tr!("pull_requests.result.connection_lost").into_owned(),
-                    host_name = self.host_name.clone()
-                );
-                let title = if merging {
-                    crate::tr_s!("pull_requests.result.uncertain_merge", number = number)
+                let note = if merging {
+                    Notification::warning(super::compose::uncertain_body(&self.host_name))
+                        .title(ts!("result.uncertain_merge", number = number))
                 } else {
-                    crate::tr_s!(
-                        "pull_requests.result.uncertain",
-                        action = crate::tr!(match kind {
+                    super::compose::uncertain_toast(
+                        match kind {
                             Lifecycle::Ready => "pull_requests.result.action_ready",
                             Lifecycle::Draft => "pull_requests.result.action_draft",
                             Lifecycle::Close => "pull_requests.result.action_close",
@@ -967,23 +936,18 @@ impl Target {
                                 "pull_requests.result.action_update"
                             }
                             _ => "pull_requests.result.action_auto_merge",
-                        })
-                        .into_owned(),
-                        number = number
+                        },
+                        &number,
+                        &self.host_name,
                     )
                 };
-                open_on_host(Notification::warning(message).title(title))
+                open_on_host(note)
             }
-            PullRequestActionResult::RebaseStarted if updating => {
-                Notification::success(crate::tr!(
-                    "pull_requests.result.rebase_started_body",
-                    host_name = self.host_name.clone()
-                ))
-                .title(crate::tr!(
-                    "pull_requests.result.rebase_started",
-                    head = head
-                ))
-            }
+            PullRequestActionResult::RebaseStarted if updating => Notification::success(t!(
+                "result.rebase_started_body",
+                host_name = self.host_name.clone()
+            ))
+            .title(t!("result.rebase_started", head = head)),
             PullRequestActionResult::Partial { .. }
             | PullRequestActionResult::Pending { .. }
             | PullRequestActionResult::MergeUnconfirmed { .. }
@@ -1017,29 +981,22 @@ struct MergeDialog {
 impl MergeDialog {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.state = None;
-        let task = self.target.store.update(cx, |store, cx| {
-            store.read_pull_request(
-                self.target.session.clone(),
-                self.target.offer.key.clone(),
-                PullRequestRead::ActionState,
-                PullRequestReadResponse::action_state,
-                cx,
-            )
-        });
-        cx.spawn_then(task, move |this, result, cx| {
-            this.state = Some(match result {
-                Ok((state, _)) => {
+        let target = self.target.clone();
+        target.read_state(
+            PullRequestRead::ActionState,
+            PullRequestReadResponse::action_state,
+            cx,
+            move |this, result, _| {
+                if let Ok(state) = &result {
                     this.method = merge_method(
                         &state.merge_methods,
                         this.target.offer.method,
                         this.target.project_default,
                     );
-                    Ok(state)
                 }
-                Err(error) => Err(super::detail::reason(&error)),
-            });
-            cx.notify();
-        });
+                this.state = Some(result);
+            },
+        );
     }
 
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1051,16 +1008,13 @@ impl MergeDialog {
         }
         self.sending = true;
         cx.notify();
-        if self.make_default
-            && let Some((project, _)) = self.target.project.clone()
-        {
-            self.target.store.update(cx, |store, _| {
-                store.patch_settings(tcode_protocol::SettingsPatch::ProjectMergeMethod {
-                    project_id: project,
-                    method,
-                })
-            });
-        }
+        maybe_patch_default_method(
+            &self.target.store,
+            self.make_default,
+            self.target.project.as_ref(),
+            method,
+            cx,
+        );
         let action = PullRequestAction::Merge {
             head: state.head.clone(),
             method,
@@ -1098,10 +1052,10 @@ impl MergeDialog {
             });
         }
         if state.is_some_and(|state| state.merge_queue) {
-            return crate::tr_s!("pull_requests.merge.add_to_queue");
+            return ts!("merge.add_to_queue");
         }
         if self.auto {
-            return crate::tr_s!("pull_requests.actions.enable_auto_merge");
+            return ts!("actions.enable_auto_merge");
         }
         self.method.map(method_label).unwrap_or_default()
     }
@@ -1119,10 +1073,7 @@ impl MergeDialog {
 pub(super) fn open_on_host_button(id: &'static str, host_name: &str, url: String) -> Button {
     Button::new(id)
         .ghost_xs()
-        .label(crate::tr!(
-            "pull_requests.open_on_host",
-            host_name = host_name
-        ))
+        .label(t!("open_on_host", host_name = host_name))
         .on_click(move |_, _, cx| cx.open_url(&url))
 }
 
@@ -1181,7 +1132,7 @@ pub(super) fn merge_method_control(
             });
             ChoiceGroup::new("pr-merge-method")
                 .compact(compact.unwrap_or(false))
-                .aria_label(crate::tr!("pull_requests.merge.method"))
+                .aria_label(t!("merge.method"))
                 .w_full()
                 .choices(segments)
                 .into_any_element()
@@ -1197,6 +1148,109 @@ pub(super) fn merge_method_control(
     }
 }
 
+pub(super) fn read_phase<T>(state: &Option<Result<T, String>>) -> u64 {
+    match state {
+        None => 0,
+        Some(Ok(_)) => 1,
+        Some(Err(_)) => 2,
+    }
+}
+
+pub(super) fn maybe_patch_default_method(
+    store: &Entity<WorkspaceStore>,
+    make_default: bool,
+    project: Option<&(String, String)>,
+    method: PullRequestMergeMethod,
+    cx: &mut App,
+) {
+    if make_default && let Some((project, _)) = project {
+        let project_id = project.clone();
+        store.update(cx, |store, _| {
+            store.patch_settings(tcode_protocol::SettingsPatch::ProjectMergeMethod {
+                project_id,
+                method,
+            })
+        });
+    }
+}
+
+pub(super) fn repo_fact_row(repo: &str, compact: Option<bool>, cx: &App) -> AnyElement {
+    fact_row(
+        ts!("merge.repository"),
+        div()
+            .font_family(cx.theme().mono_font_family.clone())
+            .child(repo.to_owned()),
+        compact,
+        cx,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_method_section<V: Render + 'static>(
+    checkbox_id: &'static str,
+    methods: Option<&[PullRequestMergeMethod]>,
+    method: Option<PullRequestMergeMethod>,
+    project_default: Option<PullRequestMergeMethod>,
+    project: Option<&(String, String)>,
+    make_default: bool,
+    sending: bool,
+    compact: Option<bool>,
+    wrap_control: impl FnOnce(AnyElement) -> AnyElement,
+    set_method: impl Fn(&mut V, PullRequestMergeMethod) + Clone + 'static,
+    set_default: impl Fn(&mut V, bool) + 'static,
+    window: &mut Window,
+    cx: &mut Context<V>,
+) -> gpui::Div {
+    let view = cx.entity();
+    let control = merge_method_control(
+        methods,
+        method,
+        compact,
+        {
+            let view = view.clone();
+            move |method, cx| {
+                view.update(cx, |dialog, cx| {
+                    set_method(dialog, method);
+                    cx.notify();
+                })
+            }
+        },
+        cx,
+    );
+    let default_box = method
+        .filter(|m| methods.is_some() && Some(*m) != project_default)
+        .zip(project.map(|(_, name)| name.clone()));
+    let default_box = crate::motion::shown(checkbox_id, default_box, window, cx).map(|shown| {
+        let (method, project) = shown.value.clone();
+        shown.fold(
+            Checkbox::new(checkbox_id)
+                .label(t!(
+                    "merge.make_default",
+                    method = segment_label(method),
+                    project = project
+                ))
+                .checked(make_default)
+                .disabled(sending)
+                .on_click(move |checked, _, cx| {
+                    let checked = *checked;
+                    view.update(cx, |dialog, cx| {
+                        set_default(dialog, checked);
+                        cx.notify();
+                    })
+                }),
+        )
+    });
+    v_flex()
+        .w_full()
+        .gap_2()
+        .child(crate::typography::caption(
+            crate::widgets::fade_text(t!("merge.method")),
+            cx,
+        ))
+        .child(wrap_control(control))
+        .children(default_box)
+}
+
 pub(super) fn load_failed_block(
     retry_id: &'static str,
     number: u64,
@@ -1209,17 +1263,14 @@ pub(super) fn load_failed_block(
         .gap_1()
         .text_secondary(compact, cx)
         .text_color(cx.theme().danger)
-        .child(crate::tr!(
-            "pull_requests.merge.load_failed",
-            number = number
-        ))
+        .child(t!("merge.load_failed", number = number))
         .when(!reason.is_empty(), |failure| {
             failure.child(reason.to_owned())
         })
         .child(
             Button::new(retry_id)
                 .outline_xs()
-                .label(crate::tr!("pull_requests.detail.retry"))
+                .label(t!("detail.retry"))
                 .on_click(on_retry),
         )
 }
@@ -1236,7 +1287,7 @@ pub(super) fn dialog_footer(
             Button::new(cancel_id)
                 .outline_sm()
                 .disabled(sending)
-                .label(crate::tr!("pull_requests.actions.cancel"))
+                .label(t!("actions.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(confirm.primary_sm().loading(sending))
@@ -1261,19 +1312,12 @@ impl Render for MergeDialog {
         let muted = cx.theme().muted_foreground;
         let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
         let head = state.map(|state| state.head.clone());
+        let compact = target.window_state.read(cx).compact;
         let facts =
             v_flex()
                 .gap_1p5()
                 .child(self.fact("pull_requests.merge.host", key.host.clone(), cx))
-                .child(
-                    self.fact(
-                        "pull_requests.merge.repository",
-                        div()
-                            .font_family(mono.clone())
-                            .child(key.repository.clone()),
-                        cx,
-                    ),
-                )
+                .child(repo_fact_row(&key.repository, Some(compact), cx))
                 .child(
                     self.fact(
                         "pull_requests.merge.pull_request",
@@ -1316,73 +1360,47 @@ impl Render for MergeDialog {
                     cx,
                 ));
         let view = cx.entity();
-        let compact = target.window_state.read(cx).compact;
-        let method = merge_method_control(
-            state.map(|state| state.merge_methods.as_slice()),
-            self.method,
-            Some(compact),
-            {
-                let view = view.clone();
-                move |method, cx| {
-                    view.update(cx, |dialog, cx| {
-                        dialog.method = Some(method);
-                        cx.notify();
-                    })
-                }
-            },
-            cx,
-        );
         let reading = crate::motion::step(
             "pr-merge-reading",
             if state.is_none() { 1. } else { 0. },
             window,
             cx,
         );
-        let method = div()
-            .relative()
-            .child(
+        let state_none = state.is_none();
+        let method_section = merge_method_section(
+            "pr-merge-default",
+            state.map(|state| state.merge_methods.as_slice()),
+            self.method,
+            target.project_default,
+            target.project.as_ref(),
+            self.make_default,
+            self.sending,
+            Some(compact),
+            |method| {
                 div()
-                    .opacity(if state.is_none() { 1. } else { 1. - reading })
-                    .child(method),
-            )
-            .when(state.is_some() && reading > 0., |slot| {
-                slot.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .opacity(reading)
-                        .child(Spinner::new()),
-                )
-            });
-        let default_box = self
-            .method
-            .filter(|method| state.is_some() && Some(*method) != target.project_default)
-            .zip(target.project.clone())
-            .map(|(method, (_, project))| (method, project));
-        let make_default = self.make_default;
-        let default_box =
-            crate::motion::shown("pr-merge-default", default_box, window, cx).map(|shown| {
-                let (method, project) = shown.value.clone();
-                let view = view.clone();
-                shown.fold(
-                    Checkbox::new("pr-merge-default")
-                        .label(crate::tr!(
-                            "pull_requests.merge.make_default",
-                            method = segment_label(method),
-                            project = project
-                        ))
-                        .checked(make_default)
-                        .disabled(self.sending)
-                        .on_click(move |checked, _, cx| {
-                            let checked = *checked;
-                            view.update(cx, |dialog, cx| {
-                                dialog.make_default = checked;
-                                cx.notify();
-                            })
-                        }),
-                )
-            });
+                    .relative()
+                    .child(
+                        div()
+                            .opacity(if state_none { 1. } else { 1. - reading })
+                            .child(method),
+                    )
+                    .when(!state_none && reading > 0., |slot| {
+                        slot.child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .opacity(reading)
+                                .child(Spinner::new()),
+                        )
+                    })
+                    .into_any_element()
+            },
+            |dialog: &mut Self, method| dialog.method = Some(method),
+            |dialog: &mut Self, checked| dialog.make_default = checked,
+            window,
+            cx,
+        );
         let credits = crate::motion::shown_if("pr-merge-credits", self.credits_shown(), window, cx)
             .map(|shown| {
                 let view = view.clone();
@@ -1391,7 +1409,7 @@ impl Render for MergeDialog {
                         .gap_0p5()
                         .child(
                             Checkbox::new("pr-merge-credits")
-                                .label(crate::tr!("pull_requests.merge.remove_credits"))
+                                .label(t!("merge.remove_credits"))
                                 .checked(self.remove_credits)
                                 .disabled(self.sending)
                                 .on_click(move |checked, _, cx| {
@@ -1403,7 +1421,7 @@ impl Render for MergeDialog {
                                 }),
                         )
                         .child(crate::typography::secondary(
-                            crate::tr!("pull_requests.merge.remove_credits_caption"),
+                            t!("merge.remove_credits_caption"),
                             compact,
                             cx,
                         )),
@@ -1429,7 +1447,7 @@ impl Render for MergeDialog {
                     "queue",
                     IconName::ListOrdered,
                     cx.theme().info,
-                    crate::tr_s!("pull_requests.merge.queue_note", number = number.clone()),
+                    ts!("merge.queue_note", number = number.clone()),
                 ));
             } else if self.auto
                 && let Some(method) = self.method
@@ -1438,8 +1456,8 @@ impl Render for MergeDialog {
                     "auto",
                     IconName::GitMerge,
                     cx.theme().info,
-                    crate::tr_s!(
-                        "pull_requests.merge.auto_note",
+                    ts!(
+                        "merge.auto_note",
                         number = number.clone(),
                         method = method_label(method),
                         host_name = self.target.host_name.clone()
@@ -1453,9 +1471,9 @@ impl Render for MergeDialog {
                     IconName::CircleX,
                     cx.theme().danger,
                     if failing == 1 {
-                        crate::tr_s!("pull_requests.merge.checks_failing_one")
+                        ts!("merge.checks_failing_one")
                     } else {
-                        crate::tr_s!("pull_requests.merge.checks_failing", failed = failing)
+                        ts!("merge.checks_failing", failed = failing)
                     },
                 ));
             }
@@ -1465,12 +1483,9 @@ impl Render for MergeDialog {
                     IconName::CircleDashed,
                     cx.theme().warning,
                     if state.pending_checks == 1 {
-                        crate::tr_s!("pull_requests.merge.checks_running_one")
+                        ts!("merge.checks_running_one")
                     } else {
-                        crate::tr_s!(
-                            "pull_requests.merge.checks_running",
-                            running = state.pending_checks
-                        )
+                        ts!("merge.checks_running", running = state.pending_checks)
                     },
                 ));
             }
@@ -1479,7 +1494,7 @@ impl Render for MergeDialog {
                     "blocked",
                     IconName::MessageSquareWarning,
                     cx.theme().danger,
-                    crate::tr_s!("pull_requests.actions.blocked"),
+                    ts!("actions.blocked"),
                 ));
             }
             if let Some(behind) = state.behind_by.filter(|behind| *behind > 0) {
@@ -1487,8 +1502,8 @@ impl Render for MergeDialog {
                     "behind",
                     IconName::ArrowUpDown,
                     muted,
-                    crate::tr_s!(
-                        "pull_requests.merge.behind",
+                    ts!(
+                        "merge.behind",
                         count = behind,
                         base = target.base_branch.clone()
                     ),
@@ -1516,7 +1531,7 @@ impl Render for MergeDialog {
             })
             .collect();
         let retry = cx.listener(|this, _, _, cx| this.load(cx));
-        let failure = crate::motion::shown(
+        let failure = crate::motion::fold_opt(
             "pr-merge-failure",
             match &self.state {
                 Some(Err(reason)) => Some(reason.clone()),
@@ -1524,37 +1539,16 @@ impl Render for MergeDialog {
             },
             window,
             cx,
-        )
-        .map(|shown| {
-            let reason = shown.value.clone();
-            shown.fold(load_failed_block(
-                "pr-merge-retry",
-                key.number,
-                &reason,
-                compact,
-                retry,
-                cx,
-            ))
-        });
+            |reason, _, cx| {
+                load_failed_block("pr-merge-retry", key.number, reason, compact, retry, cx)
+            },
+        );
         let ready = state.is_some() && self.method.is_some();
-        let read = match &self.state {
-            None => 0,
-            Some(Ok(_)) => 1,
-            Some(Err(_)) => 2,
-        };
+        let read = read_phase(&self.state);
         let content = v_flex()
             .gap_3()
             .child(facts)
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(crate::typography::caption(
-                        crate::widgets::fade_text(crate::tr!("pull_requests.merge.method")),
-                        cx,
-                    ))
-                    .child(method)
-                    .children(default_box),
-            )
+            .child(method_section)
             .children(credits)
             .when(!notes.is_empty(), |content| {
                 content.child(v_flex().gap_1().children(notes))
@@ -1646,8 +1640,8 @@ pub(super) fn primary_element(
         }
     };
     let button = |icon: IconName, label: String| {
-        let accessible = crate::tr_s!(
-            "pull_requests.actions.primary_label",
+        let accessible = ts!(
+            "actions.primary_label",
             label = label.clone(),
             number = number.clone()
         );
@@ -1672,33 +1666,24 @@ pub(super) fn primary_element(
             let (icon, label, ask, page) = if primary == Primary::ResolveConflicts {
                 (
                     IconName::GitMergeConflict,
-                    crate::tr_s!("pull_requests.actions.resolve_conflicts"),
+                    ts!("actions.resolve_conflicts"),
                     Lifecycle::AskConflicts,
                     Some(match terms.conflicts_page {
                         Some(page) => (
-                            crate::tr_s!(
-                                "pull_requests.actions.resolve_on_host",
-                                host_name = host_name
-                            ),
+                            ts!("actions.resolve_on_host", host_name = host_name),
                             format!("{url}{page}"),
                         ),
-                        None => (
-                            crate::tr_s!("pull_requests.open_on_host", host_name = host_name),
-                            url.clone(),
-                        ),
+                        None => (ts!("open_on_host", host_name = host_name), url.clone()),
                     }),
                 )
             } else {
                 (
                     IconName::CircleX,
-                    crate::tr_s!("pull_requests.actions.fix_checks"),
+                    ts!("actions.fix_checks"),
                     Lifecycle::AskChecks,
                     terms.checks_page.map(|page| {
                         (
-                            crate::tr_s!(
-                                "pull_requests.actions.checks_on_host",
-                                host_name = host_name
-                            ),
+                            ts!("actions.checks_on_host", host_name = host_name),
                             format!("{url}{page}"),
                         )
                     }),
@@ -1726,21 +1711,15 @@ pub(super) fn primary_element(
                 })
                 .into_any_element()
         }
-        Primary::Ready => button(
-            IconName::GitPullRequest,
-            crate::tr_s!("pull_requests.actions.ready"),
-        )
-        .on_click(run(Lifecycle::Ready))
-        .into_any_element(),
+        Primary::Ready => button(IconName::GitPullRequest, ts!("actions.ready"))
+            .on_click(run(Lifecycle::Ready))
+            .into_any_element(),
         Primary::AutoMergeOn(method) => chip(
             IconName::GitMerge,
             cx.theme().info,
-            crate::tr_s!(
-                "pull_requests.actions.auto_merge_on",
-                method = method_label(method)
-            ),
-            Some(crate::tr_s!(
-                "pull_requests.actions.auto_merge_tooltip",
+            ts!("actions.auto_merge_on", method = method_label(method)),
+            Some(ts!(
+                "actions.auto_merge_tooltip",
                 host_name = target.host_name.clone()
             )),
         ),
@@ -1749,9 +1728,9 @@ pub(super) fn primary_element(
             cx.theme().info,
             match position {
                 Some(position) => {
-                    crate::tr_s!("pull_requests.actions.queued_position", position = position)
+                    ts!("actions.queued_position", position = position)
                 }
-                None => crate::tr_s!("pull_requests.actions.queued"),
+                None => ts!("actions.queued"),
             },
             None,
         ),
@@ -1803,40 +1782,33 @@ pub(super) fn primary_element(
                 cx,
             )
         }
-        Primary::UpdateBranch if !target.offer.action.as_ref().is_some_and(merges_base) => button(
-            IconName::ArrowUpDown,
-            crate::tr_s!("pull_requests.actions.update_rebase_menu"),
-        )
-        .tooltip(crate::tr!(
-            "pull_requests.actions.rebase_tooltip",
-            base = target.base_branch.clone(),
-            head = target.head_branch.clone(),
-            host_name = target.host_name.clone()
-        ))
-        .on_click(run(Lifecycle::UpdateRebase))
-        .into_any_element(),
-        Primary::UpdateBranch => button(
-            IconName::ArrowUpDown,
-            crate::tr_s!("pull_requests.actions.update_branch"),
-        )
-        .tooltip(crate::tr!(
-            "pull_requests.actions.update_tooltip",
-            base = target.base_branch.clone(),
-            head = target.head_branch.clone(),
-            host_name = target.host_name.clone()
-        ))
-        .on_click(run(Lifecycle::UpdateBranch))
-        .into_any_element(),
-        Primary::EnableAutoMerge => button(
-            IconName::GitMerge,
-            crate::tr_s!("pull_requests.actions.enable_auto_merge"),
-        )
-        .on_click(run(Lifecycle::EnableAutoMerge))
-        .into_any_element(),
+        Primary::UpdateBranch if !target.offer.action.as_ref().is_some_and(merges_base) => {
+            button(IconName::ArrowUpDown, ts!("actions.update_rebase_menu"))
+                .tooltip(t!(
+                    "actions.rebase_tooltip",
+                    base = target.base_branch.clone(),
+                    head = target.head_branch.clone(),
+                    host_name = target.host_name.clone()
+                ))
+                .on_click(run(Lifecycle::UpdateRebase))
+                .into_any_element()
+        }
+        Primary::UpdateBranch => button(IconName::ArrowUpDown, ts!("actions.update_branch"))
+            .tooltip(t!(
+                "actions.update_tooltip",
+                base = target.base_branch.clone(),
+                head = target.head_branch.clone(),
+                host_name = target.host_name.clone()
+            ))
+            .on_click(run(Lifecycle::UpdateBranch))
+            .into_any_element(),
+        Primary::EnableAutoMerge => button(IconName::GitMerge, ts!("actions.enable_auto_merge"))
+            .on_click(run(Lifecycle::EnableAutoMerge))
+            .into_any_element(),
         Primary::Merge { method, queue } => button(
             IconName::GitMerge,
             if queue {
-                crate::tr_s!("pull_requests.merge.merge_when_ready")
+                ts!("merge.merge_when_ready")
             } else {
                 method_label(method)
             },

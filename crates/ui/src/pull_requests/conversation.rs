@@ -1,5 +1,3 @@
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -8,7 +6,7 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    list, prelude::FluentBuilder as _, px,
+    list, px,
 };
 use gpui_base::{Avatar, AvatarFallback, AvatarImage, StyledExt as _, h_flex, v_flex};
 use tcode_core::{pull_request::PullRequestState, session::ReviewSide};
@@ -20,21 +18,20 @@ use tcode_protocol::{
 
 use super::compose::{EditorSpec, Sheet, Slot, Write};
 use super::detail::{PullRequestView, Replies, Tab, ago_rfc3339, reason};
+use crate::dsl::ui_prelude::*;
 use crate::{
     icon::{Icon, IconName},
     markdown::{ImageResolver, MarkdownState, MarkdownView},
     material,
-    sizing::Sizable as _,
     store::{MediaState, pull_request_media, pull_request_media_state},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
     widgets::{
         Popover,
-        button::{Button, ButtonVariants as _},
+        button::Button,
         menu::{CopyText, DropdownMenu as _, OpenUrl},
         tooltip::Tooltip,
     },
 };
+crate::tr_scope!("pull_requests.");
 
 crate::actions!(tcode_pull_requests @partial =>
     pub(super) enum CommentMenu {
@@ -109,9 +106,7 @@ fn reply_field(cx: &App) -> gpui::Div {
         .bg(cx.theme().background)
         .text_body(false, cx)
         .muted_fg(cx)
-        .child(crate::widgets::fade_text(crate::tr!(
-            "pull_requests.compose.reply_row"
-        )))
+        .child(crate::widgets::fade_text(t!("compose.reply_row")))
 }
 
 fn fade_on_edit(
@@ -326,7 +321,7 @@ impl PullRequestView {
                 let body = self.comment_body(id).unwrap_or_default();
                 self.open_editor(
                     Slot::Edit(id.clone()),
-                    crate::tr!("pull_requests.compose.comment_placeholder").into(),
+                    t!("compose.comment_placeholder").into(),
                     body.clone(),
                     Some(body),
                     window,
@@ -341,7 +336,7 @@ impl PullRequestView {
                     .unwrap_or_default();
                 self.open_editor(
                     Slot::Description,
-                    crate::tr!("pull_requests.compose.comment_placeholder").into(),
+                    t!("compose.comment_placeholder").into(),
                     body.clone(),
                     Some(body),
                     window,
@@ -616,7 +611,7 @@ impl PullRequestView {
             .author
             .as_ref()
             .map(|author| author.login.clone())
-            .unwrap_or_else(|| crate::tr_s!("pull_requests.conversation.ghost"));
+            .unwrap_or_else(|| ts!("conversation.ghost"));
         let avatar = self.avatar(
             &login,
             comment
@@ -708,9 +703,7 @@ impl PullRequestView {
                     }),
             )
             .when(comment.edited_at.is_some(), |head| {
-                head.child(div().child(crate::widgets::fade_text(crate::tr!(
-                    "pull_requests.conversation.edited"
-                ))))
+                head.child(div().child(crate::widgets::fade_text(t!("conversation.edited"))))
             })
             .spacer()
             .children(add_reaction)
@@ -729,23 +722,14 @@ impl PullRequestView {
                         }
                         let menu = match &url {
                             Some(url) => menu
+                                .menu(ts!("conversation.copy_comment_link"), CopyText(url.clone()))
                                 .menu(
-                                    crate::tr_s!("pull_requests.conversation.copy_comment_link"),
-                                    CopyText(url.clone()),
-                                )
-                                .menu(
-                                    crate::tr_s!(
-                                        "pull_requests.open_on_host",
-                                        host_name = &host_name
-                                    ),
+                                    ts!("open_on_host", host_name = &host_name),
                                     OpenUrl(url.clone()),
                                 ),
                             None => menu,
                         };
-                        menu.menu(
-                            crate::tr_s!("pull_requests.conversation.copy_text"),
-                            CopyText(body.clone()),
-                        )
+                        menu.menu(ts!("conversation.copy_text"), CopyText(body.clone()))
                     })
             })
             .into_any_element()
@@ -808,17 +792,12 @@ impl PullRequestView {
         let open_id = id.clone();
         let reveal = head && !compact && !crate::window_seam::is_mobile(cx);
         let chip_id = crate::ss!("pr-reaction-add-{id}-{head}");
-        let chip = reaction_chip(
-            chip_id.clone(),
-            crate::tr_s!("pull_requests.reactions.add"),
-            false,
-            cx,
-        )
-        .icon(IconName::Sticker)
-        .tooltip(crate::tr!("pull_requests.reactions.add"))
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.open_sheet(Some(Sheet::Reactions(open_id.clone())), cx)
-        }));
+        let chip = reaction_chip(chip_id.clone(), ts!("reactions.add"), false, cx)
+            .icon(IconName::Sticker)
+            .tooltip(t!("reactions.add"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_sheet(Some(Sheet::Reactions(open_id.clone())), cx)
+            }));
         let hover = reveal
             .then(|| self.page().map(|page| page.conversation_view.hover.clone()))
             .flatten();
@@ -844,7 +823,7 @@ impl PullRequestView {
                 None => chip.into_any_element(),
             });
         let popover = if compact {
-            popover.bottom_sheet(crate::tr!("pull_requests.reactions.add"))
+            popover.bottom_sheet(t!("reactions.add"))
         } else {
             popover
         };
@@ -946,8 +925,8 @@ impl PullRequestView {
         cx: &App,
     ) -> AnyElement {
         let own = reaction.viewer_reacted;
-        let label = crate::tr_s!(
-            "pull_requests.reactions.chip_label",
+        let label = ts!(
+            "reactions.chip_label",
             name = crate::tr!(reaction_name(reaction.content)).into_owned(),
             count = reaction.count
         );
@@ -1016,9 +995,9 @@ impl PullRequestView {
                             Button::new(crate::ss!("pr-comment-more-{id}"))
                                 .ghost_xs()
                                 .label(if expanded {
-                                    crate::tr!("pull_requests.conversation.show_less")
+                                    t!("conversation.show_less")
                                 } else {
-                                    crate::tr!("pull_requests.conversation.show_full")
+                                    t!("conversation.show_full")
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.toggle_expanded(&id, cx);
@@ -1050,27 +1029,16 @@ impl PullRequestView {
         let compact = self.compact(cx);
         let muted = cx.theme().muted_foreground;
         let verdict = comment.review_state.map(|state| {
-            let (icon, color, label) = match state {
-                PullRequestReviewState::Approved => (
-                    IconName::BadgeCheck,
-                    cx.theme().success,
-                    "pull_requests.conversation.approved",
-                ),
-                PullRequestReviewState::ChangesRequested => (
-                    IconName::MessageSquareWarning,
-                    cx.theme().danger,
-                    "pull_requests.conversation.changes_requested",
-                ),
-                PullRequestReviewState::Dismissed => (
-                    IconName::MessageSquare,
-                    muted,
-                    "pull_requests.conversation.dismissed",
-                ),
-                PullRequestReviewState::Commented | PullRequestReviewState::Pending => (
-                    IconName::MessageSquare,
-                    muted,
-                    "pull_requests.conversation.reviewed",
-                ),
+            let (icon, color) = super::review_verdict_icon(Some(state), muted, cx);
+            let label = match state {
+                PullRequestReviewState::Approved => "pull_requests.conversation.approved",
+                PullRequestReviewState::ChangesRequested => {
+                    "pull_requests.conversation.changes_requested"
+                }
+                PullRequestReviewState::Dismissed => "pull_requests.conversation.dismissed",
+                PullRequestReviewState::Commented | PullRequestReviewState::Pending => {
+                    "pull_requests.conversation.reviewed"
+                }
             };
             h_flex()
                 .gap_1()
@@ -1127,7 +1095,7 @@ impl PullRequestView {
                     div()
                         .text_body(compact, cx)
                         .text_color(muted)
-                        .child(crate::tr!("pull_requests.conversation.no_description")),
+                        .child(t!("conversation.no_description")),
                 )
             })
             .children(self.reactions(comment, cx))
@@ -1193,20 +1161,17 @@ impl PullRequestView {
         let collapsed = thread.resolved && !expanded;
         let lines = thread.anchor.as_ref().map(|anchor| {
             let lines = if anchor.start_line == anchor.end_line {
-                crate::tr!("pull_requests.conversation.line", line = anchor.end_line)
+                t!("conversation.line", line = anchor.end_line)
             } else {
-                crate::tr!(
-                    "pull_requests.conversation.lines",
+                t!(
+                    "conversation.lines",
                     start = anchor.start_line,
                     end = anchor.end_line
                 )
             }
             .into_owned();
             if anchor.side == ReviewSide::Old {
-                format!(
-                    "{lines} {}",
-                    crate::tr!("pull_requests.conversation.base_side")
-                )
+                format!("{lines} {}", t!("conversation.base_side"))
             } else {
                 lines
             }
@@ -1268,7 +1233,7 @@ impl PullRequestView {
                 head.child(
                     Button::new(crate::ss!("pr-thread-show-{}", thread.id))
                         .ghost_xs()
-                        .label(crate::tr!("pull_requests.files.show_in_conversation"))
+                        .label(t!("files.show_in_conversation"))
                         .on_click(cx.listener(move |this, _, _, cx| this.show_thread(&id, cx))),
                 )
             })
@@ -1276,7 +1241,7 @@ impl PullRequestView {
                 head.child(
                     Button::new(crate::ss!("pr-thread-files-{}", thread.id))
                         .ghost_xs()
-                        .label(crate::tr!("pull_requests.conversation.view_in_files"))
+                        .label(t!("conversation.view_in_files"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.show_in_files(&thread_for_files, cx)
                         })),
@@ -1289,7 +1254,7 @@ impl PullRequestView {
                 head,
                 head_id,
                 gpui::Role::Button,
-                crate::tr_s!("pull_requests.conversation.resolved"),
+                ts!("conversation.resolved"),
                 cx,
             )
             .aria_expanded(!collapsed)
@@ -1407,13 +1372,13 @@ impl PullRequestView {
                         .ghost_xs()
                         .disabled(loading)
                         .label(if loading {
-                            crate::tr!("pull_requests.conversation.loading")
+                            t!("conversation.loading")
                         } else if remaining == 1 {
-                            crate::tr!("pull_requests.conversation.more_replies_one")
+                            t!("conversation.more_replies_one")
                         } else if remaining > 1 {
-                            crate::tr!("pull_requests.conversation.more_replies", count = remaining)
+                            t!("conversation.more_replies", count = remaining)
                         } else {
-                            crate::tr!("pull_requests.conversation.more_replies_unknown")
+                            t!("conversation.more_replies_unknown")
                         })
                         .on_click(
                             cx.listener(move |this, _, _, cx| this.read_replies(&thread, cx)),
@@ -1428,8 +1393,8 @@ impl PullRequestView {
             card =
                 card.child(crate::motion::Sampled::new(
                     move |window, cx| match crate::motion::shown(failed_id, error, window, cx) {
-                        Some(kept) => kept.fold(note.child(crate::tr!(
-                            "pull_requests.conversation.replies_failed",
+                        Some(kept) => kept.fold(note.child(t!(
+                            "conversation.replies_failed",
                             reason = kept.value.clone()
                         ))),
                         None => div().absolute().into_any_element(),
@@ -1440,7 +1405,7 @@ impl PullRequestView {
                 div()
                     .px(px(material::CARD_INSET))
                     .text_secondary(compact, cx)
-                    .child(crate::tr!("pull_requests.conversation.replies_capped")),
+                    .child(t!("conversation.replies_capped")),
             );
         }
         card.children(self.thread_footer(thread, cx))
@@ -1484,13 +1449,13 @@ impl PullRequestView {
             .as_ref()
             .map_or_else(String::new, |anchor| anchor.end_line.to_string());
         let spec = EditorSpec {
-            context: Some(crate::tr_s!(
-                "pull_requests.compose.replying_to",
+            context: Some(ts!(
+                "compose.replying_to",
                 path = thread.path.clone(),
                 line = line.clone()
             )),
-            submit: crate::tr!("pull_requests.compose.reply").into(),
-            aria: crate::tr!("pull_requests.compose.reply_placeholder").into(),
+            submit: t!("compose.reply").into(),
+            aria: t!("compose.reply_placeholder").into(),
             cancel: true,
         };
         let reply_slot = slot.clone();
@@ -1498,9 +1463,9 @@ impl PullRequestView {
             if compact {
                 self.editor_sheet(
                     slot.clone(),
-                    crate::tr!("pull_requests.compose.reply_row").into(),
-                    crate::tr!(
-                        "pull_requests.compose.reply_sheet",
+                    t!("compose.reply_row").into(),
+                    t!(
+                        "compose.reply_sheet",
                         path = thread.path.clone(),
                         line = line.clone()
                     )
@@ -1509,7 +1474,7 @@ impl PullRequestView {
                     move |this, window, cx| {
                         this.open_editor(
                             reply_slot.clone(),
-                            crate::tr!("pull_requests.compose.reply_placeholder").into(),
+                            t!("compose.reply_placeholder").into(),
                             String::new(),
                             None,
                             window,
@@ -1529,7 +1494,7 @@ impl PullRequestView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_editor(
                                 reply_slot.clone(),
-                                crate::tr!("pull_requests.compose.reply_placeholder").into(),
+                                t!("compose.reply_placeholder").into(),
                                 String::new(),
                                 None,
                                 window,
@@ -1594,8 +1559,8 @@ impl PullRequestView {
             } else {
                 "pull_requests.compose.resolve"
             }))
-            .tooltip(crate::tr!(
-                "pull_requests.compose.resolve_label",
+            .tooltip(t!(
+                "compose.resolve_label",
                 path = thread.path.clone(),
                 line = place.rsplit(':').next().unwrap_or_default().to_owned()
             ))
@@ -1610,8 +1575,8 @@ impl PullRequestView {
             slot,
             EditorSpec {
                 context: None,
-                submit: crate::tr!("pull_requests.compose.save").into(),
-                aria: crate::tr!("pull_requests.compose.edit").into(),
+                submit: t!("compose.save").into(),
+                aria: t!("compose.edit").into(),
                 cancel: true,
             },
             cx,
@@ -1626,24 +1591,20 @@ impl PullRequestView {
             .unwrap_or_default();
         let spec = EditorSpec {
             context: None,
-            submit: crate::tr!("pull_requests.compose.comment").into(),
-            aria: crate::tr!(
-                "pull_requests.compose.comment_label",
-                number = number.clone()
-            )
-            .into(),
+            submit: t!("compose.comment").into(),
+            aria: t!("compose.comment_label", number = number.clone()).into(),
             cancel: false,
         };
         let editor = if self.compact(cx) {
             self.editor_sheet(
                 Slot::Composer,
-                crate::tr!("pull_requests.compose.add_comment_row").into(),
-                crate::tr!("pull_requests.compose.comment_label", number = number).into(),
+                t!("compose.add_comment_row").into(),
+                t!("compose.comment_label", number = number).into(),
                 spec,
                 |this, window, cx| {
                     this.open_editor(
                         Slot::Composer,
-                        crate::tr!("pull_requests.compose.comment_placeholder").into(),
+                        t!("compose.comment_placeholder").into(),
                         String::new(),
                         None,
                         window,
@@ -1653,12 +1614,8 @@ impl PullRequestView {
                 cx,
             )
         } else if self.read_only(cx) {
-            crate::typography::secondary(
-                crate::tr!("pull_requests.compose.read_only"),
-                self.compact(cx),
-                cx,
-            )
-            .into_any_element()
+            crate::typography::secondary(t!("compose.read_only"), self.compact(cx), cx)
+                .into_any_element()
         } else {
             self.editor_element(&cx.entity(), &Slot::Composer, spec, cx)
                 .unwrap_or_else(crate::empty)
@@ -1725,16 +1682,13 @@ impl PullRequestView {
                     .gap_2()
                     .items_center()
                     .child(div().flex_1().child(crate::diff::list::render_notice(
-                        crate::tr_s!("pull_requests.conversation.capped_unknown"),
+                        ts!("conversation.capped_unknown"),
                         cx,
                     )))
                     .children(url.map(|url| {
                         Button::new("pr-capped-open")
                             .ghost_xs()
-                            .label(crate::tr!(
-                                "pull_requests.open_on_host",
-                                host_name = &host_name
-                            ))
+                            .label(t!("open_on_host", host_name = &host_name))
                             .on_click(move |_, _, cx| cx.open_url(&url))
                     }))
                     .into_any_element()
@@ -1761,13 +1715,12 @@ impl PullRequestView {
                 let ago =
                     ago_rfc3339(&at, self.store.read(cx).host_now_secs(cx)).unwrap_or_default();
                 let (icon, label) = match state {
-                    PullRequestState::Merged => (
-                        IconName::GitMerge,
-                        crate::tr!("pull_requests.conversation.merged", ago = ago),
-                    ),
+                    PullRequestState::Merged => {
+                        (IconName::GitMerge, t!("conversation.merged", ago = ago))
+                    }
                     _ => (
                         IconName::GitPullRequestClosed,
-                        crate::tr!("pull_requests.conversation.closed", ago = ago),
+                        t!("conversation.closed", ago = ago),
                     ),
                 };
                 h_flex()
@@ -1822,11 +1775,7 @@ impl PullRequestView {
             return match &page.conversation.error {
                 Some(error) => {
                     let error = error.clone();
-                    self.failure(
-                        &error,
-                        crate::tr_s!("pull_requests.conversation.load_failed"),
-                        cx,
-                    )
+                    self.failure(&error, ts!("conversation.load_failed"), cx)
                 }
                 None => material::loading_skeleton(cx),
             };
@@ -1852,7 +1801,7 @@ impl PullRequestView {
                 .child(
                     material::empty_state(
                         Icon::new(IconName::MessageSquare),
-                        crate::tr_s!("pull_requests.conversation.empty_title"),
+                        ts!("conversation.empty_title"),
                         String::new(),
                         cx,
                     )
@@ -1910,7 +1859,7 @@ impl PullRequestView {
         let focus = window.focused(cx);
         self.open_editor(
             Slot::Composer,
-            crate::tr!("pull_requests.compose.comment_placeholder").into(),
+            t!("compose.comment_placeholder").into(),
             String::new(),
             None,
             window,
@@ -1982,7 +1931,7 @@ fn media_stand_in(
                 format!("{text} · {title}")
             }))
             .child(open(
-                crate::tr_s!("pull_requests.open_on_host", host_name = host_name).into(),
+                ts!("open_on_host", host_name = host_name).into(),
                 url.to_owned(),
             ))
             .into_any_element()
@@ -1995,9 +1944,9 @@ fn media_stand_in(
             unavailable(
                 match reason {
                     Some(reason) => {
-                        crate::tr!("pull_requests.media.unavailable_because", reason = reason)
+                        t!("media.unavailable_because", reason = reason)
                     }
-                    None => crate::tr!("pull_requests.media.unavailable"),
+                    None => t!("media.unavailable"),
                 }
                 .into_owned(),
                 cx,
@@ -2006,8 +1955,8 @@ fn media_stand_in(
         MediaState::TooLarge => Some((
             false,
             unavailable(
-                crate::tr_s!(
-                    "pull_requests.media.too_large",
+                ts!(
+                    "media.too_large",
                     size = crate::thread_export::format_size(
                         tcode_protocol::MAX_PULL_REQUEST_MEDIA_BYTES as u64
                     )
@@ -2053,7 +2002,7 @@ fn media_stand_in(
                             .outline()
                             .xsmall()
                             .icon(IconName::ExternalLink)
-                            .label(crate::tr!("pull_requests.media.open_in_browser"))
+                            .label(t!("media.open_in_browser"))
                             .on_click({
                                 let url = url.to_owned();
                                 move |_, _, cx| cx.open_url(&url)

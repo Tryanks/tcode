@@ -24,7 +24,7 @@ use tcode_protocol::{
 
 use super::{
     appearance,
-    compose::{answer_of, rejection_reason},
+    compose::rejection_reason,
     lifecycle::{Lifecycle, Target},
     row_state,
 };
@@ -39,7 +39,6 @@ use crate::{
     widgets::Popover,
     widgets::{
         button::{Button, ButtonVariants as _},
-        checkbox::Checkbox,
         spinner::Spinner,
     },
 };
@@ -201,9 +200,7 @@ pub(super) fn list(numbers: &[u64]) -> String {
     }
 }
 
-fn short(head: &str) -> String {
-    head.chars().take(7).collect()
-}
+use super::short;
 
 fn state_word(state: PullRequestState, draft: bool) -> String {
     crate::tr_s!(match (state, draft) {
@@ -1207,12 +1204,8 @@ pub(super) fn answer_toast(
             }
         }
         PullRequestActionResult::Uncertain => open(
-            Notification::warning(crate::tr!(
-                "pull_requests.result.uncertain_body",
-                message = crate::tr!("pull_requests.result.connection_lost").into_owned(),
-                host_name = host_name
-            ))
-            .title(stack_tr!("result_uncertain", number = number)),
+            Notification::warning(super::compose::uncertain_body(host_name))
+                .title(stack_tr!("result_uncertain", number = number)),
         ),
         _ => return None,
     };
@@ -1293,30 +1286,6 @@ pub fn present_result(
     if let Some(note) = answer_toast(&answer, result) {
         window.push_notification(note, cx);
     }
-}
-
-fn send(
-    target: &Target,
-    action: tcode_protocol::PullRequestAction,
-    cx: &mut App,
-) -> gpui::Task<PullRequestActionResult> {
-    (target.started)(cx);
-    let task = target.store.update(cx, |store, cx| {
-        store.command(
-            Command::RunPullRequestAction {
-                session_id: target.session.clone(),
-                key: target.offer.key.clone(),
-                action,
-            },
-            cx,
-        )
-    });
-    cx.spawn(async move |_| match answer_of(task.await) {
-        Ok(result) => result,
-        Err(error) => PullRequestActionResult::Rejected(PullRequestRejection::Refused {
-            messages: vec![super::detail::reason(&error)],
-        }),
-    })
 }
 
 fn stays(result: &PullRequestActionResult) -> bool {
@@ -1548,29 +1517,21 @@ impl MergeStackDialog {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.state = None;
         self.notice = None;
-        let task = self.target.store.update(cx, |store, cx| {
-            store.read_pull_request(
-                self.target.session.clone(),
-                self.target.offer.key.clone(),
-                PullRequestRead::StackState { rebase: false },
-                PullRequestReadResponse::stack_state,
-                cx,
-            )
-        });
-        cx.spawn_then(task, move |this, result, cx| {
-            this.state = Some(match result {
-                Ok((state, _)) => {
+        self.target.clone().read_state(
+            PullRequestRead::StackState { rebase: false },
+            PullRequestReadResponse::stack_state,
+            cx,
+            |this, result, _| {
+                if let Ok(state) = &result {
                     this.method = super::lifecycle::merge_method(
                         &state.merge_methods,
                         this.target.offer.method,
                         this.project_default,
                     );
-                    Ok(state)
                 }
-                Err(error) => Err(super::detail::reason(&error)),
-            });
-            cx.notify();
-        });
+                this.state = Some(result);
+            },
+        );
     }
 
     fn scope(
@@ -1632,22 +1593,18 @@ impl MergeStackDialog {
             })
             .collect();
         let layers: Vec<_> = scope.iter().map(|layer| layer.number).collect();
-        if self.make_default
-            && let Some((project, _)) = self.project.clone()
-        {
-            self.target.store.update(cx, |store, _| {
-                store.patch_settings(tcode_protocol::SettingsPatch::ProjectMergeMethod {
-                    project_id: project,
-                    method,
-                })
-            });
-        }
+        super::lifecycle::maybe_patch_default_method(
+            &self.target.store,
+            self.make_default,
+            self.project.as_ref(),
+            method,
+            cx,
+        );
         self.sending = true;
         cx.notify();
         let stack = state.stack;
         let base = state.base.clone();
-        let task = send(
-            &self.target,
+        let task = self.target.command(
             tcode_protocol::PullRequestAction::MergeStack {
                 stack,
                 heads,
@@ -1671,11 +1628,7 @@ impl MergeStackDialog {
 
 impl Render for MergeStackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let phase = match &self.state {
-            None => 0,
-            Some(Ok(_)) => 1,
-            Some(Err(_)) => 2,
-        };
+        let phase = super::lifecycle::read_phase(&self.state);
         let read =
             crate::motion::appear(crate::ss!("pr-stack-merge-phase-{phase}"), true, window, cx)
                 .progress;
@@ -1684,7 +1637,6 @@ impl Render for MergeStackDialog {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
-        let view = cx.entity();
         let stored = target
             .offer
             .stack
@@ -1698,73 +1650,30 @@ impl Render for MergeStackDialog {
             .map(|state| state.stack)
             .or_else(|| stored.as_ref().map(|stack| stack.number))
             .unwrap_or_default();
-        let mut facts = v_flex().gap_1p5().child(fact(
-            crate::tr_s!("pull_requests.merge.repository"),
-            div()
-                .font_family(theme.mono_font_family.clone())
-                .child(key.repository.clone()),
-            cx,
-        ));
-        facts = facts.child(fact(
-            tr("fact_stack"),
-            stack_tr!("fact_stack_value", stack = stack_number, base = base),
-            cx,
-        ));
-        let method = super::lifecycle::merge_method_control(
+        let facts = v_flex()
+            .gap_1p5()
+            .child(super::lifecycle::repo_fact_row(&key.repository, None, cx))
+            .child(fact(
+                tr("fact_stack"),
+                stack_tr!("fact_stack_value", stack = stack_number, base = base),
+                cx,
+            ));
+        let method_section = super::lifecycle::merge_method_section(
+            "pr-stack-merge-default",
             state.map(|state| state.merge_methods.as_slice()),
             self.method,
+            self.project_default,
+            self.project.as_ref(),
+            self.make_default,
+            self.sending,
             None,
-            {
-                let view = view.clone();
-                move |method, cx| {
-                    view.update(cx, |dialog, cx| {
-                        dialog.method = Some(method);
-                        cx.notify();
-                    })
-                }
-            },
+            |method| div().opacity(read).child(method).into_any_element(),
+            |dialog: &mut Self, method| dialog.method = Some(method),
+            |dialog: &mut Self, checked| dialog.make_default = checked,
+            window,
             cx,
         );
-        let default_box = self
-            .method
-            .filter(|method| state.is_some() && Some(*method) != self.project_default)
-            .zip(self.project.clone())
-            .map(|(method, (_, project))| (method, project));
-        let make_default = self.make_default;
-        let default_box = crate::motion::shown("pr-stack-merge-default", default_box, window, cx)
-            .map(|shown| {
-                let (method, project) = shown.value.clone();
-                let view = view.clone();
-                shown.fold(
-                    Checkbox::new("pr-stack-merge-default")
-                        .label(crate::tr!(
-                            "pull_requests.merge.make_default",
-                            method = super::lifecycle::segment_label(method),
-                            project = project
-                        ))
-                        .checked(make_default)
-                        .disabled(self.sending)
-                        .on_click(move |checked, _, cx| {
-                            let checked = *checked;
-                            view.update(cx, |dialog, cx| {
-                                dialog.make_default = checked;
-                                cx.notify();
-                            })
-                        }),
-                )
-            });
-        let body = v_flex().gap_3().child(facts).child(
-            v_flex()
-                .w_full()
-                .gap_2()
-                .child(crate::typography::caption(
-                    crate::widgets::fade_text(crate::tr!("pull_requests.merge.method")),
-                    cx,
-                ))
-                .child(div().opacity(read).child(method))
-                .children(default_box),
-        );
-        let outer = body;
+        let outer = v_flex().gap_3().child(facts).child(method_section);
         let mut body = v_flex().gap_3().opacity(read);
         let mut ready = false;
         match &self.state {
@@ -2093,22 +2002,14 @@ impl RebaseStackDialog {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.state = None;
         self.notice = None;
-        let task = self.target.store.update(cx, |store, cx| {
-            store.read_pull_request(
-                self.target.session.clone(),
-                self.target.offer.key.clone(),
-                PullRequestRead::StackState { rebase: true },
-                PullRequestReadResponse::stack_state,
-                cx,
-            )
-        });
-        cx.spawn_then(task, move |this, result, cx| {
-            this.state = Some(match result {
-                Ok((state, _)) => Ok(state),
-                Err(error) => Err(super::detail::reason(&error)),
-            });
-            cx.notify();
-        });
+        self.target.clone().read_state(
+            PullRequestRead::StackState { rebase: true },
+            PullRequestReadResponse::stack_state,
+            cx,
+            |this, result, _| {
+                this.state = Some(result);
+            },
+        );
     }
 
     fn unmerged(
@@ -2168,8 +2069,7 @@ impl RebaseStackDialog {
         let base = state.base.clone();
         self.sending = true;
         cx.notify();
-        let task = send(
-            &self.target,
+        let task = self.target.command(
             tcode_protocol::PullRequestAction::RebaseStack { stack, heads },
             cx,
         );
@@ -2189,11 +2089,7 @@ impl RebaseStackDialog {
     }
 
     fn confirm_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let phase = match &self.state {
-            None => 0,
-            Some(Ok(_)) => 1,
-            Some(Err(_)) => 2,
-        };
+        let phase = super::lifecycle::read_phase(&self.state);
         let read = crate::motion::appear(
             crate::ss!("pr-stack-rebase-phase-{phase}"),
             true,
@@ -2211,14 +2107,12 @@ impl RebaseStackDialog {
             .as_ref()
             .map(StackOffer::base)
             .unwrap_or_default();
-        let body = v_flex().gap_3().child(
+        let outer = v_flex().gap_3().child(
             v_flex()
                 .gap_1p5()
-                .child(fact(
-                    crate::tr_s!("pull_requests.merge.repository"),
-                    div()
-                        .font_family(theme.mono_font_family.clone())
-                        .child(target.offer.key.repository.clone()),
+                .child(super::lifecycle::repo_fact_row(
+                    &target.offer.key.repository,
+                    None,
                     cx,
                 ))
                 .child(fact(
@@ -2238,7 +2132,6 @@ impl RebaseStackDialog {
                     cx,
                 )),
         );
-        let outer = body;
         let mut body = v_flex().gap_3().opacity(read);
         let mut ready = false;
         let mut count = 0;

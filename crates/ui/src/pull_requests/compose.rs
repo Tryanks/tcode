@@ -1,10 +1,8 @@
-use crate::ContextSpawnExt as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::pull_request::{PullRequestReviewDraft, PullRequestReviewDraftEdit};
@@ -14,17 +12,16 @@ use tcode_protocol::{
 };
 
 use super::detail::PullRequestView;
+use crate::dsl::ui_prelude::*;
 use crate::{
     material,
-    overlay::{Notification, OverlayExt as _},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
+    overlay::Notification,
     widgets::{
         button::Button,
         input::{InputEvent, InputState, Textarea, TextareaState},
     },
 };
+crate::tr_scope!("pull_requests.");
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Slot {
@@ -93,72 +90,70 @@ pub(super) struct PullRequestWrite;
 
 pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str) -> String {
     match rejection {
-        PullRequestRejection::StaleHead { .. } => crate::tr!("pull_requests.result.reason_stale"),
-        PullRequestRejection::ForeignSubject => crate::tr!("pull_requests.result.reason_foreign"),
-        PullRequestRejection::Invalid => {
-            crate::tr!("pull_requests.result.reason_invalid", host_name = host_name)
-        }
-        PullRequestRejection::Unsupported => {
-            crate::tr!(
-                "pull_requests.result.reason_unsupported",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::NoCredential => {
-            crate::tr!(
-                "pull_requests.result.reason_no_credential",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::HostDisabled => {
-            crate::tr!("pull_requests.result.reason_host_disabled")
-        }
-        PullRequestRejection::RateLimited { .. } => {
-            crate::tr!(
-                "pull_requests.result.reason_rate_limited",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::NotFound => {
-            crate::tr!(
-                "pull_requests.result.reason_not_found",
-                host_name = host_name
-            )
-        }
-        PullRequestRejection::Refused { messages } if !messages.is_empty() => {
-            return messages.join(" ");
-        }
-        PullRequestRejection::Refused { .. } => {
-            crate::tr!("pull_requests.result.reason_invalid", host_name = host_name)
-        }
-        PullRequestRejection::Failed => {
-            crate::tr!("pull_requests.result.reason_failed", host_name = host_name)
-        }
+        PullRequestRejection::StaleHead { .. } => t!("result.reason_stale"),
+        PullRequestRejection::ForeignSubject => t!("result.reason_foreign"),
+        PullRequestRejection::HostDisabled => t!("result.reason_host_disabled"),
         PullRequestRejection::StackUnknown => {
-            crate::tr!("pull_requests.result.reason_stack_unknown")
+            t!("result.reason_stack_unknown")
         }
-        PullRequestRejection::StackChanged => crate::tr!("pull_requests.stack.changed_layers"),
-        PullRequestRejection::LayerChanged { number, actual, .. } => crate::tr!(
-            "pull_requests.stack.changed_head",
+        PullRequestRejection::StackChanged => t!("stack.changed_layers"),
+        PullRequestRejection::OperationRunning => t!("stack.waiting_state"),
+        PullRequestRejection::MergeRunning => {
+            t!("stack.result_409_no_id_body")
+        }
+        PullRequestRejection::NoGitIdentity => t!("stack.result_no_identity"),
+        PullRequestRejection::NotLinked => t!("stack.result_not_linked"),
+        PullRequestRejection::LayerChanged { number, actual, .. } => t!(
+            "stack.changed_head",
             number = number,
-            new = actual.chars().take(7).collect::<String>()
+            new = super::short(actual)
         ),
         PullRequestRejection::LayerNotOpen { number, .. }
         | PullRequestRejection::LayerDraft { number } => {
-            crate::tr!("pull_requests.stack.changed_state", number = number)
+            t!("stack.changed_state", number = number)
         }
-        PullRequestRejection::NoPushAccess { numbers } => crate::tr!(
-            "pull_requests.stack.result_no_push",
+        PullRequestRejection::NoPushAccess { numbers } => t!(
+            "stack.result_no_push",
             list = crate::i18n::join_list(numbers.iter().map(|number| format!("#{number}")))
         ),
-        PullRequestRejection::OperationRunning => crate::tr!("pull_requests.stack.waiting_state"),
-        PullRequestRejection::MergeRunning => {
-            crate::tr!("pull_requests.stack.result_409_no_id_body")
+        PullRequestRejection::Refused { messages } if !messages.is_empty() => {
+            return messages.join(" ");
         }
-        PullRequestRejection::NoGitIdentity => crate::tr!("pull_requests.stack.result_no_identity"),
-        PullRequestRejection::NotLinked => crate::tr!("pull_requests.stack.result_not_linked"),
+        other => {
+            let key = match other {
+                PullRequestRejection::Unsupported => "pull_requests.result.reason_unsupported",
+                PullRequestRejection::NoCredential => "pull_requests.result.reason_no_credential",
+                PullRequestRejection::RateLimited { .. } => {
+                    "pull_requests.result.reason_rate_limited"
+                }
+                PullRequestRejection::NotFound => "pull_requests.result.reason_not_found",
+                PullRequestRejection::Failed => "pull_requests.result.reason_failed",
+                _ => "pull_requests.result.reason_invalid",
+            };
+            crate::tr!(key, host_name = host_name)
+        }
     }
     .into_owned()
+}
+
+pub(super) fn uncertain_body(host_name: &str) -> String {
+    ts!(
+        "result.uncertain_body",
+        message = t!("result.connection_lost").into_owned(),
+        host_name = host_name
+    )
+}
+
+pub(super) fn uncertain_toast(
+    action_key: &'static str,
+    number: impl std::fmt::Display,
+    host_name: &str,
+) -> Notification {
+    Notification::warning(uncertain_body(host_name)).title(ts!(
+        "result.uncertain",
+        action = crate::tr!(action_key).into_owned(),
+        number = number
+    ))
 }
 
 fn toast(
@@ -173,13 +168,13 @@ fn toast(
             Write::Review(verdict) => Notification::success(
                 match verdict {
                     PullRequestReviewVerdict::Comment => {
-                        crate::tr!("pull_requests.result.review_submitted")
+                        t!("result.review_submitted")
                     }
                     PullRequestReviewVerdict::Approve => {
-                        crate::tr!("pull_requests.result.review_approved", number = number)
+                        t!("result.review_approved", number = number)
                     }
                     PullRequestReviewVerdict::RequestChanges => {
-                        crate::tr!("pull_requests.result.review_changes", number = number)
+                        t!("result.review_changes", number = number)
                     }
                 }
                 .into_owned(),
@@ -188,32 +183,25 @@ fn toast(
         },
         PullRequestActionResult::Rejected(rejection) => {
             let reason = rejection_reason(rejection, host_name);
-            let message = match write {
-                Write::Comment => {
-                    crate::tr!("pull_requests.result.comment_failed", reason = reason)
-                }
-                Write::Edit => crate::tr!("pull_requests.result.edit_failed", reason = reason),
-                Write::Review(_) => match rejection {
-                    PullRequestRejection::StaleHead { .. } => {
-                        crate::tr!("pull_requests.result.review_stale", number = number)
-                    }
-                    _ => crate::tr!("pull_requests.result.review_failed", reason = reason),
-                },
-                Write::Resolve(true) => {
-                    crate::tr!("pull_requests.result.resolve_failed", reason = reason)
-                }
-                Write::Resolve(false) => {
-                    crate::tr!("pull_requests.result.unresolve_failed", reason = reason)
-                }
-                Write::Reaction => {
-                    crate::tr!("pull_requests.result.reaction_failed", reason = reason)
-                }
-                Write::Labels => crate::tr!("pull_requests.result.labels_failed", reason = reason),
-                Write::Reviewers => {
-                    crate::tr!("pull_requests.result.reviewers_failed", reason = reason)
-                }
+            if matches!(
+                (write, rejection),
+                (Write::Review(_), PullRequestRejection::StaleHead { .. })
+            ) {
+                return Some(
+                    Notification::error(t!("result.review_stale", number = number)).autohide(false),
+                );
+            }
+            let key = match write {
+                Write::Comment => "pull_requests.result.comment_failed",
+                Write::Edit => "pull_requests.result.edit_failed",
+                Write::Review(_) => "pull_requests.result.review_failed",
+                Write::Resolve(true) => "pull_requests.result.resolve_failed",
+                Write::Resolve(false) => "pull_requests.result.unresolve_failed",
+                Write::Reaction => "pull_requests.result.reaction_failed",
+                Write::Labels => "pull_requests.result.labels_failed",
+                Write::Reviewers => "pull_requests.result.reviewers_failed",
             };
-            Notification::error(message.into_owned())
+            Notification::error(crate::tr!(key, reason = reason))
         }
         PullRequestActionResult::Partial {
             applied,
@@ -224,24 +212,21 @@ fn toast(
                 PullRequestActionResult::Rejected(rejection) => {
                     rejection_reason(rejection, host_name)
                 }
-                _ => crate::tr_s!("pull_requests.result.connection_lost"),
+                _ => ts!("result.connection_lost"),
             };
             if let Write::Review(_) = write {
                 return Some(
-                    Notification::error(crate::tr!(
-                        "pull_requests.result.review_partial_body",
+                    Notification::error(t!(
+                        "result.review_partial_body",
                         posted = crate::i18n::join_list(applied),
                         not_posted = crate::i18n::join_list(unapplied),
                         reason = reason
                     ))
-                    .title(crate::tr_s!(
-                        "pull_requests.result.review_partial",
-                        number = number
-                    )),
+                    .title(ts!("result.review_partial", number = number)),
                 );
             }
-            Notification::warning(crate::tr!(
-                "pull_requests.result.partial_body",
+            Notification::warning(t!(
+                "result.partial_body",
                 names = crate::i18n::join_list(unapplied),
                 reason = reason
             ))
@@ -264,29 +249,16 @@ fn toast(
         | PullRequestActionResult::Rebased { .. }
         | PullRequestActionResult::RebaseStopped { .. } => return None,
         PullRequestActionResult::Uncertain => match write {
-            Write::Comment | Write::Edit => {
-                Notification::warning(crate::tr!("pull_requests.result.uncertain_comment"))
-            }
-            Write::Review(_) => {
-                Notification::warning(crate::tr!("pull_requests.result.uncertain_review"))
-            }
+            Write::Comment | Write::Edit => Notification::warning(t!("result.uncertain_comment")),
+            Write::Review(_) => Notification::warning(t!("result.uncertain_review")),
             Write::Reaction => return None,
             Write::Resolve(_) | Write::Labels | Write::Reviewers => {
-                Notification::warning(crate::tr!(
-                    "pull_requests.result.uncertain_body",
-                    message = crate::tr!("pull_requests.result.connection_lost").into_owned(),
-                    host_name = host_name
-                ))
-                .title(crate::tr_s!(
-                    "pull_requests.result.uncertain",
-                    action = crate::tr!(match write {
-                        Write::Labels => "pull_requests.result.action_labels",
-                        Write::Reviewers => "pull_requests.result.action_reviewers",
-                        _ => "pull_requests.result.action_resolve",
-                    })
-                    .into_owned(),
-                    number = number
-                ))
+                let action = match write {
+                    Write::Labels => "pull_requests.result.action_labels",
+                    Write::Reviewers => "pull_requests.result.action_reviewers",
+                    _ => "pull_requests.result.action_resolve",
+                };
+                uncertain_toast(action, &number, host_name)
             }
         },
     };
@@ -472,10 +444,7 @@ impl PullRequestView {
                     )
                 {
                     window.notify_error(
-                        crate::tr!(
-                            "pull_requests.result.draft_failed",
-                            reason = super::detail::reason(error)
-                        ),
+                        t!("result.draft_failed", reason = super::detail::reason(error)),
                         cx,
                     );
                 }
@@ -722,15 +691,14 @@ impl PullRequestView {
             }
             Err(error) => {
                 let notice = match error.code.as_str() {
-                    "pull_request_not_in_diff" => Some(crate::tr_s!(
-                        "pull_requests.review.not_in_diff",
-                        host_name = self.host_name(cx)
-                    )),
+                    "pull_request_not_in_diff" => {
+                        Some(ts!("review.not_in_diff", host_name = self.host_name(cx)))
+                    }
                     "pull_request_head_changed" => Some(
-                        crate::tr_s!("pull_requests.review.head_changed")
+                        ts!("review.head_changed")
                             + " · "
-                            + &crate::tr!(
-                                "pull_requests.review.stale_title",
+                            + &t!(
+                                "review.stale_title",
                                 number = self
                                     .current
                                     .as_ref()
@@ -810,12 +778,7 @@ impl PullRequestView {
                 )
                 .child(warning(
                     format!("pr-editor-conflict-{slot:?}"),
-                    conflict.then(|| {
-                        crate::tr_s!(
-                            "pull_requests.compose.edit_conflict",
-                            host_name = this.host_name(cx)
-                        )
-                    }),
+                    conflict.then(|| ts!("compose.edit_conflict", host_name = this.host_name(cx))),
                     compact,
                     cx,
                 ))
@@ -834,7 +797,7 @@ impl PullRequestView {
                                 Button::new(crate::ss!("pr-editor-cancel-{slot:?}"))
                                     .ghost_sm()
                                     .disabled(submitting)
-                                    .label(crate::tr!("pull_requests.compose.cancel"))
+                                    .label(t!("compose.cancel"))
                                     .on_click(move |_, _, cx| {
                                         cancel_view.update(cx, |view, cx| {
                                             view.close_editor(&cancel_slot, cx)
@@ -910,7 +873,7 @@ impl PullRequestView {
                     .with_size(px(material::TOUCH_TARGET))
                     .disabled(read_only)
                     .label(if read_only {
-                        crate::tr_s!("pull_requests.compose.read_only")
+                        ts!("compose.read_only")
                     } else {
                         row_label.to_string()
                     })

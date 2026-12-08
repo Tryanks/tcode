@@ -1,16 +1,11 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName, IconNamed as _},
-    overlay::{Notification, NotificationType, OverlayExt as _},
+    overlay::{Notification, NotificationType},
     scroll::ScrollableElement as _,
-    sizing::Sizable as _,
     store::{TopicKind, WorkspaceStore, observe_store_topics},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
     widgets::{
-        button::{Button, ButtonVariants as _},
+        button::Button,
         input::{Input, InputEvent, InputState},
         menu::{ContextMenuExt as _, CopyText, DropdownMenu as _, OpenUrl, PopupMenu},
     },
@@ -19,8 +14,7 @@ use crate::{
 use gpui::{
     Anchor, AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::{
@@ -32,7 +26,7 @@ use tcode_core::{
     pull_request_watch::{WatchChangeKind, WatchNotice},
     ui::RightTab,
 };
-use tcode_protocol::Command;
+use tcode_protocol::{Command, PullRequestReviewState};
 
 mod compose;
 mod conversation;
@@ -43,14 +37,35 @@ mod meta;
 mod review;
 mod stack;
 
+use crate::dsl::ui_prelude::*;
 pub use detail::PullRequestView;
 pub use stack::present_result as present_stack_result;
+crate::tr_scope!("pull_requests.");
 
 crate::actions!(tcode_pull_requests @partial => pub struct LinkUrl(pub String););
 gpui::actions!(
     tcode_pull_requests,
     [OpenLinkDialog, OpenSourceControl, ShowAgentTools]
 );
+
+pub(super) fn short(head: &str) -> String {
+    head.chars().take(7).collect()
+}
+
+pub(super) fn review_verdict_icon(
+    verdict: Option<PullRequestReviewState>,
+    muted: Hsla,
+    cx: &App,
+) -> (IconName, Hsla) {
+    match verdict {
+        Some(PullRequestReviewState::Approved) => (IconName::BadgeCheck, cx.theme().success),
+        Some(PullRequestReviewState::ChangesRequested) => {
+            (IconName::MessageSquareWarning, cx.theme().danger)
+        }
+        Some(_) => (IconName::MessageSquare, muted),
+        None => (IconName::CircleDot, muted),
+    }
+}
 
 pub(crate) fn appearance(state: PullRequestBadgeState, cx: &App) -> (IconName, Hsla, &'static str) {
     match state {
@@ -155,23 +170,11 @@ pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> 
     let number = single_number(links)?;
     let label = format!("{label}_lower");
     let label = if stacked {
-        crate::tr_s!(
-            "pull_requests.badge_stack",
-            count = count,
-            state = crate::tr!(&label)
-        )
+        ts!("badge_stack", count = count, state = crate::tr!(&label))
     } else if count > 1 {
-        crate::tr_s!(
-            "pull_requests.badge_several",
-            count = count,
-            state = crate::tr!(&label)
-        )
+        ts!("badge_several", count = count, state = crate::tr!(&label))
     } else {
-        crate::tr_s!(
-            "pull_requests.badge_single",
-            number = number,
-            state = crate::tr!(&label)
-        )
+        ts!("badge_single", number = number, state = crate::tr!(&label))
     };
     Some(label)
 }
@@ -238,7 +241,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                 .gap_xxs(cx)
                 .text_token(&cx.theme().tokens.typography.xs)
                 .child(Icon::new(IconName::GitPullRequest))
-                .child(crate::tr!("pull_requests.linked_count", count = visible))
+                .child(t!("linked_count", count = visible))
                 .into_any_element(),
         );
     }
@@ -346,7 +349,7 @@ pub fn sidebar_badge(
                     .gap(spacing.xxs)
                     .text_token(&cx.theme().tokens.typography.xs)
                     .child(crate::typography::caption(
-                        crate::widgets::fade_text(crate::tr!("pull_requests.title")),
+                        crate::widgets::fade_text(t!("title")),
                         cx,
                     ));
                 let ordered: Vec<_> = pull_request::groups(&hover_links)
@@ -427,8 +430,8 @@ pub fn sidebar_badge(
                 }
                 if ordered.len() > 8 {
                     rows = rows.child(crate::typography::secondary(
-                        crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.more",
+                        crate::widgets::fade_text(t!(
+                            "more",
                             count = (ordered.len() - 8).to_string()
                         )),
                         false,
@@ -497,27 +500,24 @@ pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationTyp
             } else {
                 NotificationType::Info
             },
-            crate::tr_s!(
-                "pull_requests.watch_update",
+            ts!(
+                "watch_update",
                 number = number,
                 kinds = watch_notice_kinds(notice)
             ),
         ),
         WatchNotice::Update { stopped: true, .. } => (
             NotificationType::Info,
-            crate::tr_s!("pull_requests.watch_comment_limit", number = number),
+            ts!("watch_comment_limit", number = number),
         ),
-        WatchNotice::Closed => (
-            NotificationType::Info,
-            crate::tr_s!("pull_requests.watch_closed", number = number),
-        ),
+        WatchNotice::Closed => (NotificationType::Info, ts!("watch_closed", number = number)),
         WatchNotice::Merged => (
             NotificationType::Success,
-            crate::tr_s!("pull_requests.watch_merged", number = number),
+            ts!("watch_merged", number = number),
         ),
         WatchNotice::Unreadable => (
             NotificationType::Error,
-            crate::tr_s!("pull_requests.watch_unreadable", number = number),
+            ts!("watch_unreadable", number = number),
         ),
     }
 }
@@ -535,8 +535,8 @@ fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
 fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String {
     let source = crate::tr_s!(source(link));
     match link.and_then(|link| link.linked_at) {
-        Some(linked_at) => crate::tr_s!(
-            "pull_requests.number_tooltip",
+        Some(linked_at) => ts!(
+            "number_tooltip",
             source = source,
             ago = crate::time::humanize_ago(host_now.saturating_sub(linked_at))
         ),
@@ -546,7 +546,7 @@ fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String
 
 pub(super) fn resumes(retry_at: u64, now: u64) -> String {
     if retry_at <= now {
-        crate::tr_s!("pull_requests.notice_soon")
+        ts!("notice_soon")
     } else {
         crate::time::humanize_in(retry_at - now)
     }
@@ -555,24 +555,21 @@ pub(super) fn resumes(retry_at: u64, now: u64) -> String {
 fn sync_error(link: &ThreadPullRequestLink, host_name: &str, host_now: u64) -> String {
     match link.sync_error.as_ref() {
         Some(PullRequestSyncError::NoCredential | PullRequestSyncError::HostDisabled) => {
-            crate::tr_s!(
-                "pull_requests.notice_no_credential",
-                host = link.key.host.clone()
-            )
+            ts!("notice_no_credential", host = link.key.host.clone())
         }
-        Some(PullRequestSyncError::RateLimited { retry_at }) => crate::tr_s!(
-            "pull_requests.notice_rate_limited",
+        Some(PullRequestSyncError::RateLimited { retry_at }) => ts!(
+            "notice_rate_limited",
             host_name = host_name,
             when = resumes(*retry_at, host_now)
         ),
-        Some(PullRequestSyncError::NotFound) => crate::tr_s!(
-            "pull_requests.error_not_found",
+        Some(PullRequestSyncError::NotFound) => ts!(
+            "error_not_found",
             reference = format!("#{}", link.key.number)
         ),
         Some(PullRequestSyncError::Failed) => {
-            crate::tr_s!("pull_requests.notice_failed")
+            ts!("notice_failed")
         }
-        None => crate::tr_s!("pull_requests.waiting_for_host", host_name = host_name),
+        None => ts!("waiting_for_host", host_name = host_name),
     }
 }
 crate::actions!(tcode_pull_requests @partial =>
@@ -618,13 +615,7 @@ fn change_watch<T: 'static>(
             watching: action.watching,
         },
         Notification::warning,
-        move |error| {
-            crate::tr_s!(
-                "pull_requests.watch_failed",
-                number = number,
-                reason = error.message
-            )
-        },
+        move |error| ts!("watch_failed", number = number, reason = error.message),
         window,
         cx,
     );
@@ -640,7 +631,7 @@ fn set_watches_paused(
         store,
         Command::SetPullRequestWatchesPaused { session_id, paused },
         Notification::warning,
-        |error| crate::tr_s!("pull_requests.monitoring_failed", reason = error.message),
+        |error| ts!("monitoring_failed", reason = error.message),
         window,
         cx,
     );
@@ -670,7 +661,7 @@ fn change_link<T: 'static>(
         store,
         command,
         Notification::error,
-        |error| crate::tr_s!("pull_requests.update_failed", reason = error.message),
+        |error| ts!("update_failed", reason = error.message),
         window,
         cx,
     );
@@ -738,15 +729,11 @@ fn row_menu(
     std::rc::Rc::new(
         move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
             menu.menu_with_icon(
-                crate::tr_s!("pull_requests.open_on_host", host_name = &host_name),
+                ts!("open_on_host", host_name = &host_name),
                 IconName::ExternalLink,
                 OpenUrl(url.clone()),
             )
-            .menu_with_icon(
-                crate::tr_s!("pull_requests.copy_link"),
-                IconName::Copy,
-                CopyText(url.clone()),
-            )
+            .menu_with_icon(ts!("copy_link"), IconName::Copy, CopyText(url.clone()))
             .when(watched || can_watch, |menu| {
                 let (label, icon) = if watched {
                     ("pull_requests.stop_watching", IconName::EyeOff)
@@ -997,9 +984,8 @@ impl PullRequestsPanel {
                 .map(str::to_owned)
                 .unwrap_or_else(|| key.repository.clone())
         });
-        let layer = position.map(|(index, count)| {
-            crate::tr_s!("pull_requests.layer_position", index = index, count = count)
-        });
+        let layer =
+            position.map(|(index, count)| ts!("layer_position", index = index, count = count));
         let dot = || div().flex_none().child("·");
         let tail_layer = |line: gpui::Div, layer: Option<String>| {
             line.when_some(layer, |line, layer| {
@@ -1267,9 +1253,7 @@ impl PullRequestsPanel {
                                 row.child(draft.fold_across_gap(
                                     spacing.sm,
                                     crate::typography::secondary(
-                                        crate::widgets::fade_text(crate::tr!(
-                                            "pull_requests.draft"
-                                        )),
+                                        crate::widgets::fade_text(t!("draft")),
                                         false,
                                         cx,
                                     ),
@@ -1302,10 +1286,7 @@ impl PullRequestsPanel {
                             .track_focus(&menu_focus)
                             .ghost_sm_compact()
                             .icon(IconName::Ellipsis)
-                            .aria_tooltip(crate::tr!(
-                                "pull_requests.actions_for",
-                                number = key.number
-                            ))
+                            .aria_tooltip(t!("actions_for", number = key.number))
                             .when_some(menu_shown, |button, shown| {
                                 button.absolute().right_0().top_0().opacity(shown)
                             })
@@ -1375,10 +1356,7 @@ impl PullRequestsPanel {
                 })
                 .text_color(eye_color),
             )
-            .aria_label(crate::tr!(
-                "pull_requests.stop_watching_number",
-                number = key.number
-            ))
+            .aria_label(t!("stop_watching_number", number = key.number))
             .tooltip(tooltip)
             .on_hover(crate::motion::pointer_hover(cx.listener(
                 move |this, hovered: &bool, _, cx| {
@@ -1547,10 +1525,7 @@ fn snapshot_signals(
                     div()
                         .id("pr-conflict")
                         .child(Icon::new(IconName::GitMergeConflict).text_color(cx.theme().warning))
-                        .with_text_tooltip(crate::tr!(
-                            "pull_requests.conflict",
-                            base = base.clone()
-                        )),
+                        .with_text_tooltip(t!("conflict", base = base.clone())),
                 ),
             ),
         );
@@ -1577,7 +1552,7 @@ pub(crate) fn agent_sees_body(
     let mut body = v_flex()
         .gap_sm(cx)
         .text_token(&cx.theme().tokens.typography.xs)
-        .child(caption(crate::tr_s!("pull_requests.agent_tools")));
+        .child(caption(ts!("agent_tools")));
     let listed: usize = tools.servers.iter().map(|server| server.tools).sum();
     if listed == tools.tools.len() {
         let mut rest = tools.tools.as_slice();
@@ -1589,8 +1564,8 @@ pub(crate) fn agent_sees_body(
                     div()
                         .pt(cx.theme().tokens.spacing.xs)
                         .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.agent_tools_server",
+                        .child(crate::widgets::fade_text(t!(
+                            "agent_tools_server",
                             name = server.name.as_str()
                         ))),
                 )
@@ -1607,20 +1582,14 @@ pub(crate) fn agent_sees_body(
             crate::typography::caption(crate::widgets::fade_text(text), cx)
         };
         let not_attached =
-            crate::motion::shown_if(crate::ss!("{id}-not-attached"), !attached, window, cx).map(
-                |shown| {
-                    shown.fold(caption(
-                        crate::tr_s!("pull_requests.agent_not_attached"),
-                        cx,
-                    ))
-                },
-            );
+            crate::motion::shown_if(crate::ss!("{id}-not-attached"), !attached, window, cx)
+                .map(|shown| shown.fold(caption(ts!("agent_not_attached"), cx)));
         let heading = crate::motion::fold_if(
             crate::ss!("{id}-instructions-caption"),
             !instructions.is_empty(),
             window,
             cx,
-            |_, cx| caption(crate::tr_s!("pull_requests.agent_instructions"), cx),
+            |_, cx| caption(ts!("agent_instructions"), cx),
         );
         let mut seen = std::collections::HashMap::<String, usize>::new();
         let items: Vec<(SharedString, (usize, tcode_protocol::InjectedInstructions))> =
@@ -1645,14 +1614,14 @@ pub(crate) fn agent_sees_body(
                 use tcode_protocol::InjectedChannel;
                 let channel = match &injected.channel {
                     InjectedChannel::Linking(InstructionChannel::SessionAppend) => {
-                        crate::tr_s!("pull_requests.channel_system")
+                        ts!("channel_system")
                     }
                     InjectedChannel::Linking(InstructionChannel::DeveloperContext) => {
-                        crate::tr_s!("pull_requests.channel_developer_context")
+                        ts!("channel_developer_context")
                     }
                     InjectedChannel::Linking(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
-                    ) => crate::tr_s!("pull_requests.channel_per_turn_block"),
+                    ) => ts!("channel_per_turn_block"),
                     InjectedChannel::Collaboration(InstructionChannel::SessionAppend) => {
                         crate::tr_s!("collaborations.channel_system")
                     }
@@ -1663,10 +1632,10 @@ pub(crate) fn agent_sees_body(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
                     ) => crate::tr_s!("collaborations.channel_per_turn_block"),
                     InjectedChannel::McpServer(name) => {
-                        crate::tr_s!("pull_requests.channel_mcp_server", name = name)
+                        ts!("channel_mcp_server", name = name)
                     }
                     InjectedChannel::DeveloperInstructions => {
-                        crate::tr_s!("pull_requests.channel_developer_instructions")
+                        ts!("channel_developer_instructions")
                     }
                 };
                 v_flex()
@@ -1703,7 +1672,7 @@ pub(crate) fn open_agent_sees(
     window.open_dialog(cx, move |dialog, _, _| {
         let view = view.clone();
         dialog
-            .title(crate::tr_s!("pull_requests.agent_sees"))
+            .title(ts!("agent_sees"))
             .content(move |content, _, _| content.child(view.clone()))
     });
 }
@@ -1753,7 +1722,7 @@ impl PullRequestsPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.agent_tools_open;
-        let label = crate::tr_s!("pull_requests.agent_sees");
+        let label = ts!("agent_sees");
         let header = crate::material::accessible_clickable(
             h_flex(),
             "pr-agent-tools",
@@ -1923,7 +1892,7 @@ impl PullRequestsPanel {
                             notice.child(
                                 Button::new(crate::ss!("pr-settings-{host}"))
                                     .ghost_xs()
-                                    .label(crate::tr!("pull_requests.open_settings"))
+                                    .label(t!("open_settings"))
                                     .on_click(|_, window, cx| {
                                         window.dispatch_action(Box::new(OpenSourceControl), cx)
                                     }),
@@ -2011,7 +1980,7 @@ impl PullRequestsPanel {
             Button::new(id)
                 .outline_sm()
                 .icon(IconName::Plus)
-                .label(crate::tr!("pull_requests.link_menu"))
+                .label(t!("link_menu"))
                 .on_click(move |_, window, cx| {
                     if let Some(id) = &session {
                         open_link_dialog(store.clone(), id.clone(), window, cx);
@@ -2022,8 +1991,8 @@ impl PullRequestsPanel {
         let empty_state = |cx: &App| {
             crate::material::empty_state(
                 Icon::new(IconName::GitPullRequest),
-                crate::tr_s!("pull_requests.empty_title"),
-                crate::tr_s!("pull_requests.empty_desc"),
+                ts!("empty_title"),
+                ts!("empty_desc"),
                 cx,
             )
         };
@@ -2093,11 +2062,7 @@ impl PullRequestsPanel {
                     .child(summary)
                     .children(monitoring.map(|(kept, button)| kept.fade(button.xsmall())))
                     .when(!read_only, |footer| {
-                        footer.child(
-                            link_button("link-pr")
-                                .ghost_xs()
-                                .label(crate::tr!("pull_requests.link_short")),
-                        )
+                        footer.child(link_button("link-pr").ghost_xs().label(t!("link_short")))
                     }),
             )
             .into_any_element()
@@ -2115,8 +2080,8 @@ impl PullRequestsPanel {
             .count();
         let mut summary = format!(
             "{} · {}",
-            crate::tr!("pull_requests.summary_open", count = open),
-            crate::tr!("pull_requests.summary_linked", count = count)
+            t!("summary_open", count = open),
+            t!("summary_linked", count = count)
         );
         if let Some(synced) = links
             .iter()
@@ -2125,8 +2090,8 @@ impl PullRequestsPanel {
         {
             summary.push_str(&format!(
                 " · {}",
-                crate::tr!(
-                    "pull_requests.summary_synced",
+                t!(
+                    "summary_synced",
                     ago = crate::time::humanize_ago(
                         self.store.read(cx).host_now_secs(cx).saturating_sub(synced)
                     )
@@ -2256,7 +2221,7 @@ impl LinkDialog {
         }
         let reference = self.input.read(cx).value().to_string();
         if reference.trim().is_empty() {
-            self.error = Some(crate::tr_s!("pull_requests.error_blank"));
+            self.error = Some(ts!("error_blank"));
             cx.notify();
             return;
         }
@@ -2272,28 +2237,24 @@ impl LinkDialog {
                 cx,
             )
         });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.pending = false;
-                match result {
-                    Ok(_) => window.close_dialog(cx),
-                    Err(error) => {
-                        this.error = Some(match error.code.as_str() {
-                            "pull_request_invalid_reference" => {
-                                crate::tr_s!("pull_requests.error_unrecognized")
-                            }
-                            "pull_request_no_repository" => {
-                                crate::tr_s!("pull_requests.error_no_repository")
-                            }
-                            _ => crate::tr_s!("pull_requests.link_failed", reason = error.message),
-                        });
-                        cx.notify();
-                    }
+        cx.spawn_in_then(window, task, |this, result, window, cx| {
+            this.pending = false;
+            match result {
+                Ok(_) => window.close_dialog(cx),
+                Err(error) => {
+                    this.error = Some(match error.code.as_str() {
+                        "pull_request_invalid_reference" => {
+                            ts!("error_unrecognized")
+                        }
+                        "pull_request_no_repository" => {
+                            ts!("error_no_repository")
+                        }
+                        _ => ts!("link_failed", reason = error.message),
+                    });
+                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            }
+        });
     }
 }
 impl Render for LinkDialog {
@@ -2301,9 +2262,9 @@ impl Render for LinkDialog {
         let error = crate::motion::shown("pr-link-error", self.error.clone(), window, cx);
         let description = match self.store.read(cx).github_repository(&self.id, cx) {
             Some(repository) => {
-                crate::tr!("pull_requests.dialog_desc_repo", repository = repository)
+                t!("dialog_desc_repo", repository = repository)
             }
-            None => crate::tr!("pull_requests.dialog_desc_url"),
+            None => t!("dialog_desc_url"),
         };
         v_flex()
             .gap_3()
@@ -2354,9 +2315,7 @@ pub fn open_link_dialog(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder(crate::tr!("pull_requests.dialog_placeholder"))
-    });
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("dialog_placeholder")));
     let dialog = cx.new(|cx| {
         let subscription = cx.subscribe_in(
             &input,
@@ -2379,12 +2338,7 @@ pub fn open_link_dialog(
             _subscription: subscription,
         }
     });
-    window.open_locked_dialog(
-        cx,
-        dialog,
-        |d| d.pending,
-        |_| crate::tr_s!("pull_requests.dialog_title"),
-    );
+    window.open_locked_dialog(cx, dialog, |d| d.pending, |_| ts!("dialog_title"));
     input.update(cx, |input, cx| input.focus(window, cx));
 }
 

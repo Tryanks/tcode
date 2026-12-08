@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 
+use super::{RenderAppearance, view_toggles};
 use crate::highlight::HighlightTheme;
 use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
@@ -45,6 +45,7 @@ use tcode_core::{
     ui::RightTab,
 };
 use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
+crate::tr_scope!("diff.");
 
 const SUBJECT_WIDEST: f32 = 180.;
 
@@ -82,10 +83,10 @@ impl NoContext {
     fn describe(&self) -> String {
         match self {
             Self::Unreadable(reason) => {
-                crate::tr_s!("diff.context_unreadable", reason = reason)
+                ts!("context_unreadable", reason = reason)
             }
-            Self::NotText => crate::tr_s!("diff.context_not_text"),
-            Self::Changed => crate::tr_s!("diff.context_changed"),
+            Self::NotText => ts!("context_not_text"),
+            Self::Changed => ts!("context_changed"),
         }
     }
 }
@@ -162,29 +163,6 @@ struct RenderKey {
     dark: bool,
     ignore_ws: bool,
     show_invisibles: bool,
-}
-
-struct RenderAppearance {
-    theme: Arc<HighlightTheme>,
-    colors: DiffColors,
-    whitespace_style: HighlightStyle,
-}
-
-impl RenderAppearance {
-    fn of(cx: &App) -> Self {
-        let theme = crate::theme::palette(cx.theme().mode, cx);
-        Self {
-            theme: theme.highlight_theme.clone(),
-            colors: DiffColors {
-                added_word_bg: theme.success.opacity(0.30),
-                removed_word_bg: theme.danger.opacity(0.28),
-            },
-            whitespace_style: HighlightStyle {
-                color: Some(theme.muted_foreground),
-                ..Default::default()
-            },
-        }
-    }
 }
 
 struct GitPreview {
@@ -814,11 +792,11 @@ impl DiffPanel {
             let tabs = TabBar::new("right-panel-tabs")
                 .underline()
                 .hairline(false)
-                .aria_label(crate::tr!("diff.panel_tabs"))
+                .aria_label(t!("panel_tabs"))
                 .icon_only(icon_only)
                 .w_full()
                 .item(
-                    TabItem::new("diff-tab", crate::tr_s!("diff.title"))
+                    TabItem::new("diff-tab", ts!("title"))
                         .icon(IconName::File)
                         .selected(active == RightTab::Diff)
                         .on_click(move |_, _, cx| select_diff(RightTab::Diff, cx)),
@@ -862,7 +840,7 @@ impl DiffPanel {
                 .zip(self.session_id.as_deref())
                 .map(|(lead, agent)| {
                     let title = Agents::of(store, lead, cx).title(store, agent);
-                    crate::tr_s!("diff.agent_subject", title = title.as_str())
+                    ts!("agent_subject", title = title.as_str())
                 })
         };
         let subject = self
@@ -961,9 +939,9 @@ impl DiffPanel {
                         IconName::Maximize
                     },
                     if expanded {
-                        crate::tr!("diff.restore_width")
+                        t!("restore_width")
                     } else {
-                        crate::tr!("diff.expand_width")
+                        t!("expand_width")
                     },
                     false,
                 )
@@ -976,19 +954,14 @@ impl DiffPanel {
                 }),
             )
             .child(
-                material::toolbar_icon_button(
-                    "diff-close",
-                    IconName::Close,
-                    crate::tr!("diff.close"),
-                    false,
-                )
-                .dbg("diff-close")
-                .flex_none()
-                .on_click(move |_, _, cx| {
-                    store_close.update(cx, |store, cx| {
-                        store.close_right_panel_for(session_close.as_deref(), cx);
-                    });
-                }),
+                material::toolbar_icon_button("diff-close", IconName::Close, t!("close"), false)
+                    .dbg("diff-close")
+                    .flex_none()
+                    .on_click(move |_, _, cx| {
+                        store_close.update(cx, |store, cx| {
+                            store.close_right_panel_for(session_close.as_deref(), cx);
+                        });
+                    }),
             )
             .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
             .into_any_element()
@@ -1026,9 +999,8 @@ impl DiffPanel {
     }
 
     fn start_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.comment_input = Some(cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!("diff.comment_placeholder"))
-        }));
+        self.comment_input =
+            Some(cx.new(|cx| InputState::new(window, cx).placeholder(t!("comment_placeholder"))));
         self.remeasure_lists();
         cx.notify();
     }
@@ -1093,11 +1065,11 @@ impl DiffPanel {
             .collect();
         let label = match selected_scope {
             Some(DiffScope::Turn(turn)) => {
-                crate::tr_s!("diff.turn", count = self.turn_number(&session, turn, cx))
+                ts!("turn", count = self.turn_number(&session, turn, cx))
             }
-            Some(DiffScope::WorkingTree) => crate::tr_s!("diff.working_tree"),
-            Some(DiffScope::Branch) => crate::tr_s!("diff.branch_changes"),
-            None => crate::tr_s!("diff.no_changes"),
+            Some(DiffScope::WorkingTree) => ts!("working_tree"),
+            Some(DiffScope::Branch) => ts!("branch_changes"),
+            None => ts!("no_changes"),
         };
         let muted = cx.theme().muted_foreground;
         let panel = cx.entity();
@@ -1188,7 +1160,7 @@ impl DiffPanel {
                     v_flex()
                         .id("diff-turn-list")
                         .role(Role::Menu)
-                        .aria_label(crate::tr!("diff.scope_menu"))
+                        .aria_label(t!("scope_menu"))
                         .min_w(px(190.))
                         .max_h(px(320.))
                         .pt_1()
@@ -1201,13 +1173,13 @@ impl DiffPanel {
                         .gap_0p5()
                         .child(scope_row(
                             "diff-scope-working",
-                            crate::tr!("diff.working_tree").into(),
+                            t!("working_tree").into(),
                             DiffScope::WorkingTree,
                             cx,
                         ))
                         .child(scope_row(
                             "diff-scope-branch",
-                            crate::tr!("diff.branch_changes").into(),
+                            t!("branch_changes").into(),
                             DiffScope::Branch,
                             cx,
                         ))
@@ -1218,7 +1190,7 @@ impl DiffPanel {
                                 .pt_2()
                                 .pb_1()
                                 .text_caption(cx)
-                                .child(crate::widgets::fade_text(crate::tr!("diff.turns"))),
+                                .child(crate::widgets::fade_text(t!("turns"))),
                         )
                         .children(turn_rows)
                 });
@@ -1271,7 +1243,7 @@ impl DiffPanel {
                     div()
                         .id("diff-base-list")
                         .role(Role::Menu)
-                        .aria_label(crate::tr!("diff.base_branches"))
+                        .aria_label(t!("base_branches"))
                         .child(
                             crate::scroll::VirtualList::uniform(
                                 "diff-base-items",
@@ -1327,41 +1299,24 @@ impl DiffPanel {
         let store = self.workspace_store.read(cx);
         let wrap_on = store.diff_word_wrap_for(self.session_id.as_deref());
         let split_on = store.diff_split_for(self.session_id.as_deref());
-        let options = [
-            (
+        let options = view_toggles(
+            [
                 DiffViewOption::Split,
-                "diff-view-split",
-                IconName::PanelLeft,
-                split_on,
-                if split_on {
-                    crate::tr!("diff.unified_view")
-                } else {
-                    crate::tr!("diff.split_view")
-                }
-                .into_owned(),
-            ),
-            (
                 DiffViewOption::Wrap,
-                "diff-wrap",
-                IconName::Menu,
-                wrap_on,
-                crate::tr_s!("diff.toggle_wrap"),
-            ),
-            (
                 DiffViewOption::Whitespace,
-                "diff-whitespace",
-                IconName::Eye,
-                self.ignore_ws,
-                crate::tr_s!("diff.toggle_whitespace"),
-            ),
-            (
                 DiffViewOption::Invisibles,
+            ],
+            [
+                "diff-view-split",
+                "diff-wrap",
+                "diff-whitespace",
                 "diff-invisibles",
-                IconName::CaseSensitive,
-                self.show_invisibles,
-                crate::tr_s!("diff.toggle_invisibles"),
-            ),
-        ];
+            ],
+            split_on,
+            wrap_on,
+            self.ignore_ws,
+            self.show_invisibles,
+        );
         let mut toolbar =
             material::bar("diff-toolbar", material::Bar::Toolbar, compact, cx).child(selector);
         if compact {
@@ -1506,10 +1461,7 @@ impl DiffPanel {
         };
         let mut layers = Vec::new();
         if fade.shows(0) {
-            layers.push((
-                0,
-                column(self.render_status(crate::tr_s!("diff.loading"), cx)),
-            ));
+            layers.push((0, column(self.render_status(ts!("loading"), cx))));
         }
         if !loading {
             layers.push((1, column(self.render_loaded(window, cx))));
@@ -1520,7 +1472,7 @@ impl DiffPanel {
     fn render_loaded(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(cache) = self.cache.as_ref() else {
             if self.loading_key.is_some() || self.render_loading_key.is_some() {
-                return self.render_status(crate::tr_s!("diff.loading"), cx);
+                return self.render_status(ts!("loading"), cx);
             }
             return self.render_empty(cx);
         };
@@ -1552,7 +1504,7 @@ impl DiffPanel {
             .filter(|preview| preview.session == cache.session && preview.scope == cache.scope);
         let truncated = preview
             .is_some_and(|preview| preview.result.truncated)
-            .then(|| crate::tr_s!("diff.truncated"));
+            .then(|| ts!("truncated"));
         let error = preview.and_then(|preview| preview.result.error.clone());
         let partial = match cache.scope {
             DiffScope::Turn(turn) => self
@@ -1567,7 +1519,7 @@ impl DiffPanel {
                 .unwrap_or_default(),
             DiffScope::WorkingTree | DiffScope::Branch => false,
         }
-        .then(|| crate::tr_s!("diff.turn_partial"));
+        .then(|| ts!("turn_partial"));
         for (id, notice) in [
             ("diff-turn-partial", partial),
             ("diff-truncated", truncated),
@@ -1655,7 +1607,7 @@ impl DiffPanel {
                             h_flex().justify_end().child(
                                 Button::new("diff-submit-comment")
                                     .primary_sm()
-                                    .label(crate::tr!("diff.submit_comment"))
+                                    .label(t!("submit_comment"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_comment(cx);
                                     })),
@@ -1666,7 +1618,7 @@ impl DiffPanel {
             } else {
                 rows.push(super::list::selection_row(
                     "diff-add-comment",
-                    crate::tr!("diff.add_comment").into(),
+                    t!("add_comment").into(),
                     None,
                     cx.listener(|this, _, window, cx| {
                         this.start_comment(window, cx);
@@ -1689,7 +1641,7 @@ impl DiffPanel {
                 div()
                     .text_body(self.compact(cx), cx)
                     .muted_fg(cx)
-                    .child(crate::tr!("diff.empty")),
+                    .child(t!("empty")),
             )
             .into_any_element()
     }
@@ -1734,7 +1686,7 @@ fn turn_row(
     let session = session.to_string();
     let popover = popover.clone();
     let number = panel.read(cx).turn_number(&session, turn, cx);
-    let label: gpui::SharedString = crate::tr!("diff.turn", count = number).into();
+    let label: gpui::SharedString = t!("turn", count = number).into();
     menu_row(
         ("diff-turn-item", turn).into(),
         label.clone(),
@@ -1768,7 +1720,7 @@ fn base_row(
     let chosen = branch.to_string();
     menu_row(
         ("diff-base-item", index).into(),
-        crate::tr_s!("diff.base_branch", branch = branch).into(),
+        ts!("base_branch", branch = branch).into(),
         selected,
         compact,
         cx,
@@ -1845,10 +1797,7 @@ impl DiffListHost for DiffPanel {
     }
 
     fn review_comment_menu(&self, _cx: &App) -> Option<(bool, gpui::SharedString)> {
-        Some((
-            self.comment_input.is_none(),
-            crate::tr!("diff.add_comment").into(),
-        ))
+        Some((self.comment_input.is_none(), t!("add_comment").into()))
     }
 }
 

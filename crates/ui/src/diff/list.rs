@@ -27,6 +27,7 @@ use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_colum
 use super::parse::RowKind;
 use super::rows::{DisplayRow as DiffListItem, expand, project_file};
 use crate::motion::list_rows::{Arrival, Attach, Glide, ListRows, RowGlide, changes};
+crate::tr_scope!("diff.");
 
 crate::actions!(tcode_diff @copy => pub(crate) enum DiffSelectionMenu { CopyLines, AddComment });
 
@@ -478,9 +479,9 @@ pub(crate) trait DiffListHost: Sized + 'static {
             .and_then(|list| list.files.get(file))
             .and_then(|file| file.notice);
         let message = match notice {
-            Some(FileNotice::Binary) => crate::tr!("diff.binary"),
-            Some(FileNotice::Empty) => crate::tr!("diff.empty_file"),
-            _ => crate::tr!("diff.no_text"),
+            Some(FileNotice::Binary) => t!("binary"),
+            Some(FileNotice::Empty) => t!("empty_file"),
+            _ => t!("no_text"),
         };
         render_notice(message.into_owned(), cx).into_any_element()
     }
@@ -1091,10 +1092,10 @@ fn render_file_header<H: DiffListHost>(
     let (kind, added, removed) = (file.kind, file.added, file.removed);
     let muted = cx.theme().muted_foreground;
     let kind_label = match kind {
-        FileChangeKind::Create => Some((crate::tr!("diff.created"), cx.theme().success_foreground)),
-        FileChangeKind::Delete => Some((crate::tr!("diff.deleted"), cx.theme().danger_foreground)),
-        FileChangeKind::Rename => Some((crate::tr!("diff.renamed"), cx.theme().info_foreground)),
-        FileChangeKind::Changed => Some((crate::tr!("diff.changed"), muted)),
+        FileChangeKind::Create => Some((t!("created"), cx.theme().success_foreground)),
+        FileChangeKind::Delete => Some((t!("deleted"), cx.theme().danger_foreground)),
+        FileChangeKind::Rename => Some((t!("renamed"), cx.theme().info_foreground)),
+        FileChangeKind::Changed => Some((t!("changed"), muted)),
         FileChangeKind::Modify => None,
     };
     let (viewport_width, scrolled) = host.diff_list().map_or((px(0.), px(0.)), |list| {
@@ -1143,22 +1144,11 @@ fn render_file_header<H: DiffListHost>(
         })
         .children(host.header_note(file_index, cx))
         .spacer()
-        .children(added.zip(removed).map(|(added, removed)| {
-            h_flex()
-                .flex_none()
-                .gap_2()
-                .text_meta_mono(false, cx)
-                .child(
-                    div()
-                        .text_color(cx.theme().success)
-                        .child(format!("+{added}")),
-                )
-                .child(
-                    div()
-                        .text_color(cx.theme().danger)
-                        .child(format!("-{removed}")),
-                )
-        }))
+        .children(
+            added
+                .zip(removed)
+                .map(|(added, removed)| super::line_stats(added, removed, false, false, cx)),
+        )
         .children(host.header_trailing(file_index, cx))
         .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
         .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
@@ -1181,7 +1171,7 @@ fn render_gap<H: DiffListHost>(
         .bg(cx.theme().muted)
         .text_secondary(false, cx)
         .font_family(cx.theme().font_family.clone());
-    let label = crate::tr!("diff.unmodified_lines", count = count);
+    let label = t!("unmodified_lines", count = count);
     match host.gap_state(file_index, expandable) {
         GapState::Expandable => {}
         GapState::Loading => {
@@ -1218,7 +1208,7 @@ fn render_gap<H: DiffListHost>(
             Button::new(format!("diff-gap-up-{file_index}-{start}"))
                 .ghost_sm_compact()
                 .icon(IconName::ChevronUp)
-                .tooltip(crate::tr!("diff.expand_gap_up"))
+                .tooltip(t!("expand_gap_up"))
                 .on_click(cx.listener(move |host, _, _, cx| {
                     host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
                 })),
@@ -1227,7 +1217,7 @@ fn render_gap<H: DiffListHost>(
             Button::new(format!("diff-gap-all-{file_index}-{start}"))
                 .ghost_sm_compact()
                 .label(label)
-                .tooltip(crate::tr!("diff.expand_gap_all"))
+                .tooltip(t!("expand_gap_all"))
                 .on_click(cx.listener(move |host, _, _, cx| {
                     host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
                 })),
@@ -1236,7 +1226,7 @@ fn render_gap<H: DiffListHost>(
             Button::new(format!("diff-gap-down-{file_index}-{start}"))
                 .ghost_sm_compact()
                 .icon(IconName::ChevronDown)
-                .tooltip(crate::tr!("diff.expand_gap_down"))
+                .tooltip(t!("expand_gap_down"))
                 .on_click(cx.listener(move |host, _, _, cx| {
                     host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
                 })),
@@ -1390,9 +1380,9 @@ fn render_code_row<H: DiffListHost>(
     cell.child(code)
         .context_menu(move |menu, _, _| {
             let menu = menu
-                .menu(crate::tr_s!("diff.copy_line"), CopyText(line.clone()))
+                .menu(ts!("copy_line"), CopyText(line.clone()))
                 .menu_with_enable(
-                    crate::tr_s!("diff.copy_selected_lines"),
+                    ts!("copy_selected_lines"),
                     DiffSelectionMenu::CopyLines,
                     selected_here,
                 );

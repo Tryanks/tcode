@@ -1,5 +1,3 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::BTreeMap;
@@ -7,7 +5,7 @@ use std::collections::BTreeMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Window, div, prelude::FluentBuilder as _, px,
+    Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_protocol::{
@@ -18,11 +16,10 @@ use tcode_protocol::{
 
 use super::compose::{Sheet, Write};
 use super::detail::{PullRequestView, reason};
+use crate::dsl::ui_prelude::*;
 use crate::{
     icon::{Icon, IconName},
     material,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
     widgets::{
         Popover,
         button::Button,
@@ -31,6 +28,7 @@ use crate::{
         spinner::Spinner,
     },
 };
+crate::tr_scope!("pull_requests.");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickerKind {
@@ -333,32 +331,19 @@ impl PullRequestView {
             .reviewers
             .iter()
             .map(|state| {
-                let (icon, color, word) = match state.verdict {
-                    Some(PullRequestReviewState::Approved) => (
-                        IconName::BadgeCheck,
-                        cx.theme().success,
-                        "pull_requests.meta.state_approved",
-                    ),
-                    Some(PullRequestReviewState::ChangesRequested) => (
-                        IconName::MessageSquareWarning,
-                        cx.theme().danger,
-                        "pull_requests.meta.state_changes_requested",
-                    ),
-                    Some(_) => (
-                        IconName::MessageSquare,
-                        muted,
-                        "pull_requests.meta.state_commented",
-                    ),
-                    None => (
-                        IconName::CircleDot,
-                        muted,
-                        "pull_requests.meta.state_requested",
-                    ),
+                let (icon, color) = super::review_verdict_icon(state.verdict, muted, cx);
+                let word = match state.verdict {
+                    Some(PullRequestReviewState::Approved) => "pull_requests.meta.state_approved",
+                    Some(PullRequestReviewState::ChangesRequested) => {
+                        "pull_requests.meta.state_changes_requested"
+                    }
+                    Some(_) => "pull_requests.meta.state_commented",
+                    None => "pull_requests.meta.state_requested",
                 };
                 let team = state.reviewer.kind == PullRequestReviewerKind::Team;
                 let name = state.reviewer.login.clone();
-                let tooltip = crate::tr_s!(
-                    "pull_requests.meta.reviewer_state",
+                let tooltip = ts!(
+                    "meta.reviewer_state",
                     login = name.clone(),
                     state = crate::tr!(word).into_owned()
                 );
@@ -490,14 +475,9 @@ impl PullRequestView {
                     }
                 }
             })
-            .trigger(
-                Button::new(id)
-                    .ghost_xs()
-                    .label(crate::tr!("pull_requests.meta.edit"))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)),
-                    ),
-            );
+            .trigger(Button::new(id).ghost_xs().label(t!("meta.edit")).on_click(
+                cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)),
+            ));
         let popover = if self.compact(cx) {
             popover.bottom_sheet(title)
         } else {
@@ -541,10 +521,7 @@ impl PullRequestView {
                 .py_2()
                 .text_secondary(compact, cx)
                 .text_color(cx.theme().warning)
-                .child(crate::tr!(
-                    "pull_requests.meta.read_failed",
-                    reason = reason(error)
-                ))
+                .child(t!("meta.read_failed", reason = reason(error)))
                 .into_any_element(),
             (None, None) => loading_line(row_height, compact, cx).into_any_element(),
             (Some(rows), None) if rows.is_empty() => material::empty_row(
@@ -681,7 +658,7 @@ impl PullRequestView {
                         Button::new("pr-picker-cancel")
                             .ghost_xs()
                             .disabled(applying)
-                            .label(crate::tr!("pull_requests.meta.cancel"))
+                            .label(t!("meta.cancel"))
                             .on_click(move |_, _, cx| {
                                 cancel_view.update(cx, |view, cx| view.close_picker(cx))
                             }),
@@ -692,10 +669,10 @@ impl PullRequestView {
                             .loading(applying)
                             .disabled(changes == 0)
                             .label(match changes {
-                                0 => crate::tr_s!("pull_requests.meta.apply"),
-                                1 => crate::tr_s!("pull_requests.meta.apply_count_one"),
+                                0 => ts!("meta.apply"),
+                                1 => ts!("meta.apply_count_one"),
                                 _ => {
-                                    crate::tr_s!("pull_requests.meta.apply_count", count = changes)
+                                    ts!("meta.apply_count", count = changes)
                                 }
                             })
                             .on_click(move |_, window, cx| {
@@ -749,7 +726,5 @@ fn loading_line(height: gpui::Pixels, compact: bool, cx: &App) -> gpui::Div {
         .items_center()
         .text_secondary(compact, cx)
         .child(Spinner::new())
-        .child(crate::widgets::fade_text(crate::tr!(
-            "pull_requests.meta.loading"
-        )))
+        .child(crate::widgets::fade_text(t!("meta.loading")))
 }

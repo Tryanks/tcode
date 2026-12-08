@@ -1,9 +1,7 @@
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div, prelude::FluentBuilder as _, px,
+    Task, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::{
@@ -19,13 +17,12 @@ use tcode_protocol::{
 
 use super::compose::{EditorSpec, LineAnchor, Sheet, Slot, Write};
 use super::detail::PullRequestView;
+use crate::dsl::ui_prelude::*;
 use crate::{
     icon::{Icon, IconName},
     markdown::MarkdownView,
     material,
-    overlay::{Notification, OverlayExt as _},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
+    overlay::Notification,
     widgets::{
         Popover,
         button::Button,
@@ -33,6 +30,7 @@ use crate::{
         input::{InputEvent, Textarea, TextareaState},
     },
 };
+crate::tr_scope!("pull_requests.");
 
 #[derive(Default)]
 pub(super) struct ReviewSheet {
@@ -42,22 +40,15 @@ pub(super) struct ReviewSheet {
     stale: Option<String>,
 }
 
-fn short(revision: &str) -> String {
-    revision.chars().take(7).collect()
-}
-
 fn lines_label(start: u32, end: u32, side: ReviewSide) -> String {
     let lines = if start == end {
-        crate::tr!("pull_requests.conversation.line", line = end)
+        t!("conversation.line", line = end)
     } else {
-        crate::tr!("pull_requests.conversation.lines", start = start, end = end)
+        t!("conversation.lines", start = start, end = end)
     }
     .into_owned();
     match side {
-        ReviewSide::Old => format!(
-            "{lines} {}",
-            crate::tr!("pull_requests.conversation.base_side")
-        ),
+        ReviewSide::Old => format!("{lines} {}", t!("conversation.base_side")),
         ReviewSide::New => lines,
     }
 }
@@ -100,7 +91,7 @@ impl PullRequestView {
     fn line_comment_blocked(&self, cx: &App) -> Option<SharedString> {
         self.draft(cx)
             .and_then(|draft| self.stale_head(&draft))
-            .map(|_| crate::tr!("pull_requests.review.move_first").into())
+            .map(|_| t!("review.move_first").into())
     }
 
     pub(super) fn line_comment_menu(&self, cx: &App) -> Option<(bool, SharedString)> {
@@ -110,7 +101,7 @@ impl PullRequestView {
                 .is_some_and(|writes| writes.editors.contains_key(&Slot::Line));
             (
                 !open && self.line_comment_blocked(cx).is_none(),
-                crate::tr!("pull_requests.review.add_review_comment").into(),
+                t!("review.add_review_comment").into(),
             )
         })
     }
@@ -140,7 +131,7 @@ impl PullRequestView {
         self.close_editor(&Slot::Line, cx);
         self.open_editor(
             Slot::Line,
-            crate::tr!("pull_requests.review.line_placeholder").into(),
+            t!("review.line_placeholder").into(),
             String::new(),
             None,
             window,
@@ -194,12 +185,12 @@ impl PullRequestView {
                 let context = if anchor.start_line == anchor.end_line {
                     format!(
                         "{} · {}",
-                        crate::tr!("pull_requests.conversation.line", line = anchor.end_line),
+                        t!("conversation.line", line = anchor.end_line),
                         anchor.path
                     )
                 } else {
-                    crate::tr_s!(
-                        "pull_requests.review.line_context",
+                    ts!(
+                        "review.line_context",
                         start = anchor.start_line,
                         end = anchor.end_line,
                         path = anchor.path.clone()
@@ -207,19 +198,16 @@ impl PullRequestView {
                 };
                 let spec = EditorSpec {
                     context: Some(context),
-                    submit: crate::tr!("pull_requests.review.add_to_review").into(),
-                    aria: crate::tr!("pull_requests.review.line_placeholder").into(),
+                    submit: t!("review.add_to_review").into(),
+                    aria: t!("review.line_placeholder").into(),
                     cancel: true,
                 };
                 let element = if self.compact(cx) {
-                    let title: SharedString = crate::tr!(
-                        "pull_requests.review.line_sheet",
-                        path = anchor.path.clone()
-                    )
-                    .into();
+                    let title: SharedString =
+                        t!("review.line_sheet", path = anchor.path.clone()).into();
                     self.editor_sheet(
                         Slot::Line,
-                        crate::tr!("pull_requests.review.add_review_comment").into(),
+                        t!("review.add_review_comment").into(),
                         title,
                         spec,
                         |this, window, cx| this.start_line_comment(window, cx),
@@ -249,7 +237,7 @@ impl PullRequestView {
                 if selected && self.can_review(cx) {
                     rows.push(crate::diff::list::selection_row(
                         "pr-add-review-comment",
-                        crate::tr!("pull_requests.review.add_review_comment").into(),
+                        t!("review.add_review_comment").into(),
                         self.line_comment_blocked(cx),
                         cx.listener(|this, _, window, cx| this.start_line_comment(window, cx)),
                         cx,
@@ -277,8 +265,8 @@ impl PullRequestView {
                 &slot,
                 EditorSpec {
                     context: None,
-                    submit: crate::tr!("pull_requests.compose.save").into(),
-                    aria: crate::tr!("pull_requests.review.edit_pending").into(),
+                    submit: t!("compose.save").into(),
+                    aria: t!("review.edit_pending").into(),
                     cancel: true,
                 },
                 cx,
@@ -296,8 +284,8 @@ impl PullRequestView {
         };
         let text = comment.body.clone();
         let removed = comment.clone();
-        let label = crate::tr_s!(
-            "pull_requests.review.pending_label",
+        let label = ts!(
+            "review.pending_label",
             path = comment.path.clone(),
             line = comment.end_line
         );
@@ -325,7 +313,7 @@ impl PullRequestView {
                     .items_center()
                     .text_secondary(compact, cx)
                     .child(material::semantic_chip(
-                        crate::tr!("pull_requests.review.pending"),
+                        t!("review.pending"),
                         cx.theme().info.opacity(0.1),
                         cx.theme().info,
                         cx,
@@ -341,13 +329,13 @@ impl PullRequestView {
                             super::detail::icon_action(
                                 crate::ss!("pr-pending-edit-{id}"),
                                 IconName::Pencil,
-                                crate::tr!("pull_requests.review.edit_pending"),
+                                t!("review.edit_pending"),
                             )
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
                                     this.open_editor(
                                         Slot::Pending(id),
-                                        crate::tr!("pull_requests.review.line_placeholder").into(),
+                                        t!("review.line_placeholder").into(),
                                         text.clone(),
                                         None,
                                         window,
@@ -361,7 +349,7 @@ impl PullRequestView {
                         super::detail::icon_action(
                             crate::ss!("pr-pending-remove-{id}"),
                             IconName::Trash,
-                            crate::tr!("pull_requests.review.remove_pending"),
+                            t!("review.remove_pending"),
                         )
                         .on_click(cx.listener(
                             move |this, _, window, cx| this.remove_pending(&removed, window, cx),
@@ -399,7 +387,7 @@ impl PullRequestView {
                 if result.is_err() {
                     return;
                 }
-                let note = Notification::info(crate::tr!("pull_requests.review.removed_toast"));
+                let note = Notification::info(t!("review.removed_toast"));
                 let Some(restore) = restore else {
                     window.push_notification(note, cx);
                     return;
@@ -411,7 +399,7 @@ impl PullRequestView {
                         let restore = restore.clone();
                         Button::new("pr-pending-undo")
                             .ghost_xs()
-                            .label(crate::tr!("pull_requests.review.undo"))
+                            .label(t!("review.undo"))
                             .on_click(move |_, window, cx| {
                                 view.update(cx, |view, cx| {
                                     view.edit_draft(restore.clone(), window, cx, |_, _, _, _| {})
@@ -450,7 +438,7 @@ impl PullRequestView {
             .text_secondary(false, cx)
             .fg(cx)
             .child(material::semantic_chip(
-                crate::tr!("pull_requests.review.pending"),
+                t!("review.pending"),
                 cx.theme().info.opacity(0.1),
                 cx.theme().info,
                 cx,
@@ -462,14 +450,17 @@ impl PullRequestView {
             cx,
         )
         .when(!comment.placed, |row| {
-            row.child(div().flex_none().text_color(cx.theme().warning).child(
-                crate::widgets::fade_text(crate::tr!("pull_requests.review.line_changed")),
-            ))
+            row.child(
+                div()
+                    .flex_none()
+                    .text_color(cx.theme().warning)
+                    .child(crate::widgets::fade_text(t!("review.line_changed"))),
+            )
             .child(
                 super::detail::icon_action(
                     crate::ss!("pr-pending-copy-{id}"),
                     IconName::Copy,
-                    crate::tr!("pull_requests.conversation.copy_text"),
+                    t!("conversation.copy_text"),
                 )
                 .on_click({
                     let text = comment.body.clone();
@@ -483,7 +474,7 @@ impl PullRequestView {
             super::detail::icon_action(
                 crate::ss!("pr-pending-off-remove-{id}"),
                 IconName::Trash,
-                crate::tr!("pull_requests.review.remove_pending"),
+                t!("review.remove_pending"),
             )
             .on_click(
                 cx.listener(move |this, _, window, cx| this.remove_pending(&removed, window, cx)),
@@ -524,13 +515,10 @@ impl PullRequestView {
             Button::new("pr-review-entry")
                 .ghost_sm()
                 .icon(IconName::MessageSquare)
-                .label(crate::tr!("pull_requests.review.entry"))
+                .label(t!("review.entry"))
                 .disabled(merged)
                 .when(merged, |button| {
-                    button.tooltip(crate::tr!(
-                        "pull_requests.review.merged_disabled",
-                        pr = self.noun(cx).pr
-                    ))
+                    button.tooltip(t!("review.merged_disabled", pr = self.noun(cx).pr))
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.open_review(window, cx)))
         });
@@ -558,23 +546,23 @@ impl PullRequestView {
         let kept = crate::motion::shown(id("shown"), shown, window, cx)?;
         let (count, stale) = kept.value;
         let summary = if count == 1 {
-            crate::tr_s!("pull_requests.review.bar_one")
+            ts!("review.bar_one")
         } else if count == 0 {
-            crate::tr_s!("pull_requests.review.bar_summary_only")
+            ts!("review.bar_summary_only")
         } else {
-            crate::tr_s!("pull_requests.review.bar", count = count)
+            ts!("review.bar", count = count)
         };
         let summary = crate::motion::cross_fade_text(id("summary"), summary, window, cx);
         let stale = crate::motion::shown_if(id("stale"), stale, window, cx);
         let finish = Button::new("pr-review-finish")
             .primary_xs()
-            .label(crate::tr!("pull_requests.review.finish"))
+            .label(t!("review.finish"))
             .on_click(cx.listener(|this, _, window, cx| this.open_review(window, cx)));
         let bar = material::bar_divider_below(
             material::bar("pr-review-bar", material::Bar::Toolbar, compact, cx),
             cx,
         )
-        .aria_label(crate::tr!("pull_requests.review.bar_label", count = count))
+        .aria_label(t!("review.bar_label", count = count))
         .items_center()
         .bg(cx.theme().muted)
         .text_secondary(compact, cx)
@@ -589,9 +577,7 @@ impl PullRequestView {
                         .items_center()
                         .text_color(cx.theme().warning)
                         .child(Icon::new(IconName::TriangleAlert))
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.review.head_changed"
-                        ))),
+                        .child(crate::widgets::fade_text(t!("review.head_changed"))),
                 ),
             )
         })
@@ -600,7 +586,7 @@ impl PullRequestView {
             bar.child(
                 Button::new("pr-review-discard")
                     .ghost_xs()
-                    .label(crate::tr!("pull_requests.review.discard"))
+                    .label(t!("review.discard"))
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_discard(window, cx))),
             )
         })
@@ -636,19 +622,9 @@ impl PullRequestView {
                     })
                 }
             });
-        let popover = match trigger {
-            Some(trigger) => popover.trigger(trigger),
-            None => popover,
-        };
-        let popover = if compact {
-            popover.bottom_sheet(crate::tr!(
-                "pull_requests.review.sheet_title",
-                number = number
-            ))
-        } else {
-            popover
-        };
         popover
+            .trigger_opt(trigger)
+            .bottom_sheet_if(compact, t!("review.sheet_title", number = number))
             .content(move |_, _, cx| Self::review_sheet(&view, cx))
             .into_any_element()
     }
@@ -662,7 +638,7 @@ impl PullRequestView {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(4, 10)
-                .placeholder(crate::tr!("pull_requests.review.summary_placeholder"))
+                .placeholder(t!("review.summary_placeholder"))
         });
         if !body.is_empty() {
             input.update(cx, |input, cx| input.set_value(body, window, cx));
@@ -845,13 +821,9 @@ impl PullRequestView {
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("pull_requests.review.discard_title"),
-                crate::tr!(
-                    "pull_requests.review.discard_desc",
-                    count = count,
-                    host_name = host_name
-                ),
-                crate::tr!("pull_requests.review.discard_confirm"),
+                t!("review.discard_title"),
+                t!("review.discard_desc", count = count, host_name = host_name),
+                t!("review.discard_confirm"),
                 move |window, cx| {
                     view.update(cx, |view, cx| {
                         if let Some(writes) = view.writes_mut() {
@@ -869,7 +841,7 @@ impl PullRequestView {
                 },
             )
             .danger()
-            .cancel_text(crate::tr!("pull_requests.compose.cancel")),
+            .cancel_text(t!("compose.cancel")),
         );
     }
 
@@ -967,7 +939,7 @@ impl PullRequestView {
                 Button::new("pr-review-move")
                     .outline_xs()
                     .loading(moving)
-                    .label(crate::tr!("pull_requests.review.move_to_head"))
+                    .label(t!("review.move_to_head"))
                     .on_click(move |_, window, cx| {
                         move_view.update(cx, |view, cx| view.move_to_head(window, cx))
                     })
@@ -980,14 +952,11 @@ impl PullRequestView {
                 );
             }
             notice(
-                Some(crate::tr_s!(
-                    "pull_requests.review.stale_title",
-                    number = number.clone()
-                )),
-                crate::tr_s!(
-                    "pull_requests.review.stale_body",
-                    old = short(&old),
-                    new = short(&new)
+                Some(ts!("review.stale_title", number = number.clone())),
+                ts!(
+                    "review.stale_body",
+                    old = super::short(&old),
+                    new = super::short(&new)
                 ),
                 actions,
                 cx,
@@ -997,11 +966,11 @@ impl PullRequestView {
             let refresh_view = view.clone();
             notice(
                 None,
-                crate::tr_s!("pull_requests.review.uncertain_notice"),
+                ts!("review.uncertain_notice"),
                 vec![
                     Button::new("pr-review-refresh")
                         .ghost_xs()
-                        .label(crate::tr!("pull_requests.review.refresh"))
+                        .label(t!("review.refresh"))
                         .on_click(move |_, window, cx| {
                             refresh_view.update(cx, |view, cx| view.refresh(window, cx))
                         })
@@ -1022,10 +991,7 @@ impl PullRequestView {
             .font_family(cx.theme().font_family.clone())
             .when(!compact, |sheet| {
                 sheet.child(crate::typography::title(
-                    crate::widgets::fade_text(crate::tr!(
-                        "pull_requests.review.sheet_title",
-                        number = number.clone()
-                    )),
+                    crate::widgets::fade_text(t!("review.sheet_title", number = number.clone())),
                     cx,
                 ))
             })
@@ -1038,14 +1004,14 @@ impl PullRequestView {
                         .items_center()
                         .text_secondary(compact, cx)
                         .child(crate::widgets::fade_text(if comments == 1 {
-                            crate::tr_s!("pull_requests.review.pending_count_one")
+                            ts!("review.pending_count_one")
                         } else {
-                            crate::tr_s!("pull_requests.review.pending_count", count = comments)
+                            ts!("review.pending_count", count = comments)
                         }))
                         .child(
                             Button::new("pr-review-show")
                                 .ghost_xs()
-                                .label(crate::tr!("pull_requests.review.show"))
+                                .label(t!("review.show"))
                                 .on_click(move |_, _, cx| {
                                     show_view.update(cx, |view, cx| {
                                         if let Some(page) = view.page_mut() {
@@ -1059,9 +1025,9 @@ impl PullRequestView {
                         ),
                 )
             })
-            .children(summary.map(|input| {
-                Textarea::new(&input).aria_label(crate::tr!("pull_requests.review.summary_label"))
-            }))
+            .children(
+                summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))),
+            )
             .child(
                 ChoiceGroup::new("pr-verdict")
                     .compact(compact)
@@ -1078,9 +1044,9 @@ impl PullRequestView {
                         .text_secondary(compact, cx)
                         .text_color(cx.theme().warning)
                         .child(if unplaced == 1 {
-                            crate::tr_s!("pull_requests.review.unplaced_one")
+                            ts!("review.unplaced_one")
                         } else {
-                            crate::tr_s!("pull_requests.review.unplaced", count = unplaced)
+                            ts!("review.unplaced", count = unplaced)
                         }),
                 )
             })
@@ -1092,7 +1058,7 @@ impl PullRequestView {
                         footer.child(
                             Button::new("pr-review-sheet-discard")
                                 .ghost_xs()
-                                .label(crate::tr!("pull_requests.review.discard"))
+                                .label(t!("review.discard"))
                                 .on_click(move |_, window, cx| {
                                     discard_view
                                         .update(cx, |view, cx| view.confirm_discard(window, cx))
@@ -1106,9 +1072,9 @@ impl PullRequestView {
                             .loading(busy)
                             .disabled(!submittable)
                             .label(if busy {
-                                crate::tr!("pull_requests.review.submitting")
+                                t!("review.submitting")
                             } else {
-                                crate::tr!("pull_requests.review.submit")
+                                t!("review.submit")
                             })
                             .on_click(move |_, window, cx| {
                                 submit_view.update(cx, |view, cx| view.submit_review(window, cx))
@@ -1126,14 +1092,14 @@ impl PullRequestView {
                 .items_center()
                 .text_secondary(self.compact(cx), cx)
                 .child(Icon::new(IconName::MessageSquare))
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "pull_requests.review.pending_line",
+                .child(crate::widgets::fade_text(t!(
+                    "review.pending_line",
                     count = count
                 )))
                 .child(
                     Button::new("pr-review-line-finish")
                         .ghost_xs()
-                        .label(crate::tr!("pull_requests.review.finish"))
+                        .label(t!("review.finish"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             if let Some(page) = this.page_mut() {
                                 page.tab = Some(super::detail::Tab::Files);
