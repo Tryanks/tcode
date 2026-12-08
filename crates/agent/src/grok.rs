@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use agent_client_protocol::{UntypedMessage, v1::schema as acp};
+use agent_client_protocol::v1::schema as acp;
 use serde_json::{Map, Value, json};
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status, stop_reason_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State, TurnEnd,
+    describe, is_auth_required, prompt_status, stop_reason_status,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, Attachment, Compaction,
@@ -552,8 +552,7 @@ impl Dialect for Grok {
         });
         let authenticated = if offers_api_key {
             connection
-                .send_request(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
-                .block_task()
+                .call(acp::AuthenticateRequest::new(API_KEY_AUTH_METHOD))
                 .await
                 .map(|_| ())
         } else {
@@ -570,11 +569,7 @@ impl Dialect for Grok {
         };
 
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.str_field(&["session_id"]))
-            .map(str::to_string);
+        let resumed = setup.resume_id(&["session_id"]);
         let resumed_session = resumed.is_some();
         let (session_id, modes, config_options) = match resumed {
             Some(source) => {
@@ -588,11 +583,10 @@ impl Dialect for Grok {
                     None => source,
                 };
                 let resumed = connection
-                    .send_request(
+                    .call(
                         acp::ResumeSessionRequest::new(session_id.clone(), opts.cwd.clone())
                             .mcp_servers(mcp_servers),
                     )
-                    .block_task()
                     .await
                     .map_err(|err| {
                         if is_auth_required(&err) {
@@ -612,10 +606,7 @@ impl Dialect for Grok {
             }
             None => {
                 let created = connection
-                    .send_request(
-                        acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers),
-                    )
-                    .block_task()
+                    .call(acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers))
                     .await
                     .map_err(|err| {
                         if is_auth_required(&err) {
@@ -727,11 +718,10 @@ impl Dialect for Grok {
         self.steers().push_back((text.clone(), request_id.clone()));
         let sent = session
             .connection
-            .send_request(UntypedMessage {
-                method: INTERJECT.into(),
-                params: json!({ "sessionId": session_id.0.to_string(), "text": text }),
-            })
-            .block_task()
+            .call_untyped(
+                INTERJECT,
+                json!({ "sessionId": session_id.0.to_string(), "text": text }),
+            )
             .await;
         if let Err(err) = sent {
             self.steers().retain(|(_, pending)| pending != &request_id);
@@ -847,10 +837,8 @@ impl Dialect for Grok {
             QUEUE_CHANGED => self.queue_changed(state, &params),
             TASK_BACKGROUNDED => {
                 let (Some(call), Some(task)) = (
-                    params
-                        .pointer("/update/tool_call_id")
-                        .and_then(Value::as_str),
-                    params.pointer("/update/task_id").and_then(Value::as_str),
+                    params.str_ptr("/update/tool_call_id"),
+                    params.str_ptr("/update/task_id"),
                 ) else {
                     return Vec::new();
                 };
@@ -998,11 +986,7 @@ async fn fork(
     opts: &SessionOptions,
 ) -> Result<String, AgentError> {
     let forked = connection
-        .send_request(UntypedMessage {
-            method: FORK.into(),
-            params: fork_params(source, point, opts)?,
-        })
-        .block_task()
+        .call_untyped(FORK, fork_params(source, point, opts)?)
         .await
         .map_err(|err| {
             AgentError::Provider(format!(
@@ -1038,11 +1022,10 @@ async fn rewind_points(
     session_id: &acp::SessionId,
 ) -> Result<Vec<(usize, Option<String>)>, agent_client_protocol::Error> {
     let response = connection
-        .send_request(UntypedMessage {
-            method: REWIND_POINTS.into(),
-            params: json!({ "sessionId": session_id.0.to_string() }),
-        })
-        .block_task()
+        .call_untyped(
+            REWIND_POINTS,
+            json!({ "sessionId": session_id.0.to_string() }),
+        )
         .await?;
     Ok(list(&response, "rewind_points")
         .filter_map(|point| {
@@ -1066,16 +1049,15 @@ async fn execute_rewind(
         RewindMode::Files => "files_only",
     };
     connection
-        .send_request(UntypedMessage {
-            method: REWIND_EXECUTE.into(),
-            params: json!({
+        .call_untyped(
+            REWIND_EXECUTE,
+            json!({
                 "sessionId": session_id.0.to_string(),
                 "targetPromptIndex": index,
                 "force": force,
                 "mode": mode,
             }),
-        })
-        .block_task()
+        )
         .await
         .map_err(|err| RewindFailure::new(RewindFailureReason::Other, describe(&err)))
 }
@@ -1188,10 +1170,7 @@ fn questions(params: &Value) -> Result<Vec<UserInputQuestion>, agent_client_prot
                 header: question.str_at("header").unwrap_or_default().to_string(),
                 question: text,
                 options: crate::tool_output::parse_user_input_options(question),
-                multi_select: question
-                    .get("multiSelect")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                multi_select: question.flag("multiSelect"),
                 prefill: None,
                 optional: false,
             })

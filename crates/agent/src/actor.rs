@@ -6,6 +6,12 @@ use crate::{AgentEvent, SessionCommand};
 pub(crate) trait EventSenderExt {
     async fn emit(&self, event: AgentEvent);
 
+    async fn emit_all(&self, events: impl IntoIterator<Item = AgentEvent>) {
+        for event in events {
+            self.emit(event).await;
+        }
+    }
+
     async fn warn(&self, message: impl Into<String>) {
         self.emit(AgentEvent::Warning {
             message: message.into(),

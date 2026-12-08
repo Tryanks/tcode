@@ -8,17 +8,17 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use agent_client_protocol::{UntypedMessage, v1::schema as acp};
+use agent_client_protocol::v1::schema as acp;
 use serde_json::{Map, Value, json};
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State, TurnEnd,
+    describe, is_auth_required, prompt_status,
 };
 use crate::{
     AgentError, AgentEvent, ApprovalDecision, ApprovalOptionKind, LaunchEnv, ModelSpec, PlanStep,
-    PlanStepStatus, ProviderKind, ResumeCursor, SessionHandle, SessionOptions, TurnStatus,
-    UserInputOption, UserInputQuestion,
+    PlanStepStatus, ProviderKind, SessionHandle, SessionOptions, TurnStatus, UserInputOption,
+    UserInputQuestion,
 };
 
 use updates::Updates;
@@ -73,11 +73,7 @@ pub async fn list_models(
         opts,
         async |connection, _init| {
             let listed = connection
-                .send_request(UntypedMessage {
-                    method: LIST_AVAILABLE_MODELS.into(),
-                    params: json!({}),
-                })
-                .block_task()
+                .call_untyped(LIST_AVAILABLE_MODELS, json!({}))
                 .await
                 .map_err(|err| {
                     if is_auth_required(&err) {
@@ -163,10 +159,7 @@ impl Cursor {
             .flatten()
             .filter_map(Todo::parse)
             .collect();
-        let merge = params
-            .get("merge")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let merge = params.flag("merge");
         let mut todos = self.todos.lock_recover();
         if merge {
             for todo in incoming {
@@ -210,12 +203,7 @@ impl Dialect for Cursor {
             ));
         }
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.str_field(&["session_id"]))
-            .map(str::to_string);
-        let (session_id, modes, config_options) = match resumed {
+        let (session_id, modes, config_options) = match setup.resume_id(&["session_id"]) {
             Some(session_id) => {
                 let loaded = setup
                     .load(
@@ -234,28 +222,21 @@ impl Dialect for Cursor {
             }
             None => {
                 let created = connection
-                    .send_request(
-                        acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers),
-                    )
-                    .block_task()
+                    .call(acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers))
                     .await
                     .map_err(|err| start_failure(&err, "could not start a session"))?;
                 (created.session_id, created.modes, created.config_options)
             }
         };
-        setup
-            .finalize_options(
-                &session_id,
-                opts.model.as_deref(),
-                modes.as_ref(),
+        Ok(setup
+            .finish_establish(
+                session_id.clone(),
+                modes,
                 config_options,
+                json!({ "session_id": session_id.0.to_string() }),
+                false,
             )
-            .await;
-        Ok(Established {
-            resume: ResumeCursor(json!({ "session_id": session_id.0.to_string() })),
-            session_id,
-            anew: false,
-        })
+            .await)
     }
 
     fn session_update(
@@ -415,16 +396,10 @@ impl Questions {
                             .into_iter()
                             .flatten()
                             .filter_map(|option| {
-                                Some((
-                                    option.get("label")?.as_str()?.to_string(),
-                                    option.get("id")?.as_str()?.to_string(),
-                                ))
+                                Some((option.str_owned("label")?, option.str_owned("id")?))
                             })
                             .collect(),
-                        allow_multiple: question
-                            .get("allowMultiple")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false),
+                        allow_multiple: question.flag("allowMultiple"),
                     })
                 })
                 .collect(),

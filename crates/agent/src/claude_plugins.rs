@@ -149,9 +149,8 @@ fn json_outcome(output: &CliOutput) -> Result<PluginOpOutcome, AgentError> {
         }
         None => return Err(AgentError::Provider(output.message())),
     };
-    let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
-    let message = text("message");
-    if text("outcome").as_deref() == Some("ok") {
+    let message = result.str_owned("message");
+    if result.str_at("outcome") == Some("ok") {
         let mut diagnostics = Vec::new();
         if result.str_at("command") == Some("update") {
             for (key, native) in [
@@ -160,37 +159,34 @@ fn json_outcome(output: &CliOutput) -> Result<PluginOpOutcome, AgentError> {
                 ("new_version", "newVersion"),
                 ("message", "message"),
             ] {
-                if let Some(value) = text(native) {
+                if let Some(value) = result.str_owned(native) {
                     diagnostics.push((key.to_string(), value));
                 }
             }
         }
         return Ok(PluginOpOutcome::Done { diagnostics });
     }
-    if text("failureCode").as_deref() == Some("command_source_refused") {
-        let shown = result.get("shownCommand");
-        let shown_text = |key: &str| {
-            shown
-                .and_then(|shown| shown.get(key))
-                .and_then(Value::as_str)
-        };
-        if let (Some(command), Some(sha256)) = (shown_text("command"), shown_text("sha256")) {
+    if result.str_at("failureCode") == Some("command_source_refused") {
+        let shown = &result["shownCommand"];
+        if let (Some(command), Some(sha256)) =
+            (shown.str_owned("command"), shown.str_owned("sha256"))
+        {
             let native_text = if preamble.trim().is_empty() {
                 message.unwrap_or_default()
             } else {
                 preamble
             };
             return Ok(PluginOpOutcome::AcceptCommand(CommandAcceptance {
-                command: command.to_string(),
-                sha256: sha256.to_string(),
-                mode: shown_text("mode").map(str::to_string),
+                command,
+                sha256,
+                mode: shown.str_owned("mode"),
                 native_text,
             }));
         }
     }
     Err(AgentError::Provider(
         message
-            .or_else(|| text("failureCode"))
+            .or_else(|| result.str_owned("failureCode"))
             .unwrap_or_else(|| result.to_string()),
     ))
 }

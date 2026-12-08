@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use agent_client_protocol::v1::schema as acp;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::acp_session::{
-    self, Dialect, Established, Launch, Setup, State, TurnEnd, describe, is_auth_required,
-    prompt_status,
+    self, ConnectionExt as _, Dialect, Established, Launch, Setup, State, TurnEnd, describe,
+    is_auth_required, prompt_status,
 };
 use crate::{
-    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, LaunchEnv, ProviderKind, ResumeCursor,
+    AcpAgent, AcpCatalog, AcpLaunch, AgentError, AgentEvent, LaunchEnv, ProviderKind,
     SessionHandle, SessionOptions, SessionProcesses,
 };
 
@@ -49,8 +49,7 @@ pub async fn probe_catalog(
         opts,
         async move |connection, init, cwd| {
             let new = connection
-                .send_request(acp::NewSessionRequest::new(cwd.to_path_buf()))
-                .block_task()
+                .call(acp::NewSessionRequest::new(cwd.to_path_buf()))
                 .await
                 .map_err(|err| {
                     if is_auth_required(&err) {
@@ -107,38 +106,22 @@ impl Dialect for Registry {
 
     async fn establish(&self, setup: &Setup<'_>) -> Result<Established, AgentError> {
         let agent = &self.agent;
-        let opts = setup.opts;
         let mcp_servers = setup.mcp_servers().await;
-        let resumed = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.0.get("acp_session_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        let mut loaded_session = None;
-        if let Some(session_id) = resumed {
-            let session_id = acp::SessionId::new(session_id);
-            match setup.reattach(&session_id, &mcp_servers, None).await {
-                Some(Ok((modes, config_options))) => {
-                    loaded_session = Some((session_id, modes, config_options));
-                }
-                Some(Err(err)) => {
-                    log::warn!(
-                        "acp[{}]: the session could not be resumed ({}); starting a fresh session",
-                        agent.id,
-                        describe(&err)
-                    );
-                    setup
-                        .warn(format!(
-                            "{} could not resume the previous conversation; starting a new one",
-                            agent.name
-                        ))
-                        .await;
-                }
-                None => {}
-            }
-        }
+        let loaded_session = if let Some(session_id) = setup.resume_id(&["acp_session_id"]) {
+            let sid = acp::SessionId::new(session_id);
+            let reattached = setup.reattach(&sid, &mcp_servers, None).await;
+            setup
+                .finish_reattach(sid, reattached, &format!("acp[{}]", agent.id), || {
+                    format!(
+                        "{} could not resume the previous conversation; starting a new one",
+                        agent.name
+                    )
+                })
+                .await
+                .0
+        } else {
+            None
+        };
         let (session_id, modes, config_options) = match loaded_session {
             Some(session) => session,
             None => {
@@ -146,23 +129,18 @@ impl Dialect for Registry {
                 (new.session_id, new.modes, new.config_options)
             }
         };
-        setup
-            .finalize_options(
-                &session_id,
-                opts.model.as_deref(),
-                modes.as_ref(),
+        Ok(setup
+            .finish_establish(
+                session_id.clone(),
+                modes,
                 config_options,
+                json!({
+                    "acp_session_id": session_id.0.to_string(),
+                    "acp_agent_id": agent.id,
+                }),
+                false,
             )
-            .await;
-
-        Ok(Established {
-            resume: ResumeCursor(json!({
-                "acp_session_id": session_id.0.to_string(),
-                "acp_agent_id": agent.id,
-            })),
-            session_id,
-            anew: false,
-        })
+            .await)
     }
 
     fn session_update(
@@ -223,7 +201,7 @@ async fn new_session(
     let (connection, opts, init) = (setup.connection, setup.opts, setup.init);
     let request =
         || acp::NewSessionRequest::new(opts.cwd.clone()).mcp_servers(mcp_servers.to_vec());
-    match connection.send_request(request()).block_task().await {
+    match connection.call(request()).await {
         Ok(response) => Ok(response),
         Err(err) if is_auth_required(&err) => {
             let Some(method) = preferred_auth_method(&init.auth_methods) else {
@@ -238,8 +216,7 @@ async fn new_session(
                 method_id.0
             );
             if let Err(err) = connection
-                .send_request(acp::AuthenticateRequest::new(method_id.clone()))
-                .block_task()
+                .call(acp::AuthenticateRequest::new(method_id.clone()))
                 .await
             {
                 return Err(AgentError::Provider(format!(
@@ -249,21 +226,17 @@ async fn new_session(
                     describe(&err)
                 )));
             }
-            connection
-                .send_request(request())
-                .block_task()
-                .await
-                .map_err(|err| {
-                    if is_auth_required(&err) {
-                        AgentError::Provider(auth_hint(agent, init))
-                    } else {
-                        AgentError::Protocol(format!(
-                            "`{}` could not start a session: {}",
-                            agent.name,
-                            describe(&err)
-                        ))
-                    }
-                })
+            connection.call(request()).await.map_err(|err| {
+                if is_auth_required(&err) {
+                    AgentError::Provider(auth_hint(agent, init))
+                } else {
+                    AgentError::Protocol(format!(
+                        "`{}` could not start a session: {}",
+                        agent.name,
+                        describe(&err)
+                    ))
+                }
+            })
         }
         Err(err) => Err(AgentError::Protocol(format!(
             "`{}` could not start a session: {}",

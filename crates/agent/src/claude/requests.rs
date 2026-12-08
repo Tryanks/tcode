@@ -247,13 +247,13 @@ impl Mapper {
 
     pub(super) fn settings_read_request(&mut self) -> Value {
         let message = self.control_request(json!({ "subtype": "get_settings" }));
-        self.pending_settings_read = message["request_id"].as_str().map(str::to_owned);
+        self.pending_settings_read = message.str_owned("request_id");
         message
     }
 
     pub(super) fn window_read_request(&mut self) -> Value {
         let message = self.control_request(json!({ "subtype": "get_context_usage" }));
-        self.pending_window_read = message["request_id"].as_str().map(str::to_owned);
+        self.pending_window_read = message.str_owned("request_id");
         message
     }
 
@@ -281,10 +281,7 @@ impl Mapper {
             log::warn!("claude: get_settings was not answered: {response}");
         }
         let mut events = Vec::new();
-        if let Some(model) = applied
-            .and_then(|applied| applied.get("model"))
-            .and_then(Value::as_str)
-        {
+        if let Some(model) = applied.and_then(|applied| applied.str_at("model")) {
             events.extend(self.observe_model(model));
         }
         let effort = applied.map_or(Value::Null, |applied| self.tcode_effort(applied));
@@ -304,7 +301,7 @@ impl Mapper {
                 "subtype": "apply_flag_settings",
                 "settings": { "bashEditDiffEnabled": true },
             }));
-            self.pending_edit_diff = message["request_id"].as_str().map(str::to_owned);
+            self.pending_edit_diff = message.str_owned("request_id");
             self.outgoing.push(message);
         }
         events

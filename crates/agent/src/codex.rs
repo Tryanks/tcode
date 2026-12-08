@@ -80,17 +80,16 @@ fn requested_permission(selections: &[OptionSelection]) -> String {
 }
 
 fn effective_permission(result: &Value) -> String {
-    let profile = result
-        .pointer("/activePermissionProfile/id")
-        .and_then(Value::as_str);
-    if let Some(id) = profile.filter(|id| !id.starts_with(':')) {
+    if let Some(id) = result
+        .str_ptr("/activePermissionProfile/id")
+        .filter(|id| !id.starts_with(':'))
+    {
         return format!("profile:{id}");
     }
     let sandbox = result
         .get("sandboxPolicy")
         .or_else(|| result.get("sandbox"))
-        .and_then(|sandbox| sandbox.get("type"))
-        .and_then(Value::as_str);
+        .and_then(|sandbox| sandbox.str_at("type"));
     let policy = result.str_at("approvalPolicy");
     let reviewer = result.str_at("approvalsReviewer").unwrap_or("user");
     match (sandbox, policy, reviewer) {
@@ -111,8 +110,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
     let sandbox = settings
         .get("sandboxPolicy")
         .or_else(|| settings.get("sandbox"))
-        .and_then(|sandbox| sandbox.get("type"))
-        .and_then(Value::as_str);
+        .and_then(|sandbox| sandbox.str_at("type"));
     let sandbox = match sandbox {
         Some("readOnly") => Some(PermissionSandbox::ReadOnly),
         Some("workspaceWrite") => Some(PermissionSandbox::WorkspaceWrite),
@@ -138,8 +136,7 @@ fn current_permission_option(effective: &str, settings: &Value) -> SelectOption 
         _ => None,
     };
     let profile = settings
-        .pointer("/activePermissionProfile/id")
-        .and_then(Value::as_str)
+        .str_ptr("/activePermissionProfile/id")
         .or_else(|| effective.strip_prefix("profile:"));
     SelectOption {
         unavailable: Some("Inherited permission configuration".into()),
@@ -168,7 +165,7 @@ fn permission_descriptor(
             continue;
         };
         if id.starts_with(':') {
-            if profile.get("allowed").and_then(Value::as_bool) == Some(false) {
+            if profile.bool_at("allowed") == Some(false) {
                 for option in options.iter_mut().filter(|option| match id {
                     ":workspace" => matches!(option.value.as_str(), "ask" | "auto_review"),
                     ":read-only" => option.value == "read_only",
@@ -186,11 +183,8 @@ fn permission_descriptor(
         }
         let approval = approval_class(ProviderKind::Codex, PERMISSIONS_OPTION_ID, &value);
         options.push(SelectOption {
-            description: profile
-                .str_at("description")
-                .filter(|description| !description.is_empty())
-                .map(str::to_owned),
-            unavailable: (profile.get("allowed").and_then(Value::as_bool) == Some(false))
+            description: profile.non_empty_owned("description"),
+            unavailable: (profile.bool_at("allowed") == Some(false))
                 .then(|| "Not allowed by your configuration".into()),
             approval,
             ..SelectOption::new(value, id)
@@ -503,19 +497,12 @@ async fn list_models_raw(
 }
 
 fn map_model(model: &Value, windows: Option<&model_windows::ModelWindows>) -> Option<ModelSpec> {
-    if model
-        .get("hidden")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if model.flag("hidden") {
         return None;
     }
     let id = model.str_at("model")?.to_owned();
     let display_name = codex_display_name(model.str_at("displayName").unwrap_or(&id));
-    let is_default = model
-        .get("isDefault")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let is_default = model.flag("isDefault");
 
     let mut options = Vec::new();
 
@@ -1050,9 +1037,7 @@ impl SessionActor for Actor {
                 }
                 let Some(turn_id) = self.active_turn.clone() else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: "cannot interrupt: no active Codex turn".into(),
-                        })
+                        .warn("cannot interrupt: no active Codex turn")
                         .await;
                     return Ok(());
                 };
@@ -1088,10 +1073,9 @@ impl SessionActor for Actor {
                                     decision,
                                 })
                                 .await;
-                            if let (Some(thread_id), Some(turn_id)) = (
-                                params.str_at("threadId"),
-                                params.pointer("/event/turn_id").and_then(Value::as_str),
-                            ) {
+                            if let (Some(thread_id), Some(turn_id)) =
+                                (params.str_at("threadId"), params.str_ptr("/event/turn_id"))
+                            {
                                 self.request(
                                     "turn/interrupt",
                                     json!({"threadId":thread_id,"turnId":turn_id}),
@@ -1105,9 +1089,7 @@ impl SessionActor for Actor {
                 }
                 let Some(pending) = self.approvals.get(&request_id) else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!("unknown Codex approval request id: {request_id}"),
-                        })
+                        .warn(format!("unknown Codex approval request id: {request_id}"))
                         .await;
                     return Ok(());
                 };
@@ -1182,12 +1164,10 @@ impl SessionActor for Actor {
                                     .collect();
                                 let questions = pending.questions.clone();
                                 self.events
-                                    .emit(AgentEvent::Warning {
-                                        message: format!(
-                                            "Check these answers and try again: {}",
-                                            headers.join(", ")
-                                        ),
-                                    })
+                                    .warn(format!(
+                                        "Check these answers and try again: {}",
+                                        headers.join(", ")
+                                    ))
                                     .await;
                                 self.events
                                     .emit(AgentEvent::UserInputRequested {
@@ -1214,9 +1194,7 @@ impl SessionActor for Actor {
                         .await?;
                 } else {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!("unknown Codex user-input request id: {request_id}"),
-                        })
+                        .warn(format!("unknown Codex user-input request id: {request_id}"))
                         .await;
                     return Ok(());
                 }
@@ -1550,8 +1528,7 @@ async fn initialize_and_open_thread(
     let mut said = Vec::new();
     let result = wait_for_answer(lines, 2, &mut said).await?;
     let thread_id = result
-        .pointer("/thread/id")
-        .and_then(Value::as_str)
+        .str_ptr("/thread/id")
         .ok_or_else(|| {
             AgentError::Protocol(format!("{method} response omitted thread.id: {result}"))
         })?
@@ -1560,8 +1537,8 @@ async fn initialize_and_open_thread(
         .str_at("model")
         .ok_or_else(|| AgentError::Protocol(format!("{method} response omitted model: {result}")))?
         .to_owned();
-    let config_effort = result.str_at("reasoningEffort").map(str::to_owned);
-    let service_tier = result.str_at("serviceTier").map(str::to_owned);
+    let config_effort = result.str_owned("reasoningEffort");
+    let service_tier = result.str_owned("serviceTier");
     let effective_permission = effective_permission(&result);
     let unrevertable = (result.pointer("/thread/ephemeral") == Some(&json!(true))
         || result.pointer("/thread/historyMode") != Some(&json!("paginated")))
@@ -2281,9 +2258,7 @@ impl Actor {
                         if moved_to.is_some() && moved_to == self.moved_to {
                             self.moved_to = None;
                         }
-                        if let Some(turn_id) =
-                            value.pointer("/result/turn/id").and_then(Value::as_str)
-                        {
+                        if let Some(turn_id) = value.str_ptr("/result/turn/id") {
                             self.active_turn.get_or_insert_with(|| turn_id.to_owned());
                         }
                         self.effective_permission = settings

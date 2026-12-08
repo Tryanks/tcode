@@ -239,7 +239,7 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
                 ForkPoint::Before { checkpoint_id } => json!({ "before": checkpoint_id }),
                 _ => {
                     let source = http.get(&format!("/api/session/{session_id}"))?;
-                    match source["data"]["revert"]["messageID"].as_str() {
+                    match source.str_ptr("/data/revert/messageID") {
                         Some(message_id) => json!({ "before": message_id }),
                         None => json!({}),
                     }
@@ -260,8 +260,8 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         }
     };
     let session = &session["data"];
-    let session_id = session["id"]
-        .as_str()
+    let session_id = session
+        .str_at("id")
         .ok_or_else(|| AgentError::Protocol("OpenCode session response omitted id".into()))?
         .to_owned();
     let http = match session.str_ptr("/location/directory") {
@@ -296,7 +296,7 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
             &mut warnings,
         );
     }
-    let mut agent = session["agent"].as_str().map(str::to_owned);
+    let mut agent = session.str_owned("agent");
     if let Some(requested) = requested_agent
         && agent.as_deref() != Some(requested.as_str())
     {
@@ -367,9 +367,9 @@ impl ModelRef {
 
     fn from_wire(model: &Value) -> Option<Self> {
         Some(Self {
-            provider: model["providerID"].as_str()?.into(),
-            id: model["id"].as_str()?.into(),
-            variant: model["variant"].as_str().map(str::to_owned),
+            provider: model.str_at("providerID")?.into(),
+            id: model.str_at("id")?.into(),
+            variant: model.str_owned("variant"),
         })
     }
 
@@ -398,12 +398,12 @@ fn map_agents(agents: &Value) -> Vec<AgentInfo> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|agent| agent["mode"] == "primary" && agent["hidden"] != true)
+        .filter(|agent| agent["mode"] == "primary" && !agent.flag("hidden"))
         .filter_map(|agent| {
-            let id = agent["id"].as_str()?.to_owned();
+            let id = agent.str_owned("id")?;
             Some(AgentInfo {
-                name: agent["name"].as_str().unwrap_or(&id).to_owned(),
-                description: agent["description"].as_str().map(str::to_owned),
+                name: agent.str_at("name").unwrap_or(&id).to_owned(),
+                description: agent.str_owned("description"),
                 id,
             })
         })
@@ -411,50 +411,39 @@ fn map_agents(agents: &Value) -> Vec<AgentInfo> {
 }
 
 fn mcp_servers(http: &Http) -> Result<Vec<String>, AgentError> {
-    Ok(http.get("/api/mcp")?["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|server| server["name"].as_str().map(str::to_owned))
+    Ok(http
+        .get("/api/mcp")?
+        .arr_ptr_slice("/data")
+        .iter()
+        .filter_map(|server| server.str_owned("name"))
         .collect())
 }
 
 fn discover_commands(http: &Http) -> Result<Vec<ProviderCommand>, AgentError> {
-    let listed = |path: &str| -> Result<Vec<Value>, AgentError> {
-        Ok(http.get(path)?["data"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default())
-    };
-    let mut commands: Vec<ProviderCommand> = listed("/api/command")?
-        .iter()
-        .filter_map(|command| {
-            let name = command["name"].as_str()?.trim();
-            (!name.is_empty()).then(|| ProviderCommand {
-                name: name.to_owned(),
-                description: command["description"].as_str().map(str::to_owned),
-                kind: ProviderCommandKind::Command,
-            })
-        })
-        .collect();
-    commands.extend(listed("/api/skill")?.iter().filter_map(|skill| {
-        let id = skill["id"].as_str()?.trim();
-        (!id.is_empty()).then(|| ProviderCommand {
-            name: id.to_owned(),
-            description: skill["description"].as_str().map(str::to_owned),
-            kind: ProviderCommandKind::Skill,
-        })
-    }));
+    let list_cmds =
+        |path: &str, key: &str, kind: ProviderCommandKind| -> Result<Vec<_>, AgentError> {
+            Ok(http
+                .get(path)?
+                .arr_ptr_slice("/data")
+                .iter()
+                .filter_map(|entry| {
+                    let name = entry.str_at(key)?.trim();
+                    (!name.is_empty()).then(|| ProviderCommand {
+                        name: name.to_owned(),
+                        description: entry.str_owned("description"),
+                        kind,
+                    })
+                })
+                .collect())
+        };
+    let mut commands = list_cmds("/api/command", "name", ProviderCommandKind::Command)?;
+    commands.extend(list_cmds("/api/skill", "id", ProviderCommandKind::Skill)?);
     Ok(commands)
 }
 
 fn wait_for_plugins(http: &Http, events: &Receiver<Transport>) -> Result<(), AgentError> {
     loop {
-        let plugins = http.get("/api/plugin")?;
-        if plugins["data"]
-            .as_array()
-            .is_some_and(|loaded| !loaded.is_empty())
-        {
+        if !http.get("/api/plugin")?.arr_ptr_slice("/data").is_empty() {
             return Ok(());
         }
         loop {
@@ -489,17 +478,16 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
         .into_iter()
         .flatten()
         .filter(|model| {
-            model["enabled"] != false
+            model.bool_at("enabled") != Some(false)
                 && model["status"] != "deprecated"
-                && model["type"].as_str().is_none_or(|kind| kind == "chat")
+                && model.str_at("type").is_none_or(|kind| kind == "chat")
         })
         .filter_map(|model| {
             let reference = ModelRef::from_wire(model)?;
-            let variants: Vec<String> = model["variants"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|variant| variant["id"].as_str().map(str::to_owned))
+            let variants: Vec<String> = model
+                .arr_slice("variants")
+                .iter()
+                .filter_map(|variant| variant.str_owned("id"))
                 .collect();
             let options = (!variants.is_empty())
                 .then(|| {
@@ -514,7 +502,7 @@ fn map_models(models: &Value, default: &Value) -> Vec<ModelSpec> {
                 .collect();
             Some(ModelSpec {
                 id: reference.id(),
-                display_name: model["name"].as_str().unwrap_or(&reference.id).to_owned(),
+                display_name: model.str_at("name").unwrap_or(&reference.id).to_owned(),
                 is_default: default.as_ref().is_some_and(|default| {
                     default.provider == reference.provider && default.id == reference.id
                 }),
@@ -532,7 +520,7 @@ fn context_windows(models: &Value) -> HashMap<String, u64> {
         .filter_map(|model| {
             Some((
                 ModelRef::from_wire(model)?.id(),
-                model.pointer("/limit/context")?.as_u64()?,
+                model.u64_ptr("/limit/context")?,
             ))
         })
         .collect()
@@ -722,18 +710,16 @@ impl SessionActor for OpenCodeActor {
                 Err(err) => TransportOutcome::Fatal(err),
             },
             Ok(Transport::ShellOutput { item_id, text }) => {
-                let events = self.mapper.shell_output(&item_id, text);
-                for event in events {
-                    self.events.emit(event).await;
-                }
+                self.events
+                    .emit_all(self.mapper.shell_output(&item_id, text))
+                    .await;
                 TransportOutcome::Continue
             }
             Ok(Transport::ShellPollEnded { item_id }) => {
                 self.shell_polls.remove(&item_id);
-                let events = self.mapper.shell_poll_ended(&item_id);
-                for event in events {
-                    self.events.emit(event).await;
-                }
+                self.events
+                    .emit_all(self.mapper.shell_poll_ended(&item_id))
+                    .await;
                 self.list_background().await;
                 TransportOutcome::Continue
             }
@@ -1137,17 +1123,17 @@ impl OpenCodeActor {
 
     async fn handle_event(&mut self, event: &Value) -> Result<(), String> {
         let data = &event["data"];
-        match event["type"].as_str().unwrap_or_default() {
+        match event.str_at("type").unwrap_or_default() {
             "permission.asked" => self.permission_asked(data).await,
             "permission.replied" => {
-                if let Some(request_id) = data["requestID"].as_str()
+                if let Some(request_id) = data.str_at("requestID")
                     && self.permissions.remove(request_id).is_some()
                 {
                     self.events
                         .emit(AgentEvent::ApprovalResolved {
                             request_id: request_id.to_owned(),
                             decision: ApprovalDecision::Option(
-                                data["reply"].as_str().unwrap_or("reject").to_owned(),
+                                data.str_at("reply").unwrap_or("reject").to_owned(),
                             ),
                         })
                         .await;
@@ -1155,13 +1141,10 @@ impl OpenCodeActor {
             }
             "form.created" => self.form_created(&data["form"]).await,
             "form.replied" | "form.cancelled" => {
-                if let Some(form_id) = data["id"].as_str()
+                if let Some(form_id) = data.str_at("id")
                     && self.forms.remove(form_id).is_some()
                 {
-                    let answers = match data["answer"].as_object() {
-                        Some(answer) => answer.clone(),
-                        None => Map::new(),
-                    };
+                    let answers = data.obj_at("answer").cloned().unwrap_or_default();
                     self.events
                         .emit(AgentEvent::UserInputResolved {
                             request_id: form_id.to_owned(),
@@ -1171,7 +1154,7 @@ impl OpenCodeActor {
                 }
             }
             "session.inbox.delivered" if data["sessionID"] == self.mapper.root.as_str() => {
-                let inbox_id = data["inboxID"].as_str().unwrap_or_default();
+                let inbox_id = data.str_at("inboxID").unwrap_or_default();
                 if let Some(started) = self.mapper.delivered(inbox_id) {
                     self.events.emit(started).await;
                 }
@@ -1211,7 +1194,7 @@ impl OpenCodeActor {
                 }
             }
             "session.step.started" if data["sessionID"] == self.mapper.root.as_str() => {
-                let agent = data["agent"].as_str().map(str::to_owned);
+                let agent = data.str_owned("agent");
                 let variant = ModelRef::from_wire(&data["model"]).and_then(|model| model.variant);
                 if (agent.is_some() && agent != self.agent) || variant != self.reported_variant {
                     if agent.is_some() {
@@ -1231,14 +1214,14 @@ impl OpenCodeActor {
                 }
             }
             "session.agent.selected" if data["sessionID"] == self.mapper.root.as_str() => {
-                if let Some(agent) = data["agent"].as_str() {
-                    self.agent = Some(agent.to_owned());
+                if let Some(agent) = data.str_owned("agent") {
+                    self.agent = Some(agent);
                     self.emit_options().await;
                 }
             }
             "session.inbox.cancelled" => {
-                if let Some(request_id) = data["inboxID"]
-                    .as_str()
+                if let Some(request_id) = data
+                    .str_at("inboxID")
                     .and_then(|inbox_id| self.steers.remove(inbox_id))
                 {
                     self.events
@@ -1249,9 +1232,7 @@ impl OpenCodeActor {
             _ => {}
         }
         let mapped = self.mapper.on_event(event)?;
-        for event in mapped.events {
-            self.events.emit(event).await;
-        }
+        self.events.emit_all(mapped.events).await;
         for action in mapped.actions {
             self.perform(action).await;
         }
@@ -1296,9 +1277,7 @@ impl OpenCodeActor {
                 };
                 if let Err(err) = http.delete(&format!("/api/shell/{shell_id}")) {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!("OpenCode did not stop shell {shell_id}: {err}"),
-                        })
+                        .warn(format!("OpenCode did not stop shell {shell_id}: {err}"))
                         .await;
                 }
             }
@@ -1335,9 +1314,7 @@ impl OpenCodeActor {
                     }
                     Err(err) => {
                         self.events
-                            .emit(AgentEvent::Warning {
-                                message: format!("failed to fetch OpenCode turn diff: {err}"),
-                            })
+                            .warn(format!("failed to fetch OpenCode turn diff: {err}"))
                             .await;
                     }
                 }
@@ -1401,8 +1378,7 @@ impl OpenCodeActor {
     }
 
     async fn permission_asked(&mut self, data: &Value) {
-        let (Some(request_id), Some(session_id)) =
-            (data["id"].as_str(), data["sessionID"].as_str())
+        let (Some(request_id), Some(session_id)) = (data.str_at("id"), data.str_at("sessionID"))
         else {
             return;
         };
@@ -1421,9 +1397,8 @@ impl OpenCodeActor {
             turn_id: self.mapper.active_turn.clone(),
             parent_item_id,
             reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
-                .then(|| data["message"].as_str())
-                .flatten()
-                .map(str::to_owned),
+                .then(|| data.str_owned("message"))
+                .flatten(),
             blocked_path: None,
             kind,
             options: vec![
@@ -1438,18 +1413,17 @@ impl OpenCodeActor {
     }
 
     async fn form_created(&mut self, form: &Value) {
-        let (Some(form_id), Some(session_id)) = (form["id"].as_str(), form["sessionID"].as_str())
+        let (Some(form_id), Some(session_id)) = (form.str_at("id"), form.str_at("sessionID"))
         else {
             return;
         };
         let Some(parent_item_id) = self.mapper.scope(session_id) else {
             return;
         };
-        let fields: Vec<&Value> = form["fields"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|field| field["hidden"] != true)
+        let fields: Vec<&Value> = form
+            .arr_slice("fields")
+            .iter()
+            .filter(|field| !field.flag("hidden"))
             .collect();
         let questions = fields
             .iter()
@@ -1463,8 +1437,8 @@ impl OpenCodeActor {
                     .iter()
                     .filter_map(|field| {
                         Some((
-                            field["key"].as_str()?.to_owned(),
-                            field["type"].as_str().unwrap_or("string").to_owned(),
+                            field.str_owned("key")?,
+                            field.str_at("type").unwrap_or("string").to_owned(),
                         ))
                     })
                     .collect(),
@@ -1548,9 +1522,9 @@ fn reverted_files(files: &Value) -> RewindFiles {
             .flatten()
             .filter_map(|file| {
                 Some(RewindFile {
-                    path: file["file"].as_str()?.to_owned(),
-                    insertions: file["additions"].as_u64(),
-                    deletions: file["deletions"].as_u64(),
+                    path: file.str_owned("file")?,
+                    insertions: file.u64_at("additions"),
+                    deletions: file.u64_at("deletions"),
                 })
             })
             .collect(),
@@ -1568,7 +1542,7 @@ fn local_attachments(files: &Value) -> Vec<String> {
                 .is_some_and(|mime| mime.starts_with("image/"))
         })
         .filter_map(|file| {
-            let uri = url::Url::parse(file.pointer("/source/uri")?.as_str()?).ok()?;
+            let uri = url::Url::parse(file.str_ptr("/source/uri")?).ok()?;
             let path = uri.to_file_path().ok()?;
             Some(path.to_string_lossy().into_owned())
         })
@@ -1576,11 +1550,11 @@ fn local_attachments(files: &Value) -> Vec<String> {
 }
 
 fn form_question(field: &Value) -> Option<UserInputQuestion> {
-    let key = field["key"].as_str()?;
-    let title = field["title"].as_str();
-    let description = field["description"].as_str();
+    let key = field.str_at("key")?;
+    let title = field.str_at("title");
+    let description = field.str_at("description");
     let question = description.or(title).unwrap_or(key).to_owned();
-    let options = match field["type"].as_str() {
+    let options = match field.str_at("type") {
         Some("boolean") => ["true", "false"]
             .into_iter()
             .map(crate::elicitation::plain_option)
@@ -1593,7 +1567,7 @@ fn form_question(field: &Value) -> Option<UserInputQuestion> {
         question,
         options,
         multi_select: field["type"] == "multiselect",
-        optional: field["required"] != true,
+        optional: !field.flag("required"),
         prefill: match &field["default"] {
             Value::String(text) => Some(text.clone()),
             Value::Number(number) => Some(number.to_string()),
@@ -1644,7 +1618,7 @@ fn poll_shell_output(
             break;
         };
         let page = &page["data"];
-        if let Some(text) = page["output"].as_str().filter(|text| !text.is_empty())
+        if let Some(text) = page.non_empty_str("output")
             && sender
                 .send_blocking(Transport::ShellOutput {
                     item_id: item_id.to_owned(),
@@ -1654,9 +1628,9 @@ fn poll_shell_output(
         {
             return;
         }
-        cursor = page["cursor"].as_u64().unwrap_or(cursor);
+        cursor = page.u64_at("cursor").unwrap_or(cursor);
         if exited {
-            if page["size"].as_u64().is_none_or(|size| cursor >= size) {
+            if page.u64_at("size").is_none_or(|size| cursor >= size) {
                 break;
             }
             continue;
@@ -1779,12 +1753,12 @@ impl Mapper {
     }
 
     fn on_event(&mut self, event: &Value) -> Result<Mapped, String> {
-        let kind = event["type"].as_str().unwrap_or_default();
+        let kind = event.str_at("type").unwrap_or_default();
         let data = &event["data"];
         let mut mapped = Mapped::default();
         if kind == "session.created" {
             if let (Some(session_id), Some(parent)) =
-                (data["sessionID"].as_str(), data["parentID"].as_str())
+                (data.str_at("sessionID"), data.str_at("parentID"))
                 && self.scope(parent).is_some()
             {
                 self.children.insert(session_id.to_owned(), None);
@@ -1792,7 +1766,7 @@ impl Mapper {
             return Ok(mapped);
         }
         if kind == "shell.exited" {
-            if let Some(item_id) = data["id"].as_str().and_then(|shell_id| {
+            if let Some(item_id) = data.str_at("id").and_then(|shell_id| {
                 self.tools
                     .iter()
                     .find(|(_, tool)| tool.shell_id.as_deref() == Some(shell_id))
@@ -1805,25 +1779,23 @@ impl Mapper {
                     } else {
                         ItemStatus::Completed
                     },
-                    exit: data["exit"]
-                        .as_i64()
-                        .and_then(|exit| i32::try_from(exit).ok()),
+                    exit: data.i32_at("exit"),
                 });
                 self.settle_background_shell(&item_id, &mut mapped);
             }
             return Ok(mapped);
         }
-        let Some(session_id) = data["sessionID"].as_str() else {
+        let Some(session_id) = data.str_at("sessionID") else {
             return Ok(mapped);
         };
         let Some(parent_item_id) = self.scope(session_id) else {
             return Ok(mapped);
         };
         let root = session_id == self.root;
-        let message_id = data["assistantMessageID"].as_str().unwrap_or_default();
+        let message_id = data.str_at("assistantMessageID").unwrap_or_default();
         match kind {
             "session.inbox.enqueued" => {
-                let Some(inbox_id) = data["inboxID"].as_str() else {
+                let Some(inbox_id) = data.str_at("inboxID") else {
                     return Ok(mapped);
                 };
                 let item = &data["item"];
@@ -1841,21 +1813,21 @@ impl Mapper {
                 }
             }
             "session.inbox.delivered" => {
-                let delivered = data["inboxID"]
-                    .as_str()
+                let delivered = data
+                    .str_at("inboxID")
                     .and_then(|inbox_id| self.synthetic.remove(inbox_id));
                 mapped
                     .events
                     .extend(delivered.map(AgentEvent::ItemCompleted));
             }
             "session.inbox.cancelled" => {
-                if let Some(inbox_id) = data["inboxID"].as_str() {
+                if let Some(inbox_id) = data.str_at("inboxID") {
                     self.undelivered.remove(inbox_id);
                     self.synthetic.remove(inbox_id);
                 }
             }
             "session.synthetic" => {
-                let Some(id) = event["id"].as_str() else {
+                let Some(id) = event.str_at("id") else {
                     return Err("OpenCode wrote the model a message without an event id".into());
                 };
                 mapped.events.push(AgentEvent::ItemCompleted(synthetic_item(
@@ -1869,7 +1841,7 @@ impl Mapper {
                 self.turn_cost = None;
                 self.last_error = None;
                 if self.active_turn.is_none() && self.held_turn.is_none() {
-                    let Some(turn_id) = event["id"].as_str().map(str::to_owned) else {
+                    let Some(turn_id) = event.str_owned("id") else {
                         return Err("OpenCode started an execution without an event id".into());
                     };
                     self.turn_usage = None;
@@ -1948,16 +1920,13 @@ impl Mapper {
                     self.turn_processed = self
                         .turn_processed
                         .saturating_add(crate::processed_tokens(usage));
-                    if let Some(cost) = data["cost"].as_f64() {
+                    if let Some(cost) = data.f64_at("cost") {
                         self.turn_cost = Some(self.turn_cost.unwrap_or(0.0) + cost);
                     }
                     self.turn_usage = Some(usage);
                     mapped.events.push(AgentEvent::TokenUsage(usage));
                 }
-                if data["files"]
-                    .as_array()
-                    .is_some_and(|files| !files.is_empty())
-                {
+                if !data.arr_slice("files").is_empty() {
                     mapped.actions.push(Action::FetchDiff);
                 }
             }
@@ -1975,7 +1944,7 @@ impl Mapper {
             "session.retry.scheduled" if root => mapped.events.push(AgentEvent::RequestRetry {
                 message: format!(
                     "OpenCode retry {}: {}",
-                    data["attempt"].as_u64().unwrap_or(0),
+                    data.u64_at("attempt").unwrap_or(0),
                     error_message(&data["error"])
                 ),
             }),
@@ -1991,7 +1960,7 @@ impl Mapper {
             }
             "session.text.delta" | "session.reasoning.delta" => {
                 let reasoning = kind == "session.reasoning.delta";
-                if let Some(delta) = data["delta"].as_str().filter(|delta| !delta.is_empty()) {
+                if let Some(delta) = data.non_empty_str("delta") {
                     mapped.events.push(AgentEvent::Delta {
                         item_id: text_item_id(message_id, data, reasoning),
                         kind: if reasoning {
@@ -2009,7 +1978,7 @@ impl Mapper {
                     message_id,
                     data,
                     reasoning,
-                    data["text"].as_str().unwrap_or_default().to_owned(),
+                    data.str_at("text").unwrap_or_default().to_owned(),
                     parent_item_id,
                 )));
             }
@@ -2054,7 +2023,7 @@ impl Mapper {
                     return Ok(mapped);
                 };
                 if tool.name == "shell"
-                    && let Some(shell_id) = metadata["shellID"].as_str()
+                    && let Some(shell_id) = metadata.str_at("shellID")
                 {
                     tool.shell_id = Some(shell_id.to_owned());
                     tool.shell_directory = event.str_ptr_owned("/location/directory");
@@ -2066,7 +2035,7 @@ impl Mapper {
                     });
                 }
                 if tool.name == "subagent"
-                    && let Some(child) = metadata["sessionID"].as_str()
+                    && let Some(child) = metadata.str_at("sessionID")
                 {
                     tool.child_session = Some(child.to_owned());
                     self.children.insert(child.to_owned(), Some(item_id));
@@ -2180,15 +2149,15 @@ impl Mapper {
                     "shell" if tool.shell_end.is_none() => (
                         tool.shell_id.clone()?,
                         BackgroundKind::Command,
-                        input["command"].as_str().unwrap_or_default(),
+                        input.str_at("command").unwrap_or_default(),
                     ),
                     "subagent" => (
                         tool.child_session.clone()?,
                         BackgroundKind::Agent,
-                        input["description"]
-                            .as_str()
+                        input
+                            .str_at("description")
                             .filter(|description| !description.trim().is_empty())
-                            .or_else(|| input["agent"].as_str())
+                            .or_else(|| input.str_at("agent"))
                             .unwrap_or_default(),
                     ),
                     _ => return None,
@@ -2255,13 +2224,13 @@ impl Mapper {
         if metadata["source"] != "subagent" {
             return Vec::new();
         }
-        let status = match metadata["state"].as_str() {
+        let status = match metadata.str_at("state") {
             Some("completed") => ItemStatus::Completed,
             Some("error") => ItemStatus::Failed,
             Some("cancelled") => ItemStatus::Interrupted,
             _ => return Vec::new(),
         };
-        let Some(child) = metadata["childID"].as_str() else {
+        let Some(child) = metadata.str_at("childID") else {
             return Vec::new();
         };
         let mut calls: Vec<String> = self
@@ -2277,7 +2246,7 @@ impl Mapper {
                 let mut item = self.tool_item(&item_id, status, None, None)?;
                 self.tools.remove(&item_id);
                 if let ItemContent::Subagent { summary, .. } = &mut item.content {
-                    *summary = payload["text"].as_str().map(subagent_output);
+                    *summary = payload.str_at("text").map(subagent_output);
                 }
                 Some(AgentEvent::ItemCompleted(item))
             })
@@ -2303,15 +2272,14 @@ impl Mapper {
         let input = &tool.input;
         let content = match tool.name.as_str() {
             "shell" => ItemContent::CommandExecution {
-                command: input["command"].as_str().unwrap_or_default().to_owned(),
+                command: input.str_at("command").unwrap_or_default().to_owned(),
                 input: Vec::new(),
                 output: text
                     .or_else(|| (!tool.live_output.is_empty()).then(|| tool.live_output.clone()))
                     .or(error.filter(|_| status == ItemStatus::Failed))
                     .unwrap_or_default(),
                 exit_code: metadata
-                    .and_then(|metadata| metadata["exit"].as_i64())
-                    .and_then(|exit| i32::try_from(exit).ok())
+                    .and_then(|metadata| metadata.i32_at("exit"))
                     .or_else(|| tool.shell_end.and_then(|end| end.exit)),
                 status,
             },
@@ -2326,17 +2294,16 @@ impl Mapper {
                 command: None,
             },
             "subagent" => ItemContent::Subagent {
-                agent_type: input["agent"].as_str().unwrap_or_default().to_owned(),
-                description: input["description"].as_str().unwrap_or_default().to_owned(),
+                agent_type: input.str_at("agent").unwrap_or_default().to_owned(),
+                description: input.str_at("description").unwrap_or_default().to_owned(),
                 status,
                 summary: match status {
                     ItemStatus::Completed => text.as_deref().map(subagent_output),
                     ItemStatus::InProgress => None,
                     _ => error.or(text),
                 },
-                model: input["model"]
-                    .as_str()
-                    .map(str::to_owned)
+                model: input
+                    .str_owned("model")
                     .or_else(|| tool.child_model.clone()),
                 effort: None,
             },
@@ -2392,15 +2359,14 @@ impl Mapper {
     }
 
     fn approval_kind(&self, data: &Value) -> ApprovalKind {
-        let action = data["action"].as_str().unwrap_or("tool");
-        let resources: Vec<String> = data["resources"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let action = data.str_at("action").unwrap_or("tool");
+        let resources: Vec<String> = data
+            .arr_slice("resources")
+            .iter()
             .filter_map(Value::as_str)
             .map(str::to_owned)
             .collect();
-        let reason = data["message"].as_str().map(str::to_owned);
+        let reason = data.str_owned("message");
         let tool = match (
             data.str_ptr("/source/messageID"),
             data.str_ptr("/source/id"),
@@ -2411,12 +2377,9 @@ impl Mapper {
         match action {
             "shell" => ApprovalKind::ExecCommand {
                 command: tool
-                    .and_then(|tool| tool.input["command"].as_str())
-                    .map(str::to_owned)
+                    .and_then(|tool| tool.input.str_owned("command"))
                     .unwrap_or_else(|| resources.join("\n")),
-                cwd: tool
-                    .and_then(|tool| tool.input["workdir"].as_str())
-                    .map(str::to_owned),
+                cwd: tool.and_then(|tool| tool.input.str_owned("workdir")),
                 description: None,
             },
             "edit" => ApprovalKind::FileChange {
@@ -2454,7 +2417,7 @@ fn text_item_id(message_id: &str, data: &Value, reasoning: bool) -> String {
     let kind = if reasoning { "reasoning" } else { "text" };
     format!(
         "{message_id}:{kind}:{}",
-        data["ordinal"].as_u64().unwrap_or(0)
+        data.u64_at("ordinal").unwrap_or(0)
     )
 }
 
@@ -2480,7 +2443,7 @@ fn text_item(
 }
 
 fn tool_item_id(message_id: &str, data: &Value) -> String {
-    format!("{message_id}:{}", data["id"].as_str().unwrap_or_default())
+    format!("{message_id}:{}", data.str_at("id").unwrap_or_default())
 }
 
 fn synthetic_item(id: &str, payload: &Value, parent_item_id: Option<String>) -> ThreadItem {
@@ -2489,7 +2452,7 @@ fn synthetic_item(id: &str, payload: &Value, parent_item_id: Option<String>) -> 
         parent_item_id,
         ItemContent::Other {
             provider_kind: "synthetic".into(),
-            summary: payload["text"].as_str().unwrap_or_default().to_owned(),
+            summary: payload.str_at("text").unwrap_or_default().to_owned(),
         },
     )
 }
@@ -2509,13 +2472,13 @@ fn file_diffs(files: &Value) -> Vec<FileChange> {
         .flatten()
         .filter_map(|file| {
             Some(FileChange {
-                path: file["file"].as_str()?.to_owned(),
-                kind: match file["status"].as_str() {
+                path: file.str_owned("file")?,
+                kind: match file.str_at("status") {
                     Some("added") => FileChangeKind::Create,
                     Some("deleted") => FileChangeKind::Delete,
                     _ => FileChangeKind::Modify,
                 },
-                diff: file["patch"].as_str().map(str::to_owned),
+                diff: file.str_owned("patch"),
             })
         })
         .collect()
@@ -2527,7 +2490,7 @@ fn tool_family(
     output: Option<String>,
     metadata: Option<&Value>,
 ) -> (Option<ToolFamily>, Option<String>) {
-    let field = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
+    let field = |key: &str| input.str_owned(key);
     match name {
         "read" => {
             let Some(path) = field("path") else {
@@ -2585,15 +2548,13 @@ fn tool_family(
             let Some(asked) = input.array_at("questions") else {
                 return (None, output);
             };
-            let answers = metadata
-                .and_then(|metadata| metadata.get("answers"))
-                .and_then(Value::as_array);
+            let answers = metadata.and_then(|m| m.array_at("answers"));
             let questions = asked
                 .iter()
                 .enumerate()
                 .filter_map(|(index, question)| {
                     Some(AskedQuestion {
-                        question: question.get("question")?.as_str()?.to_owned(),
+                        question: question.str_owned("question")?,
                         options: crate::tool_output::parse_user_input_options(question),
                         answers: crate::tool_output::value_strings(
                             answers.and_then(|answers| answers.get(index)),
@@ -2604,9 +2565,7 @@ fn tool_family(
             (Some(ToolFamily::Question { questions }), output)
         }
         "skill" => match metadata
-            .and_then(|metadata| metadata.get("name"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+            .and_then(|m| m.str_owned("name"))
             .or_else(|| field("id"))
         {
             Some(name) => (Some(ToolFamily::Skill { name }), output),
@@ -2743,9 +2702,9 @@ fn file_changes(
         return file_diffs(files);
     }
     if name == "patch" {
-        return patch_targets(input["patchText"].as_str().unwrap_or_default());
+        return patch_targets(input.str_at("patchText").unwrap_or_default());
     }
-    let Some(path) = input["path"].as_str().map(str::to_owned) else {
+    let Some(path) = input.str_owned("path") else {
         return Vec::new();
     };
     if name == "write" && text.is_some_and(|text| text.starts_with("Created file")) {
@@ -2817,7 +2776,7 @@ fn step_usage(tokens: &Value) -> Option<TokenUsage> {
 }
 
 fn error_message(error: &Value) -> String {
-    match (error["message"].as_str(), error["type"].as_str()) {
+    match (error.str_at("message"), error.str_at("type")) {
         (Some(message), Some(kind)) if kind != "unknown" => format!("{message} ({kind})"),
         (Some(message), _) => message.to_owned(),
         _ => error.to_string(),
@@ -2902,7 +2861,7 @@ impl Server {
         };
         let Some(url) = serde_json::from_str::<Value>(announced.trim())
             .ok()
-            .and_then(|value| value["url"].as_str().map(str::to_owned))
+            .and_then(|value| value.str_owned("url"))
         else {
             return Err(server.startup_error(if announced.is_empty() {
                 "OpenCode server exited during startup".into()
@@ -3161,7 +3120,7 @@ fn accepted(response: Response) -> Result<Response, AgentError> {
         .read_to_string(&mut body);
     let detail = serde_json::from_str::<Value>(&body)
         .ok()
-        .and_then(|body| body["message"].as_str().map(str::to_owned))
+        .and_then(|body| body.str_owned("message"))
         .unwrap_or(body);
     Err(AgentError::Provider(format!(
         "OpenCode HTTP {status}: {}",

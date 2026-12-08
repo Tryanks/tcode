@@ -933,11 +933,9 @@ impl SessionActor for ClaudeActor {
                             self.mapper.pending_permission_modes.remove(request_id);
                         }
                         self.events
-                            .emit(AgentEvent::Warning {
-                                message: format!(
-                                    "claude: failed to write permission-mode switch for {mode}"
-                                ),
-                            })
+                            .warn(format!(
+                                "claude: failed to write permission-mode switch for {mode}"
+                            ))
                             .await;
                     }
                 }
@@ -1077,13 +1075,13 @@ impl SessionActor for ClaudeActor {
                 let msg = self
                     .mapper
                     .control_request(json!({ "subtype": "get_usage" }));
-                if let Some(request_id) = msg["request_id"].as_str() {
+                if let Some(request_id) = msg.str_at("request_id") {
                     self.mapper
                         .pending_usage_reads
                         .insert(request_id.to_owned(), reply);
                 }
                 if write_line(&mut self.stdin, &msg).await.is_err()
-                    && let Some(request_id) = msg["request_id"].as_str()
+                    && let Some(request_id) = msg.str_at("request_id")
                 {
                     self.mapper.pending_usage_reads.remove(request_id);
                 }

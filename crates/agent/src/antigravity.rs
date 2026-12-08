@@ -13,8 +13,8 @@ use serde_json::{Map, Value, json};
 use smol::channel::Sender;
 
 use crate::acp_session::{
-    self, Connection, Dialect, Established, Launch, Session, Setup, State, TurnEnd, describe,
-    is_auth_required, prompt_status,
+    self, Connection, ConnectionExt as _, Dialect, Established, Launch, Session, Setup, State,
+    TurnEnd, describe, is_auth_required, prompt_status,
 };
 use crate::{
     AgentError, AgentEvent, Attachment, ItemContent, ItemStatus, LaunchEnv, ModelSpec,
@@ -95,8 +95,7 @@ pub async fn sign_out(
                 ));
             }
             connection
-                .send_request(acp::LogoutRequest::new())
-                .block_task()
+                .call(acp::LogoutRequest::new())
                 .await
                 .map(|_| ())
                 .map_err(|err| {
@@ -149,9 +148,7 @@ async fn create_session(
     cwd: &Path,
 ) -> Result<Option<acp::NewSessionResponse>, AgentError> {
     match sign_in_and_retry(connection, || {
-        connection
-            .send_request(acp::NewSessionRequest::new(cwd.to_path_buf()))
-            .block_task()
+        connection.call(acp::NewSessionRequest::new(cwd.to_path_buf()))
     })
     .await
     {
@@ -202,14 +199,13 @@ async fn list_session_models(
             continue;
         };
         match connection
-            .send_request(acp::SetSessionConfigOptionRequest::new(
+            .call(acp::SetSessionConfigOptionRequest::new(
                 new.session_id.clone(),
                 config_id.clone(),
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(
                     spec.id.as_str(),
                 )),
             ))
-            .block_task()
             .await
         {
             Ok(response) => {
@@ -296,8 +292,7 @@ pub async fn read_usage(
 
 async fn sign_in_with_api_key(connection: &Connection) -> bool {
     connection
-        .send_request(acp::AuthenticateRequest::new("gemini-api-key"))
-        .block_task()
+        .call(acp::AuthenticateRequest::new("gemini-api-key"))
         .await
         .is_ok()
 }
@@ -667,13 +662,7 @@ impl Dialect for Antigravity {
                 )
                 .await;
         }
-        let resumed_id = opts
-            .resume
-            .as_ref()
-            .and_then(|cursor| cursor.0.get("session_id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
+        let resumed_id = setup.resume_id(&["session_id"]);
         let resumed = resumed_id.is_some();
         let (established_session, anew) = if let Some(session_id) = resumed_id {
             let sid = acp::SessionId::new(session_id);
@@ -683,23 +672,12 @@ impl Dialect for Antigravity {
             {
                 reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
             }
-            match reattached {
-                Some(Ok((modes, config_options))) => (Some((sid, modes, config_options)), false),
-                Some(Err(err)) => {
-                    log::warn!(
-                        "antigravity: the session could not be resumed ({}); starting a fresh session",
-                        describe(&err)
-                    );
-                    setup
-                        .warn(
-                            "Antigravity could not resume the previous conversation; starting a new one"
-                                .into(),
-                        )
-                        .await;
-                    (None, true)
-                }
-                None => (None, false),
-            }
+            setup
+                .finish_reattach(sid, reattached, "antigravity", || {
+                    "Antigravity could not resume the previous conversation; starting a new one"
+                        .into()
+                })
+                .await
         } else {
             (None, false)
         };
@@ -713,7 +691,7 @@ impl Dialect for Antigravity {
                     if let Some(meta) = &meta {
                         request = request.meta(meta.clone());
                     }
-                    setup.connection.send_request(request).block_task().await
+                    setup.connection.call(request).await
                 })
                 .await
                 .map_err(|err| {

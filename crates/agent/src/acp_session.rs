@@ -1,4 +1,5 @@
 use crate::AttachmentKind;
+use crate::actor::EventSenderExt as _;
 use crate::write_journal::WriteJournal;
 use crate::{JsonValueExt as _, MutexExt as _};
 use crate::{RewindFailure, RewindFailureReason};
@@ -98,6 +99,33 @@ fn config_selection_value<'a>(
 const QUERY_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type Connection = sdk::v1::ConnectionTo<sdk::Agent>;
+
+pub(crate) trait ConnectionExt {
+    fn call<R: sdk::JsonRpcRequest>(
+        &self,
+        request: R,
+    ) -> impl Future<Output = Result<R::Response, sdk::Error>> + Send;
+
+    fn call_untyped(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, sdk::Error>> + Send;
+}
+
+impl ConnectionExt for Connection {
+    async fn call<R: sdk::JsonRpcRequest>(&self, request: R) -> Result<R::Response, sdk::Error> {
+        self.send_request(request).block_task().await
+    }
+
+    async fn call_untyped(&self, method: &'static str, params: Value) -> Result<Value, sdk::Error> {
+        self.call(sdk::UntypedMessage {
+            method: method.into(),
+            params,
+        })
+        .await
+    }
+}
 
 macro_rules! request_handler {
     ($client:expr, $request:ty, $method:ident) => {{
@@ -271,8 +299,16 @@ pub(crate) struct Setup<'a> {
 }
 
 impl Setup<'_> {
+    pub(crate) fn resume_id(&self, keys: &[&str]) -> Option<String> {
+        self.opts
+            .resume
+            .as_ref()
+            .and_then(|cursor| cursor.str_field(keys))
+            .map(str::to_string)
+    }
+
     pub(crate) async fn warn(&self, message: String) {
-        let _ = self.events.send(AgentEvent::Warning { message }).await;
+        self.events.warn(message).await;
     }
 
     pub(crate) async fn mcp_servers(&self) -> Vec<acp::McpServer> {
@@ -348,7 +384,7 @@ impl Setup<'_> {
             if let Some(meta) = meta {
                 request = request.meta(meta.clone());
             }
-            match self.connection.send_request(request).block_task().await {
+            match self.connection.call(request).await {
                 Ok(resumed) => return Some(Ok((resumed.modes, resumed.config_options))),
                 Err(err) => refused = Some(err),
             }
@@ -373,6 +409,56 @@ impl Setup<'_> {
                 .await
                 .map(|loaded| (loaded.modes, loaded.config_options)),
         )
+    }
+
+    pub(crate) async fn finish_reattach(
+        &self,
+        session_id: acp::SessionId,
+        outcome: Option<Result<Reattached, sdk::Error>>,
+        log_prefix: &str,
+        warn_message: impl FnOnce() -> String,
+    ) -> (
+        Option<(
+            acp::SessionId,
+            Option<acp::SessionModeState>,
+            Option<Vec<acp::SessionConfigOption>>,
+        )>,
+        bool,
+    ) {
+        match outcome {
+            Some(Ok((modes, config_options))) => (Some((session_id, modes, config_options)), false),
+            Some(Err(err)) => {
+                log::warn!(
+                    "{log_prefix}: the session could not be resumed ({}); starting a fresh session",
+                    describe(&err)
+                );
+                self.warn(warn_message()).await;
+                (None, true)
+            }
+            None => (None, false),
+        }
+    }
+
+    pub(crate) async fn finish_establish(
+        &self,
+        session_id: acp::SessionId,
+        modes: Option<acp::SessionModeState>,
+        config_options: Option<Vec<acp::SessionConfigOption>>,
+        resume: Value,
+        anew: bool,
+    ) -> Established {
+        self.finalize_options(
+            &session_id,
+            self.opts.model.as_deref(),
+            modes.as_ref(),
+            config_options,
+        )
+        .await;
+        Established {
+            resume: ResumeCursor(resume),
+            session_id,
+            anew,
+        }
     }
 
     pub(crate) fn adopt(
@@ -404,12 +490,11 @@ impl Setup<'_> {
         }
         match self
             .connection
-            .send_request(acp::SetSessionConfigOptionRequest::new(
+            .call(acp::SetSessionConfigOptionRequest::new(
                 session_id.clone(),
                 option.id.clone(),
                 acp::SessionConfigOptionValue::value_id(acp::SessionConfigValueId::new(model)),
             ))
-            .block_task()
             .await
         {
             Ok(response) => {
@@ -483,12 +568,11 @@ impl Setup<'_> {
             };
             match self
                 .connection
-                .send_request(acp::SetSessionConfigOptionRequest::new(
+                .call(acp::SetSessionConfigOptionRequest::new(
                     session_id.clone(),
                     option.id.clone(),
                     wire_value,
                 ))
-                .block_task()
                 .await
             {
                 Ok(response) => self.adopt(None, Some(&response.config_options)),
@@ -515,11 +599,10 @@ impl Setup<'_> {
         {
             match self
                 .connection
-                .send_request(acp::SetSessionModeRequest::new(
+                .call(acp::SetSessionModeRequest::new(
                     session_id.clone(),
                     acp::SessionModeId::new(chosen),
                 ))
-                .block_task()
                 .await
             {
                 Ok(_) => self.select_mode(acp::SessionModeId::new(chosen)),
@@ -635,13 +718,7 @@ impl Session {
         kind: ApprovalKind,
         options: Vec<ApprovalOption>,
     ) -> ApprovalDecision {
-        let (responder, decided) = smol::channel::bounded(1);
-        let (id, turn_id) = self.with_state(|state| {
-            state.approval_seq += 1;
-            let id = format!("acp-approval-{}", state.approval_seq);
-            state.approvals.insert(id.clone(), responder);
-            (id, state.turn().map(str::to_owned))
-        });
+        let (id, turn_id, decided) = self.state.lock_recover().begin_approval();
         self.emit(AgentEvent::ApprovalRequested(ApprovalRequest {
             id: id.clone(),
             turn_id,
@@ -653,7 +730,7 @@ impl Session {
         }))
         .await;
         let decision = decided.recv().await.unwrap_or(ApprovalDecision::Cancel);
-        self.with_state(|state| state.approvals.remove(&id));
+        self.state.lock_recover().approvals.remove(&id);
         decision
     }
 
@@ -663,11 +740,7 @@ impl Session {
         field: &str,
         options: [(&str, &str, ApprovalOptionKind); N],
     ) -> ApprovalDecision {
-        let markdown = params
-            .get(field)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let markdown = params.str_at(field).unwrap_or_default().to_owned();
         let item_id = match params.str_at("toolCallId") {
             Some(id) => format!("plan:{id}"),
             None => format!("plan:{}", uuid::Uuid::new_v4()),
@@ -758,8 +831,7 @@ pub(crate) async fn close_if_supported(
 ) {
     if init.agent_capabilities.session_capabilities.close.is_some()
         && let Err(err) = connection
-            .send_request(acp::CloseSessionRequest::new(session_id.clone()))
-            .block_task()
+            .call(acp::CloseSessionRequest::new(session_id.clone()))
             .await
     {
         log::debug!(
@@ -1352,8 +1424,7 @@ async fn connected_actor<D: Dialect>(
         cancel_pending(state, events).await;
         if can_close {
             let _ = connection
-                .send_request(acp::CloseSessionRequest::new(session_id))
-                .block_task()
+                .call(acp::CloseSessionRequest::new(session_id))
                 .await;
         }
     }
@@ -1405,14 +1476,13 @@ async fn initialize(
         .terminal(client_services);
     client_capabilities.meta = launch.client_meta.clone();
     connection
-        .send_request(
+        .call(
             acp::InitializeRequest::new(ProtocolVersion::LATEST)
                 .client_capabilities(client_capabilities)
                 .client_info(
                     acp::Implementation::new("tcode", env!("CARGO_PKG_VERSION")).title("Tcode"),
                 ),
         )
-        .block_task()
         .await
         .map_err(|err| {
             AgentError::Protocol(format!("`{name}` failed to initialize: {}", describe(&err)))
@@ -1508,9 +1578,7 @@ async fn handle_command<D: Dialect>(
         SessionCommand::Interrupt => {
             session.interrupt(session_id).await;
             let interrupted = dialect.on_interrupt(&mut state.lock_recover());
-            for event in interrupted {
-                let _ = events.send(event).await;
-            }
+            events.emit_all(interrupted).await;
         }
         SessionCommand::RespondApproval {
             request_id,
@@ -1588,11 +1656,8 @@ async fn handle_command<D: Dialect>(
                 .detach();
         }
         SessionCommand::Compact => {
-            let _ = events
-                .send(AgentEvent::Warning {
-                    message: "this ACP agent does not advertise a native compaction operation"
-                        .into(),
-                })
+            events
+                .warn("this ACP agent does not advertise a native compaction operation")
                 .await;
         }
         SessionCommand::ApplySettings {
@@ -1717,10 +1782,8 @@ async fn apply_live_option(
             true
         }
         Err(err) => {
-            let _ = events
-                .send(AgentEvent::Warning {
-                    message: format!("{failure_prefix}: {}", describe(&err)),
-                })
+            events
+                .warn(format!("{failure_prefix}: {}", describe(&err)))
                 .await;
             false
         }
@@ -1933,11 +1996,10 @@ async fn set_option(
                 return Err(sdk::Error::invalid_params());
             };
             connection
-                .send_request(acp::SetSessionModeRequest::new(
+                .call(acp::SetSessionModeRequest::new(
                     session_id.clone(),
                     acp::SessionModeId::new(mode),
                 ))
-                .block_task()
                 .await?;
             Ok(None)
         }
@@ -1950,12 +2012,11 @@ async fn set_option(
                 _ => return Err(sdk::Error::invalid_params()),
             };
             let response = connection
-                .send_request(acp::SetSessionConfigOptionRequest::new(
+                .call(acp::SetSessionConfigOptionRequest::new(
                     session_id.clone(),
                     config_id.clone(),
                     value,
                 ))
-                .block_task()
                 .await?;
             Ok(Some(response.config_options))
         }
@@ -2485,6 +2546,14 @@ impl State {
 
     pub(crate) fn turn(&self) -> Option<&str> {
         self.turn.as_deref()
+    }
+
+    fn begin_approval(&mut self) -> (String, Option<String>, Receiver<ApprovalDecision>) {
+        let (responder, decided) = smol::channel::bounded(1);
+        self.approval_seq += 1;
+        let id = format!("acp-approval-{}", self.approval_seq);
+        self.approvals.insert(id.clone(), responder);
+        (id, self.turn().map(str::to_owned), decided)
     }
 
     pub(crate) fn awaiting_user(&self) -> bool {
@@ -3363,9 +3432,7 @@ impl Client {
     }
 
     async fn emit_all(&self, events: Vec<AgentEvent>) {
-        for event in events {
-            let _ = self.events.send(event).await;
-        }
+        self.events.emit_all(events).await;
     }
 
     async fn request_permission(
@@ -3374,14 +3441,7 @@ impl Client {
         resolved_name: Option<String>,
         withdrawn: impl Future<Output = ()>,
     ) -> Result<acp::RequestPermissionResponse, sdk::Error> {
-        let (request_id, turn) = {
-            let mut state = self.state.lock_recover();
-            state.approval_seq += 1;
-            (
-                format!("acp-approval-{}", state.approval_seq),
-                state.turn().map(str::to_owned),
-            )
-        };
+        let (request_id, turn, decided) = self.state.lock_recover().begin_approval();
         let request = approval_request_with(
             request_id.clone(),
             turn,
@@ -3390,10 +3450,8 @@ impl Client {
             resolved_name.clone(),
         );
         let options = request.options.clone();
-        let (responder, decided) = smol::channel::bounded(1);
         {
             let mut state = self.state.lock_recover();
-            state.approvals.insert(request_id.clone(), responder);
             let id = args.tool_call.tool_call_id.0.to_string();
             let entry = state.tools.entry(id).or_default();
             if let Some(title) = args.tool_call.fields.title.clone() {
@@ -3409,9 +3467,8 @@ impl Client {
                 entry.raw_input = Some(raw_input);
             }
         }
-        let _ = self
-            .events
-            .send(AgentEvent::ApprovalRequested(request))
+        self.events
+            .emit(AgentEvent::ApprovalRequested(request))
             .await;
 
         let decision = future::or(
@@ -3430,9 +3487,8 @@ impl Client {
             .is_some();
         let Some(decision) = decision else {
             if open {
-                let _ = self
-                    .events
-                    .send(AgentEvent::ApprovalResolved {
+                self.events
+                    .emit(AgentEvent::ApprovalResolved {
                         request_id,
                         decision: ApprovalDecision::Cancel,
                     })
@@ -3443,13 +3499,8 @@ impl Client {
         let outcome = match approval_outcome(&decision, &options) {
             Some(outcome) => outcome,
             None => {
-                let _ = self
-                    .events
-                    .send(AgentEvent::Warning {
-                        message:
-                            "the agent offered no matching permission option; cancelling instead"
-                                .into(),
-                    })
+                self.events
+                    .warn("the agent offered no matching permission option; cancelling instead")
                     .await;
                 acp::RequestPermissionOutcome::Cancelled
             }
