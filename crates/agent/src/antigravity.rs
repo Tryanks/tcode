@@ -131,21 +131,30 @@ async fn outside_a_thread<R: Send + 'static>(
     .await
 }
 
+async fn sign_in_and_retry<T>(
+    connection: &Connection,
+    request: impl AsyncFn() -> Result<T, agent_client_protocol::Error>,
+) -> Result<T, agent_client_protocol::Error> {
+    let result = request().await;
+    if matches!(&result, Err(err) if is_auth_required(err))
+        && sign_in_with_api_key(connection).await
+    {
+        return request().await;
+    }
+    result
+}
+
 async fn create_session(
     connection: &Connection,
     cwd: &Path,
 ) -> Result<Option<acp::NewSessionResponse>, AgentError> {
-    let new_session = async || {
+    match sign_in_and_retry(connection, || {
         connection
             .send_request(acp::NewSessionRequest::new(cwd.to_path_buf()))
             .block_task()
-            .await
-    };
-    let mut new = new_session().await;
-    if matches!(&new, Err(err) if is_auth_required(err)) && sign_in_with_api_key(connection).await {
-        new = new_session().await;
-    }
-    match new {
+    })
+    .await
+    {
         Ok(new) => Ok(Some(new)),
         Err(err) if is_auth_required(&err) => Ok(None),
         Err(err) => Err(AgentError::Protocol(format!(
@@ -665,25 +674,17 @@ impl Dialect for Antigravity {
             .and_then(Value::as_str)
             .map(str::to_string);
 
-        let mut established_session = None;
-        let mut anew = false;
         let resumed = resumed_id.is_some();
-        if let Some(session_id) = resumed_id {
-            let session_id = acp::SessionId::new(session_id);
-            let mut reattached = setup
-                .reattach(&session_id, &mcp_servers, meta.as_ref())
-                .await;
+        let (established_session, anew) = if let Some(session_id) = resumed_id {
+            let sid = acp::SessionId::new(session_id);
+            let mut reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
             if matches!(&reattached, Some(Err(err)) if is_auth_required(err))
                 && sign_in_with_api_key(setup.connection).await
             {
-                reattached = setup
-                    .reattach(&session_id, &mcp_servers, meta.as_ref())
-                    .await;
+                reattached = setup.reattach(&sid, &mcp_servers, meta.as_ref()).await;
             }
             match reattached {
-                Some(Ok((modes, config_options))) => {
-                    established_session = Some((session_id, modes, config_options));
-                }
+                Some(Ok((modes, config_options))) => (Some((sid, modes, config_options)), false),
                 Some(Err(err)) => {
                     log::warn!(
                         "antigravity: the session could not be resumed ({}); starting a fresh session",
@@ -695,30 +696,27 @@ impl Dialect for Antigravity {
                                 .into(),
                         )
                         .await;
-                    anew = true;
+                    (None, true)
                 }
-                None => {}
+                None => (None, false),
             }
-        }
+        } else {
+            (None, false)
+        };
 
         let (session_id, modes, config_options) = match established_session {
             Some(session) => session,
             None => {
-                let new_session = async || {
+                let new = sign_in_and_retry(setup.connection, || async {
                     let mut request = acp::NewSessionRequest::new(opts.cwd.clone())
                         .mcp_servers(mcp_servers.clone());
                     if let Some(meta) = &meta {
                         request = request.meta(meta.clone());
                     }
                     setup.connection.send_request(request).block_task().await
-                };
-                let mut new = new_session().await;
-                if matches!(&new, Err(err) if is_auth_required(err))
-                    && sign_in_with_api_key(setup.connection).await
-                {
-                    new = new_session().await;
-                }
-                let new = new.map_err(|err| {
+                })
+                .await
+                .map_err(|err| {
                     if is_auth_required(&err) {
                         signed_out()
                     } else {

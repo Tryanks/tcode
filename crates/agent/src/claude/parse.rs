@@ -330,3 +330,27 @@ pub(super) fn resolve_claude_effort(spec: Option<&ModelSpec>, raw: Option<&str>)
     }
     default_value.clone()
 }
+
+pub enum UserBlock<'a> {
+    Text(&'a str),
+    ToolResult { id: &'a str, block: &'a Value },
+}
+
+pub fn content_blocks(content: &Value) -> Vec<UserBlock<'_>> {
+    if let Some(text) = content.as_str() {
+        return vec![UserBlock::Text(text)];
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|block| match block.str_at("type") {
+            Some("text") => block.str_at("text").map(UserBlock::Text),
+            Some("tool_result") => Some(UserBlock::ToolResult {
+                id: block.str_at("tool_use_id").unwrap_or_default(),
+                block,
+            }),
+            _ => None,
+        })
+        .collect()
+}

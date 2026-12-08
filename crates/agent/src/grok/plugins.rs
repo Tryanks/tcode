@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::plugin_command::{
@@ -11,7 +10,7 @@ use crate::plugin_command::{
 use crate::{
     AgentError, CommandAcceptance, PluginAction, PluginContext, PluginInstallation, PluginListing,
     PluginOp, PluginOpOutcome, PluginScope, PluginSource, PluginSourceKind, ProviderKind,
-    ProviderPluginEntry, ProviderPluginMarketplace, native_message,
+    ProviderPluginEntry, ProviderPluginMarketplace,
 };
 
 pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, AgentError> {
@@ -20,8 +19,12 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = parse_listed(&plugins?.into_stdout()?)?;
-    let marketplaces = parse_marketplaces(&marketplaces?.into_stdout()?)?;
+    let plugins: Vec<Listed> = cli::parse_json(&plugins?.into_stdout()?, "grok plugin list")?;
+    let marketplaces: Vec<ListedMarketplace> = cli::parse_json(
+        &marketplaces?.into_stdout()?,
+        "grok plugin marketplace list",
+    )?;
+    let marketplaces = map_marketplaces(marketplaces);
     let mut listing = listing(plugins, marketplaces);
 
     let installed: Vec<(usize, String)> = listing
@@ -42,13 +45,9 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
     })
     .await
     {
-        let entry = &mut listing.entries[index];
-        match details {
-            Ok(text) => apply_details(entry, &text),
-            Err(error) => entry
-                .diagnostics
-                .push(("details_error".into(), native_message(&error))),
-        }
+        cli::apply_detail(&mut listing.entries[index], details, |entry, text| {
+            apply_details(entry, &text)
+        });
     }
     Ok(listing)
 }
@@ -148,51 +147,17 @@ fn update_outcome(stdout: &str) -> PluginOpOutcome {
     }
 }
 
-#[derive(Deserialize)]
-struct Listed {
-    status: String,
-    name: String,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    marketplace: Option<String>,
-    #[serde(default)]
-    repo_key: Option<String>,
-    #[serde(default)]
-    path: Option<PathBuf>,
+crate::wire::wire_types! {
+    struct Listed {
+        status: String, name: String, ? version: String, ? description: String,
+        ? marketplace: String, ? repo_key: String, ? path: PathBuf
+    }
+    struct ListedMarketplace { name: String, kind: String, = source: ListedMarketplaceSource }
+    struct ListedMarketplaceSource @default { ? path: String, ? url: String }
 }
 
-#[derive(Deserialize)]
-struct ListedMarketplace {
-    name: String,
-    kind: String,
-    #[serde(default)]
-    source: ListedMarketplaceSource,
-}
-
-#[derive(Deserialize, Default)]
-struct ListedMarketplaceSource {
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-}
-
-fn parse_listed(stdout: &str) -> Result<Vec<Listed>, AgentError> {
-    serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!("unexpected `grok plugin list` output: {error}"))
-    })
-}
-
-fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
-    let listed: Vec<ListedMarketplace> = serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!(
-            "unexpected `grok plugin marketplace list` output: {error}"
-        ))
-    })?;
-    Ok(listed
+fn map_marketplaces(listed: Vec<ListedMarketplace>) -> Vec<ProviderPluginMarketplace> {
+    listed
         .into_iter()
         .map(|marketplace| ProviderPluginMarketplace {
             kind: match marketplace.kind.as_str() {
@@ -208,7 +173,7 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
             name: marketplace.name,
             location: None,
         })
-        .collect())
+        .collect()
 }
 
 fn listing(listed: Vec<Listed>, marketplaces: Vec<ProviderPluginMarketplace>) -> PluginListing {
@@ -321,28 +286,20 @@ fn apply_details(entry: &mut ProviderPluginEntry, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MarketplaceAction, Tri};
+    use crate::{MarketplaceAction, Tri, native_message};
+
+    use crate::plugin_command::test_helpers::output;
 
     fn fixture(name: &str) -> String {
-        let path = format!(
-            "{}/tests/fixtures/plugins/grok/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+        crate::plugin_command::test_helpers::fixture("grok", name)
     }
 
-    fn output(stdout: &str, stderr: &str, success: bool) -> CliOutput {
-        CliOutput {
-            success,
-            status: if success {
-                "exit status: 0"
-            } else {
-                "exit status: 1"
-            }
-            .into(),
-            stdout: stdout.into(),
-            stderr: stderr.into(),
-        }
+    fn parse_listed(stdout: &str) -> Result<Vec<Listed>, AgentError> {
+        cli::parse_json(stdout, "grok plugin list")
+    }
+
+    fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
+        cli::parse_json(stdout, "grok plugin marketplace list").map(map_marketplaces)
     }
 
     #[test]

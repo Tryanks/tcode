@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::plugin_command::{
@@ -71,9 +70,7 @@ fn entry(
 }
 
 fn done(stdout: String) -> PluginOpOutcome {
-    PluginOpOutcome::Done {
-        diagnostics: vec![("message".into(), stdout.trim().to_string())],
-    }
+    cli::done_message(&stdout)
 }
 
 fn pi_source_is_local(source: &str) -> bool {
@@ -201,14 +198,8 @@ pub(crate) async fn run_pi(
         .map(done)
 }
 
-#[derive(Deserialize)]
-struct ConfigSource {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    path: Option<PathBuf>,
-    #[serde(default)]
-    info: Option<Value>,
+crate::wire::wire_types! {
+    struct ConfigSource { #[serde(rename = "type")] kind: String, ? path: PathBuf, ? info: Value }
 }
 
 pub(crate) fn global_documents(stdout: &str, config_dir: &Path) -> Result<Vec<Value>, AgentError> {

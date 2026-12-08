@@ -20,13 +20,7 @@ use crate::{
 };
 
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Grok, "GROK_HOME")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Grok)
-                .map(|home| home.join(".grok"))
-        })
+    launch_env.config_dir(ProviderKind::Grok, "GROK_HOME", ".grok")
 }
 
 const API_KEY_AUTH_METHOD: &str = "xai.api_key";

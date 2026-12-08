@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 
-use agent::claude::TranscriptCall;
+use agent::claude::{TranscriptCall, UserBlock, content_blocks};
 use agent::{ItemContent, ItemStatus, JsonValueExt as _, ThreadItem};
 use serde_json::Value;
 
@@ -49,7 +49,7 @@ pub(super) fn convert(path: &Path, external_id: &str) -> Result<ConvertedThread,
                 for block in content_blocks(content) {
                     match block {
                         UserBlock::Text(text) => {
-                            for content in user_text(text) {
+                            for content in user_text(text.to_string()) {
                                 next_id += 1;
                                 entries.push(ConvertedEntry::Item {
                                     ts,
@@ -308,30 +308,4 @@ fn user_message(text: String) -> ItemContent {
         text,
         attachments: Vec::new(),
     }
-}
-
-enum UserBlock<'a> {
-    Text(String),
-    ToolResult { id: &'a str, block: &'a Value },
-}
-
-fn content_blocks(content: &Value) -> Vec<UserBlock<'_>> {
-    if let Some(text) = content.as_str() {
-        return vec![UserBlock::Text(text.to_string())];
-    }
-    content
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|block| match block.str_at("type") {
-            Some("text") => block
-                .str_at("text")
-                .map(|text| UserBlock::Text(text.to_string())),
-            Some("tool_result") => Some(UserBlock::ToolResult {
-                id: block.str_at("tool_use_id").unwrap_or_default(),
-                block,
-            }),
-            _ => None,
-        })
-        .collect()
 }

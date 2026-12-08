@@ -437,13 +437,7 @@ pub fn inherit_config(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 pub fn home_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Codex, "CODEX_HOME")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Codex)
-                .map(|home| home.join(".codex"))
-        })
+    launch_env.config_dir(ProviderKind::Codex, "CODEX_HOME", ".codex")
 }
 
 fn map_models(entries: &[Value], launch_env: &LaunchEnv) -> Vec<ModelSpec> {

@@ -2,7 +2,6 @@ use crate::JsonValueExt as _;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use serde_json::Value;
 
 use crate::plugin_command::{
@@ -14,7 +13,6 @@ use crate::{
     AgentError, CommandAcceptance, DeclaredComponents, PluginAction, PluginContext,
     PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
     PluginSourceKind, ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
-    native_message,
 };
 
 const OFFICIAL_MARKETPLACE: &str = "claude-plugins-official";
@@ -32,9 +30,12 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
         run_cli(context, &args(&["plugin", "marketplace", "list", "--json"])),
     )
     .await;
-    let plugins = plugins?.into_stdout()?;
-    let plugins = parse_listed(&plugins)?;
-    let marketplaces = parse_marketplaces(&marketplaces?.into_stdout()?)?;
+    let plugins: Listed = cli::parse_json(&plugins?.into_stdout()?, "claude plugin list")?;
+    let marketplaces: Vec<ListedMarketplace> = cli::parse_json(
+        &marketplaces?.into_stdout()?,
+        "claude plugin marketplace list",
+    )?;
+    let marketplaces = map_marketplaces(marketplaces);
     let in_context = InContext::new(context);
     let mut listing = listing(plugins, marketplaces, &in_context);
 
@@ -65,12 +66,8 @@ pub(crate) async fn list(context: &PluginContext) -> Result<PluginListing, Agent
     .into_iter()
     .collect();
     for entry in &mut listing.entries {
-        match details.remove(&entry.id) {
-            Some(Ok(text)) => apply_details(entry, &text),
-            Some(Err(error)) => entry
-                .diagnostics
-                .push(("details_error".into(), native_message(&error))),
-            None => {}
+        if let Some(res) = details.remove(&entry.id) {
+            cli::apply_detail(entry, res, |entry, text| apply_details(entry, &text));
         }
     }
     Ok(listing)
@@ -198,77 +195,25 @@ fn json_outcome(output: &CliOutput) -> Result<PluginOpOutcome, AgentError> {
     ))
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedInstallation {
-    id: String,
-    #[serde(default)]
-    version: Option<String>,
-    scope: String,
-    #[serde(default)]
-    enabled: Option<bool>,
-    #[serde(default)]
-    install_path: Option<PathBuf>,
-    #[serde(default)]
-    project_path: Option<PathBuf>,
-    #[serde(default)]
-    mcp_servers: Option<serde_json::Map<String, Value>>,
-    #[serde(default)]
-    project_enabled: Option<bool>,
+crate::wire::wire_types! {
+    struct ListedInstallation @camel {
+        id: String, ? version: String, scope: String, ? enabled: bool,
+        ? install_path: PathBuf, ? project_path: PathBuf,
+        ? mcp_servers: serde_json::Map<String, Value>, ? project_enabled: bool
+    }
+    struct ListedAvailable @camel {
+        plugin_id: String, name: String, ? description: String,
+        ? marketplace_name: String, ? version: String, = source: Value
+    }
+    struct Listed { * installed: ListedInstallation, * available: ListedAvailable }
+    struct ListedMarketplace @camel {
+        name: String, ? source: String, ? repo: String, ? url: String,
+        ? path: String, ? install_location: PathBuf
+    }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedAvailable {
-    plugin_id: String,
-    name: String,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    marketplace_name: Option<String>,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    source: Value,
-}
-
-#[derive(Deserialize)]
-struct Listed {
-    #[serde(default)]
-    installed: Vec<ListedInstallation>,
-    #[serde(default)]
-    available: Vec<ListedAvailable>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ListedMarketplace {
-    name: String,
-    #[serde(default)]
-    source: Option<String>,
-    #[serde(default)]
-    repo: Option<String>,
-    #[serde(default)]
-    url: Option<String>,
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    install_location: Option<PathBuf>,
-}
-
-fn parse_listed(stdout: &str) -> Result<Listed, AgentError> {
-    serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!("unexpected `claude plugin list` output: {error}"))
-    })
-}
-
-fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
-    let listed: Vec<ListedMarketplace> = serde_json::from_str(stdout.trim()).map_err(|error| {
-        AgentError::Protocol(format!(
-            "unexpected `claude plugin marketplace list` output: {error}"
-        ))
-    })?;
-    Ok(listed
+fn map_marketplaces(listed: Vec<ListedMarketplace>) -> Vec<ProviderPluginMarketplace> {
+    listed
         .into_iter()
         .map(|marketplace| {
             let native = marketplace.source.as_deref().unwrap_or_default();
@@ -296,7 +241,7 @@ fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, Ag
                 location: marketplace.install_location,
             }
         })
-        .collect())
+        .collect()
 }
 
 struct InContext {
@@ -503,12 +448,7 @@ fn actions(
                 .find(|installation| installation.scope == scope && !installation.other_project)
                 .and_then(|installation| installation.scope_enabled)
                 .map_or(entry.enabled, Tri::from);
-            if enabled != Tri::Yes {
-                actions.push(PluginAction::Enable { scope });
-            }
-            if enabled != Tri::No {
-                actions.push(PluginAction::Disable { scope });
-            }
+            cli::push_enable_actions(enabled, scope, &mut actions);
         }
     }
     actions
@@ -588,25 +528,19 @@ mod tests {
     use crate::MarketplaceAction;
 
     fn fixture(name: &str) -> String {
-        let path = format!(
-            "{}/tests/fixtures/plugins/claude/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+        crate::plugin_command::test_helpers::fixture("claude", name)
     }
 
     fn output(stdout: &str, success: bool) -> CliOutput {
-        CliOutput {
-            success,
-            status: if success {
-                "exit status: 0"
-            } else {
-                "exit status: 1"
-            }
-            .into(),
-            stdout: stdout.into(),
-            stderr: String::new(),
-        }
+        crate::plugin_command::test_helpers::output(stdout, "", success)
+    }
+
+    fn parse_listed(stdout: &str) -> Result<Listed, AgentError> {
+        cli::parse_json(stdout, "claude plugin list")
+    }
+
+    fn parse_marketplaces(stdout: &str) -> Result<Vec<ProviderPluginMarketplace>, AgentError> {
+        cli::parse_json(stdout, "claude plugin marketplace list").map(map_marketplaces)
     }
 
     fn context(cwd: &Path, project: bool) -> PluginContext {

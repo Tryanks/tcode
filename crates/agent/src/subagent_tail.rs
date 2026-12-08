@@ -117,85 +117,75 @@ impl TranscriptMapper {
         let Some(content) = value.pointer("/message/content") else {
             return Vec::new();
         };
-        let blocks: Vec<&Value> = match content.as_array() {
-            Some(blocks) => blocks.iter().collect(),
-            None => vec![content],
-        };
         let mut events = Vec::new();
-        for block in blocks {
-            if let Some(text) = block.as_str().or_else(|| {
-                (block.str_at("type") == Some("text"))
-                    .then(|| block.str_at("text"))
-                    .flatten()
-            }) {
-                if is_user_noise(text) || crate::claude::is_interruption_marker(text) {
-                    continue;
-                }
-                self.next_user_id += 1;
-                events.push(AgentEvent::ItemCompleted(self.item(
-                    format!("user-{}", self.next_user_id),
-                    ItemContent::UserMessage {
-                        text: text.into(),
-                        attachments: Vec::new(),
-                    },
-                )));
-                continue;
-            }
-            if block.str_at("type") != Some("tool_result") {
-                continue;
-            }
-            let Some(id) = block.str_at("tool_use_id") else {
-                continue;
-            };
-            let Some(tool) = self.tools.remove(id) else {
-                continue;
-            };
-            match tool {
-                ChildTool::Call(call) => {
-                    let result = value
-                        .get("tool_use_result")
-                        .or_else(|| value.get("toolUseResult"));
-                    events.push(AgentEvent::ItemCompleted(
-                        self.item(id, call.finished(block, result)),
-                    ));
-                }
-                ChildTool::Subagent {
-                    content,
-                    background,
-                } => {
-                    let failed = block.bool_at("is_error").unwrap_or(false);
-                    let output = content_text(block.get("content"));
-                    let status = if failed {
-                        ItemStatus::Failed
-                    } else {
-                        ItemStatus::Completed
-                    };
-                    if background || launch_acknowledged(value, &output) {
+        for block in crate::claude::content_blocks(content) {
+            match block {
+                crate::claude::UserBlock::Text(text) => {
+                    if is_user_noise(text) || crate::claude::is_interruption_marker(text) {
                         continue;
                     }
-                    let ItemContent::Subagent {
-                        agent_type,
-                        description,
-                        model,
-                        effort,
-                        ..
-                    } = content
+                    self.next_user_id += 1;
+                    events.push(AgentEvent::ItemCompleted(self.item(
+                        format!("user-{}", self.next_user_id),
+                        ItemContent::UserMessage {
+                            text: text.into(),
+                            attachments: Vec::new(),
+                        },
+                    )));
+                }
+                crate::claude::UserBlock::ToolResult { id, block } => {
+                    let Some(tool) = (!id.is_empty()).then(|| self.tools.remove(id)).flatten()
                     else {
                         continue;
                     };
-                    let summary =
-                        (!output.trim().is_empty() && !is_handback_note(&output)).then_some(output);
-                    events.push(AgentEvent::ItemCompleted(self.nested_subagent(
-                        id,
-                        ItemContent::Subagent {
-                            agent_type,
-                            description,
-                            status,
-                            summary,
-                            model,
-                            effort,
-                        },
-                    )));
+                    match tool {
+                        ChildTool::Call(call) => {
+                            let result = value
+                                .get("tool_use_result")
+                                .or_else(|| value.get("toolUseResult"));
+                            events.push(AgentEvent::ItemCompleted(
+                                self.item(id, call.finished(block, result)),
+                            ));
+                        }
+                        ChildTool::Subagent {
+                            content,
+                            background,
+                        } => {
+                            let failed = block.bool_at("is_error").unwrap_or(false);
+                            let output = content_text(block.get("content"));
+                            let status = if failed {
+                                ItemStatus::Failed
+                            } else {
+                                ItemStatus::Completed
+                            };
+                            if background || launch_acknowledged(value, &output) {
+                                continue;
+                            }
+                            let ItemContent::Subagent {
+                                agent_type,
+                                description,
+                                model,
+                                effort,
+                                ..
+                            } = content
+                            else {
+                                continue;
+                            };
+                            let summary = (!output.trim().is_empty() && !is_handback_note(&output))
+                                .then_some(output);
+                            events.push(AgentEvent::ItemCompleted(self.nested_subagent(
+                                id,
+                                ItemContent::Subagent {
+                                    agent_type,
+                                    description,
+                                    status,
+                                    summary,
+                                    model,
+                                    effort,
+                                },
+                            )));
+                        }
+                    }
                 }
             }
         }

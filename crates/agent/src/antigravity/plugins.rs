@@ -1,7 +1,5 @@
 use std::path::PathBuf;
 
-use serde::Deserialize;
-
 use crate::plugin_command::{
     antigravity::op_args,
     cli::{self, args},
@@ -35,38 +33,19 @@ pub(crate) async fn run(
         .into_done_outcome()
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Listed {
-    name: String,
-    #[serde(default)]
-    enabled: Option<bool>,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    source: Option<String>,
-    #[serde(default)]
-    path: Option<PathBuf>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    skills: Option<Vec<String>>,
-    #[serde(default)]
-    agents: Option<Vec<String>>,
-    #[serde(default)]
-    hooks: Option<Vec<String>>,
-    #[serde(default)]
-    mcp_servers: Option<Vec<String>>,
+crate::wire::wire_types! {
+    struct Listed @camel {
+        name: String, ? enabled: bool, ? version: String, ? source: String, ? path: PathBuf,
+        ? description: String, ? skills: Vec<String>, ? agents: Vec<String>,
+        ? hooks: Vec<String>, ? mcp_servers: Vec<String>
+    }
 }
 
 fn parse_listed(stdout: &str) -> Result<Vec<Listed>, AgentError> {
-    let trimmed = stdout.trim();
-    if trimmed.is_empty() {
+    if stdout.trim().is_empty() {
         return Ok(Vec::new());
     }
-    serde_json::from_str(trimmed).map_err(|error| {
-        AgentError::Protocol(format!("could not read `agy plugin list --json`: {error}"))
-    })
+    cli::parse_json(stdout, "agy plugin list --json")
 }
 
 fn listing(listed: Vec<Listed>) -> PluginListing {
@@ -84,28 +63,9 @@ fn listing(listed: Vec<Listed>) -> PluginListing {
                 Some(_) => PluginSourceKind::ThirdParty,
                 None => PluginSourceKind::Unknown,
             };
-            let enabled = match row.enabled {
-                Some(true) => Tri::Yes,
-                Some(false) => Tri::No,
-                None => Tri::Unknown,
-            };
+            let enabled = row.enabled.map(Tri::from).unwrap_or_default();
             let mut actions = Vec::new();
-            match row.enabled {
-                Some(true) => actions.push(PluginAction::Disable {
-                    scope: PluginScope::User,
-                }),
-                Some(false) => actions.push(PluginAction::Enable {
-                    scope: PluginScope::User,
-                }),
-                None => {
-                    actions.push(PluginAction::Enable {
-                        scope: PluginScope::User,
-                    });
-                    actions.push(PluginAction::Disable {
-                        scope: PluginScope::User,
-                    });
-                }
-            }
+            cli::push_enable_actions(enabled, PluginScope::User, &mut actions);
             actions.push(PluginAction::Uninstall {
                 scope: PluginScope::User,
             });

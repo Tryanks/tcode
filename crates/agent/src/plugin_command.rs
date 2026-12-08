@@ -120,15 +120,51 @@ pub(crate) mod cli {
         }
 
         pub(crate) fn into_done_outcome(self) -> Result<PluginOpOutcome, AgentError> {
-            let stdout = self.into_stdout()?;
-            let message = stdout.trim();
-            Ok(PluginOpOutcome::Done {
-                diagnostics: if message.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![("message".into(), message.to_string())]
-                },
-            })
+            Ok(done_message(&self.into_stdout()?))
+        }
+    }
+
+    pub(crate) fn done_message(message: &str) -> PluginOpOutcome {
+        let message = message.trim();
+        PluginOpOutcome::Done {
+            diagnostics: (!message.is_empty())
+                .then(|| ("message".into(), message.to_string()))
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(
+        stdout: &str,
+        cmd: &str,
+    ) -> Result<T, AgentError> {
+        serde_json::from_str(stdout.trim())
+            .map_err(|error| AgentError::Protocol(format!("unexpected `{cmd}` output: {error}")))
+    }
+
+    pub(crate) fn apply_detail<T>(
+        entry: &mut crate::ProviderPluginEntry,
+        res: Result<T, AgentError>,
+        apply: impl FnOnce(&mut crate::ProviderPluginEntry, T),
+    ) {
+        match res {
+            Ok(value) => apply(entry, value),
+            Err(error) => entry
+                .diagnostics
+                .push(("details_error".into(), crate::native_message(&error))),
+        }
+    }
+
+    pub(crate) fn push_enable_actions(
+        enabled: crate::Tri,
+        scope: crate::PluginScope,
+        actions: &mut Vec<crate::PluginAction>,
+    ) {
+        if enabled != crate::Tri::Yes {
+            actions.push(crate::PluginAction::Enable { scope });
+        }
+        if enabled != crate::Tri::No {
+            actions.push(crate::PluginAction::Disable { scope });
         }
     }
 
@@ -370,6 +406,15 @@ pub(crate) mod antigravity {
 
     pub(crate) fn op_args(op: &PluginOp) -> Result<Vec<String>, AgentError> {
         match op {
+            PluginOp::Update { .. } => Err(AgentError::Protocol(
+                "`agy plugin` has no update command".into(),
+            )),
+            PluginOp::AddMarketplace { .. } | PluginOp::RemoveMarketplace { .. } => Err(
+                AgentError::Protocol(
+                    "Antigravity installs plugins from the official marketplace, GitHub URLs or local paths"
+                        .into(),
+                ),
+            ),
             PluginOp::Install { id, scope, .. } => {
                 super::require_user_scope(*scope, "Antigravity manages plugins for the user only")?;
                 Ok(vec!["plugin".into(), "install".into(), source_operand(id)?])
@@ -383,15 +428,6 @@ pub(crate) mod antigravity {
                 let verb = if *enabled { "enable" } else { "disable" };
                 Ok(vec!["plugin".into(), verb.into(), name(id)?])
             }
-            PluginOp::Update { .. } => Err(AgentError::Protocol(
-                "`agy plugin` has no update command".into(),
-            )),
-            PluginOp::AddMarketplace { .. } | PluginOp::RemoveMarketplace { .. } => Err(
-                AgentError::Protocol(
-                    "Antigravity installs plugins from the official marketplace, GitHub URLs or local paths"
-                        .into(),
-                ),
-            ),
         }
     }
 
@@ -414,12 +450,37 @@ fn operand_for(value: &str, what: &str, trim: bool) -> Result<String, AgentError
     Ok(value.to_string())
 }
 
-fn require_user_scope(scope: PluginScope, prefix: &str) -> Result<(), AgentError> {
+pub(crate) fn require_user_scope(scope: PluginScope, prefix: &str) -> Result<(), AgentError> {
     match scope {
         PluginScope::User => Ok(()),
         other => Err(AgentError::Protocol(format!(
             "{prefix}, not in the {other:?} scope"
         ))),
+    }
+}
+
+#[cfg(all(test, feature = "process"))]
+pub(crate) mod test_helpers {
+    pub(crate) fn fixture(provider: &str, name: &str) -> String {
+        let path = format!(
+            "{}/tests/fixtures/plugins/{provider}/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    pub(crate) fn output(stdout: &str, stderr: &str, success: bool) -> super::cli::CliOutput {
+        super::cli::CliOutput {
+            success,
+            status: if success {
+                "exit status: 0"
+            } else {
+                "exit status: 1"
+            }
+            .into(),
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
     }
 }
 

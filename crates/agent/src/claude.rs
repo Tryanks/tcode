@@ -46,13 +46,7 @@ fn effective_permission_mode(internal: &str, extra_args: &[String]) -> String {
 }
 
 pub fn config_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::ClaudeCode, "CLAUDE_CONFIG_DIR")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::ClaudeCode)
-                .map(|home| home.join(".claude"))
-        })
+    launch_env.config_dir(ProviderKind::ClaudeCode, "CLAUDE_CONFIG_DIR", ".claude")
 }
 
 pub fn account_file(launch_env: &LaunchEnv) -> Option<PathBuf> {

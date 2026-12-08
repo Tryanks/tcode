@@ -996,6 +996,17 @@ impl LaunchEnv {
         let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
         self.child_path(provider, key).or_else(dirs::home_dir)
     }
+
+    #[cfg(feature = "process")]
+    pub(crate) fn config_dir(
+        &self,
+        kind: ProviderKind,
+        env: &str,
+        default_rel: &str,
+    ) -> Option<PathBuf> {
+        self.child_path(kind, env)
+            .or_else(|| self.child_home(kind).map(|home| home.join(default_rel)))
+    }
 }
 
 #[derive(Debug, Clone)]

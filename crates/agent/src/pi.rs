@@ -23,13 +23,7 @@ use crate::{
 };
 
 pub fn agent_dir(launch_env: &LaunchEnv) -> Option<PathBuf> {
-    launch_env
-        .child_path(ProviderKind::Pi, "PI_CODING_AGENT_DIR")
-        .or_else(|| {
-            launch_env
-                .child_home(ProviderKind::Pi)
-                .map(|home| home.join(".pi/agent"))
-        })
+    launch_env.config_dir(ProviderKind::Pi, "PI_CODING_AGENT_DIR", ".pi/agent")
 }
 
 pub async fn start(opts: SessionOptions) -> Result<SessionHandle, AgentError> {

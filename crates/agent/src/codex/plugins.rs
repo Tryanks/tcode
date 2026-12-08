@@ -1,14 +1,13 @@
 use crate::JsonValueExt as _;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{RpcClient, with_rpc};
 use crate::{
     AgentError, DeclaredComponents, MarketplaceAction, PluginAction, PluginContext,
     PluginInstallation, PluginListing, PluginOp, PluginOpOutcome, PluginScope, PluginSource,
-    PluginSourceKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, native_message,
+    PluginSourceKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri,
 };
 
 const DETAILS_CONCURRENCY: usize = 4;
@@ -94,102 +93,35 @@ async fn read_listing(server: &mut RpcClient, cwd: &Path) -> Result<PluginListin
             let Some(entry) = listing.entries.iter_mut().find(|entry| entry.id == *id) else {
                 continue;
             };
-            match reply.and_then(|result| parse::<Read>("plugin/read", result)) {
-                Ok(read) => apply_detail(entry, read.plugin),
-                Err(error) => entry
-                    .diagnostics
-                    .push(("details_error".into(), native_message(&error))),
-            }
+            crate::plugin_command::cli::apply_detail(
+                entry,
+                reply
+                    .and_then(|result| parse::<Read>("plugin/read", result))
+                    .map(|read| read.plugin),
+                apply_detail,
+            );
         }
     }
     Ok(listing)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Catalog {
-    marketplaces: Vec<Marketplace>,
-    #[serde(default)]
-    marketplace_load_errors: Vec<LoadError>,
-}
-
-#[derive(Deserialize)]
-struct Marketplace {
-    name: String,
-    #[serde(default)]
-    path: Option<PathBuf>,
-    #[serde(default)]
-    plugins: Vec<Summary>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct LoadError {
-    marketplace_path: String,
-    message: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Summary {
-    id: String,
-    name: String,
-    #[serde(default)]
-    version: Option<String>,
-    #[serde(default)]
-    local_version: Option<String>,
-    #[serde(default)]
-    source: Value,
-    installed: bool,
-    enabled: bool,
-    #[serde(default)]
-    install_policy: Option<String>,
-    #[serde(default)]
-    auth_policy: Option<String>,
-    #[serde(default)]
-    availability: Option<String>,
-    #[serde(default)]
-    disabled_reason: Option<String>,
-    #[serde(default)]
-    interface: Option<Interface>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Interface {
-    #[serde(default)]
-    short_description: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct Read {
-    plugin: Detail,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Detail {
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    skills: Vec<Named>,
-    #[serde(default)]
-    hooks: Vec<DeclaredHook>,
-    #[serde(default)]
-    mcp_servers: Vec<String>,
-    #[serde(default)]
-    apps: Vec<Named>,
-}
-
-#[derive(Deserialize)]
-struct Named {
-    name: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DeclaredHook {
-    event_name: String,
+crate::wire::wire_types! {
+    struct Catalog @camel { marketplaces: Vec<Marketplace>, * marketplace_load_errors: LoadError }
+    struct Marketplace { name: String, ? path: PathBuf, * plugins: Summary }
+    struct LoadError @camel { marketplace_path: String, message: String }
+    struct Summary @camel {
+        id: String, name: String, ? version: String, ? local_version: String, = source: Value,
+        installed: bool, enabled: bool, ? install_policy: String, ? auth_policy: String,
+        ? availability: String, ? disabled_reason: String, ? interface: Interface
+    }
+    struct Interface @camel { ? short_description: String }
+    struct Read { plugin: Detail }
+    struct Detail @camel {
+        ? description: String, * skills: Named, * hooks: DeclaredHook,
+        * mcp_servers: String, * apps: Named
+    }
+    struct Named { name: String }
+    struct DeclaredHook @camel { event_name: String }
 }
 
 fn merge(listed: Catalog, installed: Catalog) -> Catalog {
@@ -561,12 +493,12 @@ fn op_request(op: &PluginOp, offered: &[Marketplace]) -> Result<(&'static str, V
 }
 
 fn user_scope(scope: PluginScope) -> Result<(), AgentError> {
-    match scope {
-        PluginScope::User => Ok(()),
-        other => Err(AgentError::Protocol(format!(
-            "Codex plugins have no {other:?} scope"
-        ))),
+    if scope == PluginScope::User {
+        return Ok(());
     }
+    Err(AgentError::Protocol(format!(
+        "Codex plugins have no {scope:?} scope"
+    )))
 }
 
 fn enabled_key_path(id: &str) -> Result<String, AgentError> {

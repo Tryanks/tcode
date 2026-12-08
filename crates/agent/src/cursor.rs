@@ -24,20 +24,15 @@ use crate::{
 use updates::Updates;
 
 pub fn state_dirs(launch_env: &LaunchEnv) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for key in ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"] {
-        let dir = launch_env
-            .child_path(ProviderKind::Cursor, key)
-            .or_else(|| {
-                launch_env
-                    .child_home(ProviderKind::Cursor)
-                    .map(|home| home.join(".cursor"))
-            });
-        if let Some(dir) = dir.filter(|dir| !found.contains(dir)) {
-            found.push(dir);
-        }
-    }
-    found
+    ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"]
+        .into_iter()
+        .filter_map(|key| launch_env.config_dir(ProviderKind::Cursor, key, ".cursor"))
+        .fold(Vec::new(), |mut found, dir| {
+            if !found.contains(&dir) {
+                found.push(dir);
+            }
+            found
+        })
 }
 
 const ASK_QUESTION: &str = "cursor/ask_question";

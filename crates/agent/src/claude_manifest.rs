@@ -29,43 +29,12 @@ fn option_role(id: &str) -> crate::OptionRole {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ManifestFile {
-    version: u64,
-    updated_at: Option<String>,
-    #[serde(default)]
-    providers: ProvidersFile,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct ProvidersFile {
-    claude_agent: Option<CatalogFile>,
-}
-
-#[derive(Deserialize)]
-struct CatalogFile {
-    #[serde(default)]
-    defaults: Value,
-    #[serde(default)]
-    profiles: HashMap<String, Value>,
-    models: Vec<Value>,
-}
-
-#[derive(Deserialize, Default)]
-struct ProfileFile {
-    #[serde(default)]
-    capabilities: CapabilitiesFile,
-    #[serde(default)]
-    adapter: ProfileAdapterFile,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct CapabilitiesFile {
-    #[serde(default)]
-    option_descriptors: Vec<Value>,
+crate::wire::wire_types! {
+    struct ManifestFile @camel { version: u64, updated_at: Option<String>, = providers: ProvidersFile }
+    struct ProvidersFile @default @camel { claude_agent: Option<CatalogFile> }
+    struct CatalogFile { = defaults: Value, = profiles: HashMap<String, Value>, models: Vec<Value> }
+    struct ProfileFile @default { = capabilities: CapabilitiesFile, = adapter: ProfileAdapterFile }
+    struct CapabilitiesFile @default @camel { * option_descriptors: Value }
 }
 
 #[derive(Deserialize)]
@@ -86,32 +55,15 @@ enum OptionFile {
     Unknown,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SelectOptionFile {
-    id: String,
-    label: String,
-    description: Option<String>,
-    #[serde(default)]
-    is_default: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct ProfileAdapterFile {
-    claude_code: Option<ClaudeCodeProfile>,
-}
-
-#[derive(Deserialize, Default, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ClaudeCodeProfile {
-    #[serde(default)]
-    effort_map: HashMap<String, Option<String>>,
-    #[serde(default)]
-    model_suffixes: HashMap<String, HashMap<String, String>>,
-    #[serde(default)]
-    context_window_tokens: HashMap<String, u64>,
-    fixed_context_window_tokens: Option<u64>,
+crate::wire::wire_types! {
+    struct SelectOptionFile @camel { id: String, label: String, description: Option<String>, ! is_default: bool }
+    struct ProfileAdapterFile @default @camel { claude_code: Option<ClaudeCodeProfile> }
+    pub(crate) struct ClaudeCodeProfile @default @camel {
+        = effort_map: HashMap<String, Option<String>>,
+        = model_suffixes: HashMap<String, HashMap<String, String>>,
+        = context_window_tokens: HashMap<String, u64>,
+        fixed_context_window_tokens: Option<u64>,
+    }
 }
 
 impl ClaudeCodeProfile {
@@ -126,28 +78,10 @@ impl ClaudeCodeProfile {
     }
 }
 
-#[derive(Deserialize)]
-struct ModelFile {
-    slug: String,
-    name: String,
-    #[serde(default)]
-    aliases: Vec<String>,
-    profile: Option<String>,
-    #[serde(default)]
-    adapter: ModelAdapterFile,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct ModelAdapterFile {
-    claude_code: Option<CompatFile>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CompatFile {
-    min_version: Option<String>,
-    max_version_exclusive: Option<String>,
+crate::wire::wire_types! {
+    struct ModelFile { slug: String, name: String, * aliases: String, profile: Option<String>, = adapter: ModelAdapterFile }
+    struct ModelAdapterFile @default @camel { claude_code: Option<CompatFile> }
+    struct CompatFile @camel { min_version: Option<String>, max_version_exclusive: Option<String> }
 }
 
 type Version = (u32, u32, u32);
