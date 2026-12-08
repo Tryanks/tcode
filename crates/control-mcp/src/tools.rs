@@ -61,6 +61,26 @@ impl ControlTools {
         for name in hidden {
             tool_router.remove_route(&name);
         }
+        if !access.machines {
+            for route in tool_router.map.values_mut() {
+                if route
+                    .attr
+                    .input_schema
+                    .get("properties")
+                    .and_then(|props| props.get("machine"))
+                    .is_some()
+                {
+                    let mut schema = (*route.attr.input_schema).clone();
+                    if let Some(props) = schema
+                        .get_mut("properties")
+                        .and_then(|props| props.as_object_mut())
+                    {
+                        props.remove("machine");
+                    }
+                    route.attr.input_schema = Arc::new(schema);
+                }
+            }
+        }
         Self {
             broker,
             thread_id,
@@ -143,6 +163,9 @@ macro_rules! define_control_router {
     };
 }
 
+// Tool and parameter descriptions stay terse, and `machine` is offered only with machine
+// access: `agy acp` (1.5.25) silently drops the largest tools once the tool schemas of all
+// its MCP servers together pass about 57 KB, and `start_thread` is the largest here.
 crate::with_control_tools!(define_control_router);
 
 /// Every tool `access` offers, with the description its model reads, in name order.
@@ -259,5 +282,43 @@ mod tests {
             host
         );
         assert_eq!(result.is_error, Some(true));
+    }
+
+    /// A connection without machine-group access omits the `machine` parameter
+    /// from every `OnMachine` tool schema, while one with access keeps it.
+    #[test]
+    fn machine_parameter_is_offered_only_with_machine_access() {
+        let (tx, _rx) = async_channel::unbounded::<crate::BrokerRequest>();
+        let broker = Broker::new(
+            tx,
+            mcp_host::BrokerErrors {
+                unavailable: "unavailable",
+                dropped: "dropped",
+            },
+        );
+        let has_machine = |access: ThreadAccess| {
+            ControlTools::new(broker.clone(), "thread-a".into(), &access)
+                .tool_router
+                .list_all()
+                .into_iter()
+                .any(|tool| {
+                    tool.input_schema
+                        .get("properties")
+                        .and_then(|props| props.get("machine"))
+                        .is_some()
+                })
+        };
+        assert!(!has_machine(ThreadAccess {
+            enabled: true,
+            subagent: false,
+            model_guide: false,
+            machines: false,
+        }));
+        assert!(has_machine(ThreadAccess {
+            enabled: true,
+            subagent: false,
+            model_guide: false,
+            machines: true,
+        }));
     }
 }

@@ -12,7 +12,7 @@ use core_foundation::base::{
 use core_foundation::boolean::CFBoolean;
 use core_foundation::number::CFNumber;
 use core_foundation::runloop::{
-    CFRunLoopAddSource, CFRunLoopGetCurrent, CFRunLoopRun, CFRunLoopSourceRef, CFRunLoopWakeUp,
+    CFRunLoop, CFRunLoopAddSource, CFRunLoopRun, CFRunLoopSourceRef, CFRunLoopWakeUp,
     kCFRunLoopDefaultMode,
 };
 use core_foundation::string::{CFString, CFStringRef};
@@ -411,7 +411,8 @@ fn add_chromium_notification(
 }
 
 struct ObserverRunLoop {
-    run_loop: usize,
+    /// Its own reference: the observer thread frees its run loop if it exits.
+    run_loop: CFRunLoop,
     first_source: usize,
 }
 
@@ -421,15 +422,15 @@ fn add_observer_run_loop_source(source: CFRunLoopSourceRef) -> Option<()> {
         .get_or_init(|| start_observer_run_loop(source))
         .as_ref()?;
     if runtime.first_source != source as usize {
-        // SAFETY: the persistent run loop and borrowed AXObserver source are
+        // SAFETY: the retained run loop and borrowed AXObserver source are
         // live; CFRunLoopAddSource retains the source in the default mode.
         unsafe {
             CFRunLoopAddSource(
-                runtime.run_loop as core_foundation::runloop::CFRunLoopRef,
+                runtime.run_loop.as_concrete_TypeRef(),
                 source,
                 kCFRunLoopDefaultMode,
             );
-            CFRunLoopWakeUp(runtime.run_loop as core_foundation::runloop::CFRunLoopRef);
+            CFRunLoopWakeUp(runtime.run_loop.as_concrete_TypeRef());
         }
     }
     Some(())
@@ -441,19 +442,17 @@ fn start_observer_run_loop(source: CFRunLoopSourceRef) -> Option<ObserverRunLoop
     let thread = std::thread::Builder::new()
         .name("tcode-cu-ax-observer".into())
         .spawn(move || {
-            // SAFETY: this call obtains the current dedicated thread's live
-            // Core Foundation run loop.
-            let run_loop = unsafe { CFRunLoopGetCurrent() };
+            let run_loop = CFRunLoop::get_current();
             // SAFETY: source_address is the live AXObserver source passed into
             // this thread setup, and the default mode is a static CF value.
             unsafe {
                 CFRunLoopAddSource(
-                    run_loop,
+                    run_loop.as_concrete_TypeRef(),
                     source_address as CFRunLoopSourceRef,
                     kCFRunLoopDefaultMode,
                 );
             }
-            if ready_tx.send(run_loop as usize).is_err() {
+            if ready_tx.send(run_loop).is_err() {
                 return;
             }
             // SAFETY: this dedicated thread owns and runs its current run loop

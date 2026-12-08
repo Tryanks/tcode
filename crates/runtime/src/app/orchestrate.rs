@@ -257,7 +257,7 @@ impl AppState {
             return None;
         }
         let pull_requests = self.pull_request_tools_offered(provider);
-        let preview = self.mcp.preview.url.is_some();
+        let preview = self.preview_offered(meta);
         let computer_use =
             computer_use_attaches(provider, &self.settings) && self.mcp.computer_use.url.is_some();
         let control = self.control_offered(meta);
@@ -285,7 +285,7 @@ impl AppState {
                 text,
             });
         }
-        if provider == ProviderKind::Codex {
+        if provider == ProviderKind::Codex && preview {
             instructions.push(InjectedInstructions {
                 channel: InjectedChannel::DeveloperInstructions,
                 text: agent::codex::PREVIEW_BROWSER_INSTRUCTIONS.to_owned(),
@@ -347,6 +347,15 @@ impl AppState {
         }
     }
 
+    /// Whether the thread's provider is given the `tcode_preview` server when it starts.
+    pub(super) fn preview_offered(&self, meta: &SessionMeta) -> bool {
+        self.settings.browser.enabled
+            && self.mcp.preview.url.is_some()
+            && meta.provider.caps().mcp_servers
+    }
+
+    /// Start a subagent, a thread whose `parent_session_id` names the thread that started it,
+    /// owing that thread the report for its first message.
     pub(super) fn install_subagent(
         &mut self,
         mut meta: SessionMeta,

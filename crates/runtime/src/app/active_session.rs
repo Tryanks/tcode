@@ -259,7 +259,8 @@ impl ActiveSession {
         .then(|| descriptor.id().to_owned())
     }
 
-    fn permission_restart_pending(&self) -> bool {
+    /// The permission selection changed in a way only a restart applies.
+    pub(super) fn permission_restart_pending(&self) -> bool {
         matches!(self.runtime, Runtime::Live(_))
             && self.permission_descriptor().is_some_and(|descriptor| {
                 descriptor.requires_restart(

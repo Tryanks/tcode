@@ -80,8 +80,8 @@ macro_rules! param_types {
     };
 }
 
-const SCOPE: &str = "Which projects the call covers: the caller's own (project), named ones ({\"projects\": [ids]}) or the whole host (host). Omit for the caller's own project.";
-const MACHINE: &str = "Another machine of this machine's group, by the id list_machines gives, to run the call there: the thread, project and anchor ids it names are that machine's, and the answer names the machine. There you reach its projects and models, and of its threads only those this machine started there. Omit for this machine.";
+const SCOPE: &str = "Project scope: \"project\" (default), {\"projects\": [ids]}, or \"host\".";
+const MACHINE: &str = "Target machine id from list_machines; omit for this machine.";
 
 /// A tool's parameters with the machine of the group the call is for.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -197,34 +197,34 @@ param_types! {
     }
     enum Workspace @copy @schema @snake { Local, Worktree }
     struct StartThreadParams @schema {
-        ? project_id: String => "The project the thread belongs to; omit for this thread's project.",
-        ? cwd: String => "Working directory relative to the project root, inside it; default the project root, or this thread's own directory for a subagent in this thread's project.",
-        ? workspace: Workspace => "local (the checkout) or worktree. worktree is only for a subagent: when its directory is a Git repository root it runs on branch tcode/<thread-id> in a dedicated worktree, and the response names the path and branch; when no worktree can be made the call fails and no thread starts. Omitted, a subagent follows Settings → Control subagent worktree isolation and any other thread is local.",
-        ? subagent: bool => "Start the thread as this thread's subagent (default false): a child shown in this thread's Subagents view, whose report_result reaches you as a message when its turn ends, as do its approval requests and questions. Each message you send it opens a new report it owes you; settle it with update_threads once you accept the result.",
-        provider: String => "Provider name as list_providers lists it, for example claude, codex or acp.",
-        ? acp_agent: String => "Installed ACP agent id from list_providers' acp_agents (for example gemini); required when provider is acp and refused for native providers.",
-        ? model: String => "Model id from list_providers; omit for the provider's default. Refused when provider is acp; pass options: {\"acp:model\": \"...\"} instead.",
-        ? profile: String => "Provider profile id from list_providers; omit for the built-in profile.",
-        ? options: serde_json::Map<String, serde_json::Value> => "Provider option id → value, as list_providers describes them (for acp, pass acp:model for the model and acp:cfg:<id> for agent config options). The permission mode is not settable: the project's default applies, or for a subagent the one Settings → Control subagent approvals chooses.",
-        ? title: String => "Thread title; omit to let Tcode title it.",
-        message: String => "The first message of the thread, sent as from this thread (origin agent).",
-        ? attachments: Vec<String> => "Image paths already in a thread's attachments folder.",
-        request_id: String => "Idempotency key, stored on the thread: a retry after a failure or restart returns the same thread.",
+        ? project_id: String => "Target project id; omit for this thread's project.",
+        ? cwd: String => "Relative cwd inside the project root.",
+        ? workspace: Workspace => "local or worktree (subagents only; defaults to local, or subagent worktree isolation setting).",
+        ? subagent: bool => "Start as this thread's subagent (default false).",
+        provider: String => "Provider id from list_providers (e.g. claude, codex, acp).",
+        ? acp_agent: String => "ACP agent id from list_providers; required only for provider=acp.",
+        ? model: String => "Model id from list_providers (omit for default; refused for acp).",
+        ? profile: String => "Profile id from list_providers; omit for built-in.",
+        ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (e.g. reasoningEffort; acp:model / acp:cfg:<id> for acp). Permission mode is refused.",
+        ? title: String => "Thread title; omit to auto-title.",
+        message: String => "First message text.",
+        ? attachments: Vec<String> => "Image paths already inside a thread's attachments folder.",
+        request_id: String => "Idempotency key for safe retries.",
     }
     struct StartThreadOnMachineParams @schema {
-        machine: String => "The machine of the group to start it on, by the id list_machines gives.",
-        project_id: String => "A project on that machine, as list_projects with that machine lists it.",
-        ? cwd: String => "Working directory relative to the project root on that machine, inside it; default the root.",
-        ? workspace: Workspace => "local (the checkout) or worktree, as for start_thread: worktree only for a subagent; omitted, a subagent follows that machine's subagent worktree isolation.",
-        ? subagent: bool => "Start the thread as this thread's subagent (default false): its report_result, approval requests and questions reach you as messages here; it is an ordinary thread on that machine.",
-        provider: String => "Provider name as list_providers with that machine lists it, for example claude, codex or acp.",
-        ? acp_agent: String => "Installed ACP agent id on that machine; only when provider is acp.",
-        ? model: String => "Model id from list_providers with that machine; omit for the provider's default. Refused when provider is acp.",
-        ? profile: String => "Provider profile id from list_providers with that machine.",
-        ? options: serde_json::Map<String, serde_json::Value> => "Provider option id → value, as list_providers with that machine describes them; never the permission mode.",
-        ? title: String => "Thread title; omit to let that machine title it.",
-        message: String => "The first message of the thread, sent as from this thread (origin agent).",
-        request_id: String => "Idempotency key: a retry with the same key returns the same thread and starts nothing.",
+        machine: String => "Target machine id from list_machines.",
+        project_id: String => "Project id on that machine from list_projects.",
+        ? cwd: String => "Relative cwd inside the project root.",
+        ? workspace: Workspace => "local or worktree (subagents only).",
+        ? subagent: bool => "Start as this thread's subagent (default false).",
+        provider: String => "Provider id from list_providers on that machine.",
+        ? acp_agent: String => "ACP agent id on that machine; only for provider=acp.",
+        ? model: String => "Model id from list_providers on that machine (refused for acp).",
+        ? profile: String => "Profile id on that machine.",
+        ? options: serde_json::Map<String, serde_json::Value> => "Provider options map (never permission mode).",
+        ? title: String => "Thread title; omit to auto-title.",
+        message: String => "First message text.",
+        request_id: String => "Idempotency key for safe retries.",
     }
 }
 
@@ -261,7 +261,7 @@ param_types! {
     enum RunOp @schema @snake { Interrupt, Retry { turn: String }, Compact, SetModel { model: String }, SetOption { id: String, value: serde_json::Value }, Fork, ForkAt { turn: usize }, SteerQueued { id: u64 }, DropQueued { id: u64 }, Cancel }
     struct RunChange @schema {
         thread_id: String => "The thread id.",
-        op: RunOp => "One of interrupt, {\"retry\": {\"turn\"}}, compact, {\"set_model\": {\"model\"}} (a model of the thread's own provider and profile), {\"set_option\": {\"id\", \"value\"}}, fork, {\"fork_at\": {\"turn\"}} (a new thread holding everything through that finished turn, answer included, as outline numbers them, where the provider of the thread forks at a turn), {\"steer_queued\": {\"id\"}}, {\"drop_queued\": {\"id\"}}, or cancel (your own subagent only: stop it and drop its queue without delivering its result).",
+        op: RunOp => "interrupt, {\"retry\":{\"turn\"}}, compact, {\"set_model\":{\"model\"}}, {\"set_option\":{\"id\",\"value\"}}, fork, {\"fork_at\":{\"turn\"}}, {\"steer_queued\":{\"id\"}}, {\"drop_queued\":{\"id\"}}, or cancel.",
     }
     struct ControlThreadParams @schema {
         changes: Vec<RunChange> => "The changes, applied in order; one result per change.",
@@ -320,7 +320,7 @@ param_types! {
         turn: usize => "The turn number to rewind to, as outline lists it.",
         mode: RewindScope => "files, conversation or files_and_conversation: what the provider restores.",
     }
-    struct PatchSettingsParams @schema { patch: serde_json::Value => "A settings patch as {\"type\": <patch>, \"content\": <value>}, as get_settings shows the fields. Credentials, hosting, whether threads are given tcode_control and the settlement automation tier are always refused." }
+    struct PatchSettingsParams @schema { patch: serde_json::Value => "Settings patch as {\"type\": <patch>, \"content\": <value>}." }
     struct SetModelGuideParams @schema { guide: String => "The guide, in English: what work to give the model and what to keep from it, how to brief it, which options to start it with, and the sources it rests on." }
 }
 

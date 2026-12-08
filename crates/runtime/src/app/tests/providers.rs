@@ -687,6 +687,60 @@ fn skill_mentions_use_the_providers_native_invocation() {
     }
 }
 
+/// Starting Antigravity in launch-only `full-access` via extra CLI launch args
+/// (`--dangerously-skip-permissions`) when the thread had no explicit mode
+/// selection adopts `full-access` without flagging a restart or restarting on
+/// the next turn.
+#[test]
+fn antigravity_launch_arg_full_access_does_not_flag_restart() {
+    let cx = &mut TestAppContext::default();
+    let (_store, state, _providers, played) = played_thread(
+        cx,
+        "tcode-antigravity-launch-arg-full-access",
+        "ag",
+        ProviderKind::Antigravity,
+    );
+    played.play([
+        AgentEvent::ProviderOptions {
+            descriptors: vec![permission_control(ProviderKind::Antigravity).unwrap()],
+            selections: vec![ev::select("mode", "full-access")],
+        },
+        completed_turn("turn"),
+    ]);
+    cx.run_until_seen(|view| view.status("ag").running_turn.is_none());
+    while next_command(&played.commands).is_ok() {}
+
+    let status = cx.seen().status("ag").clone();
+    assert!(!status.options_pending_restart);
+    fn mode_of(sels: &[OptionSelection]) -> Option<&serde_json::Value> {
+        sels.iter().find(|s| s.id == "mode").map(|s| &s.value)
+    }
+    let full_access = serde_json::json!("full-access");
+    assert_eq!(
+        mode_of(&status.provider_option_selections),
+        Some(&full_access)
+    );
+    assert_eq!(
+        mode_of(&status.provider_option_requested_selections),
+        Some(&full_access)
+    );
+
+    // Follow-up turn runs directly on the live process without restarting.
+    state.send(cx, "ag", "follow-up");
+    let (delivery_id, text) = played.next_turn(cx);
+    assert_eq!(text, "follow-up");
+    played.play([AgentEvent::TurnAccepted { delivery_id }]);
+    played.fence(cx, "ag");
+    assert!(
+        !cx.seen()
+            .timeline("ag")
+            .entries
+            .iter()
+            .any(|entry| matches!(entry.content, EntryContent::SettingsKept)),
+        "a thread launched with `--dangerously-skip-permissions` must not report SettingsKept"
+    );
+}
+
 #[test]
 fn antigravity_draft_shows_per_model_thought_level_and_passes_it_on_start() {
     let cx = &mut TestAppContext::default();

@@ -1396,6 +1396,12 @@ mod tests {
         assert!(model_options(&without_effort).is_empty());
     }
 
+    /// A tool left `in_progress` when a turn completes (such as an `IsDaemon:
+    /// true` command or a `schedule` timer) is marked backgrounded before the
+    /// turn closes and drops from the count when its late completion arrives;
+    /// an interrupted turn does not background it, and `ask_question` (which
+    /// stays open waiting for the user's next turn) is never treated as a
+    /// background task.
     #[test]
     fn open_tools_outliving_a_completed_turn_background_and_settle() {
         let (dialect, mut state) = started_state();
@@ -1403,6 +1409,11 @@ mod tests {
             &dialect,
             &mut state,
             r#"{"sessionUpdate":"tool_call","toolCallId":"call_daemon","title":"sleep 60","kind":"execute","status":"in_progress","rawInput":{"CommandLine":"sleep 60","IsDaemon":true}}"#,
+        );
+        let _ = update(
+            &dialect,
+            &mut state,
+            r#"{"sessionUpdate":"tool_call","toolCallId":"call_ask","title":"Run ask_question","kind":"other","status":"in_progress"}"#,
         );
         assert!(
             dialect

@@ -1511,7 +1511,13 @@ async fn initialize_and_open_thread(
             .expect("permission params")
             .clone(),
     );
-    params["developerInstructions"] = json!(PREVIEW_BROWSER_INSTRUCTIONS);
+    if opts
+        .mcp_servers
+        .iter()
+        .any(|server| server.name == crate::McpRegistration::SERVER_NAME_PREVIEW)
+    {
+        params["developerInstructions"] = json!(PREVIEW_BROWSER_INSTRUCTIONS);
+    }
     if let Some(model) = &opts.model {
         params["model"] = json!(model);
     }

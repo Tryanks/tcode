@@ -101,9 +101,13 @@ impl AppState {
             if let Some(error) = self.mcp.unavailable.take() {
                 self.report_error(RuntimeError::McpUnavailable { error }, cx);
             }
-            self.mcp
-                .preview
-                .register(agent::McpRegistration::SERVER_NAME_PREVIEW, &meta.id)
+            self.preview_offered(&meta)
+                .then(|| {
+                    self.mcp
+                        .preview
+                        .register(agent::McpRegistration::SERVER_NAME_PREVIEW, &meta.id)
+                })
+                .flatten()
         } else {
             None
         };

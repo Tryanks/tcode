@@ -223,7 +223,17 @@ impl AppState {
                             active.provider_options.push(descriptor.clone());
                         }
                     }
-                    let launch_permission_id = active.permission_restart_id(selections);
+                    // Keep a pending restart-only permission change on the thread
+                    // until the restart applies it, instead of letting the running
+                    // process's wire options overwrite it. When no change is
+                    // pending (for example, a process launched via extra CLI args
+                    // such as `--dangerously-skip-permissions`), adopt what the
+                    // live process actually started with.
+                    let launch_permission_id = active
+                        .permission_restart_pending()
+                        .then(|| active.permission_descriptor())
+                        .flatten()
+                        .map(|descriptor| descriptor.id().to_owned());
                     let upsert = |list: &mut Vec<OptionSelection>, selection: &OptionSelection| {
                         list.retain(|value| value.id != selection.id);
                         list.push(selection.clone());

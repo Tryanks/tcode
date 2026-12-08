@@ -84,6 +84,12 @@ impl ProactiveTracker {
         }
         let mut events = Vec::new();
         for item_id in state.open_turn_tools(turn_id) {
+            // `ask_question` stays `in_progress` across `end_turn` while
+            // Antigravity waits for the user's next turn to answer it; it is
+            // not a running background task.
+            if state.tool_title(&item_id) == Some("Run ask_question") {
+                continue;
+            }
             if self.backgrounded_tools.insert(item_id.clone()) {
                 events.push(AgentEvent::ItemBackgrounded {
                     item_id,
