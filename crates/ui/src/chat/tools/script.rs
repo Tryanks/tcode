@@ -1,6 +1,6 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::AnyElement;
 use serde::Deserialize;
 
 use super::window::{Header, Verb, first_line};
@@ -8,7 +8,6 @@ use super::{
     Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails_titled,
 };
 use crate::chat::model::one_line;
-use crate::icon::IconName;
 
 const SERVERS: &[&str] = &["cua_repl", "node_repl"];
 

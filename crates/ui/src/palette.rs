@@ -1,24 +1,15 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use crate::fuzzy::fuzzy_score;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ListAlignment, ListState, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, list,
-    prelude::FluentBuilder as _, px,
+    FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState, Role, Subscription, Task, list,
 };
-use gpui_base::{h_flex, v_flex};
 use tcode_protocol::{SessionContentHits, ThreadExportFormat};
 
 use crate::provider_card::profile_glyph;
@@ -27,6 +18,7 @@ use crate::store::{HostKey, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::humanize_ago;
 use crate::window_state::{PickerFrom, WindowState};
 
+crate::tr_scope!("palette.");
 const MESSAGE_HITS: u32 = 50;
 const DESKTOP_TOP_OFFSET: f32 = 96.;
 
@@ -422,8 +414,8 @@ impl CommandPalette {
             if store.may_operate() {
                 push_action(
                     match &named {
-                        Some(host) => crate::tr!("palette.quick_chat_on", host = host.clone()),
-                        None => crate::tr!("sidebar.quick_chat"),
+                        Some(host) => t!("quick_chat_on", host = host.clone()),
+                        None => tr!("sidebar.quick_chat"),
                     }
                     .into_owned(),
                     IconName::Plus,
@@ -433,12 +425,12 @@ impl CommandPalette {
             for project in store.projects().into_iter().filter(|_| !store.view_only()) {
                 push_action(
                     match &named {
-                        Some(host) => crate::tr!(
-                            "palette.new_thread_on",
+                        Some(host) => t!(
+                            "new_thread_on",
                             project = project.name.clone(),
                             host = host.clone()
                         ),
-                        None => crate::tr!("palette.new_thread", project = project.name.clone()),
+                        None => t!("new_thread", project = project.name.clone()),
                     }
                     .into_owned(),
                     IconName::Plus,
@@ -451,22 +443,14 @@ impl CommandPalette {
             }
         }
         push_action(
-            crate::tr_s!("palette.open_settings"),
+            ts!("open_settings"),
             IconName::Settings,
             Action::OpenSettings,
         );
+        push_action(ts!("toggle_theme"), IconName::Moon, Action::ToggleTheme);
+        push_action(ts!("toggle_diff"), IconName::PanelRight, Action::ToggleDiff);
         push_action(
-            crate::tr_s!("palette.toggle_theme"),
-            IconName::Moon,
-            Action::ToggleTheme,
-        );
-        push_action(
-            crate::tr_s!("palette.toggle_diff"),
-            IconName::PanelRight,
-            Action::ToggleDiff,
-        );
-        push_action(
-            crate::tr_s!("palette.toggle_terminal"),
+            ts!("toggle_terminal"),
             IconName::SquareTerminal,
             Action::ToggleTerminal,
         );
@@ -475,11 +459,7 @@ impl CommandPalette {
             .as_ref()
             .is_some_and(|(store, _)| store.read(cx).offers_preview())
         {
-            push_action(
-                crate::tr_s!("palette.open_preview"),
-                IconName::Globe,
-                Action::OpenPreview,
-            );
+            push_action(ts!("open_preview"), IconName::Globe, Action::OpenPreview);
         }
         let pane = |action: Box<dyn gpui::Action>| Action::Pane(action.into());
         if let Some(panes) = crate::shell::pane_controls(window, cx) {
@@ -489,69 +469,65 @@ impl CommandPalette {
             };
             if panes.split_right {
                 push_action(
-                    crate::tr_s!("panes.split_right"),
+                    tr_s!("panes.split_right"),
                     IconName::Columns2,
                     pane(Box::new(SplitRight)),
                 );
             }
             if panes.split_down {
                 push_action(
-                    crate::tr_s!("panes.split_down"),
+                    tr_s!("panes.split_down"),
                     IconName::Rows2,
                     pane(Box::new(SplitDown)),
                 );
             }
             if panes.close {
                 push_action(
-                    crate::tr_s!("panes.close"),
+                    tr_s!("panes.close"),
                     IconName::Close,
                     pane(Box::new(ClosePane)),
                 );
             }
             if panes.close_others {
                 push_action(
-                    crate::tr_s!("panes.close_others"),
+                    tr_s!("panes.close_others"),
                     IconName::Close,
                     pane(Box::new(CloseOtherPanes)),
                 );
             }
             if panes.zoom {
                 let (label, icon) = if panes.zoomed {
-                    (crate::tr!("panes.unzoom"), IconName::Minimize2)
+                    (tr!("panes.unzoom"), IconName::Minimize2)
                 } else {
-                    (crate::tr!("panes.zoom"), IconName::Maximize2)
+                    (tr!("panes.zoom"), IconName::Maximize2)
                 };
                 push_action(label.into_owned(), icon, pane(Box::new(ZoomPane)));
             }
             if panes.zoom && !panes.zoomed {
                 let moves = [
                     (
-                        crate::tr!("panes.focus_left"),
+                        tr!("panes.focus_left"),
                         IconName::ArrowLeft,
                         FocusPane::Left,
                     ),
                     (
-                        crate::tr!("panes.focus_right"),
+                        tr!("panes.focus_right"),
                         IconName::ArrowRight,
                         FocusPane::Right,
                     ),
+                    (tr!("panes.focus_up"), IconName::ArrowUp, FocusPane::Up),
                     (
-                        crate::tr!("panes.focus_up"),
-                        IconName::ArrowUp,
-                        FocusPane::Up,
-                    ),
-                    (
-                        crate::tr!("panes.focus_down"),
+                        tr!("panes.focus_down"),
                         IconName::ArrowDown,
                         FocusPane::Down,
                     ),
                     (
-                        crate::tr!("panes.focus_next"),
+                        tr!("panes.focus_next"),
                         IconName::ChevronRight,
                         FocusPane::Next,
                     ),
                     (
-                        crate::tr!("panes.focus_previous"),
+                        tr!("panes.focus_previous"),
                         IconName::ChevronLeft,
                         FocusPane::Previous,
                     ),
@@ -583,8 +559,8 @@ impl CommandPalette {
             if store.may_operate() {
                 push_action(
                     match on_host(store) {
-                        Some(host) => crate::tr!("palette.check_updates_on", host = host),
-                        None => crate::tr!("palette.check_updates"),
+                        Some(host) => t!("check_updates_on", host = host),
+                        None => t!("check_updates"),
                     }
                     .into_owned(),
                     IconName::Inbox,
@@ -599,20 +575,14 @@ impl CommandPalette {
             let thread = store.thread_key(&meta.id);
             if meta.worktree.is_some() {
                 push_action(
-                    crate::tr_s!("palette.merge_worktree"),
+                    ts!("merge_worktree"),
                     IconName::Inbox,
                     Action::MergeWorktree(thread.clone()),
                 );
             }
             for (label, format) in [
-                (
-                    crate::tr_s!("palette.export_jsonl"),
-                    ThreadExportFormat::Jsonl,
-                ),
-                (
-                    crate::tr_s!("palette.export_markdown"),
-                    ThreadExportFormat::Markdown,
-                ),
+                (ts!("export_jsonl"), ThreadExportFormat::Jsonl),
+                (ts!("export_markdown"), ThreadExportFormat::Markdown),
             ] {
                 push_action(
                     label,
@@ -630,7 +600,7 @@ impl CommandPalette {
         let mut groups = Vec::new();
         if !actions.is_empty() {
             groups.push(Group {
-                label: crate::tr_s!("palette.actions"),
+                label: ts!("actions"),
                 items: actions.into_iter().map(|(_, i)| i).collect(),
                 hits_of: None,
             });
@@ -668,8 +638,8 @@ impl CommandPalette {
             if !threads.is_empty() {
                 groups.push(Group {
                     label: match on_host(store) {
-                        Some(host) => crate::tr!("palette.threads_on", host = host),
-                        None => crate::tr!("palette.threads"),
+                        Some(host) => t!("threads_on", host = host),
+                        None => t!("threads"),
                     }
                     .into_owned(),
                     items: threads.into_iter().map(|(_, i)| i).collect(),
@@ -689,10 +659,7 @@ impl CommandPalette {
             };
             if !found.unreadable.is_empty() {
                 groups.push(Group {
-                    label: crate::tr_s!(
-                        "palette.messages_unreadable",
-                        reason = found.unreadable.join("; ")
-                    ),
+                    label: ts!("messages_unreadable", reason = found.unreadable.join("; ")),
                     items: Vec::new(),
                     hits_of: None,
                 });
@@ -724,14 +691,14 @@ impl CommandPalette {
             if found.truncated {
                 messages.push(Item::new(
                     IconName::Plus,
-                    crate::tr_s!("palette.more_messages"),
+                    ts!("more_messages"),
                     Action::MoreHits(key.clone()),
                 ));
             }
             groups.push(Group {
                 label: match on_host(store) {
-                    Some(host) => crate::tr!("palette.messages_on", host = host),
-                    None => crate::tr!("palette.messages"),
+                    Some(host) => t!("messages_on", host = host),
+                    None => t!("messages"),
                 }
                 .into_owned(),
                 items: messages,
@@ -795,7 +762,7 @@ impl CommandPalette {
             }
             if !quick_seen {
                 push(
-                    crate::tr_s!("sidebar.quick_chat"),
+                    tr_s!("sidebar.quick_chat"),
                     None,
                     None,
                     Action::QuickChat(key.clone()),
@@ -966,7 +933,7 @@ impl CommandPalette {
                     .pt_1()
                     .pb_1()
                     .text_caption(cx)
-                    .child(crate::widgets::fade_text(label.clone()))
+                    .child(fade_text(label.clone()))
                     .into_any_element();
             }
             Row::Item(index) => *index,
@@ -1037,14 +1004,14 @@ impl CommandPalette {
                             div()
                                 .text_body(compact, cx)
                                 .overflow_hidden()
-                                .child(crate::widgets::fade_text(item.label.clone())),
+                                .child(fade_text(item.label.clone())),
                         )
                         .when_some(item.subtitle.clone(), |this, sub| {
                             this.child(
                                 div()
                                     .text_secondary(compact, cx)
                                     .overflow_hidden()
-                                    .child(crate::widgets::fade_text(sub)),
+                                    .child(fade_text(sub)),
                             )
                         }),
                 )
@@ -1059,9 +1026,7 @@ impl CommandPalette {
                                 .text_secondary(compact, cx)
                                 .when_some(item.updated_at, |this, at| {
                                     let ago = store.read(cx).host_now_secs(cx).saturating_sub(at);
-                                    this.child(
-                                        div().child(crate::widgets::fade_text(humanize_ago(ago))),
-                                    )
+                                    this.child(div().child(fade_text(humanize_ago(ago))))
                                 })
                                 .child(profile_glyph(
                                     store.read(cx),
@@ -1124,7 +1089,7 @@ impl CommandPalette {
                 .text_secondary(compact, cx)
                 .relative()
                 .top(drop)
-                .child(crate::widgets::fade_text(host))
+                .child(fade_text(host))
         });
         let ago = item.updated_at.zip(store.clone()).map(|(at, store)| {
             let ago = humanize_ago(store.read(cx).host_now_secs(cx).saturating_sub(at));
@@ -1133,7 +1098,7 @@ impl CommandPalette {
                 .text_secondary(compact, cx)
                 .relative()
                 .top(drop)
-                .child(crate::widgets::fade_text(ago))
+                .child(fade_text(ago))
         });
         let aria_label = match &item.host_name {
             Some(host) => format!("{} · {host}", item.label),
@@ -1201,7 +1166,7 @@ impl CommandPalette {
                                 .when(item.current, |name| {
                                     name.font_weight(gpui::FontWeight::MEDIUM)
                                 })
-                                .child(crate::widgets::fade_text(item.label.clone())),
+                                .child(fade_text(item.label.clone())),
                         )
                         .children(host),
                 )
@@ -1288,7 +1253,7 @@ impl Render for CommandPalette {
         let dismissal = self.outside_dismissal.clone();
 
         let body = if total == 0 {
-            crate::material::empty_row(crate::tr!("palette.no_matches"), cx)
+            crate::material::empty_row(t!("no_matches"), cx)
                 .grow_min_h()
                 .into_any_element()
         } else {
@@ -1298,11 +1263,7 @@ impl Render for CommandPalette {
                 div()
                     .id("palette-list")
                     .role(Role::ListBox)
-                    .aria_label(if picker {
-                        crate::tr!("palette.projects_results")
-                    } else {
-                        crate::tr!("palette.results")
-                    })
+                    .aria_label(t_if!(picker, "projects_results", "results"))
                     .grow_min_h()
                     .relative()
                     .px(if compact {
@@ -1376,11 +1337,7 @@ impl Render for CommandPalette {
                 .child(
                     div().flex_1().child(
                         Input::new(&self.query)
-                            .placeholder(if picker {
-                                crate::tr!("palette.projects_placeholder")
-                            } else {
-                                crate::tr!("palette.placeholder")
-                            })
+                            .placeholder(t_if!(picker, "projects_placeholder", "placeholder"))
                             .appearance(false),
                     ),
                 ),
@@ -1392,13 +1349,11 @@ impl Render for CommandPalette {
                     .items_center()
                     .gap_md(cx)
                     .text_secondary(false, cx)
-                    .child(crate::widgets::fade_text(crate::tr!("palette.navigate")))
-                    .child(crate::widgets::fade_text(crate::tr!("palette.select")))
-                    .child(crate::widgets::fade_text(crate::tr!("palette.close")))
+                    .child(fade_text(t!("navigate")))
+                    .child(fade_text(t!("select")))
+                    .child(fade_text(t!("close")))
                     .when(picker, |footer| {
-                        footer.spacer().child(crate::widgets::fade_text(crate::tr!(
-                            "palette.recent_first"
-                        )))
+                        footer.spacer().child(fade_text(t!("recent_first")))
                     }),
             )
         });

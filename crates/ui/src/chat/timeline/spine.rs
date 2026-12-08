@@ -13,27 +13,20 @@
 //! with it, so the spine places its messages itself; how far they are out
 //! still glides on the view's [`Owned`], and the running turn's mark
 //! breathes on gpui-base's keyframes.
+use crate::ui_prelude::*;
 
-use crate::dsl::StyledUiExt as _;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::Duration;
 
 use agent::TurnStatus;
-use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement,
-    MouseMoveEvent, ParentElement as _, Pixels, Render, ScrollEvent, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, div, prelude::FluentBuilder as _,
-    px,
-};
+use gpui::{Bounds, ClickEvent, MouseMoveEvent, ScrollEvent, Task};
+use gpui_base::ElementExt as _;
 use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
-use gpui_base::{ElementExt as _, h_flex};
 use tcode_core::turn_marks::{TurnMark, turn_marks};
 
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const UNFOLD: Duration = Duration::from_millis(180);
 const SLIDE: Duration = Duration::from_millis(140);
@@ -197,16 +190,16 @@ impl SpineView {
                 let mut clauses = Vec::new();
                 match mark.work {
                     0 => {}
-                    1 => clauses.push(crate::tr_s!("chat.work_log_tool_one")),
-                    work => clauses.push(crate::tr_s!("chat.work_log_tools", count = work)),
+                    1 => clauses.push(tr_s!("chat.work_log_tool_one")),
+                    work => clauses.push(tr_s!("chat.work_log_tools", count = work)),
                 }
                 if let Some(elapsed) = elapsed {
                     clauses.push(crate::chat::model::format_elapsed_seconds(elapsed));
                 }
                 match mark.status {
-                    Some(TurnStatus::Failed) => clauses.push(crate::tr_s!("chat.work_log_failed")),
+                    Some(TurnStatus::Failed) => clauses.push(tr_s!("chat.work_log_failed")),
                     Some(TurnStatus::Interrupted) => {
-                        clauses.push(crate::tr_s!("chat.work_log_interrupted"))
+                        clauses.push(tr_s!("chat.work_log_interrupted"))
                     }
                     Some(TurnStatus::Completed) | None => {}
                 }

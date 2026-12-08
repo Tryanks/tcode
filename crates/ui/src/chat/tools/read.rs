@@ -1,19 +1,12 @@
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
+use crate::ui_prelude::*;
 use std::sync::Arc;
 
 use agent::ToolFamily;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::StyledText;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const MAX_OPEN_LINES: usize = 1_000;
 
@@ -54,8 +47,7 @@ impl Read<'_> {
             .output
             .filter(|_| call.status == agent::ItemStatus::Completed)?;
         let count = output.lines().count() as u64;
-        (count > 0)
-            .then(|| crate::tr_s!("tools.line_range", first = first, last = first + count - 1))
+        (count > 0).then(|| tr_s!("tools.line_range", first = first, last = first + count - 1))
     }
 }
 
@@ -200,12 +192,8 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         )
         .autoscroll_target();
     let beyond = beyond.map(|count| {
-        crate::typography::secondary(
-            crate::tr!("tools.lines_not_shown", count = count),
-            false,
-            cx,
-        )
-        .into_any_element()
+        crate::typography::secondary(tr!("tools.lines_not_shown", count = count), false, cx)
+            .into_any_element()
     });
     let note = read.note.map(|note| {
         div()
@@ -216,9 +204,9 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     });
     let control = folds.then(|| {
         let label = if open {
-            crate::tr!("tools.show_less")
+            tr!("tools.show_less")
         } else {
-            crate::tr!("tools.more_lines", count = hidden)
+            tr!("tools.more_lines", count = hidden)
         }
         .into_owned();
         let on_click = ctx.toggle(call.entry, key.clone());
@@ -226,7 +214,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         h_flex()
             .child(div().debug_selector(move || selector.clone()).child(
                 super::super::components::changed_files::quiet_control(
-                    crate::ss!("{key}-more"),
+                    ss!("{key}-more"),
                     label.into(),
                     on_click,
                     ctx.app(),

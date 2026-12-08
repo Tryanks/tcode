@@ -1,6 +1,4 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 mod archived;
 mod browser;
 mod computer_use;
@@ -15,20 +13,14 @@ mod usage;
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;
 
-use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::overlay::ConfirmSpec;
+use crate::overlay::DialogActions;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{InteractiveElementExt as _, v_flex};
+use gpui::Role;
+use gpui::ScrollHandle;
+use gpui::Subscription;
+use gpui_base::InteractiveElementExt as _;
 
 use crate::acp_panel::AcpPanel;
 use crate::device::DevicePreferences;
@@ -39,9 +31,7 @@ use crate::settings::{
     ImageMode, LANGUAGE_ENGLISH, LANGUAGE_JAPANESE, LANGUAGE_SIMPLIFIED_CHINESE, ThemeMode,
 };
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
 use crate::time::humanize_ago;
-use crate::typography::TextRole as _;
 use crate::window_caption;
 use crate::window_drag_area;
 use crate::window_state::WindowState;
@@ -79,7 +69,7 @@ impl gpui::RenderOnce for AdvancedToggle {
                 window,
                 cx,
             ))
-            .label(crate::tr!("settings.advanced"))
+            .label(tr!("settings.advanced"))
             .aria_expanded(self.expanded)
             .dbg("settings-advanced-toggle")
             .on_click(move |event, window, cx| on_click(event, window, cx))
@@ -382,30 +372,30 @@ impl Section {
 
     fn label(self) -> SharedString {
         match self {
-            Self::General => crate::tr!("settings.general"),
-            Self::Threads | Self::ProjectThreadRules => crate::tr!("settings.threads"),
+            Self::General => tr!("settings.general"),
+            Self::Threads | Self::ProjectThreadRules => tr!("settings.threads"),
             Self::SourceControl | Self::SourceControlHost => {
-                crate::tr!("settings.source_control")
+                tr!("settings.source_control")
             }
-            Self::Providers | Self::Harness => crate::tr!("settings.providers"),
-            Self::Usage => crate::tr!("settings.usage"),
-            Self::Browser => crate::tr!("settings.browser"),
-            Self::ComputerUse => crate::tr!("settings.computer_use"),
-            Self::Control => crate::tr!("control.title"),
-            Self::Collaboration => crate::tr!("collaborations.title"),
-            Self::Plugins => crate::tr!("settings.plugins"),
+            Self::Providers | Self::Harness => tr!("settings.providers"),
+            Self::Usage => tr!("settings.usage"),
+            Self::Browser => tr!("settings.browser"),
+            Self::ComputerUse => tr!("settings.computer_use"),
+            Self::Control => tr!("control.title"),
+            Self::Collaboration => tr!("collaborations.title"),
+            Self::Plugins => tr!("settings.plugins"),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Remote => crate::tr!("settings.remote"),
+            Self::Remote => tr!("settings.remote"),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Spaces => crate::tr!("settings.spaces"),
+            Self::Spaces => tr!("settings.spaces"),
             #[cfg(feature = "remote-hosting")]
-            Self::MachineSpaces => crate::tr!("settings.spaces"),
+            Self::MachineSpaces => tr!("settings.spaces"),
             #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
-            Self::Group => crate::tr!("settings.group"),
+            Self::Group => tr!("settings.group"),
             #[cfg(feature = "remote-hosting")]
-            Self::Traverse => crate::tr!("settings.traverse"),
-            Self::Archived => crate::tr!("settings.archived"),
-            Self::Maintenance => crate::tr!("settings.maintenance"),
+            Self::Traverse => tr!("settings.traverse"),
+            Self::Archived => tr!("settings.archived"),
+            Self::Maintenance => tr!("settings.maintenance"),
         }
         .into_owned()
         .into()
@@ -891,7 +881,7 @@ impl SettingsPage {
             }
             Err(error) => page.store.update(cx, |_, cx| {
                 cx.emit(tcode_protocol::RuntimeNotification::Error(
-                    tcode_protocol::RuntimeError::External(crate::tr_s!(
+                    tcode_protocol::RuntimeError::External(tr_s!(
                         "sidebar.folders_failed",
                         reason = error
                     )),
@@ -989,7 +979,7 @@ impl SettingsPage {
             let panel = panel.clone();
             dialog
                 .wide()
-                .title(crate::tr_s!("providers.acp.add_agent"))
+                .title(tr_s!("providers.acp.add_agent"))
                 .content(move |content, _, _| {
                     content
                         .h(px(crate::overlay::DIALOG_LIST_HEIGHT))
@@ -1129,7 +1119,7 @@ impl SettingsPage {
                     column.pr(px(window_caption::CAPTION_CLUSTER_WIDTH))
                 })
                 .child(window_caption::drag_region(crate::material::bar_title(
-                    crate::tr!("settings.title"),
+                    tr!("settings.title"),
                     cx,
                 ))),
         )
@@ -1150,9 +1140,9 @@ impl SettingsPage {
         window.confirm_dialog(
             cx,
             ConfirmSpec::new(
-                crate::tr!("settings.restore_title"),
-                crate::tr!("settings.restore_description"),
-                crate::tr!("settings.restore"),
+                tr!("settings.restore_title"),
+                tr!("settings.restore_description"),
+                tr!("settings.restore"),
                 move |window, cx| {
                     store.update(cx, |store, _cx| store.reset_settings());
                     DevicePreferences::restore_defaults(window, cx);
@@ -1285,7 +1275,7 @@ impl SettingsPage {
 
     fn permissions_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let column = v_flex().child(crate::material::group_caption(
-            crate::tr!("computer_use.permissions_section"),
+            tr!("computer_use.permissions_section"),
             cx,
         ));
         if self.capabilities.can_manage_local_permissions()
@@ -1346,8 +1336,8 @@ impl SettingsPage {
         let row = self.bool_setting(
             ("remove-agent-credits", "reset-remove-agent-credits"),
             (
-                crate::tr!("source_control.remove_agent_credits"),
-                crate::tr!("source_control.remove_agent_credits_description"),
+                tr!("source_control.remove_agent_credits"),
+                tr!("source_control.remove_agent_credits_description"),
             ),
             (remove_credits, false),
             cx,
@@ -1359,7 +1349,7 @@ impl SettingsPage {
             .child(
                 v_flex()
                     .child(crate::material::group_caption(
-                        crate::tr!("source_control.merge_section"),
+                        tr!("source_control.merge_section"),
                         cx,
                     ))
                     .child(crate::material::group(cx).child(row)),
@@ -1394,20 +1384,20 @@ impl SettingsPage {
 
     fn theme_row(&self, mode: ThemeMode, cx: &mut Context<Self>) -> AnyElement {
         let label = match mode {
-            ThemeMode::System => crate::tr!("settings.theme.system"),
-            ThemeMode::Light => crate::tr!("settings.theme.light"),
-            ThemeMode::Dark => crate::tr!("settings.theme.dark"),
+            ThemeMode::System => tr!("settings.theme.system"),
+            ThemeMode::Light => tr!("settings.theme.light"),
+            ThemeMode::Dark => tr!("settings.theme.dark"),
         };
         let option = |value, id: &'static str, label_key: &'static str| SelectRowOption {
             value,
             id: id.into(),
-            label: crate::tr!(label_key).into(),
+            label: tr!(label_key).into(),
             description: None,
             selected: value == mode,
         };
         crate::settings_rows::SelectRow::new(
             "theme-dropdown",
-            crate::tr!("settings.theme.title"),
+            tr!("settings.theme.title"),
             label.into_owned(),
             vec![
                 option(
@@ -1433,21 +1423,21 @@ impl SettingsPage {
     fn language_row(&self, language: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let selected = language.map(str::to_owned);
         let label = match language {
-            Some(LANGUAGE_ENGLISH) => crate::tr!("settings.language.english"),
-            Some(LANGUAGE_SIMPLIFIED_CHINESE) => crate::tr!("settings.language.chinese"),
-            Some(LANGUAGE_JAPANESE) => crate::tr!("settings.language.japanese"),
-            _ => crate::tr!("settings.language.system"),
+            Some(LANGUAGE_ENGLISH) => tr!("settings.language.english"),
+            Some(LANGUAGE_SIMPLIFIED_CHINESE) => tr!("settings.language.chinese"),
+            Some(LANGUAGE_JAPANESE) => tr!("settings.language.japanese"),
+            _ => tr!("settings.language.system"),
         };
         let option = |value, key: &'static str| SelectRowOption {
             value,
             id: key.into(),
-            label: crate::tr!(key).into(),
+            label: tr!(key).into(),
             description: None,
             selected: selected.as_deref() == value,
         };
         crate::settings_rows::SelectRow::new(
             "language-dropdown",
-            crate::tr!("settings.language.title"),
+            tr!("settings.language.title"),
             label.into_owned(),
             vec![
                 option(None, "settings.language.system"),

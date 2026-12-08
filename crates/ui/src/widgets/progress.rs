@@ -1,11 +1,6 @@
-use crate::{
-    sizing::{Sizable, Size},
-    theme::ActiveTheme as _,
-};
-use gpui::{
-    Animation, AnimationExt as _, App, ElementId, Hsla, IntoElement, ParentElement as _,
-    RenderOnce, StyleRefinement, Styled, Window, prelude::FluentBuilder as _, px, relative,
-};
+use crate::sizing::{Sizable, Size};
+use crate::ui_prelude::*;
+use gpui::{Animation, AnimationExt as _, Hsla, RenderOnce, StyleRefinement, relative};
 use gpui_base::StyledExt as _;
 use gpui_base::{ProgressIndicator, ProgressTrack};
 use std::time::Duration;

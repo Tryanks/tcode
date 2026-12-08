@@ -1,19 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::sync::{Arc, Weak};
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, div,
-};
-use gpui_base::h_flex;
+use gpui::{Subscription, Task};
 use tcode_client::original::OriginalTransfer;
 use tcode_core::session::TimelineEntry;
 use tcode_protocol::ProtocolError;
 
 use crate::html::{HtmlState, HtmlView};
-use crate::icon::IconName;
-use crate::sizing::Sizable as _;
-use crate::typography::TextRole as _;
 use crate::widgets::Spinner;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
@@ -43,14 +36,14 @@ impl Unread {
     pub(crate) fn message(&self, path: &str) -> String {
         match self {
             Self::Host(error) => {
-                crate::tr!("chat.visualize_unreadable", path = path, error = error)
+                tr!("chat.visualize_unreadable", path = path, error = error)
             }
-            Self::TooLarge => crate::tr!(
+            Self::TooLarge => tr!(
                 "chat.visualize_too_large",
                 path = path,
                 limit = crate::thread_export::format_size(MAX_HTML_BYTES as u64)
             ),
-            Self::NotText => crate::tr!("chat.visualize_not_text", path = path),
+            Self::NotText => tr!("chat.visualize_not_text", path = path),
         }
         .into_owned()
     }
@@ -130,7 +123,7 @@ pub(crate) fn visualization(
             .gap_2()
             .items_center()
             .child(Spinner::new().small())
-            .child(note(crate::tr_s!("chat.visualize_building")))
+            .child(note(tr_s!("chat.visualize_building")))
             .into_any_element(),
         Shown::Unreadable(why) => note(why),
         Shown::Page { state, html } => {
@@ -146,7 +139,7 @@ pub(crate) fn visualization(
                 .child(view)
                 .context_menu(move |menu, _, _| {
                     menu.menu_with_icon(
-                        crate::tr_s!("chat.copy_html"),
+                        tr_s!("chat.copy_html"),
                         IconName::Copy,
                         CopyText(html.to_string()),
                     )

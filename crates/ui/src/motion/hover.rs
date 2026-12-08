@@ -1,8 +1,5 @@
-use crate::dsl::StyledUiExt as _;
-use gpui::{
-    App, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _, Pixels, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div,
-};
+use crate::ui_prelude::*;
+use gpui::Hsla;
 use gpui_base::motion::Interpolate as _;
 
 use super::{Clock, Colour, Curve, Sampled, child_id, owned::Owned};

@@ -1,5 +1,5 @@
 use crate::motion::STEP;
-use gpui::{App, ElementId, Window};
+use crate::ui_prelude::*;
 use gpui_base::motion::{Presence, PresencePhase, PresenceSample, Transition};
 
 use super::PaneLayout;

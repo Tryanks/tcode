@@ -1,21 +1,12 @@
-use crate::dsl::DbgExt as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
 #[cfg(target_os = "ios")]
 use gpui::canvas;
-use gpui::{
-    App, Bounds, ClickEvent, Corners, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _, Window, deferred, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{Placement, Positioner, h_flex};
+use gpui::{Bounds, ClickEvent, Corners, RenderOnce, deferred};
+use gpui_base::{Placement, Positioner};
 
-use crate::{
-    material,
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    widgets::button::{Button, ButtonVariants as _},
-};
+use crate::material;
 
 type ItemHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 

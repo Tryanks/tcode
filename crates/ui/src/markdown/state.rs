@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -10,14 +11,12 @@ use std::{
     },
 };
 
-use crate::theme::ActiveTheme as _;
 use crate::widgets::copy::CopiedMark;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, ImageSource, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Pixels, Point, Render, ScrollHandle,
-    SharedString, SharedUri, Size, Styled as _, Window, div, px,
+    Bounds, ClipboardItem, FocusHandle, ImageSource, ListAlignment, ListState, Point, ScrollHandle,
+    SharedUri, Size,
 };
-use gpui_base::{ElementExt as _, v_flex};
+use gpui_base::ElementExt as _;
 
 use crate::motion::Instant;
 
@@ -852,7 +851,7 @@ impl MarkdownState {
             .w_full()
             .gap_1()
             .child(crate::typography::secondary(
-                crate::tr!("markdown.render_fallback"),
+                tr!("markdown.render_fallback"),
                 false,
                 cx,
             ))

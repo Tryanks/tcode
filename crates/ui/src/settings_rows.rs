@@ -1,19 +1,9 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{cell::Cell, rc::Rc};
 
-use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Toggled, Window,
-    div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, RenderOnce, Role, Toggled};
 
-use crate::icon::{Icon, IconName};
 use crate::motion::{GlideState, SizeGlide, owned::Owned, reflow::Reflow};
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 use crate::widgets::input::InputState;
 use crate::widgets::switch::Switch;
 
@@ -153,7 +143,7 @@ impl RenderOnce for ResetAction {
         else {
             return crate::empty();
         };
-        let label = crate::tr_s!("settings.reset_item");
+        let label = tr_s!("settings.reset_item");
         let on_reset = self.on_reset;
         shown.fade(
             div().pl_1().child(
@@ -387,18 +377,18 @@ impl RenderOnce for ToggleRow {
             on_toggle,
         } = self;
         let focus = window
-            .use_keyed_state(crate::ss!("{id}-focus"), cx, |_, cx| {
+            .use_keyed_state(ss!("{id}-focus"), cx, |_, cx| {
                 cx.focus_handle().tab_stop(true).tab_index(0)
             })
             .read(cx)
             .clone();
         let row_focus = focus.clone();
         let key_toggle = on_toggle.clone();
-        let error = crate::motion::shown(crate::ss!("{id}-error"), error, window, cx);
+        let error = crate::motion::shown(ss!("{id}-error"), error, window, cx);
         let selector = id.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            crate::ss!("{id}-row"),
+            ss!("{id}-row"),
             Role::Switch,
             title.clone(),
             cx,
@@ -452,7 +442,7 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
                 .items_center()
                 .justify_between()
                 .gap_2()
-                .child(crate::widgets::fade_flex(label.into()))
+                .child(fade_flex(label.into()))
                 .child(crate::muted_icon(IconName::ChevronDown, cx)),
         )
 }
@@ -493,8 +483,8 @@ impl<T: Clone + 'static> SelectRow<T> {
     ) -> Self {
         Self {
             trigger_id,
-            popover_id: crate::ss!("{trigger_id}-popover").into(),
-            menu_id: crate::ss!("{trigger_id}-menu").into(),
+            popover_id: ss!("{trigger_id}-popover").into(),
+            menu_id: ss!("{trigger_id}-menu").into(),
             menu_width: 240.,
             title: title.into(),
             description: None,

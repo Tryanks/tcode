@@ -1,4 +1,5 @@
-use gpui::{App, Context, EventEmitter, Task};
+use crate::ui_prelude::*;
+use gpui::{EventEmitter, Task};
 use std::{cell::RefCell, rc::Rc};
 use tcode_client::speech::{Dictation, SpeechEvent, SpeechRecognizer, SpeechSession};
 pub(super) use tcode_client::speech::{DictationEvent, SpeechStatus};

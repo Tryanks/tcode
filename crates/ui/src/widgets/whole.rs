@@ -1,7 +1,5 @@
-use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window,
-};
+use crate::ui_prelude::*;
+use gpui::{Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId};
 
 pub(crate) fn whole(content: impl IntoElement) -> Whole {
     Whole {

@@ -1,15 +1,12 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     rc::Rc,
 };
 
-use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, Render, SharedString, Styled, Subscription,
-    WeakEntity, Window, WindowId, deferred, div, prelude::FluentBuilder as _,
-};
+use gpui::{Bounds, Point, Subscription, WeakEntity, WindowId, deferred};
 use gpui_base::motion::{MotionStatus, Transition, transition_with_status};
 
 use super::{

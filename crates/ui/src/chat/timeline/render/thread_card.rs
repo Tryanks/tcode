@@ -1,21 +1,13 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use agent::{ItemStatus, ProviderKind};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::h_flex;
+use gpui::Role;
 use tcode_core::session::TimelineEntry;
 use tcode_core::settlement::AgentExecution;
 
 use super::super::TimelineView;
 use crate::chat::model::one_line;
 use crate::chat::tools::{self, subagent::Started};
-use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
-use crate::theme::ActiveTheme as _;
-use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
@@ -81,7 +73,7 @@ impl Standing {
             Self::Unreachable => "machines.dispatch.unreachable",
             Self::MachineLeft => "machines.dispatch.machine_left",
         };
-        crate::tr!(key).into()
+        tr!(key).into()
     }
 
     fn status(self, cx: &App) -> AnyElement {
@@ -453,7 +445,7 @@ impl TimelineView {
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.danger)
                     .debug_selector(move || format!("thread-card-failure-{id}"))
-                    .child(crate::widgets::fade_text(line)),
+                    .child(fade_text(line)),
             )
         });
         let message = card.message.map(|message| {
@@ -498,7 +490,7 @@ impl TimelineView {
             .children(failure)
             .children(message)
             .children(notes);
-        let origin = crate::ss!("thread-card-{id}");
+        let origin = ss!("thread-card-{id}");
         let surface = match card.opens.clone() {
             Some(opens) => {
                 let store = self.workspace_store.clone();
@@ -506,13 +498,13 @@ impl TimelineView {
                 let origin = origin.clone();
                 crate::material::accessible_clickable(
                     surface,
-                    crate::ss!("thread-card-{id}"),
+                    ss!("thread-card-{id}"),
                     Role::Button,
                     label,
                     cx,
                 )
                 .debug_selector(selector)
-                .with_text_tooltip(crate::tr!("tools.open_thread"))
+                .with_text_tooltip(tr!("tools.open_thread"))
                 .rounded(radius)
                 .cursor_pointer()
                 .on_click(move |_, window, cx| match &opens {
@@ -539,7 +531,7 @@ impl TimelineView {
             }
             None => match card.closed.clone() {
                 Some(closed) => surface
-                    .id(crate::ss!("thread-card-{id}"))
+                    .id(ss!("thread-card-{id}"))
                     .debug_selector(selector)
                     .with_text_tooltip(closed.to_string())
                     .into_any_element(),
@@ -548,7 +540,7 @@ impl TimelineView {
         };
         let copy = card.copy;
         let surface = h_flex()
-            .id(crate::ss!("thread-card-menu-{id}"))
+            .id(ss!("thread-card-menu-{id}"))
             .w_full()
             .child(surface)
             .context_menu(move |menu, _, _| {

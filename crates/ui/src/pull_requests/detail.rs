@@ -1,13 +1,7 @@
 use crate::motion::STEP;
-use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ListAlignment, ListState, ScrollHandle, Subscription, Task};
 use tcode_core::pull_request::{
     Mergeability, PullRequestKey, PullRequestSource, PullRequestState, ThreadPullRequestLink,
 };
@@ -17,20 +11,11 @@ use tcode_protocol::{
 };
 
 use super::{ChangeLink, ChangeWatch, appearance, row_menu, row_state};
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    icon::{Icon, IconName},
-    material,
-    overlay::Notification,
-    scroll::ScrollableElement as _,
-    store::{TopicKind, WorkspaceStore, observe_store_topics},
-    widgets::{
-        button::Button,
-        input::Input,
-        menu::DropdownMenu as _,
-        tabs::{TabBar, TabItem},
-        tooltip::Tooltip,
-    },
+    material, overlay::Notification, store::TopicKind, store::WorkspaceStore,
+    store::observe_store_topics, widgets::input::Input, widgets::menu::DropdownMenu as _,
+    widgets::tabs::TabBar, widgets::tabs::TabItem, widgets::tooltip::Tooltip,
     window_state::WindowState,
 };
 crate::tr_scope!("pull_requests.");
@@ -801,11 +786,7 @@ impl PullRequestView {
         );
         let (glyph, color, state_label) = appearance(badge, cx);
         let id = |part: &str| {
-            gpui::ElementId::from(crate::ss!(
-                "pr-detail-{}-{}-{part}",
-                key.repository,
-                key.number
-            ))
+            gpui::ElementId::from(ss!("pr-detail-{}-{}-{part}", key.repository, key.number))
         };
         let glyph = crate::motion::status_icon(id("state"), glyph, color, window, cx);
         let color = crate::motion::step(id("state-chip"), color, window, cx);
@@ -839,7 +820,7 @@ impl PullRequestView {
                     }),
             )
             .child(material::semantic_chip(
-                crate::tr!(state_label),
+                tr!(state_label),
                 color.opacity(0.1),
                 color,
                 cx,
@@ -858,7 +839,7 @@ impl PullRequestView {
                                 16.,
                                 cx,
                             ))
-                            .child(crate::widgets::fade_text(author.login.clone())),
+                            .child(fade_text(author.login.clone())),
                     ),
                 );
             }
@@ -872,7 +853,7 @@ impl PullRequestView {
                             .max_w(px(320.))
                             .overflow_hidden()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .child(crate::widgets::fade_text(format!("{base} ← {head}")))
+                            .child(fade_text(format!("{base} ← {head}")))
                             .with_text_tooltip(t!(
                                 "detail.merging_into",
                                 head = head.clone(),
@@ -891,9 +872,7 @@ impl PullRequestView {
                         let host_now = self.store.read(cx).host_now_secs(cx);
                         Some((ago_rfc3339(at.as_deref()?, host_now)?, key))
                     })
-                    .map(|(ago, key)| {
-                        synced.fade(crate::widgets::fade_text(crate::tr!(key, ago = ago)))
-                    }),
+                    .map(|(ago, key)| synced.fade(fade_text(tr!(key, ago = ago)))),
                 );
         }
         let mut chips = h_flex()
@@ -945,7 +924,7 @@ impl PullRequestView {
             crate::motion::shown(id("checks"), open.and_then(|s| s.checks_state), window, cx)
         {
             let (icon, color, label) = super::checks_appearance(checks.value, cx);
-            push_chip!("checks", checks, icon, color, crate::tr_s!(label));
+            push_chip!("checks", checks, icon, color, tr_s!(label));
         }
         if let Some(review) = crate::motion::shown(
             id("review"),
@@ -954,7 +933,7 @@ impl PullRequestView {
             cx,
         ) {
             let (icon, color, label) = super::review_appearance(review.value, cx);
-            push_chip!("review", review, icon, color, crate::tr_s!(label));
+            push_chip!("review", review, icon, color, tr_s!(label));
         }
         let behind = open.and_then(|snapshot| self.behind(&key, snapshot, cx));
         if let Some(behind) = crate::motion::shown(id("behind"), behind, window, cx) {
@@ -1017,7 +996,7 @@ impl PullRequestView {
                     div()
                         .id("pr-detail-watch")
                         .child(Icon::new(IconName::Eye).text_color(muted))
-                        .with_text_tooltip(crate::tr!(if paused {
+                        .with_text_tooltip(tr!(if paused {
                             "pull_requests.watching_paused_tooltip"
                         } else {
                             "pull_requests.watching_tooltip"
@@ -1076,7 +1055,7 @@ impl PullRequestView {
                         .items_center()
                         .text_secondary(compact, cx)
                         .child(Icon::new(IconName::Unlink))
-                        .child(crate::widgets::fade_text(crate::tr!(condition.value))),
+                        .child(fade_text(tr!(condition.value))),
                 )
             }))
             .into_any_element()
@@ -1103,7 +1082,7 @@ impl PullRequestView {
             ts!("actions.behind", count = behind, base = base.clone())
         };
         let merges = super::lifecycle::merges_base(state);
-        let tooltip = crate::tr_s!(
+        let tooltip = tr_s!(
             if merges {
                 "pull_requests.actions.update_tooltip"
             } else {
@@ -1183,7 +1162,7 @@ impl PullRequestView {
                 .as_ref()
                 .map(|(_, key)| key.number)
                 .unwrap_or_default();
-            gpui::ElementId::from(crate::ss!("pr-detail-{key}-{part}"))
+            gpui::ElementId::from(ss!("pr-detail-{key}-{part}"))
         };
         let editable = known
             && !self.read_only(cx)
@@ -1335,7 +1314,6 @@ impl PullRequestView {
                 };
                 let saving = this.busy("title");
                 let blank = input.read(cx).value().trim().is_empty();
-                let save_view = view.clone();
                 v_flex()
                     .w_full()
                     .p_3()
@@ -1348,9 +1326,7 @@ impl PullRequestView {
                                 .loading(saving)
                                 .disabled(blank)
                                 .label(t!("compose.save"))
-                                .on_click(move |_, window, cx| {
-                                    save_view.update(cx, |view, cx| view.save_title(window, cx))
-                                }),
+                                .on_click(update_win_cb!(view => |view, window, cx| view.save_title(window, cx))),
                         ),
                     )
                     .into_any_element()
@@ -1523,7 +1499,7 @@ impl PullRequestView {
             .as_ref()
             .map(|(_, key)| key.number)
             .unwrap_or_default();
-        let id = |part: &str| gpui::ElementId::from(crate::ss!("pr-primary-{number}-{part}"));
+        let id = |part: &str| gpui::ElementId::from(ss!("pr-primary-{number}-{part}"));
         let target = self.shown_target(cx);
         let kept =
             crate::motion::shown(id("shown"), current.map(|(_, primary)| primary), window, cx)?;
@@ -1624,12 +1600,10 @@ impl PullRequestView {
                     .and_then(|page| page.conversation.data.as_ref())
                     .is_some_and(|conversation| conversation.permissions.update);
             actions.push(
-                div()
-                    .on_action(cx.listener(Self::change_link))
-                    .on_action(cx.listener(Self::change_watch))
-                    .on_action(cx.listener(Self::run_lifecycle))
-                    .on_action(cx.listener(Self::choose_merge_method))
-                    .on_action(
+                on_actions!(
+                    div(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle, Self::choose_merge_method
+                )
+                .on_action(
                         cx.listener(|this, _: &EditTitle, window, cx| this.start_title(window, cx)),
                     )
                     .child(
@@ -1714,7 +1688,7 @@ impl PullRequestView {
         ]
         .into_iter()
         .map(|(id, label, segment)| {
-            TabItem::new(crate::ss!("pr-view-{id}"), label)
+            TabItem::new(ss!("pr-view-{id}"), label)
                 .selected(tab == segment)
                 .on_click(crate::update_cb!(cx.entity() => |view, cx| {
                     view.select_tab(segment, cx)
@@ -1731,7 +1705,7 @@ impl PullRequestView {
             .map(|(_, key)| key.number)
             .unwrap_or_default();
         let stats = crate::motion::fade_opt(
-            crate::ss!("pr-detail-{number}-stats"),
+            ss!("pr-detail-{number}-stats"),
             stats,
             window,
             cx,
@@ -1789,12 +1763,7 @@ impl PullRequestView {
             .map(|(_, key)| key.number)
             .unwrap_or_default();
         let kept = |part: &str, text: Option<String>, window: &mut Window, cx: &mut App| {
-            crate::motion::shown(
-                crate::ss!("pr-detail-{number}-notice-{part}"),
-                text,
-                window,
-                cx,
-            )
+            crate::motion::shown(ss!("pr-detail-{number}-notice-{part}"), text, window, cx)
         };
         let notice = |kept: &crate::motion::Shown<String>, action: Option<AnyElement>, cx: &App| {
             let text = kept.value.clone();
@@ -1955,7 +1924,7 @@ impl PullRequestView {
             .map(|(_, key)| key.number)
             .unwrap_or_default();
         let fade = crate::motion::CrossFade::new(
-            crate::ss!("pr-detail-{number}-{part}-loading"),
+            ss!("pr-detail-{number}-{part}-loading"),
             usize::from(!loading),
             2,
             window,
@@ -2085,7 +2054,7 @@ impl Render for PullRequestView {
             .map(|(_, key)| key.number)
             .unwrap_or_default();
         let fade = crate::motion::CrossFade::new(
-            crate::ss!("pr-detail-{number}-tab"),
+            ss!("pr-detail-{number}-tab"),
             usize::from(tab == Tab::Conversation),
             2,
             window,
@@ -2106,25 +2075,20 @@ impl Render for PullRequestView {
         let page = self
             .motion
             .entered("page", key_id(self.current.as_ref()), window, cx);
-        v_flex()
-            .size_full()
-            .opacity(page)
-            .min_w_0()
-            .on_action(cx.listener(Self::change_link))
-            .on_action(cx.listener(Self::change_watch))
-            .on_action(cx.listener(Self::on_selection_menu))
-            .on_action(cx.listener(Self::on_comment_menu))
-            .on_action(cx.listener(Self::run_lifecycle))
-            .on_action(cx.listener(Self::choose_merge_method))
-            .when(!compact, |view| view.child(self.sub_bar(window, cx)))
-            .child(self.header(window, cx))
-            .when(compact, |view| {
-                view.children(self.primary(true, window, cx))
-            })
-            .children(self.notices(window, cx))
-            .child(self.switch(window, cx))
-            .child(fade.render(layers).grow_min_h())
-            .into_any_element()
+        on_actions!(
+            v_flex().size_full().opacity(page).min_w_0(), cx =>
+            Self::change_link, Self::change_watch, Self::on_selection_menu,
+            Self::on_comment_menu, Self::run_lifecycle, Self::choose_merge_method
+        )
+        .when(!compact, |view| view.child(self.sub_bar(window, cx)))
+        .child(self.header(window, cx))
+        .when(compact, |view| {
+            view.children(self.primary(true, window, cx))
+        })
+        .children(self.notices(window, cx))
+        .child(self.switch(window, cx))
+        .child(fade.render(layers).grow_min_h())
+        .into_any_element()
     }
 }
 
@@ -2136,8 +2100,8 @@ fn key_id(current: Option<&(String, PullRequestKey)>) -> String {
 
 fn count_label(plain: &str, counted: &str, count: Option<u64>) -> String {
     match count {
-        Some(count) => crate::tr_s!(counted, count = count),
-        None => crate::tr_s!(plain),
+        Some(count) => tr_s!(counted, count = count),
+        None => tr_s!(plain),
     }
 }
 

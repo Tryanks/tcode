@@ -1,19 +1,10 @@
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::icon::IconName;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
-use gpui::{
-    AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement as _, ObjectFit,
-    ParentElement as _, Role, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Window, div, img, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, ObjectFit, Role, StyledImage as _, img};
 use std::rc::Rc;
 
 use tcode_core::session::SteeringStatus;
@@ -71,7 +62,7 @@ fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExt
         };
         match &rewind {
             Some(rewind) => menu.separator().menu_with_enable(
-                crate::tr_s!("rewind.action_menu"),
+                tr_s!("rewind.action_menu"),
                 OpenRewind {
                     key: rewind.key.clone(),
                     turn: rewind.turn,
@@ -104,7 +95,7 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
         .parent()
         .map(|parent| parent.to_string_lossy().into_owned())
         .filter(|parent| !parent.is_empty());
-    let mut chip = crate::widgets::Button::new(crate::ss!("user-file-{entry_id}-{index}"))
+    let mut chip = crate::widgets::Button::new(ss!("user-file-{entry_id}-{index}"))
         .secondary()
         .small()
         .chip()
@@ -120,7 +111,7 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
                 .max_w(px(220.))
                 .overflow_hidden()
                 .text_meta_mono(false, cx)
-                .child(crate::widgets::fade_text(name)),
+                .child(fade_text(name)),
         );
     if let Some(folder) = folder {
         chip = chip.child(
@@ -128,7 +119,7 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
                 .clip_min()
                 .text_meta_mono(false, cx)
                 .muted_fg(cx)
-                .child(crate::widgets::fade_text(folder)),
+                .child(fade_text(folder)),
         );
     }
     chip.context_menu(move |menu, _, _| menu.path_items(&menu_path, None))
@@ -147,11 +138,11 @@ pub(crate) fn rewind_button(
 ) -> crate::widgets::Button {
     let key = menu.key.clone();
     action_button(
-        crate::ss!("rewind-{key}"),
+        ss!("rewind-{key}"),
         IconName::Undo,
         menu.blocked
             .clone()
-            .unwrap_or_else(|| crate::tr_s!("rewind.action")),
+            .unwrap_or_else(|| tr_s!("rewind.action")),
         cx,
     )
     .disabled(menu.blocked.is_some())
@@ -171,7 +162,7 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
         .text_token(&cx.theme().tokens.typography.xs)
         .text_color(muted)
         .child(crate::widgets::Spinner::new().xsmall().color(muted))
-        .child(crate::widgets::fade_text(crate::tr!("rewind.in_progress")))
+        .child(fade_text(tr!("rewind.in_progress")))
         .into_any_element()
 }
 
@@ -215,7 +206,7 @@ pub(crate) fn user_bubble(
         )
     });
 
-    let hover_key = crate::ss!("user-{entry_id}");
+    let hover_key = ss!("user-{entry_id}");
     let reveals = !pinned && !compact;
     let reveal = if reveals {
         hover.reveal(&hover_key, window, cx)
@@ -229,7 +220,7 @@ pub(crate) fn user_bubble(
             .motion(&motion)
             .debug_selector(move || selector)
     });
-    let rewind_id = crate::ss!("rewind-fold-{entry_id}");
+    let rewind_id = ss!("rewind-fold-{entry_id}");
     let actions = crate::motion::Sampled::new({
         let motion = motion.clone();
         move |window, cx| {
@@ -272,9 +263,9 @@ pub(crate) fn user_bubble(
                     let path = PathBuf::from(path);
                     crate::material::accessible_clickable(
                         div(),
-                        crate::ss!("user-image-{entry_id}-{image_index}"),
+                        ss!("user-image-{entry_id}-{image_index}"),
                         Role::Button,
-                        crate::tr_s!("markdown.open_image"),
+                        tr_s!("markdown.open_image"),
                         cx,
                     )
                     .size(px(120.))
@@ -284,7 +275,7 @@ pub(crate) fn user_bubble(
                     .cursor_pointer()
                     .child(crate::motion::Sampled::new({
                         let source = crate::store::image_preview(image_host, path, 120., true);
-                        let id = crate::ss!("user-image-{entry_id}-{image_index}");
+                        let id = ss!("user-image-{entry_id}-{image_index}");
                         let motion = motion.clone();
                         move |window, cx| {
                             let arrived = crate::motion::image_arrival(
@@ -343,8 +334,8 @@ pub(crate) fn user_bubble(
                 )
             };
             let label = match steering {
-                SteeringStatus::Pending => crate::tr!("chat.steering"),
-                SteeringStatus::Accepted => crate::tr!("chat.steered"),
+                SteeringStatus::Pending => tr!("chat.steering"),
+                SteeringStatus::Accepted => tr!("chat.steered"),
             };
             column.child(
                 div()
@@ -358,7 +349,7 @@ pub(crate) fn user_bubble(
                                 .top_0()
                                 .right_0()
                                 .opacity(1. - taken)
-                                .child(chip(crate::tr!("chat.steering"))),
+                                .child(chip(tr!("chat.steering"))),
                         )
                     }),
             )

@@ -90,15 +90,15 @@ impl AppShell {
         let action = presented.action.map(|action| {
             let store = store.clone();
             let label = match &action {
-                RuntimeToastAction::RetryGit(_) => crate::tr!("git.toast.retry"),
-                RuntimeToastAction::UpdateProviders(_) => crate::tr!("providers.update_all"),
+                RuntimeToastAction::RetryGit(_) => tr!("git.toast.retry"),
+                RuntimeToastAction::UpdateProviders(_) => tr!("providers.update_all"),
                 RuntimeToastAction::CancelPluginOperation(_) => {
-                    crate::tr!("providers.plugins.toast.cancel")
+                    tr!("providers.plugins.toast.cancel")
                 }
                 RuntimeToastAction::CancelAcpInstall(_) => {
-                    crate::tr!("providers.acp.cancel_install")
+                    tr!("providers.acp.cancel_install")
                 }
-                RuntimeToastAction::CancelProviderUpdate => crate::tr!("providers.cancel_update"),
+                RuntimeToastAction::CancelProviderUpdate => tr!("providers.cancel_update"),
             }
             .into_owned()
             .into();
@@ -133,7 +133,7 @@ impl AppShell {
 
     pub(super) fn said_by(&self, store: &Entity<WorkspaceStore>, text: String, cx: &App) -> String {
         if self.links.len() > 1 {
-            crate::tr_s!(
+            tr_s!(
                 "toast.on_host",
                 host = store.read(cx).host_title(),
                 message = text
@@ -168,7 +168,7 @@ impl AppShell {
         let title = self.said_by(&store, title, cx);
         let (kind, message) = crate::pull_requests::watch_notice_toast(number, notice);
         let id = session_id.to_owned();
-        let slot = crate::ss!("{}/{id}", store.read(cx).host_key().name());
+        let slot = ss!("{}/{id}", store.read(cx).host_key().name());
         window.push_notification(
             Notification::new()
                 .id1::<PullRequestWatchNotice>(slot.clone())
@@ -183,7 +183,7 @@ impl AppShell {
                     crate::widgets::button::Button::new("pull-request-watch-open-thread")
                         .small()
                         .outline()
-                        .label(crate::tr!("pull_requests.open_thread"))
+                        .label(tr!("pull_requests.open_thread"))
                         .on_click(move |_, window, cx| {
                             window.remove_notification1::<PullRequestWatchNotice>(slot.clone(), cx);
                             store.update(cx, |store, cx| store.show_thread(id.clone(), cx));
@@ -252,7 +252,7 @@ impl AppShell {
                 |error, window, cx| {
                     let text = match error {
                         Some(error) => error.message,
-                        None => crate::tr_s!("control.anchor_missing"),
+                        None => tr_s!("control.anchor_missing"),
                     };
                     window.push_notification(crate::overlay::Notification::warning(text), cx);
                 },

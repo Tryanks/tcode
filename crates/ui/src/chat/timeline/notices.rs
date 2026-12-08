@@ -100,8 +100,8 @@ impl TimelineView {
                     let reason = components::dividers::rewind_reason(failure, &harness);
                     Some(
                         match mode {
-                            Some(_) => crate::tr!("rewind.failed", reason = reason),
-                            None => crate::tr!("rewind.undo_failed", reason = reason),
+                            Some(_) => tr!("rewind.failed", reason = reason),
+                            None => tr!("rewind.undo_failed", reason = reason),
                         }
                         .into_owned(),
                     )
@@ -138,7 +138,7 @@ impl TimelineView {
         }
         let said = crate::i18n::join_list(counted.into_iter().map(|(label, count)| {
             if count > 1 {
-                crate::tr_s!("chat.control_action_times", action = label, count = count)
+                tr_s!("chat.control_action_times", action = label, count = count)
             } else {
                 label
             }
@@ -195,9 +195,9 @@ impl TimelineView {
             Expandable {
                 key: UNREADABLE_KEY,
                 label: if lines.len() == 1 {
-                    crate::tr!("chat.unreadable_record_one")
+                    tr!("chat.unreadable_record_one")
                 } else {
-                    crate::tr!("chat.unreadable_records", count = lines.len())
+                    tr!("chat.unreadable_records", count = lines.len())
                 }
                 .into_owned(),
                 texts: lines,
@@ -274,7 +274,7 @@ impl TimelineView {
             .as_deref()
             .filter(|reason| !reason.is_empty())
             .map(|reason| {
-                crate::tr_s!(
+                tr_s!(
                     "chat.model_rerouted",
                     harness = harness.as_str(),
                     reason = reason
@@ -287,7 +287,7 @@ impl TimelineView {
             .filter(|(from, meta)| meta.model.as_deref() != Some(from.as_str()))
             .zip(self.session_id.clone())
             .map(|((from, meta), session_id)| {
-                let label = crate::tr_s!("chat.model_switch_back", model = name(&from));
+                let label = tr_s!("chat.model_switch_back", model = name(&from));
                 let (provider, profile_id, acp_agent_id) = (
                     meta.provider,
                     meta.profile_id.clone(),
@@ -348,12 +348,12 @@ impl TimelineView {
             back: None,
         };
         let note = match moved_from {
-            Some(dir) => Some(crate::tr!(
+            Some(dir) => Some(tr!(
                 "chat.moved",
                 from = dir.to_string_lossy(),
                 to = to.display_name()
             )),
-            None if from == to => Some(crate::tr!("chat.handed_over", to = to.display_name())),
+            None if from == to => Some(tr!("chat.handed_over", to = to.display_name())),
             None => None,
         };
         let key = format!("relay-handoff-{}", entry.id);

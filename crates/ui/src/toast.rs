@@ -1,18 +1,8 @@
-use crate::dsl::DbgExt as _;
-use crate::scroll::ScrollableElement as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use crate::icon::IconName;
 use crate::overlay::{Notification, NotificationType};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 use crate::widgets::spinner::Spinner;
-use gpui::{
-    App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
 
 pub type ToastId = u64;
 
@@ -94,9 +84,9 @@ pub fn notification(
                         .use_keyed_state(("toast-detail-expanded", id as usize), cx, |_, _| false);
                 let is_expanded = *expanded.read(cx);
                 let toggle_label = if is_expanded {
-                    crate::tr!("toast.hide_details")
+                    tr!("toast.hide_details")
                 } else {
-                    crate::tr!("toast.show_details")
+                    tr!("toast.show_details")
                 };
                 content = content.child(
                     Button::new(("toast-detail-toggle", id as usize))
@@ -136,7 +126,7 @@ pub fn notification(
                                 .dbg("toast-copy")
                                 .ghost_xs()
                                 .icon(IconName::Copy)
-                                .label(crate::tr!("toast.copy_error"))
+                                .label(tr!("toast.copy_error"))
                                 .click_copy(detail),
                         )
                     });

@@ -1,20 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::copy::{action_button, copy_button};
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
-use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, Div};
 
 use crate::markdown::parse::ParsedDocument;
 use crate::markdown::{MarkdownState, MarkdownView, MenuExtension};
@@ -132,7 +124,7 @@ pub(crate) enum MessageActions {
 }
 
 fn hover_key(id: &str) -> SharedString {
-    crate::ss!("assistant-{id}")
+    ss!("assistant-{id}")
 }
 
 #[derive(Clone)]
@@ -220,7 +212,7 @@ fn fork_action(
 ) -> Option<AnyElement> {
     let selector = format!("fork-{id}");
     motion
-        .shown(crate::ss!("fork-fold-{id}"), fork, window, cx)
+        .shown(ss!("fork-fold-{id}"), fork, window, cx)
         .map(|shown| {
             let TurnFork {
                 turn,
@@ -231,9 +223,9 @@ fn fork_action(
                 SharedString::from(selector.clone()),
                 IconName::GitBranch,
                 if blocked {
-                    crate::tr_s!("fork.blocked")
+                    tr_s!("fork.blocked")
                 } else {
-                    crate::tr_s!("fork.action")
+                    tr_s!("fork.action")
                 },
                 cx,
             )
@@ -252,10 +244,7 @@ fn fork_action(
 
 pub(crate) fn copy_message_items(text: Arc<str>) -> MenuExtension {
     Rc::new(move |menu: PopupMenu, _: &mut Window, _: &mut App| {
-        menu.menu(
-            crate::tr_s!("chat.copy_message"),
-            CopyText(text.to_string()),
-        )
+        menu.menu(tr_s!("chat.copy_message"), CopyText(text.to_string()))
     })
 }
 
@@ -265,7 +254,7 @@ fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
         let menu = copy(menu, window, cx);
         match &fork {
             Some(fork) => menu.separator().menu_with_enable(
-                crate::tr_s!("fork.action"),
+                tr_s!("fork.action"),
                 ForkThroughTurn { turn: fork.turn },
                 !fork.blocked,
             ),
@@ -326,7 +315,7 @@ pub(crate) fn assistant(
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
                     .muted_fg(cx)
-                    .child(crate::tr!("chat.message_summarized")),
+                    .child(tr!("chat.message_summarized")),
             )
         });
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
@@ -334,7 +323,7 @@ pub(crate) fn assistant(
     };
 
     let hover_key = hover_key(id);
-    let fold_id = crate::ss!("assistant-actions-{id}");
+    let fold_id = ss!("assistant-actions-{id}");
     let fork_id = id.to_owned();
     let key = format!("assistant:{id}");
     let below = actions == MessageActions::Below;

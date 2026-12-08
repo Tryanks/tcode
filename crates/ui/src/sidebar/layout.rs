@@ -11,9 +11,9 @@ impl SessionsSidebar {
         let mut rows = self.grouped_rows_folding(&lists, cx);
         if lists.iter().all(|lists| lists.groups.is_empty()) {
             let hint = if self.full_scope(cx) {
-                crate::tr!("sidebar.empty")
+                tr!("sidebar.empty")
             } else {
-                crate::tr!("member.empty_description")
+                tr!("member.empty_description")
             };
             rows.push((GroupedListRow::Hint(hint), 1.));
         }
@@ -55,12 +55,12 @@ impl SessionsSidebar {
                 };
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = row.key(&frame.lists);
-                let fold_id = crate::ss!("grouped-fold-{}-{}", name.0, name.1);
+                let fold_id = ss!("grouped-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_grouped_row(index, row, &frame.lists, window, cx)
                 });
                 let key = presence::row_key(&name);
-                let folded = flip.row(index, crate::ss!("grouped-{}-{}", name.0, name.1), folded);
+                let folded = flip.row(index, ss!("grouped-{}-{}", name.0, name.1), folded);
                 this.grouped_presence.around(key, cx).draw(
                     "grouped-row",
                     key,
@@ -141,16 +141,16 @@ impl SessionsSidebar {
                     .iter()
                     .all(|host| host.store.read(cx).projects().is_empty())
                 {
-                    crate::tr!("member.empty_description")
+                    tr!("member.empty_description")
                 } else {
-                    crate::tr!("member.threads_empty")
+                    tr!("member.threads_empty")
                 }
             } else if no_threads {
-                crate::tr!("sidebar.empty")
+                tr!("sidebar.empty")
             } else if scope.is_none() {
-                crate::tr!("sidebar.shared_threads_hidden")
+                tr!("sidebar.shared_threads_hidden")
             } else {
-                crate::tr!("sidebar.filter_empty")
+                tr!("sidebar.filter_empty")
             };
             visible.push(FlatListRow::Hint(hint));
             folds.push(1.);
@@ -253,12 +253,12 @@ impl SessionsSidebar {
             cx.processor(move |this, index: usize, window, cx| {
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = frame.rows.get(index).map_or(("", ""), FlatListRow::key);
-                let fold_id = crate::ss!("flat-fold-{}-{}", name.0, name.1);
+                let fold_id = ss!("flat-fold-{}-{}", name.0, name.1);
                 let folded = this.fold_row(fold_id, factor, window, cx, |this, window, cx| {
                     this.render_flat_row(&frame, index, window, cx)
                 });
                 let key = presence::row_key(name);
-                let folded = flip.row(index, crate::ss!("flat-{}-{}", name.0, name.1), folded);
+                let folded = flip.row(index, ss!("flat-{}-{}", name.0, name.1), folded);
                 this.flat_presence.around(key, cx).draw(
                     "flat-row",
                     key,

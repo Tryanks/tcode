@@ -9,8 +9,8 @@ impl SettingsPage {
             self.bool_setting(
                 ("cu-enabled", "reset-cu-enabled"),
                 (
-                    crate::tr!("computer_use.enable.title"),
-                    crate::tr!("computer_use.enable.description"),
+                    tr!("computer_use.enable.title"),
+                    tr!("computer_use.enable.description"),
                 ),
                 (settings.computer_use.enabled, false),
                 cx,
@@ -20,8 +20,8 @@ impl SettingsPage {
             self.bool_setting(
                 ("cu-allow-input", "reset-cu-allow-input"),
                 (
-                    crate::tr!("computer_use.allow_input.title"),
-                    crate::tr!("computer_use.allow_input.description"),
+                    tr!("computer_use.allow_input.title"),
+                    tr!("computer_use.allow_input.description"),
                 ),
                 (settings.computer_use.allow_input, true),
                 cx,
@@ -30,8 +30,8 @@ impl SettingsPage {
             self.bool_setting(
                 ("cu-show-agent-cursor", "reset-cu-show-agent-cursor"),
                 (
-                    crate::tr!("computer_use.show_agent_cursor.title"),
-                    crate::tr!("computer_use.show_agent_cursor.description"),
+                    tr!("computer_use.show_agent_cursor.title"),
+                    tr!("computer_use.show_agent_cursor.description"),
                 ),
                 (settings.computer_use.show_agent_cursor, true),
                 cx,
@@ -43,7 +43,7 @@ impl SettingsPage {
             .child(
                 v_flex()
                     .child(crate::material::group_caption(
-                        crate::tr!("computer_use.section"),
+                        tr!("computer_use.section"),
                         cx,
                     ))
                     .child(crate::material::group(cx).children(rows))
@@ -61,7 +61,7 @@ impl SettingsPage {
                                     .pt(cx.theme().tokens.spacing.sm)
                                     .pl(px(crate::material::CARD_INSET))
                                     .text_secondary(compact, cx)
-                                    .child(crate::tr!(
+                                    .child(tr!(
                                         "providers.native_computer_use",
                                         name = kind.display_name()
                                     ))

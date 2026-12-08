@@ -192,17 +192,23 @@ pub(crate) use update_win_cb;
 pub(crate) mod ui_prelude {
     pub(crate) use crate::dsl::{
         DbgExt as _, ParentUiExt as _, StyledUiExt as _, empty, fade_body, fade_caption, fade_mono,
-        fade_secondary, muted_icon,
+        fade_secondary, kids, muted_icon, on_actions, update_cb, update_win_cb,
     };
     pub(crate) use crate::icon::{Icon, IconName};
     pub(crate) use crate::overlay::OverlayExt as _;
+    pub(crate) use crate::scroll::ScrollableElement as _;
     pub(crate) use crate::sizing::Sizable as _;
     pub(crate) use crate::theme::ActiveTheme as _;
     pub(crate) use crate::typography::TextRole as _;
+    pub(crate) use crate::widgets::TooltipTrigger as _;
     pub(crate) use crate::widgets::button::{Button, ButtonVariants as _};
     pub(crate) use crate::widgets::{fade_box, fade_flex, fade_text};
     pub(crate) use crate::{ContextSpawnExt as _, WindowSpawnExt as _, ss, tr, tr_s};
     pub(crate) use gpui::prelude::FluentBuilder as _;
-    pub(crate) use gpui::{IntoElement, div, px};
+    pub(crate) use gpui::{
+        AnyElement, App, AppContext as _, Context, ElementId, Entity, InteractiveElement,
+        IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement,
+        Styled, Window, div, px,
+    };
     pub(crate) use gpui_base::{h_flex, v_flex};
 }

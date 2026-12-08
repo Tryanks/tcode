@@ -1,6 +1,4 @@
 use super::*;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 
 const NAV_CONTROL_WIDTH: f32 = 104.;
@@ -64,7 +62,7 @@ fn nav_bar(
                                 .max_w_full()
                                 .clip_min()
                                 .text_title(cx)
-                                .child(crate::widgets::fade_text(title)),
+                                .child(fade_text(title)),
                         )
                         .children(subtitle),
                 )
@@ -115,12 +113,12 @@ fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
         .max_w_full()
         .clip_min()
         .text_secondary(true, cx)
-        .child(crate::widgets::fade_text(text.into()))
+        .child(fade_text(text.into()))
         .into_any_element()
 }
 
 fn compact_label(key: &str) -> String {
-    crate::tr_s!(format!("mobile.{key}"))
+    tr_s!(format!("mobile.{key}"))
 }
 
 impl AppShell {
@@ -438,20 +436,16 @@ impl AppShell {
     }
 
     pub(super) fn machines_action(&self, cx: &mut Context<Self>) -> AnyElement {
-        nav_icon_button(
-            "compact-machines",
-            crate::tr_s!("hosts.title"),
-            IconName::Monitor,
-        )
-        .dbg("compact-machines")
-        .on_click(cx.listener(|this, _, _, cx| this.go(Destination::Hosts, cx)))
-        .into_any_element()
+        nav_icon_button("compact-machines", tr_s!("hosts.title"), IconName::Monitor)
+            .dbg("compact-machines")
+            .on_click(cx.listener(|this, _, _, cx| this.go(Destination::Hosts, cx)))
+            .into_any_element()
     }
 
     pub(super) fn palette_action(&self, cx: &mut Context<Self>) -> AnyElement {
         nav_icon_button(
             "compact-open-palette",
-            crate::tr_s!("sidebar.search"),
+            tr_s!("sidebar.search"),
             IconName::Search,
         )
         .dbg("compact-open-palette")
@@ -472,7 +466,7 @@ impl AppShell {
             .dbg("hosts-page")
             .child(nav_bar(
                 back,
-                crate::tr!("hosts.title").into(),
+                tr!("hosts.title").into(),
                 None,
                 self.column
                     .as_ref()
@@ -496,7 +490,7 @@ impl AppShell {
         page_surface(window, cx)
             .child(nav_bar(
                 back,
-                crate::tr!("hosts.pair.page_title").into(),
+                tr!("hosts.pair.page_title").into(),
                 None,
                 vec![],
                 window,
@@ -546,19 +540,19 @@ impl AppShell {
         let title = if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsThreadRules
         {
-            crate::tr!("settings.threads").into()
+            tr!("settings.threads").into()
         } else if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsSourceControlHost
         {
-            crate::tr!("settings.source_control").into()
+            tr!("settings.source_control").into()
         } else if destination == Destination::SettingsSection
             && self.destination(cx) == Destination::SettingsHarness
         {
-            crate::tr!("settings.providers").into()
+            tr!("settings.providers").into()
         } else if detail {
             settings.read(cx).section_title(cx)
         } else {
-            crate::tr!("settings.title").into()
+            tr!("settings.title").into()
         };
         let body = settings.update(cx, |page, cx| {
             if detail {
@@ -595,7 +589,7 @@ impl AppShell {
             .child(
                 Button::new("arrange-done")
                     .ghost()
-                    .label(crate::tr!("sidebar.arrange_done"))
+                    .label(tr!("sidebar.arrange_done"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.back(window, cx);
                     })),
@@ -621,7 +615,7 @@ impl AppShell {
                 .dbg("compact-threads-page")
                 .child(nav_bar(
                     back,
-                    crate::tr!("mobile.threads").into(),
+                    tr!("mobile.threads").into(),
                     None,
                     vec![],
                     window,
@@ -641,14 +635,14 @@ impl AppShell {
                             format!(
                                 "{} · {}",
                                 crate::remote::connection_label(&store.connection_state()),
-                                crate::tr!("machines.access.mark")
+                                tr!("machines.access.mark")
                             )
                             .into()
                         } else {
                             crate::remote::connection_label(&store.connection_state()).into()
                         }),
                     ),
-                    None => (crate::tr!("mobile.threads").into(), None),
+                    None => (tr!("mobile.threads").into(), None),
                 },
             };
         let sidebar = self.sidebar.clone();
@@ -720,12 +714,12 @@ impl AppShell {
             .justify_center()
             .gap_md(cx)
             .px(px(crate::material::COMPACT_PAGE_INSET))
-            .child(crate::typography::title(crate::tr!("mobile.no_hosts"), cx))
+            .child(crate::typography::title(tr!("mobile.no_hosts"), cx))
             .child(
                 div()
                     .text_secondary(self.compact(cx), cx)
                     .text_center()
-                    .child(crate::tr!("mobile.no_hosts_help")),
+                    .child(tr!("mobile.no_hosts_help")),
             )
             .child(
                 h_flex()
@@ -734,7 +728,7 @@ impl AppShell {
                         row.child(
                             Button::new_dbg("no-hosts-pair")
                                 .primary()
-                                .label(crate::tr!("hosts.pair.page_title"))
+                                .label(tr!("hosts.pair.page_title"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.go(Destination::Pair, cx);
                                 })),
@@ -744,7 +738,7 @@ impl AppShell {
                         Button::new_dbg("no-hosts-machines")
                             .ghost()
                             .outline()
-                            .label(crate::tr!("hosts.title"))
+                            .label(tr!("hosts.title"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.go(Destination::Hosts, cx);
                             })),
@@ -897,15 +891,11 @@ impl AppShell {
                 subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
                 vec![
                     self.palette_action(cx),
-                    nav_icon_button(
-                        "compact-panels",
-                        crate::tr_s!("chat.panels"),
-                        IconName::PanelRight,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.open_panels(cx);
-                    }))
-                    .into_any_element(),
+                    nav_icon_button("compact-panels", tr_s!("chat.panels"), IconName::PanelRight)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_panels(cx);
+                        }))
+                        .into_any_element(),
                 ],
                 window,
                 cx,
@@ -957,31 +947,31 @@ impl AppShell {
         });
         let shell = cx.entity();
         let segments = [
-            ("terminal", crate::tr_s!("terminal.title"), terminal),
+            ("terminal", tr_s!("terminal.title"), terminal),
             (
                 "diff",
-                crate::tr_s!("diff.title"),
+                tr_s!("diff.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Diff, |id| {
                     id == "diff"
                 }),
             ),
             (
                 "plan",
-                crate::tr_s!("tasks.tab"),
+                tr_s!("tasks.tab"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Plan, |id| {
                     id == "plan"
                 }),
             ),
             (
                 "agents",
-                crate::tr_s!("agents.title"),
+                tr_s!("agents.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Agents, |id| {
                     id == "agents"
                 }),
             ),
             (
                 "pr",
-                crate::tr_s!("pull_requests.title"),
+                tr_s!("pull_requests.title"),
                 selected_panel.map_or(
                     !terminal && panel.right_tab == RightTab::PullRequests,
                     |id| id == "pr",
@@ -989,7 +979,7 @@ impl AppShell {
             ),
             (
                 "preview",
-                crate::tr_s!("preview.title"),
+                tr_s!("preview.title"),
                 selected_panel.map_or(!terminal && panel.right_tab == RightTab::Preview, |id| {
                     id == "preview"
                 }),
@@ -999,7 +989,7 @@ impl AppShell {
         .filter(|(id, _, _)| (*id != "preview" || show_preview) && (*id != "agents" || show_agents))
         .map(|(id, label, selected)| {
             let shell = shell.clone();
-            TabItem::new(crate::ss!("compact-panel-{id}"), label)
+            TabItem::new(ss!("compact-panel-{id}"), label)
                 .selected(selected)
                 .on_click(move |_, _, cx| {
                     shell.update(cx, |shell, cx| shell.show_panel(id, cx));
@@ -1065,7 +1055,7 @@ impl AppShell {
         page_surface(window, cx)
             .child(nav_bar(
                 back,
-                crate::tr!("chat.panels").into(),
+                tr!("chat.panels").into(),
                 None,
                 vec![],
                 window,
@@ -1472,25 +1462,20 @@ impl AppShell {
                 })
                 .into_any_element()
         };
-        v_flex()
-            .id("app-shell")
-            .relative()
-            .size_full()
-            .bg(crate::material::content_surface(cx))
-            .fg(cx)
-            .text_token(&cx.theme().tokens.typography.md)
-            .on_action(cx.listener(Self::on_toggle_palette))
-            .on_action(cx.listener(Self::on_open_source_control))
-            .key_context("TcodeShell")
-            .on_action(cx.listener(Self::on_thread_undo))
-            .on_action(cx.listener(Self::on_open_thread_anchor))
-            .on_action(cx.listener(Self::on_open_machine_thread_anchor))
-            .on_action(cx.listener(Self::on_start_draft_for_project))
-            .on_action(cx.listener(Self::on_quick_chat))
-            .child(stack)
-            .when(self.current_link(cx).is_some(), |el| {
-                el.child(self.palette.clone())
-            })
-            .into_any_element()
+        Self::bind_shell_actions(
+            v_flex()
+                .id("app-shell")
+                .relative()
+                .size_full()
+                .bg(crate::material::content_surface(cx))
+                .fg(cx)
+                .text_token(&cx.theme().tokens.typography.md),
+            cx,
+        )
+        .child(stack)
+        .when(self.current_link(cx).is_some(), |el| {
+            el.child(self.palette.clone())
+        })
+        .into_any_element()
     }
 }

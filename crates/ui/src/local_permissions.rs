@@ -1,24 +1,14 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
     open_settings_pane, relaunch_app, request,
 };
-use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window, div,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Subscription;
 
-use crate::icon::{Icon, IconName};
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::Notification;
 use crate::shell::Quit;
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 
 const KINDS: [PermissionKind; 2] = [
     PermissionKind::Accessibility,
@@ -109,7 +99,7 @@ impl LocalPermissions {
             move |this, written, window, cx| match written {
                 Ok(_) => this.relaunch_now(window, cx),
                 Err(error) => window.notify_error(
-                    crate::tr!("permissions.relaunch_failed", error = error.message),
+                    tr!("permissions.relaunch_failed", error = error.message),
                     cx,
                 ),
             },
@@ -122,7 +112,7 @@ impl LocalPermissions {
                 self.store
                     .update(cx, |store, _cx| store.clear_relaunch_marker());
             }
-            window.notify_error(crate::tr!("permissions.relaunch_failed", error = error), cx);
+            window.notify_error(tr!("permissions.relaunch_failed", error = error), cx);
             return;
         }
         window.dispatch_action(Box::new(Quit), cx);
@@ -137,8 +127,8 @@ impl LocalPermissions {
     ) -> AnyElement {
         let granted = self.status.granted(kind);
         let grant_label = match self.grant_flow.action(kind) {
-            PermissionGrantAction::Request => crate::tr!("permissions.grant"),
-            PermissionGrantAction::OpenSettings => crate::tr!("permissions.open_settings"),
+            PermissionGrantAction::Request => tr!("permissions.grant"),
+            PermissionGrantAction::OpenSettings => tr!("permissions.open_settings"),
         };
         let (name_key, why_key, grant_id, recheck_id) = match kind {
             PermissionKind::Accessibility => (
@@ -164,13 +154,13 @@ impl LocalPermissions {
                     (
                         cx.theme().success.opacity(0.12),
                         cx.theme().success_foreground,
-                        crate::tr!("permissions.granted"),
+                        tr!("permissions.granted"),
                     )
                 } else {
                     (
                         cx.theme().warning.opacity(0.12),
                         cx.theme().warning_foreground,
-                        crate::tr!("permissions.missing"),
+                        tr!("permissions.missing"),
                     )
                 };
                 crate::material::semantic_chip(chip, bg, fg, cx).into_any_element()
@@ -199,7 +189,7 @@ impl LocalPermissions {
                         .child(
                             Button::new(recheck_id)
                                 .ghost_sm()
-                                .label(crate::tr!("permissions.recheck"))
+                                .label(tr!("permissions.recheck"))
                                 .on_click(cx.listener(|this, _, _, cx| this.recheck(true, cx))),
                         ),
                 ),
@@ -211,15 +201,11 @@ impl LocalPermissions {
                     .grow_min()
                     .gap_0p5()
                     .child(crate::typography::body(
-                        crate::widgets::fade_text(crate::tr!(name_key)),
+                        fade_text(tr!(name_key)),
                         compact,
                         cx,
                     ))
-                    .child(crate::typography::secondary(
-                        crate::tr!(why_key),
-                        compact,
-                        cx,
-                    )),
+                    .child(crate::typography::secondary(tr!(why_key), compact, cx)),
             )
             .child(controls)
             .into_any_element()
@@ -230,15 +216,11 @@ impl LocalPermissions {
             .items_center()
             .text_body(compact, cx)
             .child(Icon::new(IconName::Info).text_color(cx.theme().warning_foreground))
-            .child(
-                div()
-                    .flex_1()
-                    .child(crate::tr!("permissions.restart_banner")),
-            )
+            .child(div().flex_1().child(tr!("permissions.restart_banner")))
             .child(
                 Button::new("perm-relaunch")
                     .outline_sm()
-                    .label(crate::tr!("permissions.relaunch"))
+                    .label(tr!("permissions.relaunch"))
                     .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx))),
             )
     }

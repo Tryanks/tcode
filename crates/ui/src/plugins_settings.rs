@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -6,26 +7,16 @@ use agent::{
     MarketplaceAction, PluginAction, PluginActionKind, PluginOp, PluginScope, PluginSourceKind,
     ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, UnmanagedPluginsKind,
 };
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui::{Hsla, ScrollHandle, Subscription, point};
+use gpui_base::StyledExt as _;
 use tcode_protocol::{
     PluginCatalogState, PluginChallenge, PluginChallengeKind, PluginStaleReason,
     ProviderPluginCatalog, RuntimeOperationId,
 };
 
-use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::overlay::{DialogActions, OverlayExt as _};
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
+use crate::overlay::DialogActions;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::choice::{Choice, ChoiceGroup};
 use crate::widgets::input::{Input, InputState};
@@ -454,21 +445,21 @@ impl PluginsSettingsPanel {
         window.open_alert_dialog(cx, move |alert, _, cx| {
             let (title, accept_label, decline_label, danger) = match &challenge.kind {
                 PluginChallengeKind::AcceptCommand { .. } => (
-                    crate::tr!(
+                    tr!(
                         "providers.plugins.challenge.accept_command_title",
                         name = challenge.entry_id
                     ),
-                    crate::tr!("providers.plugins.challenge.accept"),
-                    crate::tr!("providers.plugins.challenge.decline"),
+                    tr!("providers.plugins.challenge.accept"),
+                    tr!("providers.plugins.challenge.decline"),
                     false,
                 ),
                 PluginChallengeKind::ConfirmDestructive { .. } => (
-                    crate::tr!(
+                    tr!(
                         "providers.plugins.challenge.destructive_title",
                         name = challenge.entry_id
                     ),
-                    crate::tr!("providers.plugins.challenge.remove"),
-                    crate::tr!("providers.plugins.challenge.cancel"),
+                    tr!("providers.plugins.challenge.remove"),
+                    tr!("providers.plugins.challenge.cancel"),
                     true,
                 ),
             };
@@ -522,14 +513,14 @@ impl PluginsSettingsPanel {
         self.package_in_project = false;
         let (title, help, placeholder) = match added {
             AddedSource::Marketplace => (
-                crate::tr!("providers.plugins.add_marketplace_title"),
-                crate::tr!("providers.plugins.marketplace_source_help"),
-                crate::tr!("providers.plugins.marketplace_source_placeholder"),
+                tr!("providers.plugins.add_marketplace_title"),
+                tr!("providers.plugins.marketplace_source_help"),
+                tr!("providers.plugins.marketplace_source_placeholder"),
             ),
             AddedSource::Package => (
-                crate::tr!("providers.plugins.add_package_title"),
-                crate::tr!("providers.plugins.package_source_help"),
-                crate::tr!("providers.plugins.package_source_placeholder"),
+                tr!("providers.plugins.add_package_title"),
+                tr!("providers.plugins.package_source_help"),
+                tr!("providers.plugins.package_source_placeholder"),
             ),
         };
         let (title, help) = (title.into_owned(), help.into_owned());
@@ -563,7 +554,7 @@ impl PluginsSettingsPanel {
                             .w_full()
                             .gap_1p5()
                             .child(crate::typography::caption(
-                                crate::tr!("providers.plugins.marketplace_source"),
+                                tr!("providers.plugins.marketplace_source"),
                                 cx,
                             ))
                             .child(Input::new(&field))
@@ -571,7 +562,7 @@ impl PluginsSettingsPanel {
                             .when(in_project.is_some(), |column| {
                                 column.child(
                                     Checkbox::new("plugin-package-in-project")
-                                        .label(crate::tr!("providers.plugins.package_in_project"))
+                                        .label(tr!("providers.plugins.package_in_project"))
                                         .checked(here)
                                         .on_click(move |checked, _, cx| {
                                             let checked = *checked;
@@ -586,14 +577,14 @@ impl PluginsSettingsPanel {
                                 div()
                                     .pt_2()
                                     .text_caption(cx)
-                                    .child(crate::tr!("providers.plugins.add_to_accounts")),
+                                    .child(tr!("providers.plugins.add_to_accounts")),
                             )
                             .children(accounts.iter().map(|account| {
                                 let id = account.id.clone();
                                 let panel = panel.clone();
                                 let selector = format!("plugin-marketplace-account-{id}");
                                 div().debug_selector(move || selector.clone()).child(
-                                    Checkbox::new(crate::ss!("plugin-marketplace-account-{id}"))
+                                    Checkbox::new(ss!("plugin-marketplace-account-{id}"))
                                         .label(account.name.clone())
                                         .checked(chosen.contains(&id))
                                         .on_click(move |checked, _, cx| {
@@ -617,13 +608,13 @@ impl PluginsSettingsPanel {
                         .child(
                             Button::new("plugin-marketplace-cancel")
                                 .ghost()
-                                .label(crate::tr!("settings.cancel"))
+                                .label(tr!("settings.cancel"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
                             Button::new_dbg("plugin-marketplace-submit")
                                 .primary()
-                                .label(crate::tr!("providers.plugins.add"))
+                                .label(tr!("providers.plugins.add"))
                                 .on_click(move |_, window, cx| {
                                     let source = submit_input.read(cx).value().trim().to_string();
                                     let chosen = submit_panel.read(cx).marketplace_accounts.clone();

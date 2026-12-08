@@ -48,10 +48,7 @@ impl Composer {
                 div()
                     .grow_min()
                     .text_secondary(self.compact, cx)
-                    .child(crate::tr!(
-                        "composer.stop_unanswered",
-                        harness = harness.as_str()
-                    )),
+                    .child(tr!("composer.stop_unanswered", harness = harness.as_str())),
             )
             .child(
                 Button::new("force-terminate")
@@ -60,7 +57,7 @@ impl Composer {
                     .danger()
                     .xsmall()
                     .touch(self.compact)
-                    .label(crate::tr!("composer.force_terminate"))
+                    .label(tr!("composer.force_terminate"))
                     .disabled(!self.interactive(cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         let session_id = this.session_id.clone().unwrap_or_default();
@@ -88,18 +85,18 @@ pub(crate) fn confirm_force_terminate(
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
-            crate::tr!("composer.force_terminate_title", harness = harness.as_str()),
-            crate::tr!(
+            tr!("composer.force_terminate_title", harness = harness.as_str()),
+            tr!(
                 "composer.force_terminate_description",
                 harness = harness.as_str()
             ),
-            crate::tr!("composer.force_terminate"),
+            tr!("composer.force_terminate"),
             move |_, cx| {
                 store.update(cx, |store, _cx| store.force_terminate(session_id.clone()));
                 true
             },
         )
         .danger()
-        .cancel_text(crate::tr!("composer.force_terminate_cancel")),
+        .cancel_text(tr!("composer.force_terminate_cancel")),
     );
 }

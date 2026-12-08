@@ -1,17 +1,8 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 
-use gpui::{
-    AnyElement, App, Context, IntoElement as _, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Role;
 
 use super::RailView;
-use crate::icon::IconName;
-use crate::sizing::Sizable as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 
 type Named = (String, Option<String>);
 
@@ -52,7 +43,7 @@ pub(super) fn body(
         .motion
         .keep_last("rail-thread-shown", shown(rail, cx))?;
     let fork = source.map(|(title, thread_id)| {
-        let label = crate::tr_s!("fork.forked_from", title = title.as_str());
+        let label = tr_s!("fork.forked_from", title = title.as_str());
         row(
             "rail-fork-origin".into(),
             IconName::GitBranch,
@@ -65,14 +56,14 @@ pub(super) fn body(
     });
     let session_id = rail.session_id.clone();
     let watches = watched.into_iter().map(|(watched_id, (title, thread_id))| {
-        let label = crate::tr_s!("chat.rail_watching", title = title.as_str());
-        let row_id = crate::ss!("rail-watching-{watched_id}");
+        let label = tr_s!("chat.rail_watching", title = title.as_str());
+        let row_id = ss!("rail-watching-{watched_id}");
         let stop = session_id.clone().map(|session_id| {
-            Button::new(crate::ss!("rail-stop-watching-{watched_id}"))
+            Button::new(ss!("rail-stop-watching-{watched_id}"))
                 .motion(&rail.motion)
                 .ghost_xs()
                 .icon(IconName::EyeOff)
-                .aria_tooltip(crate::tr!("chat.rail_stop_watching"))
+                .aria_tooltip(tr!("chat.rail_stop_watching"))
                 .on_click(cx.listener(move |rail, _, _, cx| {
                     let (session_id, watched_id) = (session_id.clone(), watched_id.clone());
                     rail.workspace_store.update(cx, |store, _| {
@@ -130,7 +121,7 @@ fn row(
                 .muted_fg(cx)
                 .child(crate::icon::Icon::new(icon).xsmall()),
         )
-        .child(crate::widgets::fade_flex(SharedString::from(label)))
+        .child(fade_flex(SharedString::from(label)))
         .when_some(thread_id, |row, thread_id| {
             row.on_click(cx.listener(move |rail, _, _, cx| {
                 let thread_id = thread_id.clone();

@@ -1,9 +1,10 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use crate::motion::Instant;
 
-use gpui::{AnyElement, App, Bounds, ContentMask, IntoElement, Pixels, Point, SharedString};
+use gpui::{Bounds, ContentMask, Point};
 
 #[derive(Clone, Default)]
 pub(crate) struct SharedMoves {

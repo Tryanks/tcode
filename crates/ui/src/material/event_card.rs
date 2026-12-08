@@ -1,12 +1,6 @@
-use crate::dsl::StyledUiExt as _;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use gpui::{
-    AnyElement, App, Div, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use crate::ui_prelude::*;
+use gpui::{Div, Hsla};
+use gpui_base::StyledExt as _;
 
 use super::CARD_INSET;
 
@@ -132,7 +126,7 @@ pub(crate) fn header_text(
                 .min_w_0()
                 .text_token(&theme.tokens.typography.sm)
                 .font_medium()
-                .child(crate::widgets::fade_text(title.into())),
+                .child(fade_text(title.into())),
         )
         .when_some(subtitle, |text, subtitle| {
             text.child(
@@ -140,7 +134,7 @@ pub(crate) fn header_text(
                     .min_w_0()
                     .text_token(&theme.tokens.typography.xs)
                     .text_color(theme.muted_foreground)
-                    .child(crate::widgets::fade_text(subtitle)),
+                    .child(fade_text(subtitle)),
             )
         })
 }

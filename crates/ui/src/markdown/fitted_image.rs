@@ -1,8 +1,8 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Element, Entity, GlobalElementId, ImageSource,
-    InspectorElementId, IntoElement, LayoutId, ObjectFit, Pixels, Size, Style, Styled,
-    StyledImage as _, WeakEntity, Window, div, img, px, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, ImageSource, InspectorElementId, LayoutId,
+    ObjectFit, Size, Style, StyledImage as _, WeakEntity, img, relative, size,
 };
 
 use super::state::MarkdownState;

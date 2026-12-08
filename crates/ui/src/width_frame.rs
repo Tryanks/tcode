@@ -1,7 +1,5 @@
-use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Pixels, Render, Styled as _, WeakEntity, Window,
-    div,
-};
+use crate::ui_prelude::*;
+use gpui::WeakEntity;
 
 pub(crate) struct WidthFrame<V> {
     view: WeakEntity<V>,

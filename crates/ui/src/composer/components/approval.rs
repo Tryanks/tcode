@@ -1,6 +1,5 @@
 use super::super::*;
 use crate::material::event_card::{self, CardTone};
-use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 
 const DETAIL_MAX_HEIGHT: f32 = 240.;
@@ -37,33 +36,33 @@ impl Composer {
         let summary = match &request.kind {
             ApprovalKind::ExecCommand { .. } => {
                 if self.compact {
-                    crate::tr!("mobile.command_requested")
+                    tr!("mobile.command_requested")
                 } else {
-                    crate::tr!("approval.command_requested")
+                    tr!("approval.command_requested")
                 }
             }
             ApprovalKind::FileRead { .. } => {
                 if self.compact {
-                    crate::tr!("mobile.read_requested")
+                    tr!("mobile.read_requested")
                 } else {
-                    crate::tr!("approval.file_read_requested")
+                    tr!("approval.file_read_requested")
                 }
             }
             ApprovalKind::FileChange { .. } => {
                 if self.compact {
-                    crate::tr!("mobile.files_requested")
+                    tr!("mobile.files_requested")
                 } else {
-                    crate::tr!("approval.file_requested")
+                    tr!("approval.file_requested")
                 }
             }
             ApprovalKind::ToolUse { .. } => {
                 if self.compact {
-                    crate::tr!("mobile.tool_requested")
+                    tr!("mobile.tool_requested")
                 } else {
-                    crate::tr!("approval.tool_requested")
+                    tr!("approval.tool_requested")
                 }
             }
-            ApprovalKind::Plan { .. } => crate::tr!("approval.plan_requested"),
+            ApprovalKind::Plan { .. } => tr!("approval.plan_requested"),
         };
         let icon = match &request.kind {
             ApprovalKind::ExecCommand { .. } => IconName::SquareTerminal,
@@ -97,7 +96,7 @@ impl Composer {
                     })
                     .when_some(cwd.clone(), |this, cwd| {
                         this.child(crate::typography::secondary(
-                            crate::tr!("approval.in_directory", cwd = cwd),
+                            tr!("approval.in_directory", cwd = cwd),
                             self.compact,
                             cx,
                         ))
@@ -191,7 +190,7 @@ impl Composer {
                     cx,
                     |connected, _, _| {
                         div()
-                            .child(crate::tr!(if *connected {
+                            .child(tr!(if *connected {
                                 "chat.sending"
                             } else {
                                 "chat.waiting_connection"
@@ -222,7 +221,7 @@ impl Composer {
                         .pb(gap)
                         .text_body(self.compact, cx)
                         .text_color(muted)
-                        .child(crate::tr!("mobile.offline_action")),
+                        .child(tr!("mobile.offline_action")),
                 )
             });
         let detail = crate::widgets::Collapsible::new(
@@ -245,7 +244,7 @@ impl Composer {
                 })
                 .when_some(request.blocked_path.clone(), |this, path| {
                     this.child(crate::typography::secondary(
-                        crate::tr!("approval.blocked_path", path = path),
+                        tr!("approval.blocked_path", path = path),
                         self.compact,
                         cx,
                     ))
@@ -275,9 +274,9 @@ impl Composer {
                 .child(event_card::status(
                     None,
                     if self.compact {
-                        crate::tr!("mobile.approval")
+                        tr!("mobile.approval")
                     } else {
-                        crate::tr!("approval.pending")
+                        tr!("approval.pending")
                     }
                     .into_owned(),
                     cx.theme().primary,
@@ -364,7 +363,7 @@ impl Composer {
                     .bg(cx.theme().muted)
                     .text_caption(cx)
                     .child(Icon::new(IconName::Bot).xsmall())
-                    .child(crate::tr!("composer.subagent")),
+                    .child(tr!("composer.subagent")),
             )
             .child(
                 div()
@@ -374,7 +373,7 @@ impl Composer {
                     .child(asker.agent_type.clone()),
             )
             .when(!description.is_empty(), |line| {
-                line.child(crate::widgets::fade_flex(format!("· {description}")))
+                line.child(fade_flex(format!("· {description}")))
             })
     }
 
@@ -405,9 +404,9 @@ pub(crate) fn approval_answerable(request: &ApprovalRequest, store: &WorkspaceSt
 pub(crate) fn not_answerable(store: &Entity<WorkspaceStore>, cx: &App) -> gpui::SharedString {
     let store = store.read(cx);
     if store.view_only() {
-        crate::tr!("machines.access.composer", machine = store.host_title())
+        tr!("machines.access.composer", machine = store.host_title())
     } else {
-        crate::tr!("approval.space_reviewed_only")
+        tr!("approval.space_reviewed_only")
     }
     .into_owned()
     .into()
@@ -431,7 +430,7 @@ pub(crate) fn approval_decisions(
             option.kind,
             ApprovalOptionKind::RejectOnce | ApprovalOptionKind::RejectAlways
         );
-        let id = crate::ss!("{id}-option-{}", option.id);
+        let id = ss!("{id}-option-{}", option.id);
         let decide = decide.clone();
         let button = Button::new(id.clone())
             .motion(motion)
@@ -452,7 +451,7 @@ pub(crate) fn approval_decisions(
         options = options.child(button);
     }
     let request_id = request.id.clone();
-    let cancel = crate::ss!("{id}-cancel");
+    let cancel = ss!("{id}-cancel");
     h_flex()
         .w_full()
         .gap_2()
@@ -465,7 +464,7 @@ pub(crate) fn approval_decisions(
                 .chip()
                 .touch(compact)
                 .disabled(!enabled)
-                .label(crate::tr!("approval.cancel_turn"))
+                .label(tr!("approval.cancel_turn"))
                 .debug_selector(move || cancel.to_string())
                 .on_click(move |_, window, cx| {
                     decide(request_id.clone(), ApprovalDecision::Cancel, window, cx);

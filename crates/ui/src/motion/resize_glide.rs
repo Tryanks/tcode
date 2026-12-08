@@ -1,10 +1,8 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
-use gpui::{
-    App, Axis, ElementId, Entity, IntoElement, ParentElement as _, Pixels, Size, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{Axis, Size};
 use gpui_base::{
     ElementExt as _, ResizableState,
     motion::{Presence, PresencePhase},

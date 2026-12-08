@@ -1,25 +1,14 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::icon::{Icon, IconName};
 use crate::markdown::{MarkdownState, MarkdownView};
 use crate::material::event_card::{self, CardTone};
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::copy::copy_button;
 use crate::widgets::menu::{ContextMenuExt as _, PopupMenu};
 use agent::{ApprovalOption, ApprovalOptionKind};
-use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::h_flex;
+use gpui::ClickEvent;
 
 use super::assistant::copy_message_items;
 
@@ -86,7 +75,7 @@ pub(crate) fn plan_block(
         CardTone::Neutral
     };
     let subtitle = (!expanded).then(|| plan_preview(text)).flatten();
-    let toggle_id = crate::ss!("plan-toggle-{id}");
+    let toggle_id = ss!("plan-toggle-{id}");
     let toggle_selector = format!("plan-toggle-{id}");
     let chevron = Icon::new(if expanded {
         IconName::ChevronDown
@@ -108,7 +97,7 @@ pub(crate) fn plan_block(
                 .on_click(on_toggle)
                 .child(event_card::icon_tile(IconName::Map, cx))
                 .child(event_card::header_text(
-                    crate::tr_s!("chat.plan_title"),
+                    tr_s!("chat.plan_title"),
                     subtitle,
                     cx,
                 ))
@@ -120,7 +109,7 @@ pub(crate) fn plan_block(
         for option in decision.options {
             let on_choose = decision.on_choose.clone();
             let option_id = option.id.clone();
-            let button = Button::new(crate::ss!("plan-option-{}", option.id))
+            let button = Button::new(ss!("plan-option-{}", option.id))
                 .motion(&motion)
                 .chip()
                 .touch(compact)
@@ -145,7 +134,7 @@ pub(crate) fn plan_block(
                 div()
                     .grow_min()
                     .text_secondary(compact, cx)
-                    .child(crate::tr!("chat.plan_feedback_hint")),
+                    .child(tr!("chat.plan_feedback_hint")),
             )
             .child(choices)
     });
@@ -153,7 +142,7 @@ pub(crate) fn plan_block(
         menu_items(menu, window, cx)
     };
     event_card::event_card(tone, cx)
-        .id(crate::ss!("plan-{id}"))
+        .id(ss!("plan-{id}"))
         .debug_selector({
             let id = id.to_owned();
             move || format!("plan-card-{id}")

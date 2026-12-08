@@ -1,23 +1,14 @@
-use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
+use crate::ui_prelude::*;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
-use crate::{
-    icon::IconName,
-    sizing::Sizable as _,
-    widgets::tabs::{TabBar, TabItem},
-};
+use crate::widgets::tabs::{TabBar, TabItem};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, ContentMask, Context, Entity,
-    ExternalPaths, FocusHandle, Focusable, FontFeatures, FontStyle, FontWeight, Hsla, InputHandler,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
-    SharedString, Styled as _, Task, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    canvas, div, fill, font, point, prelude::FluentBuilder as _, px, rgb, size,
+    Bounds, ClipboardItem, ContentMask, ExternalPaths, FocusHandle, Focusable, FontFeatures,
+    FontStyle, FontWeight, Hsla, InputHandler, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Point, Role, ScrollEvent, Task, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, canvas, fill, font, point, rgb, size,
 };
-use gpui_base::{ElementExt as _, h_flex, h_resizable, resizable_panel, v_flex, v_resizable};
+use gpui_base::{ElementExt as _, h_resizable, resizable_panel, v_resizable};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -1108,8 +1099,8 @@ impl TerminalDrawer {
         terminal.model_mut().clear_damage();
         let status = exited.then(|| {
             exit_code
-                .map(|code| crate::tr_s!("terminal.exited_code", code = code))
-                .unwrap_or_else(|| crate::tr_s!("terminal.exited"))
+                .map(|code| tr_s!("terminal.exited_code", code = code))
+                .unwrap_or_else(|| tr_s!("terminal.exited"))
         });
         let (cell_height, muted) = (self.cell_height, cx.theme().muted_foreground);
         grid = grid.child(crate::motion::Sampled::new(
@@ -1201,8 +1192,8 @@ impl TerminalDrawer {
             .child({
                 let button = Button::new(("terminal-add-context", terminal_id))
                     .small()
-                    .label(crate::tr!("terminal.add_context"))
-                    .tooltip(format!("{} · {}", label, crate::tr!("terminal.selection")))
+                    .label(tr!("terminal.add_context"))
+                    .tooltip(format!("{} · {}", label, tr!("terminal.selection")))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
@@ -1248,21 +1239,18 @@ impl TerminalDrawer {
                         )
                         .unwrap_or(false);
                     menu.menu_with_enable(
-                        crate::tr_s!("terminal.copy"),
+                        tr_s!("terminal.copy"),
                         TerminalCopy(terminal_id),
                         has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu(crate::tr_s!("terminal.paste"), TerminalPaste(terminal_id))
+                        menu.menu(tr_s!("terminal.paste"), TerminalPaste(terminal_id))
                     })
-                    .menu(
-                        crate::tr_s!("terminal.select_all"),
-                        TerminalSelectAll(terminal_id),
-                    )
-                    .menu(crate::tr_s!("terminal.clear"), TerminalClear(terminal_id))
+                    .menu(tr_s!("terminal.select_all"), TerminalSelectAll(terminal_id))
+                    .menu(tr_s!("terminal.clear"), TerminalClear(terminal_id))
                     .separator()
                     .menu_with_enable(
-                        crate::tr_s!("terminal.add_context"),
+                        tr_s!("terminal.add_context"),
                         TerminalAddContext(terminal_id),
                         has_selection,
                     )
@@ -1365,7 +1353,7 @@ impl Render for TerminalDrawer {
                 div(),
                 "terminal-content",
                 Role::Terminal,
-                crate::tr!("terminal.content"),
+                tr!("terminal.content"),
                 cx,
             )
             .key_context(CONTEXT)

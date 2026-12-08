@@ -1,20 +1,9 @@
-use crate::dsl::StyledUiExt as _;
-use crate::overlay::{DialogActions, OverlayExt as _};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariant, ButtonVariants as _};
+use crate::overlay::DialogActions;
+use crate::ui_prelude::*;
+use crate::widgets::button::ButtonVariant;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::scrollbar::Scrollbar;
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
-use gpui::{
-    AnyElement, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, ListAlignment, ListState, ParentElement as _, Render, Styled as _, Subscription,
-    Window, div, list, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{FocusHandle, ListAlignment, ListState, Subscription, list};
 use std::rc::Rc;
 
 use tcode_protocol::AcpMarketplaceItem;
@@ -58,7 +47,7 @@ impl AcpPanel {
             store,
             view: PanelView::Home,
             search,
-            custom_name: input(&crate::tr!("providers.acp.name_placeholder"), window, cx),
+            custom_name: input(&tr!("providers.acp.name_placeholder"), window, cx),
             custom_command: input("node", window, cx),
             custom_args: input("/path/to/agent.js --acp", window, cx),
             custom_args_error: None,
@@ -94,7 +83,7 @@ impl AcpPanel {
     ) -> AnyElement {
         let id = agent.id.clone();
         let state = crate::motion::CrossFade::new(
-            crate::ss!("acp-install-state-{id}"),
+            ss!("acp-install-state-{id}"),
             if agent.installed {
                 0
             } else if !agent.supported {
@@ -111,7 +100,7 @@ impl AcpPanel {
             layers.push((
                 0,
                 material::semantic_chip(
-                    crate::tr!("providers.acp.installed"),
+                    tr!("providers.acp.installed"),
                     cx.theme().success.opacity(0.12),
                     cx.theme().success_foreground,
                     cx,
@@ -123,7 +112,7 @@ impl AcpPanel {
             layers.push((
                 1,
                 material::semantic_chip(
-                    crate::tr!("providers.acp.unsupported"),
+                    tr!("providers.acp.unsupported"),
                     cx.theme().muted,
                     cx.theme().muted_foreground,
                     cx,
@@ -134,11 +123,11 @@ impl AcpPanel {
         if state.shows(2) {
             layers.push((
                 2,
-                Button::new(crate::ss!("acp-install-{}", agent.id))
+                Button::new(ss!("acp-install-{}", agent.id))
                     .outline()
                     .xsmall()
                     .loading(agent.installing)
-                    .label(crate::tr!("providers.acp.install"))
+                    .label(tr!("providers.acp.install"))
                     .on_click(cx.listener({
                         let id = id.clone();
                         move |this, _, _, cx| {
@@ -152,7 +141,7 @@ impl AcpPanel {
             ));
         }
         material::group_row(cx)
-            .id(crate::ss!("acp-market-row-{id}"))
+            .id(ss!("acp-market-row-{id}"))
             .items_start()
             .relative()
             .child(crate::material::row_hover(gpui::px(0.), cx))
@@ -165,10 +154,7 @@ impl AcpPanel {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(crate::typography::title(
-                                crate::widgets::fade_text(agent.name.clone()),
-                                cx,
-                            ))
+                            .child(crate::typography::title(fade_text(agent.name.clone()), cx))
                             .when(!agent.version.is_empty(), |row| {
                                 row.child(crate::typography::meta_mono(
                                     format!("v{}", agent.version),
@@ -240,15 +226,15 @@ impl AcpPanel {
         let store = self.store.read(cx);
         let error = store.acp_registry_error();
         let notice = if !store.may_operate() {
-            Some((crate::tr_s!("providers.acp.owner_only"), false))
+            Some((tr_s!("providers.acp.owner_only"), false))
         } else if !store.acp_registry_loaded() {
             error.clone().map(|error| (error, true))
         } else if !market.is_empty() {
             None
         } else if store.acp_marketplace_items().is_empty() {
-            Some((crate::tr_s!("providers.acp.empty"), false))
+            Some((tr_s!("providers.acp.empty"), false))
         } else {
-            Some((crate::tr_s!("providers.acp.no_matches"), false))
+            Some((tr_s!("providers.acp.no_matches"), false))
         };
         let stale = error.filter(|_| notice.is_none());
         let state = crate::motion::CrossFade::new(
@@ -280,7 +266,7 @@ impl AcpPanel {
         if state.shows(1) {
             layers.push((
                 1,
-                material::empty_row(crate::tr_s!("providers.acp.loading"), cx).into_any_element(),
+                material::empty_row(tr_s!("providers.acp.loading"), cx).into_any_element(),
             ));
         }
         if state.shows(2) {
@@ -329,7 +315,7 @@ impl AcpPanel {
             .w_full()
             .grow_min_h()
             .gap_3()
-            .child(Input::new(&self.search).placeholder(crate::tr!("providers.acp.search")))
+            .child(Input::new(&self.search).placeholder(tr!("providers.acp.search")))
             .when_some(stale, |panel, stale| {
                 panel.child(
                     stale.fade(
@@ -359,7 +345,7 @@ impl AcpPanel {
                     Button::new_dbg("acp-custom-open")
                         .ghost_sm()
                         .icon(IconName::Plus)
-                        .label(crate::tr!("providers.acp.custom"))
+                        .label(tr!("providers.acp.custom"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(PanelView::CustomAcp, window, cx);
                         })),
@@ -381,17 +367,14 @@ impl AcpPanel {
                 Button::new("acp-custom-back")
                     .ghost_xs()
                     .icon(IconName::ArrowLeft)
-                    .label(crate::tr!("settings.back"))
+                    .label(tr!("settings.back"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.navigate(PanelView::Home, window, cx);
                     })),
             )
-            .child(crate::typography::title(
-                crate::tr!("providers.acp.custom"),
-                cx,
-            ))
+            .child(crate::typography::title(tr!("providers.acp.custom"), cx))
             .child(crate::typography::secondary(
-                crate::tr!("providers.acp.custom_help"),
+                tr!("providers.acp.custom_help"),
                 false,
                 cx,
             ))
@@ -403,7 +386,7 @@ impl AcpPanel {
                     div()
                         .text_secondary(false, cx)
                         .text_color(cx.theme().danger_foreground)
-                        .child(crate::tr!("providers.acp.args_unreadable", error = error)),
+                        .child(tr!("providers.acp.args_unreadable", error = error)),
                 )
             })
             .child(
@@ -412,14 +395,14 @@ impl AcpPanel {
                     .child(
                         Button::new("acp-custom-cancel")
                             .ghost_xs()
-                            .label(crate::tr!("settings.cancel"))
+                            .label(tr!("settings.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("acp-custom-add")
                             .with_variant(ButtonVariant::Primary)
                             .xsmall()
-                            .label(crate::tr!("providers.acp.add"))
+                            .label(tr!("providers.acp.add"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let name = name.read(cx).value().to_string();
                                 let command = command.read(cx).value().to_string();

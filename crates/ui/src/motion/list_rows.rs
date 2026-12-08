@@ -1,11 +1,11 @@
+use crate::ui_prelude::*;
 use std::{collections::HashMap, ops::Range, rc::Rc, time::Duration};
 
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, ParentElement as _, Pixels, Style, Styled as _,
-    Window, div, point, prelude::FluentBuilder as _, px, relative, size,
+    AvailableSpace, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId,
+    Style, point, relative, size,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

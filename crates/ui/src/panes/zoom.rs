@@ -1,9 +1,5 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
-use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, ParentElement as _,
-    Pixels, Styled as _, Window, div, point, px,
-};
+use crate::ui_prelude::*;
+use gpui::{Bounds, FocusHandle, point};
 use gpui_base::FocusTrapElement as _;
 use gpui_base::motion::Interpolate as _;
 

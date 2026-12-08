@@ -1,15 +1,7 @@
-use crate::dsl::StyledUiExt as _;
-use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use crate::ui_prelude::*;
+use gpui::{ClickEvent, Role};
+use gpui_base::StyledExt as _;
 use tcode_core::pull_request::PullRequestBadgeState;
 use tcode_core::pull_request_watch::{WatchChangeKind, WatchNotice};
 
@@ -42,11 +34,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
                 .size(px(RECORD_GLYPH))
                 .text_color(theme.muted_foreground),
         )
-        .child(
-            div()
-                .min_w_0()
-                .child(crate::widgets::fade_text(record.said)),
-        )
+        .child(div().min_w_0().child(fade_text(record.said)))
         .children(record.at.map(|at| {
             div()
                 .flex_none()
@@ -75,12 +63,12 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
                 div()
                     .min_w_0()
                     .font_family(typography.mono.clone())
-                    .child(crate::ss!("{head} → {base}")),
+                    .child(ss!("{head} → {base}")),
             )
         });
     let link = record.on_open.map(|on_open| {
         let selector = format!("pull-request-record-open-{id}");
-        let label = SharedString::from(crate::tr_s!("pull_requests.record_open"));
+        let label = SharedString::from(tr_s!("pull_requests.record_open"));
         crate::material::accessible_clickable(
             div(),
             SharedString::from(selector.clone()),
@@ -93,7 +81,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .text_color(theme.primary)
         .on_click(move |event, window, cx| on_open(event, window, cx))
         .debug_selector(move || selector)
-        .child(crate::ss!("{label} ›"))
+        .child(ss!("{label} ›"))
     });
     let selector = format!("pull-request-record-{id}");
     v_flex()
@@ -178,9 +166,9 @@ pub(crate) fn update_card(
         let muted = cx.theme().muted_foreground;
         let header = crate::material::accessible_clickable(
             event_card::header(true, cx),
-            crate::ss!("pull-request-update-toggle-{key}"),
+            ss!("pull-request-update-toggle-{key}"),
             Role::Button,
-            crate::ss!("{title} · {kinds}"),
+            ss!("{title} · {kinds}"),
             cx,
         )
         .aria_expanded(expanded)
@@ -197,7 +185,7 @@ pub(crate) fn update_card(
         .child(
             crate::widgets::Chevron::owned_icon(
                 &motion,
-                crate::ss!("pull-request-update-chevron-{key}"),
+                ss!("pull-request-update-chevron-{key}"),
                 expanded,
                 window,
                 cx,
@@ -212,7 +200,7 @@ pub(crate) fn update_card(
             cx,
             |_, cx| {
                 div()
-                    .id(crate::ss!("pull-request-update-body-{key}"))
+                    .id(ss!("pull-request-update-body-{key}"))
                     .w_full()
                     .max_h(px(BODY_MAX_HEIGHT))
                     .overflow_y_scroll_area()

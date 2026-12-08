@@ -72,10 +72,7 @@ impl SettingsPage {
 
     pub(super) fn group_caption(&self, group: SectionGroup, cx: &mut Context<Self>) -> AnyElement {
         let (label, selector) = match group {
-            SectionGroup::Device => (
-                crate::tr_s!("settings.this_device"),
-                "settings-device-caption",
-            ),
+            SectionGroup::Device => (tr_s!("settings.this_device"), "settings-device-caption"),
             SectionGroup::Machine if self.settings_hosts(cx).len() > 1 => {
                 return self.host_selector(cx);
             }
@@ -83,8 +80,8 @@ impl SettingsPage {
                 let name = crate::machines::own_name(&self.store, cx);
                 let label = self.store.read(cx).space_label().unwrap_or_else(|| {
                     name.map_or_else(
-                        || crate::tr_s!("settings.machine_settings_fallback"),
-                        |name| crate::tr_s!("settings.machine_settings", name = name),
+                        || tr_s!("settings.machine_settings_fallback"),
+                        |name| tr_s!("settings.machine_settings", name = name),
                     )
                 });
                 (label, "settings-machine-caption")
@@ -112,19 +109,19 @@ impl SettingsPage {
                 }
             })
             .collect();
-        let label = crate::tr!(
+        let label = tr!(
             "settings.machine_settings",
             name = crate::machines::host_title(&self.store, cx)
         );
         let trigger = Button::new_dbg("settings-host-selector")
             .text()
             .xsmall()
-            .aria_label(crate::tr!("settings.choose_host"))
+            .aria_label(tr!("settings.choose_host"))
             .child(
                 gpui_base::h_flex()
                     .gap_1()
                     .text_caption(cx)
-                    .child(crate::widgets::fade_text(label))
+                    .child(fade_text(label))
                     .child(crate::muted_icon(IconName::ChevronDown, cx)),
             );
         gpui_base::h_flex()
@@ -135,7 +132,7 @@ impl SettingsPage {
                 "settings-host-popover",
                 "settings-host-menu",
                 200.,
-                crate::tr!("settings.choose_host").into(),
+                tr!("settings.choose_host").into(),
                 options,
                 self.window_state.read(cx).compact,
                 |host, _, cx| crate::shell::choose_settings_host(host, cx),
@@ -183,7 +180,7 @@ impl SettingsPage {
                     gpui_base::h_flex(),
                     "settings-back",
                     Role::Button,
-                    crate::tr!("settings.back"),
+                    tr!("settings.back"),
                     cx,
                 ),
                 false,
@@ -199,7 +196,7 @@ impl SettingsPage {
                     .update(cx, |state, cx| state.close_settings(cx));
             }))
             .child(crate::muted_icon(IconName::ArrowLeft, cx))
-            .child(crate::widgets::fade_text(crate::tr!("settings.back"))),
+            .child(fade_text(tr!("settings.back"))),
         )
     }
 
@@ -251,7 +248,7 @@ impl SettingsPage {
                 })
                 .rail()
                 .shared_mark(mark.clone())
-                .aria_label(crate::tr!("settings.title"))
+                .aria_label(tr!("settings.title"))
                 .items(plain),
             );
             if sections.iter().any(|section| section.advanced()) {
@@ -266,7 +263,7 @@ impl SettingsPage {
                         TabBar::new("settings-advanced-tabs")
                             .rail()
                             .shared_mark(mark.clone())
-                            .aria_label(crate::tr!("settings.advanced"))
+                            .aria_label(tr!("settings.advanced"))
                             .items(
                                 sections
                                     .into_iter()
@@ -381,7 +378,7 @@ impl SettingsPage {
             .debug_selector(move || section.id().into())
             .text_body(true, cx)
             .child(Icon::new(section.icon()).muted_fg(cx))
-            .child(div().flex_1().child(crate::widgets::fade_text(label)))
+            .child(div().flex_1().child(fade_text(label)))
             .child(crate::muted_icon(IconName::ChevronRight, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
             .into_any_element()

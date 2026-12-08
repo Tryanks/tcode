@@ -368,7 +368,7 @@ impl SessionsSidebar {
                         }
                         cx.notify();
                         let message = if settling && error.code == "thread_busy" {
-                            crate::tr_s!("sidebar.settle_refused")
+                            tr_s!("sidebar.settle_refused")
                         } else {
                             error.message
                         };
@@ -436,23 +436,23 @@ impl SessionsSidebar {
         }
         let count = undo.entries.len();
         let named = if undo.harnesses.is_empty() {
-            crate::tr_s!("providers.harness.unnamed")
+            tr_s!("providers.harness.unnamed")
         } else {
             crate::i18n::join_list(&undo.harnesses)
         };
         let title = match (kind, count) {
-            (UndoKind::DiscardDraft, 1) => crate::tr!("sidebar.undo_draft_deleted_one"),
+            (UndoKind::DiscardDraft, 1) => tr!("sidebar.undo_draft_deleted_one"),
             (UndoKind::DiscardDraft, _) => {
-                crate::tr!("sidebar.undo_draft_deleted", count = count)
+                tr!("sidebar.undo_draft_deleted", count = count)
             }
-            (UndoKind::Settle, 1) => crate::tr!("sidebar.undo_settled_one", harness = named),
-            (UndoKind::Unpin, 1) => crate::tr!("sidebar.undo_unpinned_one"),
-            (UndoKind::Archive, 1) => crate::tr!("sidebar.undo_archived_one"),
+            (UndoKind::Settle, 1) => tr!("sidebar.undo_settled_one", harness = named),
+            (UndoKind::Unpin, 1) => tr!("sidebar.undo_unpinned_one"),
+            (UndoKind::Archive, 1) => tr!("sidebar.undo_archived_one"),
             (UndoKind::Settle, _) => {
-                crate::tr!("sidebar.undo_settled", count = count, harnesses = named)
+                tr!("sidebar.undo_settled", count = count, harnesses = named)
             }
-            (UndoKind::Unpin, _) => crate::tr!("sidebar.undo_unpinned", count = count),
-            (UndoKind::Archive, _) => crate::tr!("sidebar.undo_archived", count = count),
+            (UndoKind::Unpin, _) => tr!("sidebar.undo_unpinned", count = count),
+            (UndoKind::Archive, _) => tr!("sidebar.undo_archived", count = count),
         }
         .into_owned();
         let weak = cx.entity().downgrade();
@@ -464,7 +464,7 @@ impl SessionsSidebar {
                     let weak = weak.clone();
                     let button = Button::new("undo-thread-lifecycle")
                         .small()
-                        .label(crate::tr!("sidebar.undo"))
+                        .label(tr!("sidebar.undo"))
                         .on_click(move |_, window, cx| {
                             let _ = weak.update(cx, |this, cx| this.undo_lifecycle(window, cx));
                         });
@@ -512,7 +512,7 @@ impl SessionsSidebar {
                     if let Err(error) = request.await {
                         let _ = cx.update(|window, cx| {
                             window.notify_error(
-                                crate::tr!("sidebar.undo_failed", reason = error.message),
+                                tr!("sidebar.undo_failed", reason = error.message),
                                 cx,
                             )
                         });
@@ -583,9 +583,9 @@ impl SessionsSidebar {
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("sidebar.archive_all_title"),
-                crate::tr!("sidebar.archive_all_description", count = count),
-                crate::tr!("sidebar.archive_all_action"),
+                tr!("sidebar.archive_all_title"),
+                tr!("sidebar.archive_all_description", count = count),
+                tr!("sidebar.archive_all_action"),
                 move |window, cx| {
                     let requests: Vec<_> = session_ids
                         .iter()
@@ -617,7 +617,7 @@ impl SessionsSidebar {
                             let _ = cx.update(|window, cx| {
                                 for (reason, count) in refused {
                                     window.push_notification(
-                                        Notification::warning(crate::tr!(
+                                        Notification::warning(tr!(
                                             "sidebar.archive_all_refused",
                                             count = count,
                                             reason = reason
@@ -675,7 +675,7 @@ impl SessionsSidebar {
             .filter(|names| !names.is_empty());
         let name = self.name(&project.host, &project.project_id);
         crate::motion::fade_opt(
-            crate::ss!("shared-badge-{name}"),
+            ss!("shared-badge-{name}"),
             names,
             window,
             cx,
@@ -738,9 +738,9 @@ impl SessionsSidebar {
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("sidebar.archive_title"),
-                crate::tr!("sidebar.archive_description", title = title),
-                crate::tr!("sidebar.archive_action"),
+                tr!("sidebar.archive_title"),
+                tr!("sidebar.archive_description", title = title),
+                tr!("sidebar.archive_action"),
                 move |window, cx| {
                     let _ = sidebar.update(cx, |this, cx| {
                         let (archive, undo) = commands(&thread.session_id);
@@ -781,7 +781,7 @@ impl SessionsSidebar {
             store,
             session_id,
             title.to_string(),
-            crate::tr!("sidebar.delete_action").into(),
+            tr!("sidebar.delete_action").into(),
             window,
             cx,
         );

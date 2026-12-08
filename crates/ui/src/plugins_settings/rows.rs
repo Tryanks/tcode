@@ -1,5 +1,4 @@
 use super::*;
-use crate::dsl::StyledUiExt as _;
 
 impl PluginsSettingsPanel {
     pub(super) fn failures(
@@ -45,17 +44,17 @@ impl PluginsSettingsPanel {
                                     .gap_1()
                                     .child(crate::typography::body(
                                         if failed {
-                                            crate::tr_s!(
+                                            tr_s!(
                                                 "providers.plugins.list_failed",
                                                 name = account.name
                                             )
                                         } else if stopped {
-                                            crate::tr_s!(
+                                            tr_s!(
                                                 "providers.plugins.list_stopped",
                                                 name = account.name
                                             )
                                         } else {
-                                            crate::tr_s!(
+                                            tr_s!(
                                                 "providers.plugins.catalog_errors",
                                                 name = account.name
                                             )
@@ -69,10 +68,10 @@ impl PluginsSettingsPanel {
                             )
                             .when(failed || stopped, |row| {
                                 row.child(
-                                    Button::new(crate::ss!("plugins-retry-{}", account.id))
+                                    Button::new(ss!("plugins-retry-{}", account.id))
                                         .outline()
                                         .small()
-                                        .label(crate::tr!("providers.plugins.retry"))
+                                        .label(tr!("providers.plugins.retry"))
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
                                                 this.relist(kind, cx)
@@ -113,9 +112,9 @@ impl PluginsSettingsPanel {
                 IconName::Search
             })
             .label(if by_source {
-                crate::tr_s!("providers.plugins.add_package")
+                tr_s!("providers.plugins.add_package")
             } else {
-                crate::tr_s!("providers.plugins.browse")
+                tr_s!("providers.plugins.browse")
             })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if by_source {
@@ -144,15 +143,10 @@ impl PluginsSettingsPanel {
                 material::group_row_stacked(cx)
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .text_secondary(self.touch, cx)
-                            .muted_fg(cx)
-                            .child(crate::tr!(
-                                "providers.plugins.no_installed",
-                                name = kind.display_name()
-                            )),
-                    )
+                    .child(div().text_secondary(self.touch, cx).muted_fg(cx).child(tr!(
+                        "providers.plugins.no_installed",
+                        name = kind.display_name()
+                    )))
                     .when(installs, |col| {
                         col.child(self.install_button(
                             "plugins-empty-browse",
@@ -194,7 +188,7 @@ impl PluginsSettingsPanel {
                             div()
                                 .clip_min()
                                 .text_caption(cx)
-                                .child(crate::widgets::fade_text(account.name.clone())),
+                                .child(fade_text(account.name.clone())),
                         )
                 }))
                 .child(div().w(px(MENU_WIDTH)))
@@ -308,7 +302,7 @@ impl PluginsSettingsPanel {
                         div()
                             .text_body(self.touch, cx)
                             .font_medium()
-                            .child(crate::widgets::fade_text(entry.name.clone())),
+                            .child(fade_text(entry.name.clone())),
                     )
                     .child(source_chip(entry, cx))
                     .child(
@@ -389,7 +383,7 @@ impl PluginsSettingsPanel {
             )
             .children(readiness)
             .child(
-                Collapsible::new(crate::ss!("plugin-more-{}", row.entry.id), expanded)
+                Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
                     .motion(&self.motion)
                     .w_full()
                     .content(details(columns, row, project, scope, cx)),
@@ -423,7 +417,7 @@ impl PluginsSettingsPanel {
                         .child(self.row_menu(columns, row, project, scope, cx)),
                 )
                 .child(
-                    Collapsible::new(crate::ss!("plugin-more-{}", row.entry.id), expanded)
+                    Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
                         .motion(&self.motion)
                         .w_full()
                         .content(details(columns, row, project, scope, cx)),
@@ -433,11 +427,12 @@ impl PluginsSettingsPanel {
         if project {
             lines.push(
                 material::group_row(cx)
-                    .child(div().grow_min().text_body(self.touch, cx).child(
-                        crate::widgets::fade_text(crate::tr!(
-                            "providers.plugins.this_project_shared"
-                        )),
-                    ))
+                    .child(
+                        div()
+                            .grow_min()
+                            .text_body(self.touch, cx)
+                            .child(fade_text(tr!("providers.plugins.this_project_shared"))),
+                    )
                     .child(self.project_switches(columns, row, cx))
                     .into_any_element(),
             );
@@ -457,7 +452,7 @@ impl PluginsSettingsPanel {
                             div()
                                 .grow_clip()
                                 .text_body(self.touch, cx)
-                                .child(crate::widgets::fade_text(account.name.clone())),
+                                .child(fade_text(account.name.clone())),
                         )
                         .child(self.cell(
                             account,
@@ -521,18 +516,18 @@ impl PluginsSettingsPanel {
                         .iter()
                         .any(|known| known.name == marketplace) =>
                 {
-                    crate::tr!(
+                    tr!(
                         "providers.plugins.no_marketplace",
                         name = account.name,
                         marketplace = marketplace
                     )
                 }
-                _ => crate::tr!("providers.plugins.not_offered", name = account.name),
+                _ => tr!("providers.plugins.not_offered", name = account.name),
             };
             return lines
                 .child(
                     div()
-                        .id(crate::ss!("{cell_id}-none"))
+                        .id(ss!("{cell_id}-none"))
                         .text_color(muted)
                         .child("—")
                         .with_tooltip({
@@ -557,7 +552,7 @@ impl PluginsSettingsPanel {
             div()
                 .debug_selector(move || switch_id.clone())
                 .child(
-                    Switch::new(crate::ss!("plugin-switch-{}-{}", account.id, entry.id))
+                    Switch::new(ss!("plugin-switch-{}-{}", account.id, entry.id))
                         .checked(on)
                         .disabled(busy || !offers(entry, action))
                         .tooltip(account.name.clone())
@@ -569,7 +564,7 @@ impl PluginsSettingsPanel {
                 .into_any_element()
         } else if installed.is_some() {
             material::semantic_chip(
-                crate::tr!("providers.plugins.installed_state"),
+                tr!("providers.plugins.installed_state"),
                 cx.theme().muted,
                 muted,
                 cx,
@@ -583,7 +578,7 @@ impl PluginsSettingsPanel {
                 .outline()
                 .small()
                 .disabled(busy)
-                .label(crate::tr!("providers.plugins.action.install"))
+                .label(tr!("providers.plugins.action.install"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.run(
                         &account_id,
@@ -603,28 +598,21 @@ impl PluginsSettingsPanel {
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
                     .text_color(cx.theme().primary)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "providers.plugins.latest",
-                        version = latest
-                    )))
+                    .child(fade_text(tr!("providers.plugins.latest", version = latest)))
                     .into_any_element(),
             ),
             (None, Some(_)) if differ => Some(
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
                     .text_color(cx.theme().warning)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "providers.plugins.versions_differ"
-                    )))
+                    .child(fade_text(tr!("providers.plugins.versions_differ")))
                     .into_any_element(),
             ),
             (_, None) if !inline => Some(
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "providers.plugins.not_installed"
-                    )))
+                    .child(fade_text(tr!("providers.plugins.not_installed")))
                     .into_any_element(),
             ),
             _ => None,
@@ -633,11 +621,11 @@ impl PluginsSettingsPanel {
         let update_button = (entry.latest_version.is_some() && offers(entry, update) && !pending)
             .then(|| {
                 let (account_id, entry_id) = (account.id.clone(), entry.id.clone());
-                Button::new(crate::ss!("plugin-update-{}-{}", account.id, entry.id))
+                Button::new(ss!("plugin-update-{}-{}", account.id, entry.id))
                     .outline()
                     .xsmall()
                     .disabled(busy)
-                    .label(crate::tr!("providers.plugins.action.update"))
+                    .label(tr!("providers.plugins.action.update"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run(&account_id, &entry_id, update, None, cx)
                     }))

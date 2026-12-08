@@ -1,20 +1,14 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::path::Path;
 
 use agent::{ItemContent, ItemStatus};
-use gpui::{
-    AnyElement, Context, IntoElement as _, ParentElement as _, Styled as _, Window,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::v_flex;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::window::{self, Argument, Chip, Header, Verb};
 use super::{Call, drives_computer};
 use crate::chat::timeline::TimelineView;
 use crate::chat::timeline::{ActivityRow, AutoActivityRecency};
-use crate::icon::IconName;
 
 pub(in crate::chat) fn is_computer(entry: &TimelineEntry) -> bool {
     Call::of(entry).is_some_and(|call| drives_computer(&call))
@@ -93,13 +87,11 @@ impl TimelineView {
                 calls.len(),
             ))))
             .chip(
-                (failed > 0)
-                    .then(|| Chip::Warning(crate::tr_s!("tools.actions_failed", count = failed))),
+                (failed > 0).then(|| Chip::Warning(tr_s!("tools.actions_failed", count = failed))),
             )
             .chip(
-                (declined > 0).then(|| {
-                    Chip::Warning(crate::tr_s!("tools.actions_declined", count = declined))
-                }),
+                (declined > 0)
+                    .then(|| Chip::Warning(tr_s!("tools.actions_declined", count = declined))),
             );
         let elapsed_ms = match (first.ts, run.last().and_then(|entry| entry.finished_ts)) {
             (Some(start), Some(end)) if !running => Some(end.saturating_sub(start)),

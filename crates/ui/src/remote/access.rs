@@ -1,32 +1,22 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Task, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClipboardItem, Task};
 use tcode_protocol::{DeviceAccess, HostingAction};
 
 use super::qr::beside_qr;
 use super::report;
 use super::spaces::{Resolve, Spaces, SpacesObserver};
 use crate::material::{empty_row, group_row};
-use crate::overlay::OverlayExt as _;
 use crate::settings_rows::{ToggleRow, row_frame, row_labels, settings_group};
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 
 pub(super) type NewInvitation = Rc<dyn Fn(&mut Window, &mut App)>;
 
 fn new_invitation_button(on_new: NewInvitation) -> Button {
     Button::new("remote-new-invitation")
         .compact()
-        .label(crate::tr!("remote.invite.new"))
+        .label(tr!("remote.invite.new"))
         .on_click(move |_, window, cx| on_new(window, cx))
 }
 
@@ -46,13 +36,13 @@ pub(super) fn invitation_card(
         .grow_min()
         .gap_3()
         .child(crate::typography::body(
-            crate::tr!("hosts.invite.description"),
+            tr!("hosts.invite.description"),
             compact,
             cx,
         ))
         .children(group.map(|name| super::group::invitation_note(name, compact, cx)))
         .child(crate::typography::secondary(
-            crate::tr!(
+            tr!(
                 "remote.invite.expires",
                 time = crate::time::format_countdown(remaining)
             ),
@@ -66,10 +56,10 @@ pub(super) fn invitation_card(
                 .child(
                     Button::new("remote-copy-invitation")
                         .ghost_outline_compact()
-                        .label(crate::tr!("remote.invite.copy"))
+                        .label(tr!("remote.invite.copy"))
                         .on_click(move |_, window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            window.notify_info(crate::tr!("remote.invite.copied"), cx);
+                            window.notify_info(tr!("remote.invite.copied"), cx);
                         }),
                 )
                 .child(new_invitation_button(on_new).ghost().outline()),
@@ -94,7 +84,7 @@ pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &
             div()
                 .grow_min()
                 .text_body(compact, cx)
-                .child(crate::tr!("remote.invite.expired")),
+                .child(tr!("remote.invite.expired")),
         )
         .child(new_invitation_button(on_new).primary())
         .into_any_element()
@@ -169,7 +159,7 @@ impl AccessSection {
         let expired = crate::motion::shown("remote-invitation-expired", expired, window, cx)
             .map(|shown| shown.fold(expired_invitation_row(compact, on_new, cx)));
         settings_group(
-            crate::tr!("remote.invite.title"),
+            tr!("remote.invite.title"),
             live.into_iter().chain(expired).collect(),
             cx,
         )
@@ -196,7 +186,7 @@ impl AccessSection {
         } else {
             devices
                 .into_iter()
-                .map(|device| (crate::ss!("device-{}", device.id), Some(device)))
+                .map(|device| (ss!("device-{}", device.id), Some(device)))
                 .collect()
         };
         let reflow = self
@@ -209,7 +199,7 @@ impl AccessSection {
             cx,
             |_, device, window, cx| {
                 let Some(device) = device else {
-                    return empty_row(crate::tr!("remote.devices.empty"), cx).into_any_element();
+                    return empty_row(tr!("remote.devices.empty"), cx).into_any_element();
                 };
                 let space = match &device.access {
                     DeviceAccess::Space { space_id } => space_name(space_id),
@@ -220,7 +210,7 @@ impl AccessSection {
                         && tcode_client::pairing::valid_host_id(&device.id)
                 });
                 let status_color = crate::motion::step(
-                    (crate::ss!("device-status-{}", device.id), "color"),
+                    (ss!("device-status-{}", device.id), "color"),
                     match &device.path {
                         Some(_) => cx.theme().success,
                         None => cx.theme().muted_foreground,
@@ -229,7 +219,7 @@ impl AccessSection {
                     cx,
                 );
                 let path = crate::motion::cross_fade(
-                    crate::ss!("device-path-{}", device.id),
+                    ss!("device-path-{}", device.id),
                     super::path_label(device.path.as_ref()),
                     window,
                     cx,
@@ -237,7 +227,7 @@ impl AccessSection {
                         div()
                             .text_secondary(compact, cx)
                             .text_color(status_color)
-                            .child(crate::widgets::fade_text(label.clone()))
+                            .child(fade_text(label.clone()))
                             .into_any_element()
                     },
                 );
@@ -274,10 +264,10 @@ impl AccessSection {
                                 .when(compact, |controls| controls.w_full().justify_between())
                                 .child(path)
                                 .child(
-                                    Button::new(crate::ss!("revoke-{}", device.id))
+                                    Button::new(ss!("revoke-{}", device.id))
                                         .ghost_compact()
                                         .danger()
-                                        .label(crate::tr!("remote.devices.revoke"))
+                                        .label(tr!("remote.devices.revoke"))
                                         .on_click(move |_, window, cx| match in_group.clone() {
                                             Some(group) => super::group::confirm_group_removal(
                                                 name.clone(),
@@ -287,12 +277,12 @@ impl AccessSection {
                                                 cx,
                                             ),
                                             None => super::confirm_destructive(
-                                                crate::tr_s!(
+                                                tr_s!(
                                                     "remote.devices.revoke_title",
                                                     name = name.clone()
                                                 ),
-                                                crate::tr_s!("remote.devices.revoke_description"),
-                                                crate::tr_s!("remote.devices.revoke"),
+                                                tr_s!("remote.devices.revoke_description"),
+                                                tr_s!("remote.devices.revoke"),
                                                 revoke.clone(),
                                                 window,
                                                 cx,
@@ -305,7 +295,7 @@ impl AccessSection {
             },
         );
         reflow.render(settings_group(
-            crate::tr!("remote.devices.section"),
+            tr!("remote.devices.section"),
             vec![rows.render(v_flex().w_full())],
             cx,
         ))
@@ -329,11 +319,11 @@ impl gpui::Render for AccessSection {
         if self.pairing_switch {
             let switch = spaces.clone();
             column = column.child(div().pb(gap).child(settings_group(
-                crate::tr!("remote.host.section"),
+                tr!("remote.host.section"),
                 vec![
                     ToggleRow::new(
                         "headless-pairing-enabled",
-                        crate::tr!("remote.pairing.title"),
+                        tr!("remote.pairing.title"),
                         accepting,
                         compact,
                         move |enabled: &bool, window, cx| {

@@ -1,11 +1,7 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::borrow::BorrowMut;
 
-use gpui::{
-    AnyElement, App, Axis, Bounds, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Size, Stateful, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{Axis, Bounds, Div, Size, Stateful};
 use gpui_base::motion::{Interpolate, PresenceSample, Transition, TransitionId, transition};
 
 pub(crate) use gpui_base::motion::PresencePhase;
@@ -251,7 +247,7 @@ pub(crate) fn cross_fade_text(
     cx: &mut App,
 ) -> AnyElement {
     cross_fade(id, text.into(), window, cx, |text, _, _| {
-        crate::widgets::fade_text(text.clone()).into_any_element()
+        fade_text(text.clone()).into_any_element()
     })
 }
 

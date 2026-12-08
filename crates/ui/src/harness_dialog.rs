@@ -1,35 +1,20 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
 use agent::ProviderKind;
-use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, EventEmitter,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClipboardItem, EventEmitter, Focusable as _, Subscription, rgb};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ProfileSettingsPatch, ResolvedProfile, Settings};
 use tcode_protocol::HarnessDescription;
 
 use crate::env_editor::{CommitEnv, EnvEditor};
-use crate::icon::{Icon, IconName};
-use crate::overlay::OverlayExt as _;
 use crate::provider_models::{
     ResolvedModel, model_capability_label, slug_error_message, validate_slug,
 };
 use crate::provider_status::{ProviderSnapshot, redact_email, signed_in_account};
-use crate::scroll::ScrollableElement as _;
 use crate::settings::{ACCENT_PRESETS, EnvVar, provider_label};
 use crate::settings_rows::{FIELD_WIDTH, ToggleRow, row_labels};
-use crate::sizing::Sizable as _;
 use crate::store::{StoreChange, TopicKind, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};
@@ -625,10 +610,7 @@ impl HarnessDialog {
             div()
                 .dbg("harness-secrets-unreadable")
                 .text_secondary(false, cx)
-                .child(crate::tr!(
-                    "providers.env.secrets_unreadable",
-                    error = error
-                ))
+                .child(tr!("providers.env.secrets_unreadable", error = error))
                 .into_any_element(),
         )
     }
@@ -835,9 +817,10 @@ pub(crate) fn open(
     let dialog = cx.new(|cx| HarnessDialog::new(store, harness, false, window, cx));
     window.open_entity_dialog(cx, dialog.clone(), |builder, dialog, _, cx| {
         let title = dialog.update(cx, |dialog, cx| dialog.render_title(cx));
-        builder.title(title).wide().on_close(move |_, window, cx| {
-            dialog.update(cx, |dialog, cx| dialog.flush(window, cx));
-        })
+        builder
+            .title(title)
+            .wide()
+            .on_close(update_win_cb!(dialog => |dialog, window, cx| dialog.flush(window, cx)))
     });
     dialog
 }
@@ -863,8 +846,8 @@ impl HarnessDialog {
         let page_title = match &self.page {
             Page::Overview => None,
             Page::Profile(id) => Some(store.provider_profile_short_name(id)),
-            Page::AddAccount => Some(crate::tr_s!("providers.harness.add_account")),
-            Page::AddEndpoint => Some(crate::tr_s!("providers.harness.add_endpoint")),
+            Page::AddAccount => Some(tr_s!("providers.harness.add_account")),
+            Page::AddEndpoint => Some(tr_s!("providers.harness.add_endpoint")),
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
@@ -888,10 +871,7 @@ impl HarnessDialog {
                             },
                             |row, glyph| row.child(glyph),
                         )
-                        .child(crate::typography::title(
-                            crate::widgets::fade_text(title),
-                            cx,
-                        ))
+                        .child(crate::typography::title(fade_text(title), cx))
                         .when(endpoint, |row| row.child(endpoint_chip(cx))),
                 )
                 .into_any_element();
@@ -943,10 +923,7 @@ impl HarnessDialog {
                         h_flex()
                             .gap_2()
                             .items_center()
-                            .child(crate::typography::title(
-                                crate::widgets::fade_text(name),
-                                cx,
-                            ))
+                            .child(crate::typography::title(fade_text(name), cx))
                             .children(version.map(|version| {
                                 crate::typography::meta_mono(
                                     format!("v{}", version.trim_start_matches('v')),
@@ -962,7 +939,7 @@ impl HarnessDialog {
                         div()
                             .clip_min()
                             .text_meta_mono(false, cx)
-                            .child(crate::widgets::fade_text(second))
+                            .child(fade_text(second))
                     })),
             )
             .child(
@@ -970,7 +947,7 @@ impl HarnessDialog {
                     .ghost_xs()
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                    .tooltip(crate::tr!("providers.harness.recheck"))
+                    .tooltip(tr!("providers.harness.recheck"))
                     .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))),
             )
             .into_any_element()
@@ -1090,16 +1067,16 @@ fn delete_confirmation(
     let name = store.provider_profile_display_name(profile_id);
     let default_name = store.provider_profile_display_name(Settings::builtin_profile_id(kind));
     let mut body = if endpoint {
-        crate::tr_s!("providers.harness.delete_endpoint_body")
+        tr_s!("providers.harness.delete_endpoint_body")
     } else {
-        crate::tr_s!("providers.harness.delete_account_body")
+        tr_s!("providers.harness.delete_account_body")
     };
     let threads = store.threads_using_profile(profile_id);
     if threads > 0 {
         let moved = if threads == 1 {
-            crate::tr!("providers.harness.delete_threads_one", name = default_name)
+            tr!("providers.harness.delete_threads_one", name = default_name)
         } else {
-            crate::tr!(
+            tr!(
                 "providers.harness.delete_threads",
                 count = threads,
                 name = default_name
@@ -1107,10 +1084,7 @@ fn delete_confirmation(
         };
         body = format!("{body} {moved}");
     }
-    (
-        crate::tr_s!("providers.delete_confirm_title", name = name),
-        body,
-    )
+    (tr_s!("providers.delete_confirm_title", name = name), body)
 }
 
 pub(crate) fn set_harness_enabled(
@@ -1136,7 +1110,7 @@ pub(crate) fn set_harness_enabled(
 
 fn endpoint_chip(cx: &App) -> impl IntoElement {
     crate::material::semantic_chip(
-        crate::tr!("providers.harness.endpoint_profile"),
+        tr!("providers.harness.endpoint_profile"),
         cx.theme().info.opacity(0.12),
         cx.theme().info_foreground,
         cx,
@@ -1167,7 +1141,7 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
     let Some(snapshot) =
         snapshot.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
     else {
-        return crate::tr_s!("providers.status.checking");
+        return tr_s!("providers.status.checking");
     };
     match snapshot.auth.as_ref() {
         Some(auth) if auth.status == AuthStatus::Authenticated => {
@@ -1184,7 +1158,7 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
                 .join(" · ")
         }
         Some(auth) if auth.status == AuthStatus::Unauthenticated => {
-            crate::tr_s!("providers.harness.signed_out")
+            tr_s!("providers.harness.signed_out")
         }
         _ => String::new(),
     }

@@ -1,20 +1,9 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use crate::icon::{Icon, IconName};
 use crate::markdown::{MarkdownState, MarkdownView};
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{
-    AnyElement, App, ClickEvent, Div, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui::{ClickEvent, Div, Role, Stateful};
+use gpui_base::StyledExt as _;
 use tcode_core::session::SteeringStatus;
 
 use super::changed_files::ClickHandler;
@@ -52,7 +41,7 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
             .text_color(theme.foreground)
             .font_medium()
             .children(glyph.map(|glyph| glyph.flex_none()))
-            .child(crate::widgets::fade_box(label))
+            .child(fade_box(label))
     };
     match back {
         None => content(h_flex()).into_any_element(),
@@ -90,8 +79,8 @@ pub(crate) fn capsule_row(
 ) -> Stateful<Div> {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
-    let from_id = crate::ss!("{id}-from");
-    let to_id = crate::ss!("{id}-to");
+    let from_id = ss!("{id}-from");
+    let to_id = ss!("{id}-to");
     h_flex()
         .id(id.clone())
         .debug_selector(move || id.to_string())
@@ -147,12 +136,12 @@ fn thread_link(
     .flex_shrink_1()
     .overflow_hidden()
     .text_color(cx.theme().primary)
-    .child(crate::widgets::fade_text(title))
+    .child(fade_text(title))
     .when_some(on_open, |link, on_open| {
         link.cursor_pointer()
             .hover(|link| link.underline())
             .on_click(move |event, window, cx| on_open(event, window, cx))
-            .with_text_tooltip(crate::tr!("tools.open_thread"))
+            .with_text_tooltip(tr!("tools.open_thread"))
     })
 }
 
@@ -218,10 +207,10 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         )
     });
     let caption = match sender {
-        Sender::Tcode => h_flex().child(crate::tr!("chat.from_tcode")),
+        Sender::Tcode => h_flex().child(tr!("chat.from_tcode")),
         Sender::Threads(threads) => {
             const TITLE: &str = "\u{1}";
-            let template = crate::tr_s!("chat.from_thread", title = TITLE);
+            let template = tr_s!("chat.from_thread", title = TITLE);
             let (before, after) = template.split_once(TITLE).unwrap_or((&template, ""));
             let mut caption = h_flex()
                 .min_w_0()
@@ -250,8 +239,8 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         let selector = format!("incoming-steering-{id}");
         crate::material::semantic_chip(
             match steering {
-                SteeringStatus::Pending => crate::tr!("chat.steering"),
-                SteeringStatus::Accepted => crate::tr!("chat.steered"),
+                SteeringStatus::Pending => tr!("chat.steering"),
+                SteeringStatus::Accepted => tr!("chat.steered"),
             },
             theme.muted,
             theme.muted_foreground,
@@ -318,7 +307,7 @@ pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElemen
         .w_full()
         .gap_1()
         .child(capsule_row(
-            crate::ss!("model-change-{id}"),
+            ss!("model-change-{id}"),
             from,
             to,
             rerouted.is_some(),
@@ -327,7 +316,7 @@ pub(crate) fn model_change(id: &str, change: ModelChange, cx: &App) -> AnyElemen
         ))
         .when_some(rerouted, |column, note| {
             column.child(capsule_note(
-                crate::ss!("model-change-reason-{id}"),
+                ss!("model-change-reason-{id}"),
                 note,
                 muted,
                 cx,
@@ -365,7 +354,7 @@ pub(crate) fn relay_handoff(
         let primary = cx.theme().primary;
         let toggle = relayed.is_some().then(|| {
             let selector = format!("relay-toggle-{id}");
-            let label = crate::tr_s!("chat.relay_content");
+            let label = tr_s!("chat.relay_content");
             Button::new(SharedString::from(selector.clone()))
                 .motion(&motion)
                 .text()
@@ -383,7 +372,7 @@ pub(crate) fn relay_handoff(
                         .child(label)
                         .child(crate::widgets::Chevron::owned_icon(
                             &motion,
-                            crate::ss!("relay-chevron-{id}"),
+                            ss!("relay-chevron-{id}"),
                             expanded,
                             window,
                             cx,
@@ -405,7 +394,7 @@ pub(crate) fn relay_handoff(
             .w_full()
             .gap_1()
             .child(capsule_row(
-                crate::ss!("relay-{id}"),
+                ss!("relay-{id}"),
                 Some(from),
                 to,
                 false,
@@ -413,7 +402,7 @@ pub(crate) fn relay_handoff(
                 cx,
             ))
             .when_some(note, |column, note| {
-                column.child(capsule_note(crate::ss!("relay-note-{id}"), note, muted, cx))
+                column.child(capsule_note(ss!("relay-note-{id}"), note, muted, cx))
             })
             .children(body)
             .into_any_element()
@@ -446,16 +435,16 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
         .children(tags.iter().enumerate().map(|(index, tag)| {
             let (label, tooltip, warning, name) = match tag {
                 MessageTag::SettingsKept => (
-                    crate::tr_s!("chat.settings_kept_tag"),
-                    crate::tr_s!("chat.settings_kept"),
+                    tr_s!("chat.settings_kept_tag"),
+                    tr_s!("chat.settings_kept"),
                     true,
                     "settings-kept",
                 ),
                 MessageTag::ContextWindow(window) => {
                     let window = agent::context_window::format(*window);
                     (
-                        crate::tr_s!("chat.context_window_tag", window = window.as_str()),
-                        crate::tr_s!("chat.context_window_changed", window = window.as_str()),
+                        tr_s!("chat.context_window_tag", window = window.as_str()),
+                        tr_s!("chat.context_window_changed", window = window.as_str()),
                         false,
                         "context-window",
                     )
@@ -472,7 +461,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                 cx.theme().foreground.opacity(0.06)
             };
             h_flex()
-                .id(crate::ss!("message-tag-{entry_id}-{index}"))
+                .id(ss!("message-tag-{entry_id}-{index}"))
                 .debug_selector(selector(format!("message-tag-{name}-{entry_id}")))
                 .flex_none()
                 .gap_1()
@@ -495,7 +484,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
 pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
     let tooltip = label.clone();
     h_flex()
-        .id(crate::ss!("rewind-failure-{key}"))
+        .id(ss!("rewind-failure-{key}"))
         .debug_selector(selector(format!("rewind-failure-{key}")))
         .min_w_0()
         .flex_shrink_1()
@@ -503,7 +492,7 @@ pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
         .items_center()
         .text_token(&cx.theme().tokens.typography.xs)
         .text_color(cx.theme().warning)
-        .child(crate::widgets::fade_text(label))
+        .child(fade_text(label))
         .with_text_tooltip(tooltip)
         .into_any_element()
 }
@@ -537,16 +526,16 @@ pub(crate) fn said_line(
     let motion = motion.clone();
     let on_toggle = std::rc::Rc::new(on_toggle);
     crate::motion::Sampled::new(move |window, cx| {
-        let cut = window.use_keyed_state(crate::ss!("{key}-cut"), cx, |_, _| false);
+        let cut = window.use_keyed_state(ss!("{key}-cut"), cx, |_, _| false);
         let label = motion.cross_fade(
-            crate::ss!("{key}-label"),
+            ss!("{key}-label"),
             message.clone(),
             window,
             cx,
             |message: &String, _, _| {
                 div()
                     .clip_min()
-                    .child(crate::widgets::fade_text(message.clone()).reporting_cut(cut.clone()))
+                    .child(fade_text(message.clone()).reporting_cut(cut.clone()))
                     .into_any_element()
             },
         );
@@ -561,7 +550,7 @@ pub(crate) fn said_line(
                 .child(label)
                 .into_any_element(),
         ];
-        let line_id = crate::ss!("{key}-line");
+        let line_id = ss!("{key}-line");
         let line = if *cut.read(cx) || multiline || expanded {
             let on_toggle = on_toggle.clone();
             crate::material::accessible_clickable(
@@ -661,7 +650,7 @@ pub(crate) fn expandable_alert(
         let radius = crate::material::radius_card(cx);
         let header = crate::material::accessible_clickable(
             h_flex(),
-            crate::ss!("{key}-toggle"),
+            ss!("{key}-toggle"),
             Role::Button,
             label.clone(),
             cx,
@@ -685,16 +674,16 @@ pub(crate) fn expandable_alert(
                 .min_w_0()
                 .flex_shrink_1()
                 .overflow_hidden()
-                .child(crate::widgets::fade_text(label.clone())),
+                .child(fade_text(label.clone())),
         )
         .child(
-            crate::widgets::Chevron::new(crate::ss!("{key}-chevron"), expanded)
+            crate::widgets::Chevron::new(ss!("{key}-chevron"), expanded)
                 .owned(&motion)
                 .text_color(warning),
         );
         let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
             div()
-                .id(crate::ss!("{key}-body"))
+                .id(ss!("{key}-body"))
                 .debug_selector(selector(format!("{key}-body")))
                 .w_full()
                 .max_h(px(BODY_MAX_HEIGHT))
@@ -736,7 +725,7 @@ pub(crate) fn control_actions_line(
     );
     let actor = on_machine(h_flex().min_w_0().gap_1p5().items_center(), link, machine);
     h_flex()
-        .id(crate::ss!("control-actions-{id}"))
+        .id(ss!("control-actions-{id}"))
         .debug_selector(selector(format!("control-actions-{id}")))
         .full_min()
         .gap_1p5()
@@ -746,7 +735,7 @@ pub(crate) fn control_actions_line(
         .child(actor)
         .child(
             div()
-                .id(crate::ss!("control-actions-label-{id}"))
+                .id(ss!("control-actions-label-{id}"))
                 .flex_none()
                 .max_w_full()
                 .child(actions)
@@ -773,22 +762,22 @@ pub(crate) fn withheld_placeholder(
     let size = crate::thread_export::format_size(bytes);
     let control_id = format!("withheld-{id}-read");
     let (label, control) = match read {
-        None => (crate::tr!("chat.record_withheld", size = size), None),
+        None => (tr!("chat.record_withheld", size = size), None),
         Some(WithheldRead::Offered(load)) => (
-            crate::tr!("chat.record_withheld", size = size),
-            Some((crate::tr!("chat.load_record"), load)),
+            tr!("chat.record_withheld", size = size),
+            Some((tr!("chat.load_record"), load)),
         ),
         Some(WithheldRead::Loading(cancel)) => (
-            crate::tr!("chat.record_loading", size = size),
-            Some((crate::tr!("chat.cancel_record_load"), cancel)),
+            tr!("chat.record_loading", size = size),
+            Some((tr!("chat.cancel_record_load"), cancel)),
         ),
         Some(WithheldRead::Failed(error, load)) => (
-            crate::tr!("chat.record_load_failed", size = size, error = error),
-            Some((crate::tr!("chat.load_record"), load)),
+            tr!("chat.record_load_failed", size = size, error = error),
+            Some((tr!("chat.load_record"), load)),
         ),
     };
     h_flex()
-        .id(crate::ss!("withheld-{id}"))
+        .id(ss!("withheld-{id}"))
         .debug_selector(selector(format!("withheld-{id}")))
         .w_full()
         .gap(px(10.))

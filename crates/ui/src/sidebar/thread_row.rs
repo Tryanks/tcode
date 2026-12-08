@@ -1,5 +1,6 @@
 use super::*;
 
+crate::tr_scope!("sidebar.");
 fn open_beside_menu(
     menu: crate::widgets::menu::PopupMenu,
     id: &ThreadKey,
@@ -11,7 +12,7 @@ fn open_beside_menu(
         .map(|panes| panes.split_right || crate::shell::shown_in_pane(id, cx));
     menu.when_some(open_beside, |menu, enabled| {
         let menu = menu.menu_with_enable(
-            crate::tr_s!("panes.open_beside"),
+            tr_s!("panes.open_beside"),
             crate::panes::OpenInNewPane(id.clone()),
             enabled,
         );
@@ -45,7 +46,7 @@ impl SessionsSidebar {
     ) -> Option<gpui::AnyElement> {
         let row = &state.thread;
         let map = self.shown.cells(row).next().map(|_| self.shown.map.clone());
-        let id = crate::ss!("pane-glyph-{}", state.name);
+        let id = ss!("pane-glyph-{}", state.name);
         let shown = crate::motion::shown(id.clone(), map, window, cx)?;
         let (filled, other) = {
             let theme = cx.theme();
@@ -113,7 +114,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> crate::material::Clickable<gpui::Div> {
         let thread = state.thread.clone();
-        let row_id = crate::ss!("{}-row", state.row_key);
+        let row_id = ss!("{}-row", state.row_key);
         let fill = crate::motion::step(
             (row_id.clone(), "selected-fill"),
             row::row_fill(light, pinned, cx),
@@ -126,10 +127,10 @@ impl SessionsSidebar {
             .map(MapCell::place)
             .collect();
         let head = if places.is_empty() {
-            crate::tr!("sidebar.thread", title = meta.title.clone())
+            t!("thread", title = meta.title.clone())
         } else {
-            crate::tr!(
-                "sidebar.thread_in_pane",
+            t!(
+                "thread_in_pane",
                 title = meta.title.clone(),
                 place = crate::i18n::join_list(places)
             )
@@ -177,11 +178,11 @@ impl SessionsSidebar {
             None => row,
         };
         row.when(state.waiting_for_approval, |row| {
-            row.with_text_tooltip(crate::tr!("sidebar.waiting_approval_tooltip"))
+            row.with_text_tooltip(t!("waiting_approval_tooltip"))
         })
         .when(
             state.waiting_for_input && !state.waiting_for_approval,
-            |row| row.with_text_tooltip(crate::tr!("sidebar.waiting_input_tooltip")),
+            |row| row.with_text_tooltip(t!("waiting_input_tooltip")),
         )
     }
 
@@ -250,7 +251,7 @@ impl SessionsSidebar {
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
         let shown = crate::motion::shown_if(
-            crate::ss!("follow-up-shown-{name}"),
+            ss!("follow-up-shown-{name}"),
             meta.follow_up.is_some(),
             window,
             cx,
@@ -259,10 +260,10 @@ impl SessionsSidebar {
             shown.fold_across_gap(
                 ROW_GAP,
                 div()
-                    .id(crate::ss!("follow-up-{name}"))
+                    .id(ss!("follow-up-{name}"))
                     .flex_none()
                     .child(crate::muted_icon(IconName::Bell, cx))
-                    .with_text_tooltip(crate::tr!("control.follow_up.marker")),
+                    .with_text_tooltip(tr!("control.follow_up.marker")),
             ),
         )
     }
@@ -282,7 +283,7 @@ impl SessionsSidebar {
         let links = show
             .then(|| meta.pull_requests.clone())
             .filter(|links| crate::pull_requests::badge_label(links, cx).is_some());
-        let shown = crate::motion::shown(crate::ss!("{slot}-{name}"), links, window, cx)?;
+        let shown = crate::motion::shown(ss!("{slot}-{name}"), links, window, cx)?;
         let badge =
             crate::pull_requests::sidebar_badge(&shown.value, &meta.id, store.clone(), quiet, cx)?;
         Some(shown.fold_across_gap(gap, badge))
@@ -299,8 +300,8 @@ impl SessionsSidebar {
             return None;
         }
         let thread = state.thread.clone();
-        let label = crate::tr!("sidebar.unpin_tooltip");
-        let button_id = gpui::ElementId::from(crate::ss!("unpin-thread-{}", state.name));
+        let label = t!("unpin_tooltip");
+        let button_id = gpui::ElementId::from(ss!("unpin-thread-{}", state.name));
         let (focus, focused) =
             crate::motion::focus_ring::focus_reveal(&button_id, true, window, cx);
         let hover = self.hover_progress(&state.row_key, window, cx).max(focused);
@@ -371,17 +372,17 @@ impl SessionsSidebar {
                     .clip_min()
                     .text_secondary(false, cx)
                     .text_color(*color)
-                    .child(crate::widgets::fade_text(label.clone()))
+                    .child(fade_text(label.clone()))
                     .into_any_element()
             },
         )?;
         let keeps = keeps_going(state);
         Some(
             div()
-                .id(crate::ss!("thread-status-{name}"))
+                .id(ss!("thread-status-{name}"))
                 .when_some(keeps, |word, keeps| word.with_text_tooltip(keeps))
                 .when(state.failed && !state.waiting(), |word| {
-                    word.with_text_tooltip(crate::tr!("sidebar.failed_tooltip"))
+                    word.with_text_tooltip(t!("failed_tooltip"))
                 })
                 .child(word),
         )
@@ -425,77 +426,53 @@ impl SessionsSidebar {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
                                 .text_color(cx.theme().danger)
-                                .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
+                                .child(fade_text(t!("ctx_delete")))
                         })
                     });
                 }
                 if view_only {
                     return open_beside_menu(menu, &id, true, window, cx)
-                        .menu(
-                            crate::tr_s!("sidebar.ctx_copy_path"),
-                            ThreadCopyPath(id.clone()),
-                        )
-                        .menu(
-                            crate::tr_s!("sidebar.ctx_copy_id"),
-                            ThreadCopyId(id.clone()),
-                        )
+                        .menu(ts!("ctx_copy_path"), ThreadCopyPath(id.clone()))
+                        .menu(ts!("ctx_copy_id"), ThreadCopyId(id.clone()))
                         .separator()
-                        .menu(
-                            crate::tr_s!("sidebar.ctx_export_jsonl"),
-                            ThreadExportJsonl(id.clone()),
-                        )
-                        .menu(
-                            crate::tr_s!("sidebar.ctx_export_markdown"),
-                            ThreadExportMarkdown(id),
-                        );
+                        .menu(ts!("ctx_export_jsonl"), ThreadExportJsonl(id.clone()))
+                        .menu(ts!("ctx_export_markdown"), ThreadExportMarkdown(id));
                 }
                 let moves = sidebar
                     .upgrade()
                     .filter(|_| !settled && full)
                     .and_then(|sidebar| sidebar.read(cx).move_bounds(&id, cx));
                 open_beside_menu(menu, &id, true, window, cx)
-                    .menu(crate::tr_s!("sidebar.ctx_rename"), ThreadRename(id.clone()))
+                    .menu(ts!("ctx_rename"), ThreadRename(id.clone()))
                     .when(title_generating, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_stop_title"),
-                            ThreadStopTitle(id.clone()),
-                        )
+                        menu.menu(ts!("ctx_stop_title"), ThreadStopTitle(id.clone()))
                     })
                     .when(!title_generating, |menu| {
                         menu.menu(
-                            crate::tr_s!("sidebar.ctx_regenerate_title"),
+                            ts!("ctx_regenerate_title"),
                             ThreadRegenerateTitle(id.clone()),
                         )
                     })
                     .when(can_fork, |menu| {
-                        menu.menu(crate::tr_s!("sidebar.ctx_fork"), ThreadFork(id.clone()))
+                        menu.menu(ts!("ctx_fork"), ThreadFork(id.clone()))
                     })
                     .when(is_worktree, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_merge_worktree"),
-                            ThreadMergeWorktree(id.clone()),
-                        )
+                        menu.menu(ts!("ctx_merge_worktree"), ThreadMergeWorktree(id.clone()))
                     })
                     .when(!is_worktree, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_move_thread"),
-                            ThreadMoveToProject(id.clone()),
-                        )
+                        menu.menu(ts!("ctx_move_thread"), ThreadMoveToProject(id.clone()))
                     })
                     .menu(
-                        crate::tr_s!("pull_requests.link_menu"),
+                        tr_s!("pull_requests.link_menu"),
                         ThreadLinkPullRequest(id.clone()),
                     )
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_mark_unread"),
-                        ThreadMarkUnread(id.clone()),
-                    )
+                    .menu(ts!("ctx_mark_unread"), ThreadMarkUnread(id.clone()))
                     .separator()
                     .menu_boxed(
                         if section == ThreadSection::Pinned {
-                            crate::tr_s!("sidebar.ctx_unpin")
+                            ts!("ctx_unpin")
                         } else {
-                            crate::tr_s!("sidebar.ctx_pin")
+                            ts!("ctx_pin")
                         },
                         if section == ThreadSection::Pinned {
                             Box::new(ThreadUnpin(id.clone())) as Box<dyn Action>
@@ -505,9 +482,9 @@ impl SessionsSidebar {
                     )
                     .menu_with_enable_boxed(
                         if settled {
-                            crate::tr_s!("sidebar.ctx_unsettle")
+                            ts!("ctx_unsettle")
                         } else {
-                            crate::tr_s!("sidebar.ctx_settle")
+                            ts!("ctx_settle")
                         },
                         if settled {
                             Box::new(ThreadMakeActive(id.clone())) as Box<dyn Action>
@@ -517,89 +494,63 @@ impl SessionsSidebar {
                         settled || !settle_blocked,
                     )
                     .when_some(moves, |menu, (up, down)| {
-                        menu.menu_with_enable(
-                            crate::tr_s!("sidebar.ctx_move_up"),
-                            ThreadMove(id.clone(), false),
-                            up,
-                        )
-                        .menu_with_enable(
-                            crate::tr_s!("sidebar.ctx_move_down"),
-                            ThreadMove(id.clone(), true),
-                            down,
-                        )
+                        menu.menu_with_enable(ts!("ctx_move_up"), ThreadMove(id.clone(), false), up)
+                            .menu_with_enable(
+                                ts!("ctx_move_down"),
+                                ThreadMove(id.clone(), true),
+                                down,
+                            )
                     })
                     .when(compact, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_arrange"),
-                            ThreadArrange(id.clone()),
-                        )
+                        menu.menu(ts!("ctx_arrange"), ThreadArrange(id.clone()))
                     })
                     .separator()
                     .menu(
                         if follow_up {
-                            crate::tr!("control.follow_up.remove")
+                            tr!("control.follow_up.remove")
                         } else {
-                            crate::tr!("control.follow_up.add")
+                            tr!("control.follow_up.add")
                         }
                         .into_owned(),
                         ThreadFollowUp(id.clone(), !follow_up),
                     )
                     .menu(
                         if parked {
-                            crate::tr!("control.follow_up.unpark")
+                            tr!("control.follow_up.unpark")
                         } else {
-                            crate::tr!("control.follow_up.park")
+                            tr!("control.follow_up.park")
                         }
                         .into_owned(),
                         ThreadPark(id.clone(), !parked),
                     )
                     .when(watching, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_stop_watches"),
-                            ThreadStopWatches(id.clone()),
-                        )
+                        menu.menu(ts!("ctx_stop_watches"), ThreadStopWatches(id.clone()))
                     })
                     .separator()
-                    .label(crate::tr!("sidebar.ctx_auto_settle"))
+                    .label(t!("ctx_auto_settle"))
                     .menu_with_check(
-                        crate::tr!("sidebar.ctx_auto_settle_enabled"),
+                        t!("ctx_auto_settle_enabled"),
                         auto_settle_enabled,
                         ThreadAutoSettle(id.clone(), true),
                     )
                     .menu_with_check(
-                        crate::tr!("sidebar.ctx_auto_settle_disabled"),
+                        t!("ctx_auto_settle_disabled"),
                         !auto_settle_enabled,
                         ThreadAutoSettle(id.clone(), false),
                     )
                     .separator()
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_copy_path"),
-                        ThreadCopyPath(id.clone()),
-                    )
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_copy_id"),
-                        ThreadCopyId(id.clone()),
-                    )
+                    .menu(ts!("ctx_copy_path"), ThreadCopyPath(id.clone()))
+                    .menu(ts!("ctx_copy_id"), ThreadCopyId(id.clone()))
                     .separator()
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_export_jsonl"),
-                        ThreadExportJsonl(id.clone()),
-                    )
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_export_markdown"),
-                        ThreadExportMarkdown(id.clone()),
-                    )
+                    .menu(ts!("ctx_export_jsonl"), ThreadExportJsonl(id.clone()))
+                    .menu(ts!("ctx_export_markdown"), ThreadExportMarkdown(id.clone()))
                     .separator()
-                    .menu_with_enable(
-                        crate::tr_s!("sidebar.archive"),
-                        ThreadArchive(id.clone()),
-                        !running,
-                    )
+                    .menu_with_enable(ts!("archive"), ThreadArchive(id.clone()), !running)
                     .when(full, |menu| {
                         menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
                                 .text_color(cx.theme().danger)
-                                .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
+                                .child(fade_text(t!("ctx_delete")))
                         })
                     })
                     .when_some(share.as_ref(), |menu, share| {
@@ -694,7 +645,7 @@ impl SessionsSidebar {
             ))
             .children(self.pane_glyph(&state, window, cx))
             .when_some(
-                crate::motion::shown_if(crate::ss!("thread-time-{name}"), !working, window, cx),
+                crate::motion::shown_if(ss!("thread-time-{name}"), !working, window, cx),
                 |row, shown| {
                     let slot = self.render_flat_thread_right_slot(
                         meta,
@@ -737,13 +688,11 @@ impl SessionsSidebar {
         let action_on_hover =
             !view_only && (discards || (!state.draft && (settled || offers_settle)));
         let label = if discards {
-            crate::tr!("sidebar.delete_draft_tooltip")
-        } else if settled {
-            crate::tr!("sidebar.unsettle_tooltip")
+            t!("delete_draft_tooltip")
         } else {
-            crate::tr!("sidebar.settle_tooltip")
+            t_if!(settled, "unsettle_tooltip", "settle_tooltip")
         };
-        let button_id = gpui::ElementId::from(crate::ss!("settle-flat-thread-{}", state.name));
+        let button_id = gpui::ElementId::from(ss!("settle-flat-thread-{}", state.name));
         let (focus, focused) =
             crate::motion::focus_ring::focus_reveal(&button_id, true, window, cx);
         let hover = if action_on_hover {

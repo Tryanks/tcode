@@ -1,23 +1,14 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div,
-};
-use gpui_base::h_flex;
 use serde_json::Value;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Chip, Header, Verb, section};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::TooltipTrigger as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
 const CONTROL: &[&str] = &["tcode_control"];
@@ -243,7 +234,7 @@ impl Named {
 
     fn thread(&self, thread_id: &str) -> String {
         if thread_id == "self" {
-            return crate::tr_s!("tools.this_thread");
+            return tr_s!("tools.this_thread");
         }
         self.titles
             .get(thread_id)
@@ -483,7 +474,7 @@ impl ToolView for Threads {
                 )
             });
             section(
-                &crate::tr!("tools.threads_caption"),
+                &tr!("tools.threads_caption"),
                 h_flex().full_min().gap_2().flex_wrap().children(links),
                 cx,
             )
@@ -491,7 +482,7 @@ impl ToolView for Threads {
         });
         let carried = carried(call.input).map(|text| {
             let text = bounded_text(call.entry, "carried", text, false, Bound::HEAD, ctx);
-            section(&crate::tr!("tools.message"), text, ctx.app()).into_any_element()
+            section(&tr!("tools.message"), text, ctx.app()).into_any_element()
         });
         let output = (call.status != ItemStatus::InProgress)
             .then(|| output_section(call, Bound::HEAD, ctx))
@@ -545,7 +536,7 @@ fn thread_link(
         .px_1()
         .rounded(crate::material::radius_chip(cx))
         .text_secondary(false, cx)
-        .child(crate::widgets::fade_text(label));
+        .child(fade_text(label));
     let link = match closed {
         Some(closed) => link
             .text_color(theme.muted_foreground)
@@ -567,7 +558,5 @@ fn thread_link(
                 ),
             }),
     };
-    link.context_menu(move |menu, _, _| {
-        menu.menu(crate::tr_s!("tools.copy_link"), CopyText(url.clone()))
-    })
+    link.context_menu(move |menu, _, _| menu.menu(tr_s!("tools.copy_link"), CopyText(url.clone())))
 }

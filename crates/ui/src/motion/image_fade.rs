@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::sync::Arc;
 
-use gpui::{App, ElementId, ImageCacheError, ImageSource, Pixels, RenderImage, Size, Window, px};
+use gpui::{ImageCacheError, ImageSource, RenderImage, Size};
 
 #[derive(Clone)]
 pub(crate) enum ImageLoad {

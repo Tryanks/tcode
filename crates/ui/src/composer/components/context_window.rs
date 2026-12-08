@@ -99,11 +99,11 @@ impl Render for ContextWindowDialog {
             })
         };
         let custom_selected = is_custom(selected);
-        let pending_suffix = format!(" · {}", crate::tr!("permission.pending"));
+        let pending_suffix = format!(" · {}", tr!("permission.pending"));
         let compact = crate::window_seam::window_is_compact(window, cx);
         let invalid = crate::motion::shown_if("context-window-invalid", self.invalid, window, cx);
         let primary = cx.theme().primary;
-        let default_suffix = crate::tr_s!("composer.option_default");
+        let default_suffix = tr_s!("composer.option_default");
 
         let row = |id: gpui::SharedString, label: String, checked: bool, cx: &App| {
             crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
@@ -112,7 +112,7 @@ impl Render for ContextWindowDialog {
                 .items_center()
                 .cursor_pointer()
                 .text_body(compact, cx)
-                .child(crate::widgets::fade_flex(label))
+                .child(fade_flex(label))
                 .when(checked, |row| {
                     row.child(Icon::new(IconName::Check).text_color(primary))
                 })
@@ -151,7 +151,7 @@ impl Render for ContextWindowDialog {
                 ),
             );
         }
-        let mut custom_label = crate::tr_s!("composer.context_window_custom");
+        let mut custom_label = tr_s!("composer.context_window_custom");
         if let Some(selected) = selected.filter(|_| custom_selected) {
             custom_label.push_str(&format!(" ({})", context_window::format(selected)));
         }
@@ -159,7 +159,7 @@ impl Render for ContextWindowDialog {
             custom_label.push_str(&format!(
                 " · {} {}",
                 context_window::format(pending),
-                crate::tr!("permission.pending")
+                tr!("permission.pending")
             ));
         }
         let custom = self.custom.clone();
@@ -232,28 +232,28 @@ fn range_text(invalid: bool, min: Option<u64>, max: Option<u64>) -> String {
     );
     match (invalid, min, max) {
         (false, Some(min), Some(max)) => {
-            crate::tr!(
+            tr!(
                 "composer.context_window_custom_placeholder",
                 min = min,
                 max = max
             )
         }
         (false, Some(min), None) => {
-            crate::tr!("composer.context_window_custom_placeholder_open", min = min)
+            tr!("composer.context_window_custom_placeholder_open", min = min)
         }
         (false, None, Some(max)) => {
-            crate::tr!(
+            tr!(
                 "composer.context_window_custom_placeholder_up_to",
                 max = max
             )
         }
-        (false, None, None) => crate::tr!("composer.context_window_custom_placeholder_any"),
+        (false, None, None) => tr!("composer.context_window_custom_placeholder_any"),
         (true, Some(min), Some(max)) => {
-            crate::tr!("composer.context_window_invalid", min = min, max = max)
+            tr!("composer.context_window_invalid", min = min, max = max)
         }
-        (true, Some(min), None) => crate::tr!("composer.context_window_invalid_open", min = min),
-        (true, None, Some(max)) => crate::tr!("composer.context_window_invalid_up_to", max = max),
-        (true, None, None) => crate::tr!("composer.context_window_invalid_any"),
+        (true, Some(min), None) => tr!("composer.context_window_invalid_open", min = min),
+        (true, None, Some(max)) => tr!("composer.context_window_invalid_up_to", max = max),
+        (true, None, None) => tr!("composer.context_window_invalid_any"),
     }
     .into_owned()
 }
@@ -267,25 +267,22 @@ pub(in super::super) fn open(
     let dialog = cx.new(|cx| ContextWindowDialog::new(store, session_id, window, cx));
     window.open_dialog(cx, move |builder, _, _| {
         let content = dialog.clone();
-        let apply = dialog.clone();
         builder
             .sheet()
-            .title(crate::tr_s!("composer.context_window_title"))
+            .title(tr_s!("composer.context_window_title"))
             .content(move |content_el, _, _| content_el.child(content.clone()))
             .footer(
                 DialogActions::new()
                     .child(
                         Button::new("context-window-cancel")
-                            .label(crate::tr!("composer.cancel"))
+                            .label(tr!("composer.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("context-window-apply")
                             .primary()
-                            .label(crate::tr!("composer.context_window_apply"))
-                            .on_click(move |_, window, cx| {
-                                apply.update(cx, |dialog, cx| dialog.apply_custom(window, cx));
-                            }),
+                            .label(tr!("composer.context_window_apply"))
+                            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx))),
                     ),
             )
     });

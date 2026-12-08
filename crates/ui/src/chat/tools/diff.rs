@@ -1,5 +1,4 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -7,12 +6,9 @@ use std::sync::Arc;
 
 use agent::{FileChangeKind, ItemContent, ItemStatus};
 use gpui::{
-    AnyElement, App, Axis, ElementId, HighlightStyle, Hsla, InteractiveElement as _,
-    IntoElement as _, ListHorizontalSizingBehavior, ListSizingBehavior, ParentElement as _, Pixels,
-    Styled as _, StyledText, UniformListScrollHandle, div, prelude::FluentBuilder as _, px,
-    uniform_list,
+    Axis, HighlightStyle, Hsla, ListHorizontalSizingBehavior, ListSizingBehavior, StyledText,
+    UniformListScrollHandle, uniform_list,
 };
-use gpui_base::h_flex;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::copy;
@@ -20,9 +16,7 @@ use super::window::{Argument, Chip, Header, Verb};
 use crate::chat::model::{LiveEditRow, live_edit_rows};
 use crate::diff::model::{DiffColors, FileDiffInput, RenderedRow, build_file, display_columns};
 use crate::diff::parse::{RowKind, parse_hunk_header};
-use crate::icon::IconName;
-use crate::theme::{ActiveTheme as _, HighlightTheme};
-use crate::typography::TextRole as _;
+use crate::theme::HighlightTheme;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::chat) struct EditedFile {
@@ -254,7 +248,7 @@ fn gutter_width(rows: &[RenderedRow]) -> Pixels {
 }
 
 fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
-    let id = ElementId::from(crate::ss!("file-edit-diff-{key}"));
+    let id = ElementId::from(ss!("file-edit-diff-{key}"));
     let scroll = diff.scroll.0.borrow().base_handle.clone();
     let rows = diff.rows.clone();
     let numbered = diff.numbered;

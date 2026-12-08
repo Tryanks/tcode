@@ -1,4 +1,4 @@
-use gpui::{App, Entity};
+use crate::ui_prelude::*;
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
 use serde_json::Value;

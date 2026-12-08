@@ -4,12 +4,12 @@ use agent::{Goal, GoalStatus};
 
 pub(crate) fn status_label(status: GoalStatus) -> String {
     match status {
-        GoalStatus::Active => crate::tr!("composer.goal_active"),
-        GoalStatus::Paused => crate::tr!("composer.goal_paused"),
-        GoalStatus::Blocked => crate::tr!("composer.goal_blocked"),
-        GoalStatus::UsageLimited => crate::tr!("composer.goal_usage_limited"),
-        GoalStatus::BudgetLimited => crate::tr!("composer.goal_budget_limited"),
-        GoalStatus::Complete => crate::tr!("composer.goal_complete"),
+        GoalStatus::Active => tr!("composer.goal_active"),
+        GoalStatus::Paused => tr!("composer.goal_paused"),
+        GoalStatus::Blocked => tr!("composer.goal_blocked"),
+        GoalStatus::UsageLimited => tr!("composer.goal_usage_limited"),
+        GoalStatus::BudgetLimited => tr!("composer.goal_budget_limited"),
+        GoalStatus::Complete => tr!("composer.goal_complete"),
     }
     .into_owned()
 }
@@ -32,19 +32,19 @@ pub(crate) fn usage_line(goal: &Goal) -> String {
         parts.push(crate::chat::model::format_elapsed_seconds(secs * 1000));
     }
     match (goal.tokens_used, goal.token_budget) {
-        (used, Some(budget)) => parts.push(crate::tr_s!(
+        (used, Some(budget)) => parts.push(tr_s!(
             "composer.goal_tokens_of_budget",
             used = crate::context_meter::format_tokens(Some(used.unwrap_or(0))),
             budget = crate::context_meter::format_tokens(Some(budget))
         )),
-        (Some(used), None) if used > 0 => parts.push(crate::tr_s!(
+        (Some(used), None) if used > 0 => parts.push(tr_s!(
             "composer.goal_tokens",
             used = crate::context_meter::format_tokens(Some(used))
         )),
         _ => {}
     }
     if let Some(checks) = goal.checks.filter(|checks| *checks > 0) {
-        parts.push(crate::tr_s!("composer.goal_checks", count = checks));
+        parts.push(tr_s!("composer.goal_checks", count = checks));
     }
     parts.join(" · ")
 }
@@ -90,7 +90,7 @@ impl Composer {
                         .pt_0p5()
                         .line_clamp(2)
                         .text_secondary(touch, cx)
-                        .child(crate::tr!(
+                        .child(tr!(
                             "composer.goal_last_check",
                             reason = shown.value.as_str()
                         )),
@@ -117,7 +117,7 @@ impl Composer {
                         .touch(touch)
                         .icon(icon)
                         .disabled(!enabled)
-                        .tooltip(crate::tr!(label))
+                        .tooltip(tr!(label))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.workspace_store.update(cx, |store, _cx| {
                                 store.set_goal_for(
@@ -136,15 +136,11 @@ impl Composer {
             .items_center()
             .text_secondary(touch, cx)
             .child(status_icon)
-            .child(
-                div()
-                    .flex_none()
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "composer.goal_header",
-                        status = status_label(goal.status)
-                    ))),
-            )
-            .child(crate::widgets::fade_flex(usage))
+            .child(div().flex_none().child(fade_text(tr!(
+                "composer.goal_header",
+                status = status_label(goal.status)
+            ))))
+            .child(fade_flex(usage))
             .children(pause)
             .child(
                 Button::new("goal-edit")
@@ -154,7 +150,7 @@ impl Composer {
                     .touch(touch)
                     .icon(IconName::Pencil)
                     .disabled(!enabled)
-                    .tooltip(crate::tr!("composer.goal_edit"))
+                    .tooltip(tr!("composer.goal_edit"))
                     .on_click(cx.listener({
                         let objective = objective.clone();
                         move |this, _, window, cx| this.edit_goal(&objective, window, cx)
@@ -168,7 +164,7 @@ impl Composer {
                     .touch(touch)
                     .icon(IconName::Close)
                     .disabled(!enabled)
-                    .tooltip(crate::tr!("composer.goal_clear"))
+                    .tooltip(tr!("composer.goal_clear"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.clear_goal_for(this.session_id.clone().unwrap_or_default())
@@ -192,7 +188,7 @@ impl Composer {
             )
             .children(last_check)
             .context_menu(move |menu, _, _| {
-                menu.menu(crate::tr_s!("chat.copy_text"), CopyText(objective.clone()))
+                menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))
             })
     }
 

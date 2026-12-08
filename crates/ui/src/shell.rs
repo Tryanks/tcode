@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 mod compact;
 mod events;
 mod hosts;
@@ -12,21 +13,16 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::overlay::{Notification, OverlayExt as _};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use crate::overlay::Notification;
 use crate::widgets::tabs::{TabBar, TabItem};
 use crate::window_state::{NavigationPanel, NavigationSnapshot};
 use gpui::{
-    AnyElement, AnyView, AnyWindowHandle, App, AppContext as _, ClipboardItem, Context, Div,
-    ElementId, Entity, EntityId, Focusable as _, Global, HitboxBehavior, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Render, SharedString,
-    Styled as _, Subscription, Task, TouchPhase, WeakEntity, Window, actions, canvas, div,
-    prelude::FluentBuilder as _, px,
+    AnyView, AnyWindowHandle, ClipboardItem, Div, EntityId, Focusable as _, Global, HitboxBehavior,
+    MouseButton, MouseDownEvent, Subscription, Task, TouchPhase, WeakEntity, actions, canvas,
 };
 use gpui_base::{
-    NavMotion, NavOperation, NavStack, NavStackState, ResizableState, h_flex, h_resizable,
-    motion::PresencePhase, motion::Transition, resizable_panel, v_flex,
+    NavMotion, NavOperation, NavStack, NavStackState, ResizableState, h_resizable,
+    motion::PresencePhase, motion::Transition, resizable_panel,
 };
 use tcode_client::host::ClientHost;
 use tcode_core::ui::RightTab;
@@ -38,7 +34,6 @@ use tcode_protocol::{
 use crate::attachment::{Attachment, LocalTransport, same_target};
 use crate::chat::ChatView;
 use crate::device::DevicePreferences;
-use crate::icon::{Icon, IconName};
 use crate::palette::CommandPalette;
 use crate::panes::{
     CloseOtherPanes, ClosePane, FocusPane, MoveThreadToPane, OpenInNewPane, PaneLayout, Side,
@@ -614,6 +609,20 @@ pub(crate) const SIDEBAR_MIN_WIDTH: f32 = 220.;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1200.;
 const SIDEBAR_HOVER_EDGE: f32 = 12.;
 impl AppShell {
+    pub(super) fn bind_shell_actions<E: InteractiveElement>(el: E, cx: &Context<Self>) -> E {
+        on_actions!(
+            el.on_action(cx.listener(Self::on_toggle_palette))
+                .on_action(cx.listener(Self::on_open_source_control))
+                .key_context("TcodeShell"),
+            cx =>
+                Self::on_thread_undo,
+                Self::on_open_thread_anchor,
+                Self::on_open_machine_thread_anchor,
+                Self::on_start_draft_for_project,
+                Self::on_quick_chat
+        )
+    }
+
     pub fn new(
         window_state: Entity<WindowState>,
         mut setup: ShellSetup,
@@ -627,10 +636,10 @@ impl AppShell {
             |_, _, failure: &crate::device::PreferencesFailure, window, cx| {
                 let message = match failure {
                     crate::device::PreferencesFailure::Unreadable(error) => {
-                        crate::tr!("errors.file_unreadable", error = error)
+                        tr!("errors.file_unreadable", error = error)
                     }
                     crate::device::PreferencesFailure::Unsaved(error) => {
-                        crate::tr!("errors.device_preferences_unsaved", error = error)
+                        tr!("errors.device_preferences_unsaved", error = error)
                     }
                 };
                 window.notify_error(message.into_owned(), cx);
@@ -642,7 +651,7 @@ impl AppShell {
             .into_iter()
             .flatten()
         {
-            let message = crate::tr_s!("errors.file_unreadable", error = error);
+            let message = tr_s!("errors.file_unreadable", error = error);
             cx.defer_in(window, move |_, window, cx| {
                 window.notify_error(message, cx);
             });

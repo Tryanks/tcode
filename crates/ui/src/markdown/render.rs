@@ -1,19 +1,14 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
 use crate::recent_cache::RecentCache;
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
 use crate::widgets::copy::copy_button;
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Display, Element, Entity, EntityId, FlexDirection,
-    FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle, InspectorElementId,
-    InteractiveElement as _, IntoElement, LayoutId, ListState, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, SharedString, Style, Styled as _, StyledImage as _, StyledText,
-    TextLayout, Window, div, img, prelude::FluentBuilder as _, px, relative, rems, size,
+    AvailableSpace, Bounds, Display, Element, EntityId, FlexDirection, FontStyle, FontWeight,
+    Global, GlobalElementId, HighlightStyle, InspectorElementId, LayoutId, ListState, MouseButton,
+    ObjectFit, Style, StyledImage as _, StyledText, TextLayout, img, relative, rems, size,
 };
-use gpui_base::{h_flex, v_flex};
 
 use crate::highlight;
 
@@ -1239,7 +1234,7 @@ fn render_code_lines(
     cx: &mut App,
 ) -> AnyElement {
     let scroll = view.read(cx).code_scroll(path);
-    let viewport_id = crate::ss!("{path}-lines@{}", span.start);
+    let viewport_id = ss!("{path}-lines@{}", span.start);
     let path = super::selection::render_path(path);
     let prepared = code.prepared();
     let highlighted = cached_highlights(code, &cx.theme().highlight_theme);
@@ -1647,7 +1642,7 @@ fn render_scroll_table(
         .pb(if options.is_last { px(0.) } else { BLOCK_GAP })
         .child(
             div()
-                .id(crate::ss!("{}-viewport", options.path))
+                .id(ss!("{}-viewport", options.path))
                 .w_full()
                 .overflow_x_scroll_area()
                 .child(track),

@@ -435,41 +435,40 @@ impl Render for PopupMenu {
         if self.is_empty() {
             return crate::material::raised(div()).id("tcode-popup-menu");
         }
-        let root = crate::material::overlay_contour(div(), cx)
-            .rounded(crate::material::radius_overlay(cx))
-            .id("tcode-popup-menu")
-            .debug_selector(|| "tcode-popup-menu".into())
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(Self::cancel))
-            .on_action(cx.listener(Self::confirm))
-            .on_action(cx.listener(Self::up))
-            .on_action(cx.listener(Self::down))
-            .on_action(|action: &CopyText, _, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
-            })
-            .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
-            .on_action(|action: &OpenPath, window, cx| {
-                let host = crate::shell::current_store(cx)
-                    .map_or(crate::store::ImageHost::NONE, |store| {
-                        store.read(cx).image_host()
-                    });
-                crate::host_file::open(host, Path::new(&action.0), window, cx)
-            })
-            .on_action(|action: &OpenPathInZed, window, cx| {
-                crate::remote::open_path_in_zed(
-                    action.host.as_ref(),
-                    Path::new(&action.path),
-                    window,
-                    cx,
-                )
-            })
-            .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
-            .flex()
-            .flex_col()
-            .min_w(px(160.))
-            .max_w(px(420.))
-            .occlude();
+        let root = crate::on_actions!(
+            crate::material::overlay_contour(div(), cx)
+                .rounded(crate::material::radius_overlay(cx))
+                .id("tcode-popup-menu")
+                .debug_selector(|| "tcode-popup-menu".into())
+                .key_context(CONTEXT)
+                .track_focus(&self.focus),
+            cx => Self::cancel, Self::confirm, Self::up, Self::down
+        )
+        .on_action(|action: &CopyText, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(action.0.clone()))
+        })
+        .on_action(|action: &OpenUrl, _, cx| cx.open_url(&action.0))
+        .on_action(|action: &OpenPath, window, cx| {
+            let host = crate::shell::current_store(cx)
+                .map_or(crate::store::ImageHost::NONE, |store| {
+                    store.read(cx).image_host()
+                });
+            crate::host_file::open(host, Path::new(&action.0), window, cx)
+        })
+        .on_action(|action: &OpenPathInZed, window, cx| {
+            crate::remote::open_path_in_zed(
+                action.host.as_ref(),
+                Path::new(&action.path),
+                window,
+                cx,
+            )
+        })
+        .on_action(|action: &RevealPath, _, cx| cx.reveal_path(Path::new(&action.0)))
+        .flex()
+        .flex_col()
+        .min_w(px(160.))
+        .max_w(px(420.))
+        .occlude();
         let insets = crate::window_seam::content_insets(window);
         let max_height =
             (window.viewport_size().height - insets.top - insets.bottom - px(18.)).max(px(0.));

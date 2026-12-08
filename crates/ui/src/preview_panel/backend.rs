@@ -1,24 +1,15 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, AppContext as _, Context, CursorStyle, IntoElement, ParentElement as _,
-    Pixels, Styled as _, Window, div, px,
-};
+use gpui::CursorStyle;
 #[cfg(not(target_os = "android"))]
 use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, canvas};
-use gpui_base::v_flex;
 use tcode_protocol::{PreviewRequest, PreviewResponse};
 
 use super::lifecycle::{Availability, BrowserLifecycle};
 use super::{PreviewPanel, ReplyTx, unavailable_message, visible_preview_key};
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 fn resize_drag_active(cx: &App) -> bool {
     matches!(
@@ -358,7 +349,7 @@ impl PreviewPanel {
             toolbar_icon_button(
                 "preview-stop",
                 IconName::Close,
-                crate::tr!("preview.stop"),
+                tr!("preview.stop"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
@@ -366,7 +357,7 @@ impl PreviewPanel {
             toolbar_icon_button(
                 "preview-reload",
                 IconName::Replace,
-                crate::tr!("preview.reload"),
+                tr!("preview.reload"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
@@ -378,7 +369,7 @@ impl PreviewPanel {
             toolbar_icon_button(
                 "preview-back",
                 IconName::ArrowLeft,
-                crate::tr!("preview.back"),
+                tr!("preview.back"),
                 compact,
             )
             .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
@@ -386,7 +377,7 @@ impl PreviewPanel {
             toolbar_icon_button(
                 "preview-forward",
                 IconName::ArrowRight,
-                crate::tr!("preview.forward"),
+                tr!("preview.forward"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
@@ -468,7 +459,7 @@ impl PreviewPanel {
                         div()
                             .px(gap)
                             .text_secondary(compact, cx)
-                            .child(crate::tr!("preview.no_dev_servers")),
+                            .child(tr!("preview.no_dev_servers")),
                     ),
                 ),
             );
@@ -608,31 +599,21 @@ impl PreviewPanel {
         let mut layers = Vec::new();
         for layer in (0..5).filter(|layer| fade.shows(*layer)) {
             let content = match layer {
-                0 => self.render_note(
-                    IconName::Globe,
-                    crate::tr_s!("preview.url_placeholder"),
-                    None,
-                    cx,
-                ),
-                1 => self.render_note(IconName::Globe, crate::tr_s!("preview.starting"), None, cx),
+                0 => self.render_note(IconName::Globe, tr_s!("preview.url_placeholder"), None, cx),
+                1 => self.render_note(IconName::Globe, tr_s!("preview.starting"), None, cx),
                 2 => self.render_note(
                     IconName::TriangleAlert,
-                    crate::tr_s!("preview.unavailable"),
+                    tr_s!("preview.unavailable"),
                     Some(
                         self.lifecycle()
                             .read(cx)
                             .unavailable_error()
                             .map(str::to_owned)
-                            .unwrap_or_else(|| crate::tr_s!("preview.unavailable_hint")),
+                            .unwrap_or_else(|| tr_s!("preview.unavailable_hint")),
                     ),
                     cx,
                 ),
-                3 => self.render_note(
-                    IconName::Globe,
-                    crate::tr_s!("preview.no_session"),
-                    None,
-                    cx,
-                ),
+                3 => self.render_note(IconName::Globe, tr_s!("preview.no_session"), None, cx),
                 _ => match page.take() {
                     Some(page) => page,
                     None => continue,
@@ -659,7 +640,7 @@ impl PreviewPanel {
                 .py(cx.theme().tokens.spacing.xs)
                 .text_token(&cx.theme().tokens.typography.xs)
                 .text_color(cx.theme().danger)
-                .child(crate::tr!(
+                .child(tr!(
                     "preview.load_error",
                     url = error.url,
                     message = error.message,
@@ -681,7 +662,7 @@ impl PreviewPanel {
                         .px(cx.theme().tokens.spacing.sm)
                         .py(cx.theme().tokens.spacing.xs)
                         .text_secondary(false, cx)
-                        .child(crate::tr!("preview.remote_forwarding")),
+                        .child(tr!("preview.remote_forwarding")),
                 )
                 .child(body)
                 .into_any_element();
@@ -702,11 +683,11 @@ impl PreviewPanel {
 
         let browser = self.store.read(cx).preview_browser_settings();
         if !browser.enabled {
-            let _ = reply.try_send(Err(crate::tr_s!("browser.disabled_error")));
+            let _ = reply.try_send(Err(tr_s!("browser.disabled_error")));
             return;
         }
         if matches!(&op, PreviewRequest::Evaluate { .. }) && !browser.allow_evaluate {
-            let _ = reply.try_send(Err(crate::tr_s!("browser.evaluate_disabled_error")));
+            let _ = reply.try_send(Err(tr_s!("browser.evaluate_disabled_error")));
             return;
         }
 

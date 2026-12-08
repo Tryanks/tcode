@@ -1,13 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use agent::{ItemContent, ItemStatus};
 use gpui::{
-    AnyElement, App, Bounds, ContentMask, FocusHandle, Hsla, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point,
-    Rgba, Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Bounds, ContentMask, FocusHandle, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Point, Rgba, canvas,
 };
-use gpui_base::{ElementExt as _, v_flex};
+use gpui_base::ElementExt as _;
 use tcode_core::session::{EntryContent, TimelineEntry};
 use tcode_protocol::{
     MAX_STORED_OUTPUT_COLS,
@@ -20,12 +19,11 @@ use super::window::{Argument, Chip, Header, Verb, first_line};
 use super::{ToolCtx, copy};
 use crate::chat::model::one_line_with_break_markers;
 use crate::highlight;
-use crate::icon::IconName;
 use crate::store::terminal::{SelectionKind, SelectionSide, TerminalModel};
 use crate::terminal_drawer::{
     TERMINAL_CELL_HEIGHT, TERMINAL_CELL_WIDTH, TerminalPalette, layout_grid, paint_terminal_grid,
 };
-use crate::theme::{ActiveTheme as _, HighlightTheme};
+use crate::theme::HighlightTheme;
 
 pub(in crate::chat) fn command_header(
     command: &str,
@@ -137,7 +135,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
         .child(panel)
         .when(silent, |body| {
             body.child(crate::typography::secondary(
-                crate::tr!("tools.no_output"),
+                tr!("tools.no_output"),
                 false,
                 cx,
             ))
@@ -150,7 +148,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
                         move || format!("tool-shell-input-{id}")
                     })
                     .child(crate::typography::secondary(
-                        crate::tr!("tools.typed_input"),
+                        tr!("tools.typed_input"),
                         false,
                         cx,
                     ))
@@ -525,7 +523,7 @@ impl Panel {
                 } = handlers;
                 panel.child(
                     div()
-                        .id(crate::ss!("command-output-{output_id}"))
+                        .id(ss!("command-output-{output_id}"))
                         .debug_selector(move || format!("command-output-{output_id}"))
                         .overflow_hidden()
                         .cursor_text()

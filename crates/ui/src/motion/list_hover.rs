@@ -1,4 +1,4 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -6,7 +6,7 @@ use std::{
 };
 
 use crate::motion::Instant;
-use gpui::{App, EntityId, SharedString, Window};
+use gpui::EntityId;
 
 use super::{Curve, owned::Owned};
 

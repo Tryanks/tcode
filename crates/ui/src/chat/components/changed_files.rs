@@ -1,19 +1,10 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use crate::icon::IconName;
 use crate::material::event_card::{self, CardTone};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::menu::ContextMenuExt as _;
 use agent::{ChangeCompleteness, FileChange};
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, Role};
 
 use super::super::model::{ChangeTotals, live_edit_counts};
 
@@ -44,9 +35,9 @@ pub(crate) fn changed_files(
 
     let totals = ChangeTotals::of(changes);
     let theme = cx.theme();
-    let mut title = crate::tr_s!("chat.changed_files", count = changes.len());
+    let mut title = tr_s!("chat.changed_files", count = changes.len());
     if completeness == ChangeCompleteness::Partial {
-        title = format!("{title} {}", crate::tr!("chat.changed_files_partial"));
+        title = format!("{title} {}", tr!("chat.changed_files_partial"));
     }
     let counts = h_flex()
         .flex_none()
@@ -78,13 +69,13 @@ pub(crate) fn changed_files(
         .child(
             quiet_control(
                 ("view-diff", index),
-                crate::tr!("chat.view_diff").into(),
+                tr!("chat.view_diff").into(),
                 view_diff,
                 cx,
             )
             .motion(motion)
             .debug_selector(move || format!("view-diff-{index}"))
-            .tooltip(crate::tr!("chat.view_diff_tooltip")),
+            .tooltip(tr!("chat.view_diff_tooltip")),
         );
 
     let content = event_card::event_card(CardTone::Neutral, cx)
@@ -107,7 +98,7 @@ pub(crate) fn changed_files(
                 .unwrap_or_else(|| display.clone());
             let counts = live_edit_counts(change.diff.as_deref());
             (
-                crate::ss!("file-{}", change.path),
+                ss!("file-{}", change.path),
                 Chip::File {
                     name,
                     display,
@@ -122,9 +113,9 @@ pub(crate) fn changed_files(
             SharedString::from("more"),
             Chip::More(
                 if show_all {
-                    crate::tr!("chat.show_fewer_files")
+                    tr!("chat.show_fewer_files")
                 } else {
-                    crate::tr!("chat.more_files", count = changes.len() - 3)
+                    tr!("chat.more_files", count = changes.len() - 3)
                 }
                 .into_owned()
                 .into(),
@@ -201,7 +192,7 @@ pub(crate) fn changed_file_rows(
                 .filter(|parent| !parent.is_empty());
             let counts = live_edit_counts(change.diff.as_deref());
             (
-                crate::ss!("file-{}", change.path),
+                ss!("file-{}", change.path),
                 RailRow {
                     name,
                     folder,
@@ -215,9 +206,9 @@ pub(crate) fn changed_file_rows(
         .collect();
     let more = (changes.len() > RAIL_SHOWN).then(|| {
         let label: SharedString = if show_all {
-            crate::tr!("chat.show_fewer_files")
+            tr!("chat.show_fewer_files")
         } else {
-            crate::tr!("chat.more_files", count = changes.len() - RAIL_SHOWN)
+            tr!("chat.more_files", count = changes.len() - RAIL_SHOWN)
         }
         .into_owned()
         .into();
@@ -269,9 +260,9 @@ fn rail_row(
     let selector = key.clone();
     crate::material::accessible_clickable(
         h_flex(),
-        crate::ss!("changed-file-row-{index}-{key}"),
+        ss!("changed-file-row-{index}-{key}"),
         Role::Button,
-        format!("{}: {}", crate::tr!("chat.view_diff"), row.display),
+        format!("{}: {}", tr!("chat.view_diff"), row.display),
         cx,
     )
     .debug_selector(move || format!("changed-file-row-{selector}"))
@@ -295,7 +286,7 @@ fn rail_row(
                 div()
                     .clip_min()
                     .text_color(theme.foreground)
-                    .child(crate::widgets::fade_text(row.name.clone())),
+                    .child(fade_text(row.name.clone())),
             )
             .children(row.folder.clone().map(crate::widgets::fade_flex)),
     )
@@ -313,7 +304,7 @@ fn rail_row(
         let cwd = cwd.to_path_buf();
         move |menu, _, _| {
             menu.menu(
-                crate::tr_s!("chat.view_diff"),
+                tr_s!("chat.view_diff"),
                 super::super::OpenFileDiff {
                     turn: index,
                     path: path.clone(),
@@ -351,7 +342,7 @@ fn chip_element(
             display,
             path,
             counts,
-        } => Button::new(crate::ss!("changed-file-chip-{index}-{key}"))
+        } => Button::new(ss!("changed-file-chip-{index}-{key}"))
             .motion(motion)
             .debug_selector({
                 let key = key.clone();
@@ -360,10 +351,10 @@ fn chip_element(
             .ghost()
             .outline()
             .chip()
-            .aria_label(format!("{}: {display}", crate::tr!("chat.view_diff")))
+            .aria_label(format!("{}: {display}", tr!("chat.view_diff")))
             .font_family(cx.theme().mono_font_family.clone())
             .text_token(&cx.theme().tokens.typography.xs)
-            .child(crate::widgets::fade_text(name.clone()))
+            .child(fade_text(name.clone()))
             .children(counts.map(|(added, _)| {
                 div()
                     .text_color(cx.theme().success)
@@ -380,7 +371,7 @@ fn chip_element(
                 let cwd = cwd.to_path_buf();
                 move |menu, _, _| {
                     menu.menu(
-                        crate::tr_s!("chat.view_diff"),
+                        tr_s!("chat.view_diff"),
                         super::super::OpenFileDiff {
                             turn: index,
                             path: path.clone(),
@@ -411,5 +402,5 @@ pub(crate) fn quiet_control(
         .aria_label(label.clone())
         .text_token(&cx.theme().tokens.typography.xs)
         .on_click(on_click)
-        .child(div().muted_fg(cx).child(crate::widgets::fade_text(label)))
+        .child(div().muted_fg(cx).child(fade_text(label)))
 }

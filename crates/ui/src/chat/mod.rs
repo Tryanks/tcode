@@ -1,5 +1,4 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -30,27 +29,16 @@ pub(crate) use header::{
 };
 
 use crate::markdown::{SelectionArea, SelectionDocument};
-use crate::overlay::OverlayExt as _;
 use crate::scroll::AutoscrollTarget as _;
-use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::copy::CopiedMark;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu};
 use crate::widgets::scrollbar::{Scrollbar, TRACK};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
 use agent::ItemContent;
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity,
-    FollowMode, InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
+    Anchor, ClickEvent, ClipboardItem, FollowMode, ListAlignment, ListOffset, ListState, Role,
+    Subscription, Task, list,
 };
-use gpui_base::{ElementExt as _, StyledExt as _, h_flex, v_flex};
+use gpui_base::{ElementExt as _, StyledExt as _};
 use tcode_core::git::GitAction;
 use tcode_core::notice::{HostNotice, OrchestrateCallback};
 use tcode_core::session::{EntryContent, SteeringStatus, Timeline, TimelineEntry, TurnMeta};
@@ -94,16 +82,16 @@ pub(crate) fn confirm_fork(
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
-            crate::tr!(match of {
+            tr!(match of {
                 ForkOf::Thread => "fork.confirm_title_thread",
                 ForkOf::Turn | ForkOf::TurnWithQuote => "fork.confirm_title",
             }),
-            crate::tr!(match of {
+            tr!(match of {
                 ForkOf::Thread => "fork.confirm_thread",
                 ForkOf::Turn => "fork.confirm_turn",
                 ForkOf::TurnWithQuote => "fork.confirm_quote",
             }),
-            crate::tr!("fork.confirm"),
+            tr!("fork.confirm"),
             move |_, cx| {
                 fork(cx);
                 true
@@ -612,23 +600,22 @@ impl Render for ChatView {
             self.composer.update(cx, |_, cx| cx.notify());
             self.rail.update(cx, |_, cx| cx.notify());
         }
-        let root = v_flex()
-            .id(self.scene.id("chat"))
-            .size_full()
-            .min_w_0()
-            .track_focus(&self.focus_handle)
-            .when(!self.is_side(), |root| {
-                root.bg(if compact {
-                    crate::material::content_surface(cx)
-                } else {
-                    crate::material::canvas(cx)
-                })
-            })
-            .on_action(cx.listener(Self::on_link_dialog))
-            .on_action(cx.listener(Self::on_move_thread_dialog))
-            .on_action(cx.listener(Self::on_revoke_self_settle))
-            .on_action(cx.listener(Self::on_show_agent_tools))
-            .on_action(cx.listener(Self::on_toggle_panel));
+        let root = on_actions!(
+            v_flex()
+                .id(self.scene.id("chat"))
+                .size_full()
+                .min_w_0()
+                .track_focus(&self.focus_handle)
+                .when(!self.is_side(), |root| {
+                    root.bg(if compact {
+                        crate::material::content_surface(cx)
+                    } else {
+                        crate::material::canvas(cx)
+                    })
+                }),
+            cx => Self::on_link_dialog, Self::on_move_thread_dialog,
+            Self::on_revoke_self_settle, Self::on_show_agent_tools, Self::on_toggle_panel
+        );
 
         if self.held {
             self.motion.forget("chat-surface");
@@ -867,7 +854,7 @@ impl ChatView {
             );
             let status = (failure.is_some() || !acknowledged).then(|| {
                 let line = failure.clone().unwrap_or_else(|| {
-                    crate::tr_s!(if waiting {
+                    tr_s!(if waiting {
                         "chat.waiting_connection"
                     } else {
                         "chat.sending"
@@ -898,22 +885,22 @@ impl ChatView {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new(crate::ss!("retry-{key}"))
+                        Button::new(ss!("retry-{key}"))
                             .motion(&motion)
                             .ghost_sm()
                             .dbg("retry-delivery")
-                            .label(crate::tr!("chat.retry_delivery"))
+                            .label(tr!("chat.retry_delivery"))
                             .on_click(move |_, _, cx| {
                                 retry_store
                                     .update(cx, |store, cx| store.retry_delivery(&retry_key, cx))
                             }),
                     )
                     .child(
-                        Button::new(crate::ss!("discard-{key}"))
+                        Button::new(ss!("discard-{key}"))
                             .motion(&motion)
                             .ghost_sm()
                             .dbg("discard-delivery")
-                            .label(crate::tr!("chat.discard_delivery"))
+                            .label(tr!("chat.discard_delivery"))
                             .on_click(move |_, _, cx| {
                                 discard_store
                                     .update(cx, |store, _| store.discard_delivery(&discard_key))
@@ -922,7 +909,7 @@ impl ChatView {
             });
             delivery_rows.push(
                 v_flex()
-                    .id(crate::ss!("delivery-{key}"))
+                    .id(ss!("delivery-{key}"))
                     .dbg("pending-delivery-bubble")
                     .w_full()
                     .max_w(px(CONTENT_MAX_WIDTH))

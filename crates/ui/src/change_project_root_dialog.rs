@@ -1,15 +1,9 @@
-use crate::ContextSpawnExt as _;
+use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use crate::overlay::{DialogActions, OverlayExt as _};
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::overlay::DialogActions;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};
-use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Window, prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
 
 use crate::store::WorkspaceStore;
 use tcode_protocol::CommandResponse;
@@ -43,7 +37,7 @@ pub(super) fn open(
     window.open_entity_dialog(cx, dialog, move |builder, dialog, _, _| {
         builder
             .wide()
-            .title(crate::tr_s!(
+            .title(tr_s!(
                 "sidebar.change_project_root_title",
                 project = project_name.clone()
             ))
@@ -72,13 +66,13 @@ pub(super) fn open_missing_directory(
         let remove_store = store.clone();
         let remove_id = project_id.clone();
         builder
-            .title(crate::tr_s!("sidebar.missing_directory_title"))
+            .title(tr_s!("sidebar.missing_directory_title"))
             .content({
                 let project_name = project_name.clone();
                 let cwd = cwd.clone();
                 move |content_el, _, cx| {
                     content_el.child(crate::typography::secondary(
-                        crate::tr!(
+                        tr!(
                             "sidebar.missing_directory_description",
                             project = project_name.clone(),
                             path = cwd.clone()
@@ -91,10 +85,10 @@ pub(super) fn open_missing_directory(
             .footer(
                 DialogActions::cancel_primary(
                     "missing-directory-cancel",
-                    crate::tr!("sidebar.cancel"),
+                    tr!("sidebar.cancel"),
                     Button::new("missing-directory-remove")
                         .danger()
-                        .label(crate::tr!("sidebar.remove_project"))
+                        .label(tr!("sidebar.remove_project"))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             crate::sidebar::confirm_remove_project(
@@ -108,7 +102,7 @@ pub(super) fn open_missing_directory(
                 .child(
                     Button::new("missing-directory-change")
                         .primary()
-                        .label(crate::tr!("sidebar.change_project_root"))
+                        .label(tr!("sidebar.change_project_root"))
                         .on_click(move |_, window, cx| {
                             window.close_dialog(cx);
                             open(change_store.clone(), change_id.clone(), window, cx);
@@ -128,8 +122,8 @@ impl ChangeProjectRootDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let placeholder = match store.read(cx).remote_host_name() {
-            Some(host) => crate::tr_s!("sidebar.host_path_placeholder", host = host),
-            None => crate::tr_s!("sidebar.path_placeholder"),
+            Some(host) => tr_s!("sidebar.host_path_placeholder", host = host),
+            None => tr_s!("sidebar.path_placeholder"),
         };
         let path_input = cx.new(|cx| {
             let mut input = InputState::new(window, cx).placeholder(placeholder);
@@ -157,7 +151,7 @@ impl ChangeProjectRootDialog {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(crate::tr!("sidebar.select_project").into()),
+            prompt: Some(tr!("sidebar.select_project").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(mut paths))) = rx.await
@@ -183,7 +177,7 @@ impl ChangeProjectRootDialog {
         }
         let typed = self.path_input.read(cx).value().trim().to_owned();
         if typed.is_empty() {
-            self.error = Some(crate::tr_s!("sidebar.path_required"));
+            self.error = Some(tr_s!("sidebar.path_required"));
             cx.notify();
             return;
         }
@@ -206,7 +200,7 @@ impl ChangeProjectRootDialog {
     }
 
     fn fail(&mut self, reason: String, cx: &mut Context<Self>) {
-        self.error = Some(crate::tr_s!("sidebar.path_rejected", reason = reason));
+        self.error = Some(tr_s!("sidebar.path_rejected", reason = reason));
         cx.notify();
     }
 }
@@ -218,11 +212,11 @@ impl Render for ChangeProjectRootDialog {
             .store
             .read(cx)
             .remote_host_name()
-            .map(|host| crate::tr_s!("sidebar.host_path_hint", host = host));
+            .map(|host| tr_s!("sidebar.host_path_hint", host = host));
         v_flex()
             .gap_4()
             .child(crate::typography::secondary(
-                crate::tr!("sidebar.change_project_root_description"),
+                tr!("sidebar.change_project_root_description"),
                 false,
                 cx,
             ))
@@ -230,7 +224,7 @@ impl Render for ChangeProjectRootDialog {
                 v_flex()
                     .gap_1()
                     .child(crate::typography::secondary(
-                        crate::tr!(
+                        tr!(
                             "sidebar.change_project_root_current",
                             path = self.current_root.to_string_lossy().into_owned()
                         ),
@@ -245,7 +239,7 @@ impl Render for ChangeProjectRootDialog {
                             .when(can_browse, |row| {
                                 row.child(
                                     Button::new("browse-project-root")
-                                        .label(crate::tr!("sidebar.browse"))
+                                        .label(tr!("sidebar.browse"))
                                         .on_click(cx.listener(|dialog, _, window, cx| {
                                             dialog.browse(window, cx);
                                         })),
@@ -263,14 +257,14 @@ impl Render for ChangeProjectRootDialog {
                         Checkbox::new("move-project-files")
                             .checked(self.move_files)
                             .disabled(self.busy)
-                            .label(crate::tr!("sidebar.change_project_root_move"))
+                            .label(tr!("sidebar.change_project_root_move"))
                             .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
                                 dialog.move_files = *checked;
                                 cx.notify();
                             })),
                     )
                     .child(crate::typography::secondary(
-                        crate::tr!("sidebar.change_project_root_move_help"),
+                        tr!("sidebar.change_project_root_move_help"),
                         false,
                         cx,
                     )),
@@ -279,7 +273,7 @@ impl Render for ChangeProjectRootDialog {
                 crate::motion::shown_if("change-project-root-working", self.busy, window, cx).map(
                     |working| {
                         working.fold(crate::typography::secondary(
-                            crate::tr!("sidebar.change_project_root_working"),
+                            tr!("sidebar.change_project_root_working"),
                             false,
                             cx,
                         ))
@@ -296,15 +290,12 @@ impl Render for ChangeProjectRootDialog {
 }
 
 fn render_footer(dialog: &Entity<ChangeProjectRootDialog>) -> impl IntoElement {
-    let submit = dialog.clone();
     DialogActions::cancel_primary(
         "change-project-root-cancel",
-        crate::tr!("sidebar.cancel"),
+        tr!("sidebar.cancel"),
         Button::new("change-project-root-apply")
             .primary()
-            .label(crate::tr!("sidebar.change_project_root_action"))
-            .on_click(move |_, window, cx| {
-                submit.update(cx, |dialog, cx| dialog.submit(window, cx));
-            }),
+            .label(tr!("sidebar.change_project_root_action"))
+            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx))),
     )
 }

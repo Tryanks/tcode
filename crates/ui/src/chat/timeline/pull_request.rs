@@ -36,9 +36,9 @@ impl TimelineView {
             None => (key.host.clone(), None),
         };
         let said = if linked.already {
-            crate::tr!("pull_requests.record_already_linked")
+            tr!("pull_requests.record_already_linked")
         } else {
-            crate::tr!("pull_requests.record_linked")
+            tr!("pull_requests.record_linked")
         };
         let at = entry
             .ts
@@ -97,9 +97,9 @@ impl TimelineView {
                 .map(|snapshot| snapshot.title.clone()),
             _ => None,
         };
-        let title = std::iter::once(crate::tr_s!("pull_requests.update_title", number = number))
+        let title = std::iter::once(tr_s!("pull_requests.update_title", number = number))
             .chain(pull_request_title)
-            .chain(steering.then(|| crate::tr_s!("chat.steering")))
+            .chain(steering.then(|| tr_s!("chat.steering")))
             .collect::<Vec<_>>()
             .join(" · ");
         let expanded = self.expanded.contains(&key);

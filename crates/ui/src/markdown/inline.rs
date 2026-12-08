@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::{
     ops::Range,
     rc::Rc,
@@ -6,10 +7,9 @@ use std::{
 
 use crate::widgets::tooltip::Tooltip;
 use gpui::{
-    App, Bounds, CursorStyle, Element, ElementId, Entity, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, InspectorElementId, InteractiveText, LayoutId, LongPressEvent, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Point, SharedString, StyledText, TextLayout, TextRun,
-    TextStyle, TouchPhase, Window, point, px,
+    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, InteractiveText, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
+    MouseUpEvent, Point, StyledText, TextLayout, TextRun, TextStyle, TouchPhase, point,
 };
 
 use super::{

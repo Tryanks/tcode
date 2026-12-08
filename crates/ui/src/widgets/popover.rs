@@ -1,19 +1,10 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::material;
 use crate::motion::PresencePhase;
 use crate::motion::STEP;
-use crate::scroll::ScrollableElement as _;
-use crate::typography::TextRole as _;
-use crate::widgets::{Button, ButtonVariants as _};
-use gpui::{
-    Anchor, AnyElement, App, Context, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement, RenderOnce, StyleRefinement, Styled, Window,
-    prelude::FluentBuilder as _,
-};
-use gpui::{
-    Focusable as _, Role, SharedString, StatefulInteractiveElement, Task, deferred, div, px,
-};
+use crate::ui_prelude::*;
+use crate::widgets::Button;
+use gpui::{Anchor, FocusHandle, MouseButton, RenderOnce, StyleRefinement};
+use gpui::{Focusable as _, Role, Task, deferred};
 use gpui_base::StyledExt as _;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -407,7 +398,7 @@ impl Popover {
             window,
             cx,
         );
-        let presence = gpui_base::motion::Presence::new(crate::ss!("{:?}-sheet", self.id), open)
+        let presence = gpui_base::motion::Presence::new(ss!("{:?}-sheet", self.id), open)
             .transition(gpui_base::motion::Transition::new(STEP))
             .sample(window, cx);
         let progress = presence.progress;
@@ -473,7 +464,7 @@ impl Popover {
                             Button::new("touch-picker-close")
                                 .text()
                                 .touch(true)
-                                .label(crate::tr!("mobile.cancel"))
+                                .label(tr!("mobile.cancel"))
                                 .on_click(move |_, window, cx| {
                                     close.update(cx, |state, cx| state.dismiss(window, cx));
                                     cx.notify(parent);

@@ -1,15 +1,13 @@
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, RenderOnce, Styled as _, TouchDragEvent, TouchPhase, Window,
-    canvas, deferred,
+    Bounds, Hitbox, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Point, RenderOnce, TouchDragEvent, TouchPhase, canvas, deferred,
 };
 use gpui_base::{SelectionEdge, TouchHandle};
 
 use super::TouchSelectionLayout;
-
-use crate::theme::ActiveTheme as _;
 
 pub(crate) type SnapshotSource = Rc<dyn Fn(&Window, &App) -> Option<TouchSelectionLayout>>;
 pub(crate) type DragHandler =

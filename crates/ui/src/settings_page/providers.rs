@@ -23,9 +23,7 @@ impl SettingsPage {
                     .flex_1()
                     .pl(px(crate::material::CARD_INSET))
                     .text_caption(cx)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "settings.providers_section"
-                    ))),
+                    .child(fade_text(tr!("settings.providers_section"))),
             );
         let checked = checked_at.map(|checked_at| {
             let ago = humanize_ago(
@@ -34,11 +32,11 @@ impl SettingsPage {
                     .host_now_secs(cx)
                     .saturating_sub(checked_at),
             );
-            crate::tr_s!("providers.checked", when = ago)
+            tr_s!("providers.checked", when = ago)
         });
         if let Some(checked) = crate::motion::shown("providers-checked", checked, window, cx) {
             header = header.child(checked.fade(crate::typography::secondary(
-                crate::widgets::fade_text(checked.value.clone()),
+                fade_text(checked.value.clone()),
                 compact,
                 cx,
             )));
@@ -52,7 +50,7 @@ impl SettingsPage {
             Button::new("add-acp-agent")
                 .outline_xs()
                 .icon(IconName::Plus)
-                .label(crate::tr!("providers.acp.add_agent"))
+                .label(tr!("providers.acp.add_agent"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_acp_dialog(window, cx);
                 })),
@@ -69,7 +67,7 @@ impl SettingsPage {
                     Button::new("update-all-providers")
                         .outline_xs()
                         .loading(run.is_some())
-                        .label(crate::tr!("providers.update_all"))
+                        .label(tr!("providers.update_all"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.store
                                 .update(cx, |store, _cx| store.update_providers(automatic.clone()));
@@ -82,7 +80,7 @@ impl SettingsPage {
                 .ghost_xs()
                 .loading(checking)
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                .tooltip(crate::tr!("providers.refresh"))
+                .tooltip(tr!("providers.refresh"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.store.update(cx, |store, _cx| {
                         store.refresh_provider_status();
@@ -99,8 +97,8 @@ impl SettingsPage {
         let updates = vec![self.bool_setting(
             ("provider-update-checks", "reset-provider-update-checks"),
             (
-                crate::tr!("settings.provider_updates.title"),
-                crate::tr!("settings.provider_updates.description"),
+                tr!("settings.provider_updates.title"),
+                tr!("settings.provider_updates.description"),
             ),
             (!update_checks_disabled, true),
             cx,
@@ -154,7 +152,7 @@ impl SettingsPage {
                         .gap_2()
                         .px(px(crate::material::CARD_INSET))
                         .child(crate::typography::secondary(
-                            crate::tr!(
+                            tr!(
                                 "providers.update_progress",
                                 provider = run
                                     .current
@@ -181,7 +179,7 @@ impl SettingsPage {
                         div()
                             .grow_min()
                             .text_secondary(compact, cx)
-                            .child(crate::tr!("providers.login_shell_unread", error = error)),
+                            .child(tr!("providers.login_shell_unread", error = error)),
                     ),
             );
         }
@@ -193,20 +191,13 @@ impl SettingsPage {
                         div()
                             .grow_min()
                             .text_secondary(compact, cx)
-                            .child(crate::tr!(
-                                "providers.tcode_update_unchecked",
-                                error = error
-                            )),
+                            .child(tr!("providers.tcode_update_unchecked", error = error)),
                     ),
             );
         }
         section = section.child(crate::material::group(cx).child(provider_rows));
         section.child(div().pt(crate::material::section_gap(cx)).child(
-            crate::settings_rows::settings_group(
-                crate::tr!("settings.updates_section"),
-                updates,
-                cx,
-            ),
+            crate::settings_rows::settings_group(tr!("settings.updates_section"), updates, cx),
         ))
     }
 }

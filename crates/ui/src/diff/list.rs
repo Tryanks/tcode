@@ -1,26 +1,18 @@
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
-use crate::widgets::TooltipTrigger as _;
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
 
-use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
 use crate::workspace_walk::relativize_to_workspace;
 use agent::FileChangeKind;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Window, canvas, div, list, prelude::FluentBuilder as _, px,
+    ClipboardItem, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollHandle, StyledText, canvas, list,
 };
-use gpui_base::{InteractiveElementExt as _, StyledExt as _, h_flex, v_flex};
+use gpui_base::{InteractiveElementExt as _, StyledExt as _};
 use tcode_core::session::ReviewSide;
 
 use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_columns};
@@ -451,7 +443,7 @@ pub(crate) trait DiffListHost: Sized + 'static {
             .text_body(false, cx)
             .font_medium()
             .fg(cx)
-            .child(crate::widgets::fade_text(path))
+            .child(fade_text(path))
             .into_any_element()
     }
     fn header_leading(&self, _file: usize, _cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -520,7 +512,7 @@ pub(crate) fn render_list<H: DiffListHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    crate::motion::CrossFade::binary(crate::ss!("{id}-layout"), split, window, cx)
+    crate::motion::CrossFade::binary(ss!("{id}-layout"), split, window, cx)
         .fill()
         .render_pair(
             window,
@@ -1139,7 +1131,7 @@ fn render_file_header<H: DiffListHost>(
                     .flex_none()
                     .text_secondary(false, cx)
                     .text_color(foreground)
-                    .child(crate::widgets::fade_text(label)),
+                    .child(fade_text(label)),
             )
         })
         .children(host.header_note(file_index, cx))
@@ -1175,15 +1167,13 @@ fn render_gap<H: DiffListHost>(
     match host.gap_state(file_index, expandable) {
         GapState::Expandable => {}
         GapState::Loading => {
-            let id = crate::ss!("diff-gap-loading-{file_index}-{}", new_lines.start);
+            let id = ss!("diff-gap-loading-{file_index}-{}", new_lines.start);
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
                     let shown = crate::motion::appear(id, true, window, cx).progress;
                     div()
                         .opacity(shown)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.files.loading_lines"
-                        )))
+                        .child(fade_text(tr!("pull_requests.files.loading_lines")))
                         .into_any_element()
                 }))
                 .into_any_element();
@@ -1194,7 +1184,7 @@ fn render_gap<H: DiffListHost>(
                 .child(
                     div()
                         .id(("diff-gap-fixed", file_index * 100_000 + start as usize))
-                        .child(crate::widgets::fade_text(label))
+                        .child(fade_text(label))
                         .when_some(reason, |this, reason| this.with_text_tooltip(reason)),
                 )
                 .into_any_element();

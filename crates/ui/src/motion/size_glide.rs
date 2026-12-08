@@ -1,11 +1,12 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, Element, ElementId, GlobalElementId,
-    InspectorElementId, IntoElement, LayoutId, Pixels, Size, Style, Window, relative, size,
+    AvailableSpace, Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId,
+    Size, Style, relative, size,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -1,7 +1,8 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use gpui::{AnyElement, IntoElement, ListState, Pixels, Point, Window, px};
+use gpui::{ListState, Point};
 
 use super::keyed::{flip_offset, prepaint_gliding};
 use super::wrap_prepaint;

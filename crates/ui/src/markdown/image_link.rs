@@ -1,15 +1,9 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::{App, Div, Entity, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui::Div;
 
-use crate::{
-    icon::Icon,
-    material::{Bar, bar_height},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::button::Button,
-};
+use crate::material::{Bar, bar_height};
 
 use super::{
     MarkdownState,
@@ -58,7 +52,7 @@ pub(super) fn badge(
         )
         .aria_label(label.clone())
         .tooltip(url.clone())
-        .child(crate::widgets::fade_box(label.clone()))
+        .child(fade_box(label.clone()))
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             let source = view.read(cx).opened_image_source(&url.to_string().into());

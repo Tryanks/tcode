@@ -1,26 +1,15 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
+use crate::ui_prelude::*;
 use agent::{BackgroundKind, BackgroundStop};
-use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Role, WeakEntity};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 use tcode_protocol::BackgroundTaskStatus;
 
 use super::ChatView;
-use crate::icon::{Icon, IconName};
-use crate::overlay::{ConfirmSpec, OverlayExt as _};
-use crate::sizing::Sizable as _;
+use crate::overlay::ConfirmSpec;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::TooltipTrigger as _;
 
@@ -71,7 +60,7 @@ impl Background {
     }
 
     pub(in crate::chat) fn summary(&self) -> SharedString {
-        crate::tr_s!(
+        tr_s!(
             "background.running",
             harness = self.harness.as_str(),
             count = self.running()
@@ -168,14 +157,14 @@ pub(in crate::chat) fn stop_all(
             cx,
             ConfirmSpec::new(
                 match names.len() {
-                    1 => crate::tr!("background.stop_confirm_title_one"),
-                    count => crate::tr!("background.stop_confirm_title", count = count),
+                    1 => tr!("background.stop_confirm_title_one"),
+                    count => tr!("background.stop_confirm_title", count = count),
                 },
-                crate::tr!(
+                tr!(
                     "background.stop_confirm_description",
                     names = names.join("\n")
                 ),
-                crate::tr!("background.stop_confirm"),
+                tr!("background.stop_confirm"),
                 move |_, cx| {
                     store.update(cx, |store, _| {
                         store.stop_background_task(session_id.clone(), None)
@@ -189,7 +178,7 @@ pub(in crate::chat) fn stop_all(
     let stop = Button::new_dbg("background-stop-all")
         .outline_xs()
         .text_secondary(false, cx)
-        .label(crate::tr!("background.stop_all"))
+        .label(tr!("background.stop_all"))
         .on_click({
             let ask = ask.clone();
             move |_, window, cx| ask(window, cx)
@@ -216,9 +205,9 @@ pub(in crate::chat) fn body(
     let rows = background
         .rows
         .iter()
-        .map(|row| (crate::ss!("{}-bg-{}", place.key, row.task.id), row.clone()));
+        .map(|row| (ss!("{}-bg-{}", place.key, row.task.id), row.clone()));
     let rows = crate::motion::keyed(
-        crate::ss!("{}-background-rows", place.key),
+        ss!("{}-background-rows", place.key),
         rows,
         window,
         cx,
@@ -232,7 +221,7 @@ pub(in crate::chat) fn body(
             .pt_1()
             .text_secondary(place.touch, cx)
             .muted_fg(cx)
-            .child(crate::tr!(
+            .child(tr!(
                 "background.no_stop",
                 harness = background.harness.as_str()
             ))
@@ -288,7 +277,7 @@ fn wake_when_unanswered(
         return;
     }
     let redraw = place.redraw.clone();
-    let id = crate::ss!("{}-bg-wake-{}-{since}", place.key, row.task.id);
+    let id = ss!("{}-bg-wake-{}-{since}", place.key, row.task.id);
     window.use_keyed_state(id, cx, move |window, cx| {
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor().timer(left).await;
@@ -304,7 +293,7 @@ pub(in crate::chat) fn wash(
     cx: &mut App,
 ) -> Option<gpui::Hsla> {
     let accent = cx.theme().accent;
-    crate::motion::shown_if(crate::ss!("{key}-wash"), highlighted, window, cx)
+    crate::motion::shown_if(ss!("{key}-wash"), highlighted, window, cx)
         .map(|shown| accent.opacity(shown.progress()))
 }
 
@@ -325,7 +314,7 @@ pub(in crate::chat) fn controls(
     let elapsed = (elapsed && standing != Standing::Ended).then(|| {
         let first_seen = !task.started_reported;
         let clock = crate::widgets::clock::Clock::since(
-            crate::ss!("{key}-elapsed"),
+            ss!("{key}-elapsed"),
             place.store.read(cx).host_moment_here(task.started_at),
             if first_seen {
                 |elapsed| {
@@ -337,19 +326,16 @@ pub(in crate::chat) fn controls(
         );
         let harness = background.harness.clone();
         div()
-            .id(crate::ss!("{key}-elapsed-wrap"))
+            .id(ss!("{key}-elapsed-wrap"))
             .flex_none()
             .whitespace_nowrap()
             .child(clock)
             .when(first_seen, |clock| {
-                clock.with_text_tooltip(crate::tr!(
-                    "background.first_seen",
-                    harness = harness.as_str()
-                ))
+                clock.with_text_tooltip(tr!("background.first_seen", harness = harness.as_str()))
             })
     });
     let state = crate::motion::cross_fade_part(
-        crate::ss!("{key}-state"),
+        ss!("{key}-state"),
         standing,
         window,
         cx,
@@ -362,11 +348,11 @@ pub(in crate::chat) fn controls(
                     .items_center()
                     .whitespace_nowrap()
                     .child(Spinner::new().xsmall().color(theme.muted_foreground))
-                    .child(crate::widgets::fade_text(crate::tr!("background.stopping")))
+                    .child(fade_text(tr!("background.stopping")))
                     .into_any_element(),
                 Standing::Ended => div()
                     .whitespace_nowrap()
-                    .child(crate::widgets::fade_text(crate::tr!("background.ended")))
+                    .child(fade_text(tr!("background.ended")))
                     .into_any_element(),
             }
         },
@@ -379,13 +365,13 @@ pub(in crate::chat) fn controls(
             let (store, session_id, task_id) =
                 (place.store.clone(), place.session_id.clone(), id.clone());
             let selector = format!("background-stop-{id}");
-            let button = Button::new(crate::ss!("{key}-stop"))
+            let button = Button::new(ss!("{key}-stop"))
                 .debug_selector(move || selector.clone())
                 .ghost_xs()
                 .touch(place.touch)
-                .tooltip(crate::tr!("background.stop_task"));
+                .tooltip(tr!("background.stop_task"));
             let button = if place.touch {
-                button.label(crate::tr!("background.stop"))
+                button.label(tr!("background.stop"))
             } else {
                 button.icon(IconName::Square)
             };
@@ -402,13 +388,13 @@ pub(in crate::chat) fn controls(
             place.session_id.clone(),
             background.harness.clone(),
         );
-        Button::new(crate::ss!("{key}-force"))
+        Button::new(ss!("{key}-force"))
             .dbg("background-force-terminate")
             .danger()
             .xsmall()
             .touch(place.touch)
-            .label(crate::tr!("background.force_terminate"))
-            .tooltip(crate::tr!(
+            .label(tr!("background.force_terminate"))
+            .tooltip(tr!(
                 "background.unanswered_detail",
                 harness = harness.as_str()
             ))
@@ -488,13 +474,13 @@ fn row(
                 } else {
                     cx.theme().foreground
                 })
-                .child(crate::widgets::fade_text(SharedString::from(name.clone()))),
+                .child(fade_text(SharedString::from(name.clone()))),
         )
         .child(controls);
     let item = task.item_id.clone();
     let place = place.clone();
     let selector = id.clone();
-    crate::material::accessible_clickable(v_flex(), crate::ss!("{key}-row"), Role::Button, name, cx)
+    crate::material::accessible_clickable(v_flex(), ss!("{key}-row"), Role::Button, name, cx)
         .debug_selector(move || format!("background-row-{selector}"))
         .relative()
         .full_min()

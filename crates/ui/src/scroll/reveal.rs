@@ -10,8 +10,9 @@
 //! does not, so a field in one stayed wherever the keyboard covered it. The
 //! areas here answer it for the handle they scroll. Remove this once a
 //! scrolling `Div` does.
+use crate::ui_prelude::*;
 
-use gpui::{Bounds, ElementId, Pixels, point};
+use gpui::{Bounds, point};
 use gpui_base::ScrollbarHandle;
 
 pub(super) fn reveals<H: ScrollbarHandle + Clone + 'static>(

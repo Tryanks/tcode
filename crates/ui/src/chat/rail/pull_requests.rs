@@ -1,18 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 
-use gpui::{
-    AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Hsla, Role};
 use tcode_core::pull_request::{
     PullRequestBadgeState, PullRequestKey, PullRequestState, ThreadPullRequestLink,
 };
 
 use super::RailView;
-use crate::icon::IconName;
-use crate::sizing::{Sizable as _, Size};
-use crate::typography::TextRole as _;
+use crate::sizing::Size;
 use crate::widgets::tooltip::TooltipTrigger as _;
 
 fn links<'a>(rail: &RailView, cx: &'a App) -> impl Iterator<Item = &'a ThreadPullRequestLink> {
@@ -136,7 +130,7 @@ fn row(
         cx,
     );
     let watch = crate::motion::shown(
-        crate::ss!("rail-pr-watch-{id}"),
+        ss!("rail-pr-watch-{id}"),
         line.watched.then_some(line.key.number),
         window,
         cx,
@@ -145,11 +139,11 @@ fn row(
         let number = shown.value;
         shown.fold_across(
             div()
-                .id(crate::ss!("rail-pr-watch-{id}-tip"))
+                .id(ss!("rail-pr-watch-{id}-tip"))
                 .pl_1()
                 .muted_fg(cx)
                 .child(crate::icon::Icon::new(IconName::Eye).xsmall())
-                .with_text_tooltip(crate::tr!("background.keeps_watch", number = number))
+                .with_text_tooltip(tr!("background.keeps_watch", number = number))
                 .into_any_element(),
         )
     });
@@ -162,7 +156,7 @@ fn row(
             line.review
                 .map(|review| crate::pull_requests::review_appearance(review, cx).2),
         )
-        .map(|key| crate::tr_s!(key))
+        .map(|key| tr_s!(key))
         .collect::<Vec<_>>()
         .join(" · ");
     let radius = crate::material::radius_card(cx);
@@ -171,7 +165,7 @@ fn row(
     let selector = id.clone();
     crate::material::accessible_clickable(
         h_flex(),
-        crate::ss!("rail-pr-{id}"),
+        ss!("rail-pr-{id}"),
         Role::Button,
         format!("{number} {title} · {detail}"),
         cx,
@@ -188,7 +182,7 @@ fn row(
     .text_body(false, cx)
     .child(crate::material::row_hover(radius, cx))
     .child(div().flex_none().muted_fg(cx).child(number))
-    .child(crate::widgets::fade_flex(title))
+    .child(fade_flex(title))
     .child(state)
     .children(checks)
     .children(review)
@@ -223,17 +217,17 @@ fn glyph(
     cx: &mut App,
 ) -> AnyElement {
     div()
-        .id(crate::ss!("{id}-tip"))
+        .id(ss!("{id}-tip"))
         .pl_1()
         .child(crate::motion::status_icon_sized(
-            crate::ss!("{id}-icon"),
+            ss!("{id}-icon"),
             icon,
             color,
             Size::XSmall,
             window,
             cx,
         ))
-        .with_text_tooltip(crate::tr!(word))
+        .with_text_tooltip(tr!(word))
         .into_any_element()
 }
 

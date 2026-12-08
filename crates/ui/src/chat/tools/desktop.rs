@@ -1,12 +1,8 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -14,9 +10,6 @@ use super::outline::{self, Node};
 use super::window::{Argument, Chip, Header, Verb, section};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const SERVER: &[&str] = &["tcode_computer_use"];
 
@@ -271,7 +264,7 @@ impl Condition {
             parts.push(reference.clone());
         }
         if self.until.as_deref() == Some("absent") {
-            parts.push(crate::tr_s!("tools.until_absent"));
+            parts.push(tr_s!("tools.until_absent"));
         }
         parts.join(" ")
     }
@@ -371,11 +364,11 @@ impl Desktop<'_> {
                     ),
                 };
                 let steps = (act.actions.len() > 1)
-                    .then(|| Chip::Count(crate::tr_s!("tools.steps", count = act.actions.len())));
+                    .then(|| Chip::Count(tr_s!("tools.steps", count = act.actions.len())));
                 let didnt = report
                     .as_ref()
                     .filter(|report| report.get("outcome").and_then(Value::as_str) == Some("didnt"))
-                    .map(|_| Chip::Warning(crate::tr_s!("tools.outcome.didnt")));
+                    .map(|_| Chip::Warning(tr_s!("tools.outcome.didnt")));
                 Header::new(IconName::Monitor, verb)
                     .argument(Argument::plain(argument))
                     .chip(steps)
@@ -386,7 +379,7 @@ impl Desktop<'_> {
                     .filter(|(report, _)| {
                         report.get("status").and_then(Value::as_str) == Some("timeout")
                     })
-                    .map(|_| Chip::Warning(crate::tr_s!("tools.timed_out")));
+                    .map(|_| Chip::Warning(tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition.describe()))
                     .chip(timed_out)
@@ -429,16 +422,10 @@ impl Desktop<'_> {
             let message = result.and_then(|step| step.get("message")?.as_str());
             let skipped = result.is_none() && stopped_at.is_some_and(|stop| number > stop);
             let (label, color) = match (outcome, skipped) {
-                (Some("worked"), _) => (Some(crate::tr!("tools.outcome.worked")), theme.success),
-                (Some("didnt"), _) => (Some(crate::tr!("tools.outcome.didnt")), theme.danger),
-                (Some(_), _) => (
-                    Some(crate::tr!("tools.outcome.unknown")),
-                    theme.muted_foreground,
-                ),
-                (None, true) => (
-                    Some(crate::tr!("tools.outcome.not_run")),
-                    theme.muted_foreground,
-                ),
+                (Some("worked"), _) => (Some(tr!("tools.outcome.worked")), theme.success),
+                (Some("didnt"), _) => (Some(tr!("tools.outcome.didnt")), theme.danger),
+                (Some(_), _) => (Some(tr!("tools.outcome.unknown")), theme.muted_foreground),
+                (None, true) => (Some(tr!("tools.outcome.not_run")), theme.muted_foreground),
                 (None, false) => (None, theme.muted_foreground),
             };
             let status = if result.is_some() {
@@ -474,23 +461,18 @@ impl Desktop<'_> {
                                 } else {
                                     theme.foreground
                                 })
-                                .child(crate::widgets::fade_text(action.verb().text(status))),
+                                .child(fade_text(action.verb().text(status))),
                         )
                         .when(!target.is_empty(), |row| {
                             row.child(
                                 div()
                                     .clip_min()
                                     .text_color(theme.foreground.opacity(0.85))
-                                    .child(crate::widgets::fade_text(target)),
+                                    .child(fade_text(target)),
                             )
                         })
                         .when_some(label, |row, label| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(color)
-                                    .child(crate::widgets::fade_text(label)),
-                            )
+                            row.child(div().flex_none().text_color(color).child(fade_text(label)))
                         }),
                 )
                 .when_some(
@@ -501,7 +483,7 @@ impl Desktop<'_> {
                                 .pl(px(24.))
                                 .min_w_0()
                                 .text_color(theme.muted_foreground)
-                                .child(crate::widgets::fade_text(message.to_owned())),
+                                .child(fade_text(message.to_owned())),
                         )
                     },
                 )
@@ -513,10 +495,10 @@ impl Desktop<'_> {
                 .and_then(|report| report.get("expect")?.as_str())
                 .unwrap_or_default();
             let (label, color) = match status {
-                "verified" => (crate::tr!("tools.expect.verified"), theme.success),
-                "preexisting" => (crate::tr!("tools.expect.preexisting"), theme.success),
-                "failed" => (crate::tr!("tools.expect.failed"), theme.danger),
-                _ => (crate::tr!("tools.expect.pending"), theme.muted_foreground),
+                "verified" => (tr!("tools.expect.verified"), theme.success),
+                "preexisting" => (tr!("tools.expect.preexisting"), theme.success),
+                "failed" => (tr!("tools.expect.failed"), theme.danger),
+                _ => (tr!("tools.expect.pending"), theme.muted_foreground),
             };
             h_flex()
                 .full_min()
@@ -526,19 +508,14 @@ impl Desktop<'_> {
                     div()
                         .flex_none()
                         .text_color(theme.muted_foreground)
-                        .child(crate::widgets::fade_text(crate::tr!("tools.expect.label"))),
+                        .child(fade_text(tr!("tools.expect.label"))),
                 )
-                .child(crate::widgets::fade_box(condition.describe()))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(color)
-                        .child(crate::widgets::fade_text(label)),
-                )
+                .child(fade_box(condition.describe()))
+                .child(div().flex_none().text_color(color).child(fade_text(label)))
                 .into_any_element()
         });
         section(
-            &crate::tr!("tools.steps_caption"),
+            &tr!("tools.steps_caption"),
             v_flex()
                 .full_min()
                 .gap_1()
@@ -576,7 +553,7 @@ impl ToolView for Desktop<'_> {
         }
         let (text, control) = super::full_output(call, ctx);
         let tree = |nodes: &[Node], count: String, ctx: &mut ToolCtx<'_, '_>| {
-            outline::section_of(call, nodes, &crate::tr!("tools.ui_tree"), count, ctx)
+            outline::section_of(call, nodes, &tr!("tools.ui_tree"), count, ctx)
         };
         let raw = |structured: bool, ctx: &mut ToolCtx<'_, '_>| {
             let raw = text.trim();
@@ -586,7 +563,7 @@ impl ToolView for Desktop<'_> {
                 Some(super::raw_section(call.entry, raw, ctx))
             } else {
                 let body = bounded_text(call.entry, "output", raw, true, Bound::HEAD, ctx);
-                Some(section(&crate::tr!("tools.output"), body, ctx.app()).into_any_element())
+                Some(section(&tr!("tools.output"), body, ctx.app()).into_any_element())
             }
         };
         let sections: Vec<AnyElement> = match &self.tool {
@@ -596,7 +573,7 @@ impl ToolView for Desktop<'_> {
                 let list = outline::section_of(
                     call,
                     &nodes,
-                    &crate::tr!("tools.windows_caption"),
+                    &tr!("tools.windows_caption"),
                     super::counted("tools.windows", n),
                     ctx,
                 );
@@ -644,8 +621,7 @@ impl ToolView for Desktop<'_> {
             Tool::ReadText(_) => match text.split_once("\n---\n") {
                 Some((_, page)) => {
                     let body = bounded_text(call.entry, "page", page, true, Bound::HEAD, ctx);
-                    let page =
-                        section(&crate::tr!("tools.output"), body, ctx.app()).into_any_element();
+                    let page = section(&tr!("tools.output"), body, ctx.app()).into_any_element();
                     std::iter::once(page).chain(raw(true, ctx)).collect()
                 }
                 None => raw(false, ctx).into_iter().collect(),

@@ -1,10 +1,10 @@
+use crate::ui_prelude::*;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, ContentMask, ElementId, GlobalElementId,
-    InspectorElementId, LayoutId, Pixels, SharedString, Window, point, px, size,
+    AvailableSpace, Bounds, ContentMask, GlobalElementId, InspectorElementId, LayoutId, point, size,
 };
 
 pub(super) const MIN_BODY: Pixels = px(72.);

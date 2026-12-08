@@ -1,9 +1,7 @@
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    App, Entity, Global, SharedString, SystemNotification, SystemNotificationResponse, WeakEntity,
-    Window,
-};
+use gpui::{Global, SystemNotification, SystemNotificationResponse, WeakEntity};
 
 use crate::device::DevicePreferences;
 use crate::store::WorkspaceStore;
@@ -56,7 +54,7 @@ impl Notices {
         let notification = SystemNotification {
             tag: tag.clone(),
             title: meta.title.clone().into(),
-            body: crate::tr_s!("attention.waiting", harness = read.harness_name_of(meta)).into(),
+            body: tr_s!("attention.waiting", harness = read.harness_name_of(meta)).into(),
             actions: Vec::new(),
         };
         if !cx.has_global::<Self>() {

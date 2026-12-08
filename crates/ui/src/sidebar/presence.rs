@@ -1,10 +1,11 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
-use gpui::{App, ListState, Window, px};
+use gpui::ListState;
 
 use crate::motion::list_rows::{Around, ListRows};
 

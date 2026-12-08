@@ -1,9 +1,4 @@
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Subscription, Task};
 use tcode_core::{
     pull_request::{
         PullRequestReviewDraft, PullRequestReviewDraftComment, PullRequestReviewDraftEdit,
@@ -17,18 +12,11 @@ use tcode_protocol::{
 
 use super::compose::{EditorSpec, LineAnchor, Sheet, Slot, Write};
 use super::detail::PullRequestView;
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    icon::{Icon, IconName},
-    markdown::MarkdownView,
-    material,
-    overlay::Notification,
-    widgets::{
-        Popover,
-        button::Button,
-        choice::{Choice, ChoiceGroup},
-        input::{InputEvent, Textarea, TextareaState},
-    },
+    markdown::MarkdownView, material, overlay::Notification, widgets::Popover,
+    widgets::choice::Choice, widgets::choice::ChoiceGroup, widgets::input::InputEvent,
+    widgets::input::Textarea, widgets::input::TextareaState,
 };
 crate::tr_scope!("pull_requests.");
 
@@ -290,7 +278,7 @@ impl PullRequestView {
             line = comment.end_line
         );
         material::card(cx)
-            .id(crate::ss!("pr-pending-{id}"))
+            .id(ss!("pr-pending-{id}"))
             .role(gpui::Role::Group)
             .aria_label(label)
             .min_w_full()
@@ -318,7 +306,7 @@ impl PullRequestView {
                         cx.theme().info,
                         cx,
                     ))
-                    .child(crate::widgets::fade_text(lines_label(
+                    .child(fade_text(lines_label(
                         comment.start_line,
                         comment.end_line,
                         comment.side,
@@ -327,7 +315,7 @@ impl PullRequestView {
                     .when(!editing, |head| {
                         head.child(
                             super::detail::icon_action(
-                                crate::ss!("pr-pending-edit-{id}"),
+                                ss!("pr-pending-edit-{id}"),
                                 IconName::Pencil,
                                 t!("review.edit_pending"),
                             )
@@ -347,7 +335,7 @@ impl PullRequestView {
                     })
                     .child(
                         super::detail::icon_action(
-                            crate::ss!("pr-pending-remove-{id}"),
+                            ss!("pr-pending-remove-{id}"),
                             IconName::Trash,
                             t!("review.remove_pending"),
                         )
@@ -434,7 +422,7 @@ impl PullRequestView {
         let id = comment.id;
         let removed = comment.clone();
         let row = material::card_header_row(cx)
-            .id(crate::ss!("pr-off-diff-pending-{id}"))
+            .id(ss!("pr-off-diff-pending-{id}"))
             .text_secondary(false, cx)
             .fg(cx)
             .child(material::semantic_chip(
@@ -454,11 +442,11 @@ impl PullRequestView {
                 div()
                     .flex_none()
                     .text_color(cx.theme().warning)
-                    .child(crate::widgets::fade_text(t!("review.line_changed"))),
+                    .child(fade_text(t!("review.line_changed"))),
             )
             .child(
                 super::detail::icon_action(
-                    crate::ss!("pr-pending-copy-{id}"),
+                    ss!("pr-pending-copy-{id}"),
                     IconName::Copy,
                     t!("conversation.copy_text"),
                 )
@@ -472,7 +460,7 @@ impl PullRequestView {
         })
         .child(
             super::detail::icon_action(
-                crate::ss!("pr-pending-off-remove-{id}"),
+                ss!("pr-pending-off-remove-{id}"),
                 IconName::Trash,
                 t!("review.remove_pending"),
             )
@@ -536,7 +524,7 @@ impl PullRequestView {
             .as_ref()
             .map(|(_, key)| key.number)
             .unwrap_or_default();
-        let id = |part: &str| crate::ss!("pr-review-bar-{number}-{part}");
+        let id = |part: &str| ss!("pr-review-bar-{number}-{part}");
         let draft = self.draft(cx);
         let shown = draft.as_ref().map(|draft| {
             let count = draft.comments.len();
@@ -577,7 +565,7 @@ impl PullRequestView {
                         .items_center()
                         .text_color(cx.theme().warning)
                         .child(Icon::new(IconName::TriangleAlert))
-                        .child(crate::widgets::fade_text(t!("review.head_changed"))),
+                        .child(fade_text(t!("review.head_changed"))),
                 ),
             )
         })
@@ -903,7 +891,7 @@ impl PullRequestView {
                     ),
                 };
                 let view = view.clone();
-                Choice::new(crate::ss!("pr-verdict-{id}"), crate::tr_s!(label))
+                Choice::new(ss!("pr-verdict-{id}"), tr_s!(label))
                     .selected(verdict == segment)
                     .disabled(!verdicts.contains(&segment))
                     .on_select(move |_, cx| {
@@ -934,15 +922,14 @@ impl PullRequestView {
         let host_name = view.read(cx).host_name(cx);
         let noun = view.read(cx).noun(cx);
         let stale_notice = stale.map(|(old, new)| {
-            let move_view = view.clone();
             let mut actions = vec![
                 Button::new("pr-review-move")
                     .outline_xs()
                     .loading(moving)
                     .label(t!("review.move_to_head"))
-                    .on_click(move |_, window, cx| {
-                        move_view.update(cx, |view, cx| view.move_to_head(window, cx))
-                    })
+                    .on_click(
+                        update_win_cb!(view => |view, window, cx| view.move_to_head(window, cx)),
+                    )
                     .into_any_element(),
             ];
             if let Some(url) = url.clone() {
@@ -963,7 +950,6 @@ impl PullRequestView {
             )
         });
         let uncertain_notice = uncertain.then(|| {
-            let refresh_view = view.clone();
             notice(
                 None,
                 ts!("review.uncertain_notice"),
@@ -971,9 +957,9 @@ impl PullRequestView {
                     Button::new("pr-review-refresh")
                         .ghost_xs()
                         .label(t!("review.refresh"))
-                        .on_click(move |_, window, cx| {
-                            refresh_view.update(cx, |view, cx| view.refresh(window, cx))
-                        })
+                        .on_click(
+                            update_win_cb!(view => |view, window, cx| view.refresh(window, cx)),
+                        )
                         .into_any_element(),
                 ],
                 cx,
@@ -991,7 +977,7 @@ impl PullRequestView {
             .font_family(cx.theme().font_family.clone())
             .when(!compact, |sheet| {
                 sheet.child(crate::typography::title(
-                    crate::widgets::fade_text(t!("review.sheet_title", number = number.clone())),
+                    fade_text(t!("review.sheet_title", number = number.clone())),
                     cx,
                 ))
             })
@@ -1003,7 +989,7 @@ impl PullRequestView {
                         .gap_2()
                         .items_center()
                         .text_secondary(compact, cx)
-                        .child(crate::widgets::fade_text(if comments == 1 {
+                        .child(fade_text(if comments == 1 {
                             ts!("review.pending_count_one")
                         } else {
                             ts!("review.pending_count", count = comments)
@@ -1034,7 +1020,7 @@ impl PullRequestView {
                     .choices(segments),
             )
             .child(crate::typography::secondary(
-                crate::tr!(caption, host_name = host_name.clone(), pr = noun.pr.clone()),
+                tr!(caption, host_name = host_name.clone(), pr = noun.pr.clone()),
                 compact,
                 cx,
             ))
@@ -1092,10 +1078,7 @@ impl PullRequestView {
                 .items_center()
                 .text_secondary(self.compact(cx), cx)
                 .child(Icon::new(IconName::MessageSquare))
-                .child(crate::widgets::fade_text(t!(
-                    "review.pending_line",
-                    count = count
-                )))
+                .child(fade_text(t!("review.pending_line", count = count)))
                 .child(
                     Button::new("pr-review-line-finish")
                         .ghost_xs()
@@ -1124,14 +1107,9 @@ pub(super) fn off_diff_row_fields<E: gpui::ParentElement>(
             .max_w(px(220.))
             .overflow_hidden()
             .font_family(cx.theme().mono_font_family.clone())
-            .child(crate::widgets::fade_text(path_line)),
+            .child(fade_text(path_line)),
     )
-    .child(
-        div()
-            .grow_clip()
-            .muted_fg(cx)
-            .child(crate::widgets::fade_text(excerpt)),
-    )
+    .child(div().grow_clip().muted_fg(cx).child(fade_text(excerpt)))
 }
 
 fn offered_verdicts(request_changes: bool) -> impl Iterator<Item = PullRequestReviewVerdict> {

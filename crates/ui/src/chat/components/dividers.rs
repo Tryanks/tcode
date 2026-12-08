@@ -1,12 +1,7 @@
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use gpui::{
-    AnyElement, App, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled, div, prelude::FluentBuilder as _,
-};
-use gpui_base::h_flex;
+use crate::ui_prelude::*;
+use gpui::Hsla;
 
+crate::tr_scope!("rewind.");
 fn divider(id: SharedString, label: String, tint: Hsla, cx: &App) -> AnyElement {
     divider_in(id, label, tint, None, None, cx)
 }
@@ -19,7 +14,7 @@ fn divider_in(
     motion: Option<&crate::motion::owned::Owned>,
     cx: &App,
 ) -> AnyElement {
-    let label_id = crate::ss!("{id}-label");
+    let label_id = ss!("{id}-label");
     let motion = motion.cloned();
     let label = crate::motion::Sampled::new(move |window, cx| {
         let build = |label: &String, _: &mut gpui::Window, _: &mut App| {
@@ -69,20 +64,20 @@ pub(crate) fn context_compacted_divider(
     cx: &App,
 ) -> AnyElement {
     let label = if compaction.in_progress {
-        crate::tr_s!("chat.context_compacting")
+        tr_s!("chat.context_compacting")
     } else {
         let auto = compaction.trigger.as_deref() == Some("auto");
         let label = match (auto, compaction.pre_tokens) {
-            (true, Some(tokens)) => crate::tr!(
+            (true, Some(tokens)) => tr!(
                 "chat.context_compacted_auto_from",
                 tokens = crate::context_meter::format_tokens(Some(tokens))
             ),
-            (true, None) => crate::tr!("chat.context_compacted_auto"),
-            (false, Some(tokens)) => crate::tr!(
+            (true, None) => tr!("chat.context_compacted_auto"),
+            (false, Some(tokens)) => tr!(
                 "chat.context_compacted_from",
                 tokens = crate::context_meter::format_tokens(Some(tokens))
             ),
-            (false, None) => crate::tr!("chat.context_compacted"),
+            (false, None) => tr!("chat.context_compacted"),
         }
         .into_owned();
         match compaction.trigger.as_deref() {
@@ -93,7 +88,7 @@ pub(crate) fn context_compacted_divider(
         }
     };
     divider_in(
-        crate::ss!("context-compacted-{id}"),
+        ss!("context-compacted-{id}"),
         label,
         cx.theme().muted_foreground,
         Some(IconName::Minimize2),
@@ -109,8 +104,8 @@ pub(crate) fn session_moved_divider(
     cx: &App,
 ) -> AnyElement {
     divider_in(
-        crate::ss!("moved-{id}"),
-        crate::tr_s!(
+        ss!("moved-{id}"),
+        tr_s!(
             "chat.session_moved",
             from = from.to_string_lossy(),
             to = to.to_string_lossy()
@@ -124,8 +119,8 @@ pub(crate) fn session_moved_divider(
 
 pub(crate) fn thread_moved_divider(id: &str, from: &str, cx: &App) -> AnyElement {
     divider_in(
-        crate::ss!("thread-moved-{id}"),
-        crate::tr_s!("machines.moved_in.from", machine = from),
+        ss!("thread-moved-{id}"),
+        tr_s!("machines.moved_in.from", machine = from),
         cx.theme().muted_foreground,
         Some(IconName::ArrowRightLeft),
         None,
@@ -145,11 +140,11 @@ pub(crate) fn worktree_divider(
             unreachable!("a worktree Tcode made ready stays out of the flow")
         }
         (WorktreeRequest::Create { name, .. }, WorktreeAnswer::Refused { error }) => (
-            crate::tr!("chat.worktree_create_refused", name = name, error = error),
+            tr!("chat.worktree_create_refused", name = name, error = error),
             true,
         ),
         (WorktreeRequest::Remove { path }, WorktreeAnswer::Refused { error }) => (
-            crate::tr!(
+            tr!(
                 "chat.worktree_remove_refused",
                 path = path.to_string_lossy(),
                 error = error
@@ -157,45 +152,40 @@ pub(crate) fn worktree_divider(
             true,
         ),
         (WorktreeRequest::Remove { path }, _) => (
-            crate::tr!("chat.worktree_removed", path = path.to_string_lossy()),
+            tr!("chat.worktree_removed", path = path.to_string_lossy()),
             false,
         ),
         (WorktreeRequest::Create { name, .. }, WorktreeAnswer::Removed) => {
-            (crate::tr!("chat.worktree_removed", path = name), false)
+            (tr!("chat.worktree_removed", path = name), false)
         }
     };
     let label = label.into_owned();
     if refused {
         super::notices::alert_line(format!("worktree-{id}"), label, cx)
     } else {
-        divider(
-            crate::ss!("worktree-{id}"),
-            label,
-            cx.theme().muted_foreground,
-            cx,
-        )
+        divider(ss!("worktree-{id}"), label, cx.theme().muted_foreground, cx)
     }
 }
 
 pub(crate) fn rewind_reason(failure: &agent::RewindFailure, harness: &str) -> String {
     use agent::RewindFailureReason as Reason;
     let reason = match failure.reason {
-        Reason::TurnRunning => crate::tr!("rewind.reason.turn_running"),
-        Reason::Busy => crate::tr!("rewind.reason.busy", harness = harness),
-        Reason::TargetNotFound => crate::tr!("rewind.reason.target_not_found"),
-        Reason::ConversationChanged => crate::tr!("rewind.reason.conversation_changed"),
-        Reason::CannotCutHere => crate::tr!("rewind.reason.cannot_cut_here"),
-        Reason::NothingToRestore => crate::tr!("rewind.reason.nothing_to_restore"),
-        Reason::Conflicts => crate::tr!("rewind.reason.conflicts"),
-        Reason::UsageLimited => crate::tr!("rewind.reason.usage_limited"),
-        Reason::Expired => crate::tr!("rewind.reason.expired"),
-        Reason::SaveFailed => crate::tr!("rewind.reason.save_failed", harness = harness),
-        Reason::Unsupported => crate::tr!("rewind.reason.unsupported"),
-        Reason::ProcessGone => crate::tr!("rewind.reason.process_gone", harness = harness),
-        Reason::Other => crate::tr!("rewind.reason.other", harness = harness),
+        Reason::TurnRunning => t!("reason.turn_running"),
+        Reason::Busy => t!("reason.busy", harness = harness),
+        Reason::TargetNotFound => t!("reason.target_not_found"),
+        Reason::ConversationChanged => t!("reason.conversation_changed"),
+        Reason::CannotCutHere => t!("reason.cannot_cut_here"),
+        Reason::NothingToRestore => t!("reason.nothing_to_restore"),
+        Reason::Conflicts => t!("reason.conflicts"),
+        Reason::UsageLimited => t!("reason.usage_limited"),
+        Reason::Expired => t!("reason.expired"),
+        Reason::SaveFailed => t!("reason.save_failed", harness = harness),
+        Reason::Unsupported => t!("reason.unsupported"),
+        Reason::ProcessGone => t!("reason.process_gone", harness = harness),
+        Reason::Other => t!("reason.other", harness = harness),
     };
     match failure.detail.as_deref() {
-        Some(detail) => crate::tr!("rewind.reason_detail", reason = reason, detail = detail),
+        Some(detail) => t!("reason_detail", reason = reason, detail = detail),
         None => reason,
     }
     .into_owned()
@@ -203,22 +193,22 @@ pub(crate) fn rewind_reason(failure: &agent::RewindFailure, harness: &str) -> St
 
 pub(crate) fn rewound_label(rewound: &tcode_core::session::Rewound, harness: &str) -> String {
     let mut label = if !rewound.mode.includes_conversation() {
-        crate::tr_s!("rewind.divider.files")
+        ts!("divider.files")
     } else if rewound.later_history == agent::LaterHistory::Branch {
-        crate::tr_s!("rewind.divider.branch")
+        ts!("divider.branch")
     } else if rewound.removed.is_empty() {
-        crate::tr_s!("rewind.divider.conversation")
+        ts!("divider.conversation")
     } else if rewound.removed_turns == 1 {
-        crate::tr_s!("rewind.divider.turns_one")
+        ts!("divider.turns_one")
     } else {
-        crate::tr_s!("rewind.divider.turns", count = rewound.removed_turns.max(1))
+        ts!("divider.turns", count = rewound.removed_turns.max(1))
     };
     if let Some(incomplete) = &rewound.incomplete {
         let reason = rewind_reason(&incomplete.failure, harness);
         label = if rewound.mode.includes_conversation() {
-            crate::tr!("rewind.incomplete.files", reason = reason)
+            t!("incomplete.files", reason = reason)
         } else {
-            crate::tr!("rewind.incomplete.conversation", reason = reason)
+            t!("incomplete.conversation", reason = reason)
         }
         .into_owned();
     }

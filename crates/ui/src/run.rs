@@ -1,10 +1,9 @@
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{
-    AnyWindowHandle, App, AppContext as _, Entity, Render, SharedString, Window, WindowOptions,
-};
+use gpui::{AnyWindowHandle, WindowOptions};
 use tcode_client::host::ClientHost;
 use tcode_core::settings::ThemeMode;
 
@@ -57,7 +56,7 @@ impl Default for ShellOptions {
     fn default() -> Self {
         Self {
             window: WindowOptions::default(),
-            title: crate::tr!("app.name").into(),
+            title: tr!("app.name").into(),
             #[cfg(not(any(target_vendor = "apple", target_os = "windows")))]
             fonts: vec![Cow::Borrowed(crate::assets::DM_SANS)],
             #[cfg(any(target_vendor = "apple", target_os = "windows"))]

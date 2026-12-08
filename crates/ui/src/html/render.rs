@@ -1,15 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
 
 use gpui::{
-    AbsoluteLength, AlignItems, AnyElement, App, AvailableSpace, DefiniteLength, HighlightStyle,
-    Hsla, InteractiveElement as _, IntoElement as _, Length, ObjectFit, Overflow,
-    ParentElement as _, Position, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
-    StyledImage as _, TextAlign, UnderlineStyle, Window, div, img, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px, relative, size,
+    AbsoluteLength, AlignItems, AvailableSpace, DefiniteLength, HighlightStyle, Hsla, Length,
+    ObjectFit, Overflow, Position, StrikethroughStyle, StyledImage as _, TextAlign, UnderlineStyle,
+    img, linear_color_stop, linear_gradient, relative, size,
 };
-use gpui_base::{h_flex, v_flex};
 
 use super::dom::{Document, ElementData, MAX_DEPTH, MAX_NODES, NodeId, NodeKind};
 use super::style::{
@@ -19,9 +16,7 @@ use super::style::{
 use super::svg::{MediaSlots, RasterKey, RasterState};
 use super::text::{PageText, TextSink};
 use super::{Computed, HtmlState, PictureOf};
-use crate::scroll::ScrollableElement as _;
-use crate::theme::{ActiveTheme as _, Theme};
-use crate::typography::TextRole as _;
+use crate::theme::Theme;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::progress::Progress;
 use crate::widgets::tooltip::TooltipTrigger as _;
@@ -102,17 +97,17 @@ fn left_out_notes(state: &HtmlState, computed: &Computed, cx: &App) -> Vec<AnyEl
         (
             state.doc.left_out,
             "html-left-out-nodes",
-            crate::tr!("html.left_out_nodes", count = MAX_NODES),
+            tr!("html.left_out_nodes", count = MAX_NODES),
         ),
         (
             state.doc.flattened,
             "html-left-out-depth",
-            crate::tr!("html.left_out_depth", count = MAX_DEPTH),
+            tr!("html.left_out_depth", count = MAX_DEPTH),
         ),
         (
             state.sheet.left_out || computed.left_out,
             "html-left-out-styles",
-            crate::tr!("html.left_out_styles"),
+            tr!("html.left_out_styles"),
         ),
     ];
     notes
@@ -1813,7 +1808,7 @@ fn render_svg_element(
     let (content, natural) = match ctx.computed.picture(node_id)? {
         PictureOf::Svg { content, natural } => (*content, *natural),
         PictureOf::SvgTooLong => {
-            return Some(picture_failed(&crate::tr!("html.svg_too_long"), cx));
+            return Some(picture_failed(&tr!("html.svg_too_long"), cx));
         }
         PictureOf::DataImage { .. } => return None,
     };
@@ -1834,7 +1829,7 @@ fn render_svg_element(
             ctx.frame.used.insert(held);
             let label = match el.attr("aria-label") {
                 Some(label) => label.to_owned(),
-                None => crate::tr_s!("html.drawing"),
+                None => tr_s!("html.drawing"),
             };
             render_raster_box(node_id, &pic, style, label, ctx)
         }
@@ -1892,7 +1887,7 @@ fn render_img_element(
         Some((_, RasterState::Ready(pic))) => {
             let label = match alt {
                 Some(alt) => alt.to_owned(),
-                None => crate::tr_s!("html.image"),
+                None => tr_s!("html.image"),
             };
             render_raster_box(node_id, &pic, style, label, ctx)
         }

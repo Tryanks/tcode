@@ -161,7 +161,7 @@ impl Composer {
                     match metadata {
                         Ok(metadata) => composer.admit_file(path, name, metadata, window, cx),
                         Err(error) => window.notify_error(
-                            crate::tr!("attach.read_failed", name = name, error = error),
+                            tr!("attach.read_failed", name = name, error = error),
                             cx,
                         ),
                     }
@@ -198,7 +198,7 @@ impl Composer {
                 cx.notify();
             }
         } else if metadata.is_dir() {
-            window.notify_error(crate::tr!("attach.directory_remote", name = name), cx);
+            window.notify_error(tr!("attach.directory_remote", name = name), cx);
         } else {
             self.admit_upload(name, FileSource::Path(path), metadata.len(), window, cx);
         }
@@ -226,7 +226,7 @@ impl Composer {
     ) {
         if size > MAX_UPLOAD_BYTES {
             window.notify_error(
-                crate::tr!(
+                tr!(
                     "attach.file_too_large",
                     name = name,
                     limit = format_size(MAX_UPLOAD_BYTES)
@@ -241,7 +241,7 @@ impl Composer {
         match transfer_verdict(link, size, limit) {
             TransferVerdict::Send => self.start_new_upload(name, source, size, cx),
             TransferVerdict::Reject => window.notify_error(
-                crate::tr!(
+                tr!(
                     "attach.relay_rejected",
                     name = name,
                     size = format_size(size),
@@ -481,11 +481,11 @@ impl Composer {
                     self.add_picked_file(file, window, cx);
                 }
                 tcode_client::host::DroppedEntry::Directory { name } => {
-                    window.notify_error(crate::tr!("attach.directory_remote", name = name), cx);
+                    window.notify_error(tr!("attach.directory_remote", name = name), cx);
                 }
                 tcode_client::host::DroppedEntry::TooLarge { name } => {
                     window.notify_error(
-                        crate::tr!(
+                        tr!(
                             "attach.file_too_large",
                             name = name,
                             limit = format_size(MAX_UPLOAD_BYTES)
@@ -494,10 +494,7 @@ impl Composer {
                     );
                 }
                 tcode_client::host::DroppedEntry::Unreadable { name, error } => {
-                    window.notify_error(
-                        crate::tr!("attach.read_failed", name = name, error = error),
-                        cx,
-                    );
+                    window.notify_error(tr!("attach.read_failed", name = name, error = error), cx);
                 }
             }
         }
@@ -515,7 +512,7 @@ impl Composer {
                     }
                 }
                 Err(error) => window.notify_error(
-                    crate::tr!(
+                    tr!(
                         "attach.pick_failed",
                         error = crate::i18n::device_failure(&error)
                     ),
@@ -540,7 +537,7 @@ impl Composer {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        window.notify_error(crate::tr!("attach.files_failed", error = error), cx);
+                        window.notify_error(tr!("attach.files_failed", error = error), cx);
                     });
                     return;
                 }
@@ -584,12 +581,12 @@ impl Composer {
                     .map_or(0, |(_, size)| sent.saturating_mul(100) / size);
                 (
                     Some(format!("{percent}%")),
-                    crate::tr_s!("attach.uploading", name = file.name),
+                    tr_s!("attach.uploading", name = file.name),
                 )
             }
             FileState::Failed { error } => (
-                Some(crate::tr_s!("attach.upload_failed")),
-                crate::tr_s!(
+                Some(tr_s!("attach.upload_failed")),
+                tr_s!(
                     "attach.upload_failed_detail",
                     name = file.name,
                     error = error
@@ -619,7 +616,7 @@ impl Composer {
                     .max_w(px(220.))
                     .overflow_hidden()
                     .text_meta_mono(self.compact, cx)
-                    .child(crate::widgets::fade_text(file.name.clone())),
+                    .child(fade_text(file.name.clone())),
             );
         if let Some(folder) = folder {
             chip = chip.child(
@@ -627,7 +624,7 @@ impl Composer {
                     .clip_min()
                     .text_meta_mono(self.compact, cx)
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(folder)),
+                    .child(fade_text(folder)),
             );
         }
         if let Some(status) = status {
@@ -636,7 +633,7 @@ impl Composer {
                     .flex_none()
                     .text_meta_mono(self.compact, cx)
                     .when(failed, |status| status.text_color(cx.theme().danger))
-                    .child(crate::widgets::fade_text(status)),
+                    .child(fade_text(status)),
             );
         }
         if failed {
@@ -645,14 +642,14 @@ impl Composer {
                     .ghost_xs()
                     .debug_selector(move || format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
-                    .aria_label(crate::tr!("attach.retry"))
+                    .aria_label(tr!("attach.retry"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.retry_upload(index, cx);
                     })),
             );
         }
-        let remove = crate::tr_s!("attach.remove_file");
+        let remove = tr_s!("attach.remove_file");
         chip.child(
             Button::new(id("file-x"))
                 .ghost_xs()

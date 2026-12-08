@@ -1,9 +1,10 @@
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
-    InspectorElementId, LayoutId, Pixels, SharedString, StyledText, TextLayout, Window,
+    Bounds, CursorStyle, Element, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior,
+    InspectorElementId, LayoutId, StyledText, TextLayout,
 };
 
 use crate::markdown::nodes::TextPosition;

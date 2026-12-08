@@ -3,10 +3,8 @@ use super::{
     selection::RunOrigin,
     state::MarkdownState,
 };
-use gpui::{
-    AnyElement, App, Entity, GlyphId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Styled as _, div, px,
-};
+use crate::ui_prelude::*;
+use gpui::{GlyphId, Hsla};
 use latex_rust::{BoxContent, Dim, MathBox};
 use std::sync::{Arc, Mutex};
 

@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 
-use gpui::{Along as _, App, Axis, ElementId, Pixels, Size, Window};
+use gpui::{Along as _, Axis, Size};
 use gpui_base::dock::{NodeId, PaneNode, PaneRef, PaneTree, PanelId};
 
 #[derive(Default)]

@@ -1,17 +1,11 @@
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::panic::Location;
 use std::time::Duration;
 
-use crate::{
-    icon::{Icon, IconName},
-    sizing::{Sizable, Size},
-};
-use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, GlobalElementId, Hsla, IntoElement,
-    ParentElement as _, Render, RenderOnce, Styled as _, Transformation, Window, div, percentage,
-    prelude::FluentBuilder as _,
-};
+use crate::sizing::{Sizable, Size};
+use gpui::{GlobalElementId, Hsla, RenderOnce, Transformation, percentage};
 use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
 
 #[derive(IntoElement)]

@@ -1,14 +1,9 @@
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
-use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    list, px,
-};
-use gpui_base::{Avatar, AvatarFallback, AvatarImage, StyledExt as _, h_flex, v_flex};
+use gpui::list;
+use gpui_base::{Avatar, AvatarFallback, AvatarImage, StyledExt as _};
 use tcode_core::{pull_request::PullRequestState, session::ReviewSide};
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult, PullRequestCapabilities, PullRequestComment,
@@ -18,18 +13,12 @@ use tcode_protocol::{
 
 use super::compose::{EditorSpec, Sheet, Slot, Write};
 use super::detail::{PullRequestView, Replies, Tab, ago_rfc3339, reason};
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    icon::{Icon, IconName},
-    markdown::{ImageResolver, MarkdownState, MarkdownView},
-    material,
-    store::{MediaState, pull_request_media, pull_request_media_state},
-    widgets::{
-        Popover,
-        button::Button,
-        menu::{CopyText, DropdownMenu as _, OpenUrl},
-        tooltip::Tooltip,
-    },
+    markdown::ImageResolver, markdown::MarkdownState, markdown::MarkdownView, material,
+    store::MediaState, store::pull_request_media, store::pull_request_media_state,
+    widgets::Popover, widgets::menu::CopyText, widgets::menu::DropdownMenu as _,
+    widgets::menu::OpenUrl, widgets::tooltip::Tooltip,
 };
 crate::tr_scope!("pull_requests.");
 
@@ -106,7 +95,7 @@ fn reply_field(cx: &App) -> gpui::Div {
         .bg(cx.theme().background)
         .text_body(false, cx)
         .muted_fg(cx)
-        .child(crate::widgets::fade_text(t!("compose.reply_row")))
+        .child(fade_text(t!("compose.reply_row")))
 }
 
 fn fade_on_edit(
@@ -117,7 +106,7 @@ fn fade_on_edit(
     if editor.is_none() && text.is_none() {
         return None;
     }
-    let id = crate::ss!("pr-comment-editing-{comment}");
+    let id = ss!("pr-comment-editing-{comment}");
     let editing = editor.is_some();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
@@ -369,7 +358,7 @@ impl PullRequestView {
                     }),
                     None => self.open_editor(
                         slot.clone(),
-                        crate::tr!(if thread.is_some() {
+                        tr!(if thread.is_some() {
                             "pull_requests.compose.reply_placeholder"
                         } else {
                             "pull_requests.compose.comment_placeholder"
@@ -665,7 +654,7 @@ impl PullRequestView {
         let add_reaction =
             (writable && self.can_react(comment) && self.shown_reactions(comment).is_empty())
                 .then(|| self.reaction_popover(comment, true, cx));
-        let head = crate::ss!("pr-comment-head-{}", comment.id);
+        let head = ss!("pr-comment-head-{}", comment.id);
         let hover = self
             .page()
             .map(|page| page.conversation_view.hover.on_hover(head.clone()));
@@ -676,16 +665,11 @@ impl PullRequestView {
             .items_center()
             .text_secondary(self.compact(cx), cx)
             .child(avatar)
-            .child(
-                div()
-                    .font_medium()
-                    .fg(cx)
-                    .child(crate::widgets::fade_text(login)),
-            )
+            .child(div().font_medium().fg(cx).child(fade_text(login)))
             .children(action)
             .child(
                 div()
-                    .id(crate::ss!("pr-ago-{}", comment.id))
+                    .id(ss!("pr-ago-{}", comment.id))
                     .text_color(muted)
                     .children(
                         ago_rfc3339(&comment.created_at, self.store.read(cx).host_now_secs(cx))
@@ -703,19 +687,19 @@ impl PullRequestView {
                     }),
             )
             .when(comment.edited_at.is_some(), |head| {
-                head.child(div().child(crate::widgets::fade_text(t!("conversation.edited"))))
+                head.child(div().child(fade_text(t!("conversation.edited"))))
             })
             .spacer()
             .children(add_reaction)
             .child({
                 let host_name = self.host_name(cx);
-                Button::new(crate::ss!("pr-comment-menu-{}", comment.id))
+                Button::new(ss!("pr-comment-menu-{}", comment.id))
                     .ghost_xs()
                     .compact()
                     .icon(IconName::Ellipsis)
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &writes {
-                            menu = menu.menu(crate::tr_s!(label), action.clone());
+                            menu = menu.menu(tr_s!(label), action.clone());
                         }
                         if !writes.is_empty() {
                             menu = menu.separator();
@@ -791,7 +775,7 @@ impl PullRequestView {
         let view = cx.entity();
         let open_id = id.clone();
         let reveal = head && !compact && !crate::window_seam::is_mobile(cx);
-        let chip_id = crate::ss!("pr-reaction-add-{id}-{head}");
+        let chip_id = ss!("pr-reaction-add-{id}-{head}");
         let chip = reaction_chip(chip_id.clone(), ts!("reactions.add"), false, cx)
             .icon(IconName::Sticker)
             .tooltip(t!("reactions.add"))
@@ -801,8 +785,8 @@ impl PullRequestView {
         let hover = reveal
             .then(|| self.page().map(|page| page.conversation_view.hover.clone()))
             .flatten();
-        let head_key = crate::ss!("pr-comment-head-{id}");
-        let popover = Popover::new(crate::ss!("pr-reactions-{id}-{head}"))
+        let head_key = ss!("pr-comment-head-{id}");
+        let popover = Popover::new(ss!("pr-reactions-{id}-{head}"))
             .open(self.sheet_open(&sheet))
             .on_open_change({
                 let view = view.clone();
@@ -830,7 +814,7 @@ impl PullRequestView {
         let shared = self
             .page()
             .map(|page| page.conversation_view.shared.clone());
-        let travel_key = crate::ss!("pr-reaction-add-{id}");
+        let travel_key = ss!("pr-reaction-add-{id}");
         let popover = popover
             .content(move |_, _, cx| {
                 h_flex()
@@ -839,19 +823,19 @@ impl PullRequestView {
                     .children(PullRequestReactionContent::ALL.into_iter().map(|content| {
                         let reacted = own.contains(&content);
                         let (view, id) = (view.clone(), id.clone());
-                        Button::new(crate::ss!("pr-reaction-{id}-{content:?}"))
+                        Button::new(ss!("pr-reaction-{id}-{content:?}"))
                             .ghost()
                             .chip()
                             .touch(compact)
                             .selected(reacted)
-                            .aria_label(crate::tr!(reaction_name(content)))
+                            .aria_label(tr!(reaction_name(content)))
                             .aria_toggled(if reacted {
                                 gpui::Toggled::True
                             } else {
                                 gpui::Toggled::False
                             })
                             .text_token(&cx.theme().tokens.typography.md)
-                            .child(crate::widgets::fade_text(reaction_emoji(content)))
+                            .child(fade_text(reaction_emoji(content)))
                             .on_click(move |_, window, cx| {
                                 view.update(cx, |view, cx| {
                                     view.react(id.clone(), content, !reacted, window, cx)
@@ -883,7 +867,7 @@ impl PullRequestView {
         let mut add = interactive.then(|| self.reaction_popover(comment, false, cx));
         let mut chips: Vec<(SharedString, Option<PullRequestReaction>)> = shown
             .into_iter()
-            .map(|reaction| (crate::ss!("{:?}", reaction.content), Some(reaction)))
+            .map(|reaction| (ss!("{:?}", reaction.content), Some(reaction)))
             .collect();
         if add.is_some() {
             chips.push(("add".into(), None));
@@ -893,7 +877,7 @@ impl PullRequestView {
         Some(
             crate::motion::Sampled::new(move |window, cx| {
                 let chips = crate::motion::keyed_across(
-                    crate::ss!("pr-reactions-row-{comment_id}"),
+                    ss!("pr-reactions-row-{comment_id}"),
                     chips,
                     window,
                     cx,
@@ -927,11 +911,11 @@ impl PullRequestView {
         let own = reaction.viewer_reacted;
         let label = ts!(
             "reactions.chip_label",
-            name = crate::tr!(reaction_name(reaction.content)).into_owned(),
+            name = tr!(reaction_name(reaction.content)).into_owned(),
             count = reaction.count
         );
         let chip = reaction_chip(
-            crate::ss!("pr-reaction-chip-{}-{:?}", comment_id, reaction.content),
+            ss!("pr-reaction-chip-{}-{:?}", comment_id, reaction.content),
             label,
             own,
             cx,
@@ -941,9 +925,9 @@ impl PullRequestView {
         } else {
             gpui::Toggled::False
         })
-        .child(crate::widgets::fade_text(reaction_emoji(reaction.content)))
+        .child(fade_text(reaction_emoji(reaction.content)))
         .child({
-            let id = crate::ss!("pr-reaction-count-{}-{:?}", comment_id, reaction.content);
+            let id = ss!("pr-reaction-count-{}-{:?}", comment_id, reaction.content);
             let count = reaction.count.to_string();
             crate::motion::sampled_cross_fade(id, count, |count, _, _| div().child(count.clone()))
         });
@@ -992,7 +976,7 @@ impl PullRequestView {
                 .when(long, |body| {
                     body.child(
                         div().pt_1().child(
-                            Button::new(crate::ss!("pr-comment-more-{id}"))
+                            Button::new(ss!("pr-comment-more-{id}"))
                                 .ghost_xs()
                                 .label(if expanded {
                                     t!("conversation.show_less")
@@ -1045,14 +1029,14 @@ impl PullRequestView {
                 .items_center()
                 .text_color(color)
                 .child(Icon::new(icon))
-                .child(crate::widgets::fade_text(crate::tr!(label)))
+                .child(fade_text(tr!(label)))
                 .into_any_element()
         });
         let action = verdict.or_else(|| {
             Some(
                 div()
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(crate::tr!(
+                    .child(fade_text(tr!(
                         if description {
                             "pull_requests.conversation.opened"
                         } else {
@@ -1186,8 +1170,8 @@ impl PullRequestView {
         let thread_for_files = thread.clone();
         let current = thread.anchor.is_some() && !thread.outdated;
         let chip = |label: &'static str, shown: bool, cx: &App| {
-            let chip = material::semantic_chip(crate::tr!(label), cx.theme().secondary, muted, cx);
-            let id = crate::ss!("pr-thread-{}-{inline}-{label}", thread.id);
+            let chip = material::semantic_chip(tr!(label), cx.theme().secondary, muted, cx);
+            let id = ss!("pr-thread-{}-{inline}-{label}", thread.id);
             crate::motion::sampled_fade_if(id, shown, |_, _| chip)
         };
         let head = material::card_header_row(cx)
@@ -1195,15 +1179,17 @@ impl PullRequestView {
             .font_family(cx.theme().font_family.clone())
             .when(!inline, |head| {
                 head.child(Icon::new(IconName::File)).child(
-                    div().clip_min().text_meta_mono(compact, cx).fg(cx).child(
-                        crate::widgets::fade_text(match thread.anchor.as_ref() {
+                    div()
+                        .clip_min()
+                        .text_meta_mono(compact, cx)
+                        .fg(cx)
+                        .child(fade_text(match thread.anchor.as_ref() {
                             Some(anchor) if anchor.start_line != anchor.end_line => {
                                 format!("{}:{}–{}", thread.path, anchor.start_line, anchor.end_line)
                             }
                             Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
                             None => thread.path.clone(),
-                        }),
-                    ),
+                        })),
                 )
             })
             .when(inline, |head| {
@@ -1219,7 +1205,7 @@ impl PullRequestView {
                 thread.resolved,
                 cx,
             ))
-            .child(crate::widgets::fade_text(crate::tr!(
+            .child(fade_text(tr!(
                 if count == 1 {
                     "pull_requests.conversation.comment_count_one"
                 } else {
@@ -1231,7 +1217,7 @@ impl PullRequestView {
             .when(inline, |head| {
                 let id = id.clone();
                 head.child(
-                    Button::new(crate::ss!("pr-thread-show-{}", thread.id))
+                    Button::new(ss!("pr-thread-show-{}", thread.id))
                         .ghost_xs()
                         .label(t!("files.show_in_conversation"))
                         .on_click(cx.listener(move |this, _, _, cx| this.show_thread(&id, cx))),
@@ -1239,7 +1225,7 @@ impl PullRequestView {
             })
             .when(!inline && current, |head| {
                 head.child(
-                    Button::new(crate::ss!("pr-thread-files-{}", thread.id))
+                    Button::new(ss!("pr-thread-files-{}", thread.id))
                         .ghost_xs()
                         .label(t!("conversation.view_in_files"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1247,7 +1233,7 @@ impl PullRequestView {
                         })),
                 )
             });
-        let head_id = crate::ss!("pr-thread-head-{}-{inline}", thread.id);
+        let head_id = ss!("pr-thread-head-{}-{inline}", thread.id);
         let head = if thread.resolved {
             let id = id.clone();
             material::accessible_clickable(
@@ -1273,7 +1259,7 @@ impl PullRequestView {
             .relative()
             .font_family(cx.theme().font_family.clone())
             .child({
-                let rail_id = crate::ss!("pr-thread-rail-{}-{inline}", thread.id);
+                let rail_id = ss!("pr-thread-rail-{}-{inline}", thread.id);
                 crate::motion::Sampled::new(move |window, cx| {
                     let rail = crate::motion::step(rail_id, rail, window, cx);
                     div()
@@ -1364,11 +1350,11 @@ impl PullRequestView {
             + replies.map_or(0, |replies| replies.comments.len() as u64);
         if after.is_some() {
             let remaining = thread.total_comments.saturating_sub(read);
-            let failed_id = crate::ss!("pr-thread-replies-failed-{}", thread.id);
+            let failed_id = ss!("pr-thread-replies-failed-{}", thread.id);
             let thread = thread.clone();
             card = card.child(
                 div().px(px(material::CARD_INSET)).child(
-                    Button::new(crate::ss!("pr-thread-more-{}", thread.id))
+                    Button::new(ss!("pr-thread-more-{}", thread.id))
                         .ghost_xs()
                         .disabled(loading)
                         .label(if loading {
@@ -1489,7 +1475,7 @@ impl PullRequestView {
                 let reply = match editor {
                     Some(editor) => editor,
                     None => reply_field(cx)
-                        .id(crate::ss!("pr-reply-row-{}", thread.id))
+                        .id(ss!("pr-reply-row-{}", thread.id))
                         .cursor_text()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open_editor(
@@ -1506,7 +1492,7 @@ impl PullRequestView {
                         }))
                         .into_any_element(),
                 };
-                let id = crate::ss!("pr-reply-editing-{}", thread.id);
+                let id = ss!("pr-reply-editing-{}", thread.id);
                 let mut reply = Some(reply);
                 crate::motion::Sampled::new(move |window, cx| {
                     crate::motion::cross_fade(id, editing, window, cx, |shown, _, cx| {
@@ -1546,7 +1532,7 @@ impl PullRequestView {
         let resolved = thread.resolved;
         let id = thread.id.clone();
         let busy = self.busy(&format!("resolve {id}"));
-        Button::new(crate::ss!("pr-thread-resolve-{id}"))
+        Button::new(ss!("pr-thread-resolve-{id}"))
             .ghost_xs()
             .loading(busy)
             .icon(if resolved {
@@ -1554,7 +1540,7 @@ impl PullRequestView {
             } else {
                 IconName::Check
             })
-            .label(crate::tr!(if resolved {
+            .label(tr!(if resolved {
                 "pull_requests.compose.unresolve"
             } else {
                 "pull_requests.compose.resolve"
@@ -1729,7 +1715,7 @@ impl PullRequestView {
                     .items_center()
                     .text_secondary(self.compact(cx), cx)
                     .child(Icon::new(icon))
-                    .child(crate::widgets::fade_text(label))
+                    .child(fade_text(label))
                     .into_any_element()
             }
         };
@@ -1874,7 +1860,7 @@ impl PullRequestView {
 
 fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyElement> {
     let (loading, stand_in) = stand_in?;
-    let id = crate::ss!("pr-media-{url}");
+    let id = ss!("pr-media-{url}");
     Some(
         crate::motion::Sampled::new(move |window, cx| {
             let mut stand_in = Some(stand_in);
@@ -1912,7 +1898,7 @@ fn media_stand_in(
     let title = title.as_str();
     let muted = cx.theme().muted_foreground;
     let open = |label: SharedString, url: String| {
-        Button::new(crate::ss!("pr-media-open-{url}"))
+        Button::new(ss!("pr-media-open-{url}"))
             .ghost_xs()
             .icon(IconName::ExternalLink)
             .label(label)
@@ -1925,7 +1911,7 @@ fn media_stand_in(
             .items_center()
             .text_secondary(false, cx)
             .child(Icon::new(IconName::ImageOff))
-            .child(crate::widgets::fade_flex(if title.trim().is_empty() {
+            .child(fade_flex(if title.trim().is_empty() {
                 text
             } else {
                 format!("{text} · {title}")
@@ -1972,7 +1958,7 @@ fn media_stand_in(
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned)
                     .unwrap_or_else(|| {
-                        crate::tr_s!(if audio {
+                        tr_s!(if audio {
                             "pull_requests.media.audio"
                         } else {
                             "pull_requests.media.video"
@@ -1996,9 +1982,9 @@ fn media_stand_in(
                         })
                         .text_color(muted),
                     )
-                    .child(crate::widgets::fade_flex(name))
+                    .child(fade_flex(name))
                     .child(
-                        Button::new(crate::ss!("pr-media-external-{url}"))
+                        Button::new(ss!("pr-media-external-{url}"))
                             .outline()
                             .xsmall()
                             .icon(IconName::ExternalLink)
@@ -2036,10 +2022,10 @@ pub(super) fn avatar_image(
                 .text_size(px(size * 0.5))
                 .font_medium()
                 .muted_fg(cx)
-                .child(crate::widgets::fade_text(initial)),
+                .child(fade_text(initial)),
         );
     let image = source.map(|source| {
-        let id = crate::ss!("pr-avatar-{login}-{size}");
+        let id = ss!("pr-avatar-{login}-{size}");
         crate::motion::Sampled::new(move |window, cx| {
             let arrived = crate::motion::image_arrival(
                 crate::motion::Clock::Element,

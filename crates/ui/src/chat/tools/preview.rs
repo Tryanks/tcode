@@ -1,7 +1,7 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::ItemStatus;
-use gpui::AnyElement;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -9,7 +9,6 @@ use super::outline;
 use super::window::{Argument, Chip, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
 
 const SERVERS: &[&str] = &["tcode_preview"];
 
@@ -212,7 +211,7 @@ impl ToolView for Preview<'_> {
                 let timed_out = page
                     .as_ref()
                     .filter(|page| page.get("matched").and_then(Value::as_bool) == Some(false))
-                    .map(|_| Chip::Warning(crate::tr_s!("tools.timed_out")));
+                    .map(|_| Chip::Warning(tr_s!("tools.timed_out")));
                 Header::new(IconName::Hourglass, Verb("wait_for"))
                     .argument(Argument::plain(condition))
                     .chip(timed_out)
@@ -255,7 +254,7 @@ impl ToolView for Preview<'_> {
                 let elements = outline::section_of(
                     call,
                     &nodes,
-                    &crate::tr!("tools.page_elements"),
+                    &tr!("tools.page_elements"),
                     super::counted("tools.elements", nodes.len()),
                     ctx,
                 );

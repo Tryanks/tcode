@@ -1,15 +1,6 @@
-use crate::widgets::TooltipTrigger as _;
-use crate::{
-    icon::{Icon, IconName},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::tabs::{Glide, item_key, label_color, segment, segment_list, segmented_track},
-};
-use gpui::{
-    App, Axis, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce,
-    SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use crate::ui_prelude::*;
+use crate::widgets::tabs::{Glide, item_key, label_color, segment, segment_list, segmented_track};
+use gpui::{Axis, RenderOnce, StyleRefinement};
 use gpui_base::{Radio, RadioGroup, StyledExt as _};
 use std::rc::Rc;
 
@@ -148,7 +139,7 @@ fn render_choice(
     );
     let focus = crate::motion::focus_ring::handle(&id, window, cx);
     let accessible: SharedString = if recommended {
-        crate::tr_s!("choice.recommended_option", label = label.clone()).into()
+        tr_s!("choice.recommended_option", label = label.clone()).into()
     } else {
         label.clone()
     };
@@ -178,7 +169,7 @@ fn render_choice(
         .child(div().flex_none().child(super::fade_text(label)))
         .when(recommended, |this| {
             this.child(Icon::new(IconName::Star).flex_none())
-                .with_text_tooltip(crate::tr!("choice.recommended"))
+                .with_text_tooltip(tr!("choice.recommended"))
         });
     let mut radio = glide.measure(key, segment(radio, hover_fill, compact, cx));
     let corners = radio.style().corner_radii.clone();

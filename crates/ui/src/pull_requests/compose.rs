@@ -1,10 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Subscription, Task, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Subscription, Task};
 use tcode_core::pull_request::{PullRequestReviewDraft, PullRequestReviewDraftEdit};
 use tcode_protocol::{
     Command, CommandResponse, ProtocolError, PullRequestAction, PullRequestActionResult,
@@ -12,14 +8,10 @@ use tcode_protocol::{
 };
 
 use super::detail::PullRequestView;
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    material,
-    overlay::Notification,
-    widgets::{
-        button::Button,
-        input::{InputEvent, InputState, Textarea, TextareaState},
-    },
+    material, overlay::Notification, widgets::input::InputEvent, widgets::input::InputState,
+    widgets::input::Textarea, widgets::input::TextareaState,
 };
 crate::tr_scope!("pull_requests.");
 
@@ -130,7 +122,7 @@ pub(super) fn rejection_reason(rejection: &PullRequestRejection, host_name: &str
                 PullRequestRejection::Failed => "pull_requests.result.reason_failed",
                 _ => "pull_requests.result.reason_invalid",
             };
-            crate::tr!(key, host_name = host_name)
+            tr!(key, host_name = host_name)
         }
     }
     .into_owned()
@@ -151,7 +143,7 @@ pub(super) fn uncertain_toast(
 ) -> Notification {
     Notification::warning(uncertain_body(host_name)).title(ts!(
         "result.uncertain",
-        action = crate::tr!(action_key).into_owned(),
+        action = tr!(action_key).into_owned(),
         number = number
     ))
 }
@@ -201,7 +193,7 @@ fn toast(
                 Write::Labels => "pull_requests.result.labels_failed",
                 Write::Reviewers => "pull_requests.result.reviewers_failed",
             };
-            Notification::error(crate::tr!(key, reason = reason))
+            Notification::error(tr!(key, reason = reason))
         }
         PullRequestActionResult::Partial {
             applied,
@@ -230,7 +222,7 @@ fn toast(
                 names = crate::i18n::join_list(unapplied),
                 reason = reason
             ))
-            .title(crate::tr_s!(
+            .title(tr_s!(
                 if write == Write::Reviewers {
                     "pull_requests.result.reviewers_partial"
                 } else {
@@ -402,12 +394,7 @@ impl PullRequestView {
         let host_name = super::host_name(self.store.read(cx), &key.host);
         if let Some(note) = toast(write, result, key.number, &host_name) {
             window.push_notification(
-                note.id1::<PullRequestWrite>(crate::ss!(
-                    "{}/{}#{}",
-                    key.host,
-                    key.repository,
-                    key.number
-                )),
+                note.id1::<PullRequestWrite>(ss!("{}/{}#{}", key.host, key.repository, key.number)),
                 cx,
             );
         }
@@ -749,8 +736,6 @@ impl PullRequestView {
         });
         let input = editor.input.clone();
         let notice = editor.notice.clone();
-        let (cancel_view, cancel_slot) = (view.clone(), slot.clone());
-        let (submit_view, submit_slot) = (view.clone(), slot.clone());
         let (escape_view, escape_slot) = (view.clone(), slot.clone());
         let cancellable = spec.cancel;
         let compact = this.compact(cx);
@@ -769,7 +754,7 @@ impl PullRequestView {
                     div()
                         .text_secondary(compact, cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(context))
+                        .child(fade_text(context))
                 }))
                 .child(
                     Textarea::new(&input)
@@ -794,28 +779,24 @@ impl PullRequestView {
                         .gap_2()
                         .when(spec.cancel, |row| {
                             row.child(
-                                Button::new(crate::ss!("pr-editor-cancel-{slot:?}"))
+                                Button::new(ss!("pr-editor-cancel-{slot:?}"))
                                     .ghost_sm()
                                     .disabled(submitting)
                                     .label(t!("compose.cancel"))
-                                    .on_click(move |_, _, cx| {
-                                        cancel_view.update(cx, |view, cx| {
-                                            view.close_editor(&cancel_slot, cx)
-                                        })
-                                    }),
+                                    .on_click(update_cb!(view, slot => |view, cx| {
+                                        view.close_editor(&slot, cx)
+                                    })),
                             )
                         })
                         .child(
-                            Button::new(crate::ss!("pr-editor-submit-{slot:?}"))
+                            Button::new(ss!("pr-editor-submit-{slot:?}"))
                                 .primary_sm()
                                 .loading(submitting)
                                 .disabled(blank || waiting)
                                 .label(spec.submit)
-                                .on_click(move |_, window, cx| {
-                                    submit_view.update(cx, |view, cx| {
-                                        view.submit_editor(submit_slot.clone(), window, cx)
-                                    })
-                                }),
+                                .on_click(update_win_cb!(view, slot => |view, window, cx| {
+                                    view.submit_editor(slot.clone(), window, cx)
+                                })),
                         ),
                 )
                 .into_any_element(),
@@ -858,7 +839,7 @@ impl PullRequestView {
         let read_only = self.read_only(cx);
         let close_view = view.clone();
         let open_slot = slot.clone();
-        crate::widgets::Popover::new(crate::ss!("pr-editor-sheet-{slot:?}"))
+        crate::widgets::Popover::new(ss!("pr-editor-sheet-{slot:?}"))
             .bottom_sheet(sheet_title)
             .open(open)
             .on_open_change(move |open, _, cx| {
@@ -867,7 +848,7 @@ impl PullRequestView {
                 }
             })
             .trigger(
-                Button::new(crate::ss!("pr-editor-row-{slot:?}"))
+                Button::new(ss!("pr-editor-row-{slot:?}"))
                     .outline()
                     .w_full()
                     .with_size(px(material::TOUCH_TARGET))

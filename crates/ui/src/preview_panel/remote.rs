@@ -1,9 +1,10 @@
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use gpui::{Context, Entity, Task};
+use gpui::Task;
 use gpui_webview::WebView;
 use objc2::{
     DefinedClass as _, MainThreadOnly, define_class, msg_send,

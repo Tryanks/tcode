@@ -1,21 +1,11 @@
 use super::{HostEditor, mark, slug};
-use crate::dsl::DbgExt as _;
+use crate::ui_prelude::*;
 use crate::{
-    overlay::{DialogActions, OverlayExt as _},
-    store::WorkspaceStore,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{
-        button::Button,
-        input::{Input, InputEvent, InputState},
-    },
+    overlay::DialogActions, store::WorkspaceStore, widgets::input::Input,
+    widgets::input::InputEvent, widgets::input::InputState,
 };
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
+use gpui::Subscription;
+use gpui_base::{Radio, RadioGroup};
 use tcode_core::pull_request::{HostKind, HostRefusal};
 
 fn prefill(kind: HostKind) -> &'static str {
@@ -47,18 +37,18 @@ impl AddHost {
                 self.error = Some(
                     match refusal {
                         HostRefusal::Blank if organizations => {
-                            crate::tr!("source_control.error_blank_organization")
+                            tr!("source_control.error_blank_organization")
                         }
                         HostRefusal::Invalid if organizations => {
-                            crate::tr!("source_control.error_invalid_organization")
+                            tr!("source_control.error_invalid_organization")
                         }
-                        HostRefusal::Blank => crate::tr!("source_control.error_blank"),
-                        HostRefusal::Invalid => crate::tr!("source_control.error_invalid"),
+                        HostRefusal::Blank => tr!("source_control.error_blank"),
+                        HostRefusal::Invalid => tr!("source_control.error_invalid"),
                         HostRefusal::PortOrPath => {
-                            crate::tr!("source_control.error_port_path", kind = name)
+                            tr!("source_control.error_port_path", kind = name)
                         }
-                        HostRefusal::Path => crate::tr!("source_control.error_path", kind = name),
-                        HostRefusal::Fixed => crate::tr!(
+                        HostRefusal::Path => tr!("source_control.error_path", kind = name),
+                        HostRefusal::Fixed => tr!(
                             "source_control.error_fixed",
                             kind = name,
                             host = self.kind.public_host()
@@ -70,7 +60,7 @@ impl AddHost {
             }
         };
         if self.listed.contains(&host) {
-            self.error = Some(crate::tr_s!("source_control.error_exists", host = &host));
+            self.error = Some(tr_s!("source_control.error_exists", host = &host));
             return cx.notify();
         }
         let kind = self.kind;
@@ -92,7 +82,7 @@ impl AddHost {
         self.error = None;
         self.input.update(cx, |input, cx| {
             input.set_placeholder(
-                crate::tr_s!(&format!("source_control.host_placeholder_{}", slug(kind))),
+                tr_s!(&format!("source_control.host_placeholder_{}", slug(kind))),
                 window,
                 cx,
             );
@@ -107,7 +97,7 @@ impl AddHost {
     fn tile(&self, index: usize, kind: HostKind, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let checked = kind == self.kind;
-        let id = crate::ss!("source-control-kind-{}", slug(kind));
+        let id = ss!("source-control-kind-{}", slug(kind));
         let selector = id.to_string();
         Radio::new(id)
             .debug_selector(move || selector)
@@ -135,10 +125,10 @@ impl AddHost {
                     .items_center()
                     .text_body(false, cx)
                     .child(mark(kind).flex_none())
-                    .child(crate::widgets::fade_text(kind.terms().name)),
+                    .child(fade_text(kind.terms().name)),
             )
             .child(crate::typography::secondary(
-                crate::tr!(&format!("source_control.cover_{}", slug(kind))),
+                tr!(&format!("source_control.cover_{}", slug(kind))),
                 false,
                 cx,
             ))
@@ -161,15 +151,14 @@ impl Render for AddHost {
             .enumerate()
             .map(|(index, kind)| self.tile(index, kind, cx))
             .collect();
-        let label =
-            |text: SharedString| crate::typography::caption(crate::widgets::fade_text(text), cx);
+        let label = |text: SharedString| crate::typography::caption(fade_text(text), cx);
         div().w_full().child(
             v_flex()
                 .gap_2()
-                .child(label(crate::tr!("source_control.kind_label").into()))
+                .child(label(tr!("source_control.kind_label").into()))
                 .child(
                     RadioGroup::new("source-control-kinds")
-                        .aria_label(crate::tr!("source_control.kind_label"))
+                        .aria_label(tr!("source_control.kind_label"))
                         .grid()
                         .grid_cols(if compact { 2 } else { 3 })
                         .gap_2()
@@ -178,9 +167,9 @@ impl Render for AddHost {
                 .child(
                     div().pt_1().child(label(
                         if kind.organizations() {
-                            crate::tr!("source_control.organization_label")
+                            tr!("source_control.organization_label")
                         } else {
-                            crate::tr!("source_control.host_label")
+                            tr!("source_control.host_label")
                         }
                         .into_owned()
                         .into(),
@@ -197,7 +186,7 @@ impl Render for AddHost {
                         .flex()
                         .flex_wrap()
                         .children(
-                            crate::tr!(&format!("source_control.note_{}", slug(kind)))
+                            tr!(&format!("source_control.note_{}", slug(kind)))
                                 .split_inclusive([' ', '。'])
                                 .map(|word| {
                                     div()
@@ -230,7 +219,7 @@ pub(super) fn open(
     let add = cx.new(|cx| {
         let kind = HostKind::Github;
         let input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!(&format!(
+            InputState::new(window, cx).placeholder(tr!(&format!(
                 "source_control.host_placeholder_{}",
                 slug(kind)
             )))
@@ -266,26 +255,24 @@ pub(super) fn open(
                 .footer(HostEditor::footer(&editor, cx));
         }
         let confirm = add.clone();
-        dialog
-            .title(crate::tr_s!("source_control.add_host"))
-            .footer(
-                DialogActions::new()
-                    .child(
-                        Button::new_dbg("source-control-add-cancel")
-                            .outline_sm()
-                            .label(crate::tr!("settings.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new_dbg("source-control-add-confirm")
-                            .primary_sm()
-                            .label(crate::tr!("source_control.continue"))
-                            .on_click(move |_, window, cx| {
-                                confirm.update(cx, |add, cx| add.add(window, cx))
-                            }),
-                    )
-                    .into_any_element(),
-            )
+        dialog.title(tr_s!("source_control.add_host")).footer(
+            DialogActions::new()
+                .child(
+                    Button::new_dbg("source-control-add-cancel")
+                        .outline_sm()
+                        .label(tr!("settings.cancel"))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                )
+                .child(
+                    Button::new_dbg("source-control-add-confirm")
+                        .primary_sm()
+                        .label(tr!("source_control.continue"))
+                        .on_click(move |_, window, cx| {
+                            confirm.update(cx, |add, cx| add.add(window, cx))
+                        }),
+                )
+                .into_any_element(),
+        )
     });
     focus.update(cx, |input, cx| input.focus(window, cx));
 }

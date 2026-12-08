@@ -1,20 +1,10 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
-use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
+use crate::overlay::{ConfirmSpec, DialogActions};
 use crate::scroll::AutoscrollTarget as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::ui_prelude::*;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::progress::Progress;
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _,
-};
-use gpui_base::{StyledExt as _, v_flex};
+use gpui_base::StyledExt as _;
 use tcode_protocol::{
     Command, EndedProjectMove, MoveBlocker, MoveOutcome, MovePause, MovePhase, ProjectMovePreview,
     ProjectMoveStatus, ProtocolError,
@@ -23,6 +13,7 @@ use tcode_protocol::{
 use crate::store::{TopicKind, WorkspaceStore, observe_store_topics};
 use crate::thread_export::format_size;
 
+crate::tr_scope!("machines.move.");
 const IGNORED_SHOWN: usize = 6;
 
 pub(crate) fn offers_move(store: &Entity<WorkspaceStore>, cx: &mut App) -> bool {
@@ -42,46 +33,46 @@ pub(crate) fn status_line(status: &ProjectMoveStatus, machine: &str, form: LineF
     if form == LineForm::Row && status.phase == MovePhase::Paused {
         return match &status.paused {
             Some(MovePause::Unreachable) => {
-                crate::tr!("machines.move.paused_short.unreachable", machine = machine)
+                t!("paused_short.unreachable", machine = machine)
             }
             Some(MovePause::Refused) => {
-                crate::tr!("machines.move.paused_short.refused", machine = machine)
+                t!("paused_short.refused", machine = machine)
             }
-            Some(MovePause::NoGroup) => crate::tr!("machines.move.paused_short.no_group"),
-            Some(MovePause::Version) => crate::tr!("machines.move.paused_short.version"),
-            Some(MovePause::NotMember) => crate::tr!("machines.move.paused_short.not_member"),
-            Some(MovePause::Failed { .. }) | None => crate::tr!("machines.move.status_paused_bare"),
+            Some(MovePause::NoGroup) => t!("paused_short.no_group"),
+            Some(MovePause::Version) => t!("paused_short.version"),
+            Some(MovePause::NotMember) => t!("paused_short.not_member"),
+            Some(MovePause::Failed { .. }) | None => t!("status_paused_bare"),
         }
         .into_owned();
     }
     match status.phase {
-        MovePhase::Preparing => crate::tr!("machines.move.status_preparing", machine = machine),
-        MovePhase::SendingCode | MovePhase::SendingThreads => crate::tr!(
-            "machines.move.status_sending",
+        MovePhase::Preparing => t!("status_preparing", machine = machine),
+        MovePhase::SendingCode | MovePhase::SendingThreads => t!(
+            "status_sending",
             machine = machine,
             percent = percent(status).round() as u32
         ),
-        MovePhase::Committing => crate::tr!("machines.move.status_finishing", machine = machine),
+        MovePhase::Committing => t!("status_finishing", machine = machine),
         MovePhase::Paused => match &status.paused {
             Some(MovePause::Unreachable) => {
-                crate::tr!("machines.move.paused.unreachable", machine = machine)
+                t!("paused.unreachable", machine = machine)
             }
             Some(MovePause::Refused) => {
-                crate::tr!("machines.move.paused.refused", machine = machine)
+                t!("paused.refused", machine = machine)
             }
-            Some(MovePause::NoGroup) => crate::tr!("machines.move.paused.no_group"),
+            Some(MovePause::NoGroup) => t!("paused.no_group"),
             Some(MovePause::Version) => {
-                crate::tr!("machines.move.paused.version", machine = machine)
+                t!("paused.version", machine = machine)
             }
             Some(MovePause::NotMember) => {
-                crate::tr!("machines.move.paused.not_member", machine = machine)
+                t!("paused.not_member", machine = machine)
             }
             Some(MovePause::Failed { message }) => {
-                crate::tr!("machines.move.paused.failed", reason = message.as_str())
+                t!("paused.failed", reason = message.as_str())
             }
-            None => crate::tr!("machines.move.status_paused_bare"),
+            None => t!("status_paused_bare"),
         },
-        MovePhase::Cancelling => crate::tr!("machines.move.status_cancelling"),
+        MovePhase::Cancelling => t!("status_cancelling"),
     }
     .into_owned()
 }
@@ -112,7 +103,7 @@ pub(crate) fn status_bar(
 }
 
 fn heading(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    crate::typography::caption(crate::widgets::fade_text(label.into()), cx)
+    crate::typography::caption(fade_text(label.into()), cx)
 }
 
 #[derive(Clone)]
@@ -147,7 +138,7 @@ pub(crate) fn open(
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
-    let title = crate::tr_s!("machines.move.title", project = project_name.clone());
+    let title = ts!("title", project = project_name.clone());
     let spaces = crate::remote::spaces::for_store(&store, cx);
     let dialog = cx.new(|cx| MoveProjectDialog {
         _spaces: spaces.map(|spaces| cx.observe(&spaces, |_, _, cx| cx.notify())),
@@ -230,9 +221,9 @@ impl MoveProjectDialog {
         window.confirm_dialog(
             cx,
             ConfirmSpec::new(
-                crate::tr!("machines.move.relay_title"),
-                crate::tr!("machines.move.relay_description", size = size),
-                crate::tr!("machines.move.action"),
+                t!("relay_title"),
+                t!("relay_description", size = size),
+                t!("action"),
                 move |window, cx| {
                     let dialog = dialog.clone();
                     window.defer(cx, move |window, cx| {
@@ -241,7 +232,7 @@ impl MoveProjectDialog {
                     true
                 },
             )
-            .cancel_text(crate::tr!("sidebar.cancel")),
+            .cancel_text(tr!("sidebar.cancel")),
         );
     }
 
@@ -251,7 +242,7 @@ impl MoveProjectDialog {
         };
         let root = self.root.read(cx).value().trim().to_owned();
         if root.is_empty() {
-            self.error = Some(crate::tr_s!("machines.move.root_required"));
+            self.error = Some(ts!("root_required"));
             cx.notify();
             return;
         }
@@ -307,12 +298,12 @@ impl MoveProjectDialog {
             let selected = self.selected.as_deref() == Some(machine.id.as_str());
             let title = machine.title().to_owned();
             let line = match machine.accepts_projects {
-                Some(true) => crate::tr!("machines.move.machine_accepts"),
-                Some(false) => crate::tr!("machines.move.machine_refuses"),
-                None => crate::tr!("machines.move.machine_unsaid"),
+                Some(true) => t!("machine_accepts"),
+                Some(false) => t!("machine_refuses"),
+                None => t!("machine_unsaid"),
             };
             let fill = crate::motion::step(
-                gpui::ElementId::from(crate::ss!("move-project-machine-fill-{}", machine.id)),
+                gpui::ElementId::from(ss!("move-project-machine-fill-{}", machine.id)),
                 if selected {
                     cx.theme().list_active
                 } else {
@@ -327,7 +318,7 @@ impl MoveProjectDialog {
                 .pt_0p5()
                 .child(
                     crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx)
-                        .id(crate::ss!("move-project-machine-{}", machine.id))
+                        .id(ss!("move-project-machine-{}", machine.id))
                         .debug_selector({
                             let id = machine.id.clone();
                             move || format!("move-project-machine-{id}")
@@ -344,16 +335,8 @@ impl MoveProjectDialog {
                         .child(
                             v_flex()
                                 .grow_min()
-                                .child(crate::typography::body(
-                                    crate::widgets::fade_text(title.clone()),
-                                    false,
-                                    cx,
-                                ))
-                                .child(crate::typography::secondary(
-                                    crate::widgets::fade_text(line),
-                                    false,
-                                    cx,
-                                )),
+                                .child(crate::typography::body(fade_text(title.clone()), false, cx))
+                                .child(crate::typography::secondary(fade_text(line), false, cx)),
                         ),
                 )
                 .into_any_element()
@@ -361,7 +344,7 @@ impl MoveProjectDialog {
         v_flex()
             .id("move-project-machines")
             .role(gpui::Role::ListBox)
-            .aria_label(crate::tr!("machines.move.machines"))
+            .aria_label(t!("machines"))
             .w_full()
             .max_h(gpui::px(240.))
             .overflow_y_scroll()
@@ -385,9 +368,9 @@ impl MoveProjectDialog {
             .iter()
             .any(|blocker| matches!(blocker, MoveBlocker::TargetUnreachable));
         let placeholder = if preview.default_root.is_empty() && unreachable {
-            crate::tr!("machines.move.root_needed", machine = machine)
+            t!("root_needed", machine = machine)
         } else {
-            crate::tr!("machines.move.root_placeholder")
+            t!("root_placeholder")
         };
         let location = v_flex()
             .gap_1()
@@ -395,48 +378,38 @@ impl MoveProjectDialog {
                 div().dbg("move-project-root").child(
                     Input::new(&self.root)
                         .placeholder(placeholder)
-                        .aria_label(crate::tr!("machines.move.location"))
+                        .aria_label(t!("location"))
                         .disabled(self.busy),
                 ),
             )
-            .child(muted(crate::tr_s!(
-                "machines.move.root_hint",
-                machine = machine
-            )));
+            .child(muted(ts!("root_hint", machine = machine)));
         let size = format_size(preview.bytes);
         let code = if preview.blockers.contains(&MoveBlocker::InsideRepository) {
-            crate::tr_s!("machines.move.code_inside_repository")
+            ts!("code_inside_repository")
         } else if preview.git {
             let mut line = if preview.branches == 1 {
-                crate::tr!("machines.move.code_git_one", size = size)
+                t!("code_git_one", size = size)
             } else {
-                crate::tr!(
-                    "machines.move.code_git",
-                    branches = preview.branches,
-                    size = size
-                )
+                t!("code_git", branches = preview.branches, size = size)
             }
             .into_owned();
             match preview.dirty_checkouts {
                 0 => {}
-                1 => line.push_str(&crate::tr!("machines.move.code_dirty_one")),
-                count => line.push_str(&crate::tr!("machines.move.code_dirty", count = count)),
+                1 => line.push_str(&t!("code_dirty_one")),
+                count => line.push_str(&t!("code_dirty", count = count)),
             }
             line
         } else {
-            crate::tr_s!("machines.move.code_folder", size = size)
+            ts!("code_folder", size = size)
         };
         let mut threads = if preview.threads == 1 {
-            crate::tr!("machines.move.threads_count_one")
+            t!("threads_count_one")
         } else {
-            crate::tr!("machines.move.threads_count", count = preview.threads)
+            t!("threads_count", count = preview.threads)
         }
         .into_owned();
         if preview.archived_threads > 0 {
-            threads.push_str(&crate::tr!(
-                "machines.move.threads_archived",
-                count = preview.archived_threads
-            ));
+            threads.push_str(&t!("threads_archived", count = preview.archived_threads));
         }
         let ignored = (!preview.ignored_files.is_empty()).then(|| {
             let count = preview.ignored_files.len();
@@ -450,9 +423,9 @@ impl MoveProjectDialog {
                             .disabled(self.busy)
                             .label(
                                 if count == 1 {
-                                    crate::tr!("machines.move.ignored_include_one")
+                                    t!("ignored_include_one")
                                 } else {
-                                    crate::tr!("machines.move.ignored_include", count = count)
+                                    t!("ignored_include", count = count)
                                 }
                                 .into_owned(),
                             )
@@ -472,21 +445,21 @@ impl MoveProjectDialog {
                                 .ignored_files
                                 .iter()
                                 .take(IGNORED_SHOWN)
-                                .map(|file| div().child(crate::widgets::fade_text(file.clone()))),
+                                .map(|file| div().child(fade_text(file.clone()))),
                         )
                         .when(more > 0, |list| {
                             list.child(crate::typography::secondary(
-                                crate::tr!("machines.move.ignored_more", count = more),
+                                t!("ignored_more", count = more),
                                 false,
                                 cx,
                             ))
                         }),
                 )
-                .child(muted(crate::tr_s!("machines.move.ignored_note")))
+                .child(muted(ts!("ignored_note")))
         });
         let blockers = (!preview.blockers.is_empty()).then(|| {
             section(
-                crate::tr!("machines.move.blocked").into(),
+                t!("blocked").into(),
                 v_flex()
                     .gap_0p5()
                     .dbg("move-project-blockers")
@@ -501,28 +474,19 @@ impl MoveProjectDialog {
         });
         v_flex()
             .gap_3()
+            .child(section(t!("location").into(), location.into_any_element()))
+            .child(section(t!("code").into(), muted(code).into_any_element()))
             .child(section(
-                crate::tr!("machines.move.location").into(),
-                location.into_any_element(),
-            ))
-            .child(section(
-                crate::tr!("machines.move.code").into(),
-                muted(code).into_any_element(),
-            ))
-            .child(section(
-                crate::tr!("machines.move.threads").into(),
+                t!("threads").into(),
                 muted(threads).into_any_element(),
             ))
-            .children(ignored.map(|ignored| {
-                section(
-                    crate::tr!("machines.move.ignored").into(),
-                    ignored.into_any_element(),
-                )
-            }))
+            .children(
+                ignored.map(|ignored| section(t!("ignored").into(), ignored.into_any_element())),
+            )
             .when(preview.relayed, |column| {
                 column.child(section(
-                    crate::tr!("machines.move.path").into(),
-                    muted(crate::tr_s!("machines.move.relayed")).into_any_element(),
+                    t!("path").into(),
+                    muted(ts!("relayed")).into_any_element(),
                 ))
             })
             .children(blockers)
@@ -541,34 +505,30 @@ impl Render for MoveProjectDialog {
                 let preview = preview.clone();
                 Some(self.render_preview(&preview, machine, cx))
             }
-            (Some(Preview::Loading), _) => Some(
-                crate::typography::secondary(crate::tr!("machines.move.asking"), false, cx)
-                    .into_any_element(),
-            ),
+            (Some(Preview::Loading), _) => {
+                Some(crate::typography::secondary(t!("asking"), false, cx).into_any_element())
+            }
             (Some(Preview::Failed(reason)), _) => Some(
                 div()
                     .text_secondary(false, cx)
                     .text_color(cx.theme().danger)
-                    .child(crate::tr!(
-                        "machines.move.preview_failed",
-                        reason = reason.clone()
-                    ))
+                    .child(t!("preview_failed", reason = reason.clone()))
                     .into_any_element(),
             ),
             _ => None,
         };
         v_flex()
             .gap_3()
-            .child(heading(crate::tr!("machines.move.machines"), cx))
+            .child(heading(t!("machines"), cx))
             .child(machines)
             .children(lower)
             .children(machine.map(|machine| {
                 let folder = self.ready().is_some_and(|preview| !preview.git);
                 crate::typography::secondary(
                     if folder {
-                        crate::tr!("machines.move.note_folder", machine = machine)
+                        t!("note_folder", machine = machine)
                     } else {
-                        crate::tr!("machines.move.note", machine = machine)
+                        t!("note", machine = machine)
                     },
                     false,
                     cx,
@@ -576,13 +536,7 @@ impl Render for MoveProjectDialog {
             }))
             .children(
                 crate::motion::shown_if("move-project-working", self.busy, window, cx).map(
-                    |working| {
-                        working.fold(crate::typography::secondary(
-                            crate::tr!("machines.move.working"),
-                            false,
-                            cx,
-                        ))
-                    },
+                    |working| working.fold(crate::typography::secondary(t!("working"), false, cx)),
                 ),
             )
             .children(crate::material::shown_error(
@@ -596,51 +550,46 @@ impl Render for MoveProjectDialog {
 
 fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> impl IntoElement {
     let ready = dialog.read(cx).can_move();
-    let submit = dialog.clone();
     DialogActions::new()
         .child(
             Button::new("move-project-cancel")
                 .disabled(dialog.read(cx).busy)
-                .label(crate::tr!("sidebar.cancel"))
+                .label(tr!("sidebar.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
             Button::new_dbg("move-project-apply")
                 .primary()
                 .disabled(!ready)
-                .label(crate::tr!("machines.move.action"))
-                .on_click(move |_, window, cx| {
-                    submit.update(cx, |dialog, cx| dialog.request_move(window, cx));
-                }),
+                .label(t!("action"))
+                .on_click(
+                    update_win_cb!(dialog => |dialog, window, cx| dialog.request_move(window, cx)),
+                ),
         )
 }
 
 fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
     match blocker {
-        MoveBlocker::QuickChat => crate::tr!("machines.move.blocker.quick_chat"),
-        MoveBlocker::InsideRepository => crate::tr!("machines.move.blocker.inside_repository"),
+        MoveBlocker::QuickChat => t!("blocker.quick_chat"),
+        MoveBlocker::InsideRepository => t!("blocker.inside_repository"),
         MoveBlocker::ThreadsRunning(count) => counted("machines.move.blocker.running", *count),
         MoveBlocker::PendingApprovals(count) => counted("machines.move.blocker.approvals", *count),
         MoveBlocker::QueuedMessages(count) => counted("machines.move.blocker.queued", *count),
         MoveBlocker::TerminalsOpen(count) => counted("machines.move.blocker.terminals", *count),
         MoveBlocker::MergeInProgress { path } => {
-            crate::tr!("machines.move.blocker.merge", path = path)
+            t!("blocker.merge", path = path)
         }
         MoveBlocker::MissingCheckout { thread, path } => {
-            crate::tr!(
-                "machines.move.blocker.checkout_missing",
-                thread = thread,
-                path = path
-            )
+            t!("blocker.checkout_missing", thread = thread, path = path)
         }
         MoveBlocker::TargetRefuses => {
-            crate::tr!("machines.move.blocker.refuses", machine = machine)
+            t!("blocker.refuses", machine = machine)
         }
         MoveBlocker::TargetUnreachable => {
-            crate::tr!("machines.move.blocker.unreachable", machine = machine)
+            t!("blocker.unreachable", machine = machine)
         }
         MoveBlocker::TargetVersion => {
-            crate::tr!("machines.move.blocker.version", machine = machine)
+            t!("blocker.version", machine = machine)
         }
     }
     .into_owned()
@@ -648,16 +597,16 @@ fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
 
 fn counted(key: &str, count: u32) -> std::borrow::Cow<'static, str> {
     if count == 1 {
-        crate::tr!(&format!("{key}_one"))
+        tr!(&format!("{key}_one"))
     } else {
-        crate::tr!(key, count = count)
+        tr!(key, count = count)
     }
 }
 
 fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
     let key = match error.code.as_str() {
         "invalid_move_root" => {
-            return crate::tr_s!("machines.move.refused.invalid_root", reason = error.message);
+            return ts!("refused.invalid_root", reason = error.message);
         }
         "thread_exists" => "machines.move.refused.thread_exists",
         "move_blocked" => "machines.move.refused.blocked",
@@ -668,10 +617,10 @@ fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {
         tcode_client::machines::NOT_MEMBER => "machines.move.refused.not_member",
         tcode_client::machines::NO_GROUP => "machines.move.refused.no_group",
         _ => {
-            return crate::tr_s!("machines.move.refused.other", reason = error.message);
+            return ts!("refused.other", reason = error.message);
         }
     };
-    crate::tr_s!(key, machine = machine)
+    tr_s!(key, machine = machine)
 }
 
 struct MoveProgress {
@@ -694,10 +643,7 @@ pub(crate) fn open_progress(
     let Some((project_name, _)) = store.read(cx).project_summary(&project_id) else {
         return;
     };
-    let title = crate::tr_s!(
-        "machines.move.progress_title",
-        project = project_name.clone()
-    );
+    let title = ts!("progress_title", project = project_name.clone());
     let progress = cx.new(|cx| {
         store.update(cx, |store, _| store.watch_project_move(&project_id));
         cx.on_release(|progress: &mut MoveProgress, cx| {
@@ -749,9 +695,9 @@ impl MoveProgress {
                     progress.error = Some(
                         match error.code.as_str() {
                             "move_committed" | "no_project_move" => {
-                                crate::tr!("machines.move.already_ended")
+                                t!("already_ended")
                             }
-                            _ => crate::tr!("machines.move.refused.other", reason = error.message),
+                            _ => t!("refused.other", reason = error.message),
                         }
                         .into_owned(),
                     );
@@ -818,13 +764,13 @@ impl Render for MoveProgress {
             .name;
             let line = match outcome.outcome {
                 MoveOutcome::Moved => {
-                    crate::tr!("machines.move.ended_moved", machine = machine)
+                    t!("ended_moved", machine = machine)
                 }
                 MoveOutcome::Cancelled { forced: true } => {
-                    crate::tr!("machines.move.ended_forced", machine = machine)
+                    t!("ended_forced", machine = machine)
                 }
                 MoveOutcome::Cancelled { forced: false } => {
-                    crate::tr!("machines.move.ended_cancelled")
+                    t!("ended_cancelled")
                 }
             };
             return v_flex()
@@ -859,19 +805,13 @@ impl Render for MoveProgress {
         if let Some(force) = self.asking {
             let (title, description) = if force {
                 (
-                    crate::tr!(
-                        "machines.move.force_title",
-                        project = self.project_name.clone()
-                    ),
-                    crate::tr!("machines.move.force_description", machine = machine),
+                    t!("force_title", project = self.project_name.clone()),
+                    t!("force_description", machine = machine),
                 )
             } else {
                 (
-                    crate::tr!(
-                        "machines.move.cancel_title",
-                        project = self.project_name.clone()
-                    ),
-                    crate::tr!("machines.move.cancel_description", machine = machine),
+                    t!("cancel_title", project = self.project_name.clone()),
+                    t!("cancel_description", machine = machine),
                 )
             };
             return v_flex()
@@ -891,8 +831,8 @@ impl Render for MoveProgress {
                 .into_any_element();
         }
         let bytes = (status.total > 0).then(|| {
-            crate::tr_s!(
-                "machines.move.bytes",
+            ts!(
+                "bytes",
                 done = format_size(status.done),
                 total = format_size(status.total)
             )
@@ -910,7 +850,7 @@ impl Render for MoveProgress {
             .children(bytes.map(|bytes| crate::typography::secondary(bytes, false, cx)))
             .when(status.commit_unknown, |column| {
                 column.child(crate::typography::secondary(
-                    crate::tr!("machines.move.commit_unknown", machine = machine),
+                    t!("commit_unknown", machine = machine),
                     false,
                     cx,
                 ))
@@ -939,24 +879,20 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
         return DialogActions::new()
             .child(
                 Button::new_dbg("move-progress-keep")
-                    .label(crate::tr!("machines.move.keep_moving"))
+                    .label(t!("keep_moving"))
                     .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))),
             )
             .child(
                 Button::new_dbg("move-progress-confirm")
                     .danger()
-                    .label(if force {
-                        crate::tr!("machines.move.force")
-                    } else {
-                        crate::tr!("machines.move.cancel")
-                    })
+                    .label(t_if!(force, "force", "cancel"))
                     .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))),
             )
             .into_any_element();
     }
     let actions = DialogActions::new().child(
         Button::new("move-progress-close")
-            .label(crate::tr!("machines.move.close"))
+            .label(t!("close"))
             .on_click(|_, window, cx| window.close_dialog(cx)),
     );
     if ended {
@@ -966,19 +902,19 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
     actions
         .child_if(paused && !commit_unknown, || {
             Button::new("move-progress-retry")
-                .label(crate::tr!("machines.move.try_again"))
+                .label(t!("try_again"))
                 .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.try_again(window, cx)))
         })
         .child(if commit_unknown {
             Button::new("move-progress-force")
                 .danger()
                 .disabled(cancelling)
-                .label(crate::tr!("machines.move.force"))
+                .label(t!("force"))
                 .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(true, window, cx)))
         } else {
             Button::new_dbg("move-progress-cancel")
                 .disabled(cancelling)
-                .label(crate::tr!("machines.move.cancel"))
+                .label(t!("cancel"))
                 .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(false, window, cx)))
         })
         .into_any_element()

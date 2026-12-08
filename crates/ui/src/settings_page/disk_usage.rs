@@ -1,6 +1,5 @@
 use super::*;
 use gpui::{Hsla, relative};
-use gpui_base::h_flex;
 use tcode_protocol::{AccountDiskUsage, DiskUsage, ProviderDiskUsage};
 
 use crate::thread_export::format_size;
@@ -20,7 +19,7 @@ impl SettingsPage {
             let card = crate::material::group(cx)
                 .dbg("disk-usage-measuring")
                 .child(crate::material::empty_row(
-                    crate::tr!("settings.disk_usage.measuring"),
+                    tr!("settings.disk_usage.measuring"),
                     cx,
                 ));
             return vec![
@@ -38,7 +37,7 @@ impl SettingsPage {
                     cx,
                 ))
                 .child(crate::settings_rows::footnote(
-                    crate::tr_s!("settings.disk_usage.caption", dir = usage.tcode.dir.clone()),
+                    tr_s!("settings.disk_usage.caption", dir = usage.tcode.dir.clone()),
                     compact,
                     cx,
                 ))
@@ -53,7 +52,7 @@ impl SettingsPage {
             groups.push(
                 v_flex()
                     .child(crate::material::group_caption(
-                        crate::tr!("settings.disk_usage.providers_section"),
+                        tr!("settings.disk_usage.providers_section"),
                         cx,
                     ))
                     .child(crate::material::grouped(rows, cx))
@@ -76,9 +75,7 @@ impl SettingsPage {
                     .gap_1()
                     .dbg("disk-usage-remeasuring")
                     .child(crate::widgets::spinner::Spinner::new().xsmall())
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "settings.disk_usage.measuring"
-                    )))
+                    .child(fade_text(tr!("settings.disk_usage.measuring")))
             } else {
                 let ago = humanize_ago(
                     self.store
@@ -86,10 +83,7 @@ impl SettingsPage {
                         .host_now_secs(cx)
                         .saturating_sub(usage.measured_at),
                 );
-                h_flex().child(crate::widgets::fade_text(crate::tr!(
-                    "settings.disk_usage.measured",
-                    ago = ago
-                )))
+                h_flex().child(fade_text(tr!("settings.disk_usage.measured", ago = ago)))
             }
         });
         h_flex()
@@ -98,10 +92,7 @@ impl SettingsPage {
             .justify_between()
             .gap_3()
             .pb(cx.theme().tokens.spacing.sm)
-            .child(
-                crate::material::group_caption(crate::tr!("settings.disk_usage.section"), cx)
-                    .pb_0(),
-            )
+            .child(crate::material::group_caption(tr!("settings.disk_usage.section"), cx).pb_0())
             .child(
                 h_flex()
                     .items_center()
@@ -112,7 +103,7 @@ impl SettingsPage {
                         row.child(
                             Button::new("disk-usage-measure-again")
                                 .ghost_xs()
-                                .label(crate::tr!("settings.disk_usage.measure_again"))
+                                .label(tr!("settings.disk_usage.measure_again"))
                                 .disabled(measuring)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.store.update(cx, |store, _| store.measure_disk_usage());
@@ -128,25 +119,25 @@ impl SettingsPage {
         let parts: [(&str, SharedString, u64, Hsla); 4] = [
             (
                 "conversations",
-                crate::tr!("settings.disk_usage.conversations").into(),
+                tr!("settings.disk_usage.conversations").into(),
                 tcode.conversations,
                 theme.primary,
             ),
             (
                 "images",
-                crate::tr!("settings.disk_usage.images").into(),
+                tr!("settings.disk_usage.images").into(),
                 tcode.images,
                 theme.warning,
             ),
             (
                 "worktrees",
-                crate::tr!("settings.disk_usage.worktrees").into(),
+                tr!("settings.disk_usage.worktrees").into(),
                 tcode.worktrees,
                 theme.success,
             ),
             (
                 "other",
-                crate::tr!("settings.disk_usage.other").into(),
+                tr!("settings.disk_usage.other").into(),
                 tcode.other,
                 theme.muted_foreground,
             ),
@@ -183,10 +174,7 @@ impl SettingsPage {
                         .items_center()
                         .text_secondary(compact, cx)
                         .child(div().flex_none().size(px(KEY)).rounded_full().bg(color))
-                        .child(crate::widgets::fade_text(format!(
-                            "{label} {}",
-                            format_size(bytes)
-                        )))
+                        .child(fade_text(format!("{label} {}", format_size(bytes))))
                 }));
         crate::material::group_row_stacked(cx)
             .dbg("disk-usage-tcode")
@@ -196,9 +184,7 @@ impl SettingsPage {
                     .justify_between()
                     .gap_3()
                     .text_body(compact, cx)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "settings.disk_usage.tcode"
-                    )))
+                    .child(fade_text(tr!("settings.disk_usage.tcode")))
                     .child(div().flex_none().child(format_size(total))),
             )
             .child(bar)
@@ -218,7 +204,7 @@ impl SettingsPage {
         let only = provider.accounts.first().filter(|_| !several);
         let detail = match only {
             Some(account) => account.dirs.join(", "),
-            None => crate::tr_s!(
+            None => tr_s!(
                 "settings.disk_usage.accounts",
                 count = provider.accounts.len()
             ),
@@ -235,7 +221,7 @@ impl SettingsPage {
                 slot.child(
                     crate::widgets::Chevron::owned_icon(
                         &self.motion,
-                        crate::ss!("disk-usage-chevron-{key}"),
+                        ss!("disk-usage-chevron-{key}"),
                         open,
                         window,
                         cx,
@@ -259,7 +245,7 @@ impl SettingsPage {
         let header = if unfolds {
             crate::material::accessible_clickable(
                 header,
-                crate::ss!("disk-usage-provider-{key}"),
+                ss!("disk-usage-provider-{key}"),
                 Role::Button,
                 name,
                 cx,
@@ -320,7 +306,7 @@ impl SettingsPage {
             .debug_selector(move || format!("disk-usage-provider-{key}"))
             .child(header)
             .child(
-                crate::widgets::Collapsible::new(crate::ss!("disk-usage-fold-{key}"), open)
+                crate::widgets::Collapsible::new(ss!("disk-usage-fold-{key}"), open)
                     .motion(&self.motion)
                     .w_full()
                     .content(lines),
@@ -338,7 +324,7 @@ fn parts(account: &AccountDiskUsage) -> Vec<(SharedString, Option<String>, u64)>
     let named: u64 = account.parts.iter().map(|part| part.bytes).sum();
     let rest = account.bytes.saturating_sub(named);
     if rest > 0 {
-        lines.push((crate::tr!("settings.disk_usage.rest").into(), None, rest));
+        lines.push((tr!("settings.disk_usage.rest").into(), None, rest));
     }
     lines
 }

@@ -1,16 +1,11 @@
-use crate::ContextSpawnExt as _;
 use crate::motion::Instant;
-use crate::widgets::TooltipTrigger as _;
+use crate::ui_prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EntityId, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
-    Subscription, Task, WeakEntity, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClipboardItem, EntityId, Global, Subscription, Task, WeakEntity};
+
+crate::tr_scope!("spaces.");
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_core::project::Project;
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -18,12 +13,8 @@ use tcode_protocol::{GroupAction, HostedDevice};
 use tcode_protocol::{GroupInfo, HostingAction, HostingState, SpaceAction, SpaceInfo};
 
 use super::{open_input_dialog, report};
-use crate::icon::Icon;
-use crate::overlay::{DialogActions, OverlayExt as _};
+use crate::overlay::DialogActions;
 use crate::store::{HostKey, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::InputState;
 use crate::widgets::menu::PopupMenu;
 
@@ -128,7 +119,7 @@ impl Spaces {
                 .and_then(|store| store.read(cx).remote_host_name().map(str::to_owned)),
         };
         name.filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| crate::tr_s!("spaces.machine_unnamed"))
+            .unwrap_or_else(|| ts!("machine_unnamed"))
     }
 
     pub(crate) fn spaces(&self) -> &[SpaceInfo] {
@@ -332,7 +323,7 @@ impl Spaces {
                     .try_global::<RemoteController>()
                     .and_then(RemoteController::hosting_handle)
                 else {
-                    return Task::ready(Err(crate::tr_s!("spaces.not_hosting")));
+                    return Task::ready(Err(ts!("not_hosting")));
                 };
                 let run = cx.background_spawn(async move {
                     let mut result = Err(String::new());
@@ -367,7 +358,7 @@ impl Spaces {
                     .upgrade()
                     .is_some_and(|store| store.read(cx).can_manage_host())
                 {
-                    return Task::ready(Err(crate::tr_s!("spaces.detached")));
+                    return Task::ready(Err(ts!("detached")));
                 }
                 let store = store.clone();
                 cx.spawn(async move |this, cx| {
@@ -375,7 +366,7 @@ impl Spaces {
                     for action in actions {
                         result = match store.update(cx, |store, cx| store.hosting(action, cx)) {
                             Ok(task) => task.await,
-                            Err(_) => Err(crate::tr_s!("spaces.detached")),
+                            Err(_) => Err(ts!("detached")),
                         };
                         if result.is_err() {
                             break;
@@ -413,7 +404,7 @@ impl Spaces {
                 .spaces
                 .into_iter()
                 .find(|space| Some(&space.id) == state.created_space_id.as_ref())
-                .ok_or_else(|| crate::tr_s!("spaces.missing"))?;
+                .ok_or_else(|| ts!("missing"))?;
             let Some(project_id) = share else {
                 return Ok(space);
             };
@@ -427,13 +418,13 @@ impl Spaces {
                         cx,
                     )
                 })
-                .map_err(|_| crate::tr_s!("spaces.detached"))?;
+                .map_err(|_| ts!("detached"))?;
             shared
                 .await?
                 .spaces
                 .into_iter()
                 .find(|shared| shared.id == space.id)
-                .ok_or_else(|| crate::tr_s!("spaces.missing"))
+                .ok_or_else(|| ts!("missing"))
         })
     }
 
@@ -444,7 +435,7 @@ impl Spaces {
         cx: &mut Context<Self>,
     ) -> Task<Result<HostingState, String>> {
         let Some(space) = self.space(space_id) else {
-            return Task::ready(Err(crate::tr_s!("spaces.missing")));
+            return Task::ready(Err(ts!("missing")));
         };
         let mut project_ids = space.project_ids.clone();
         if let Some(index) = project_ids.iter().position(|id| id == project_id) {
@@ -489,7 +480,7 @@ fn dials_out(action: &HostingAction) -> bool {
 #[cfg(feature = "remote-hosting")]
 fn local_hosting(action: HostingAction, cx: &App) -> Result<HostingState, String> {
     cx.try_global::<RemoteController>()
-        .ok_or_else(|| crate::tr_s!("spaces.not_hosting"))?
+        .ok_or_else(|| ts!("not_hosting"))?
         .hosting(action)
 }
 
@@ -592,7 +583,7 @@ impl SpacesObserver {
 }
 
 fn quoted(key: &str, name: &str) -> String {
-    crate::tr_s!(key, name = name)
+    tr_s!(key, name = name)
 }
 
 #[derive(Clone)]
@@ -618,7 +609,7 @@ pub(crate) fn share_items(
         );
     }
     if target.spaces.read(cx).state.is_none() {
-        menu = menu.menu_with_enable(crate::tr_s!("spaces.share.loading"), gpui::NoAction, false);
+        menu = menu.menu_with_enable(ts!("share.loading"), gpui::NoAction, false);
     }
     for space in target.spaces.read(cx).spaces() {
         menu = menu.menu_with_check(
@@ -631,7 +622,7 @@ pub(crate) fn share_items(
         );
     }
     menu.menu(
-        crate::tr_s!("spaces.share.new"),
+        ts!("share.new"),
         NewSpaceAndShare(target.host.clone(), target.project_id.clone()),
     )
 }
@@ -655,7 +646,7 @@ pub(crate) fn toggle_share(
 }
 
 pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> impl IntoElement {
-    let tooltip = crate::tr_s!("spaces.share.badge", names = crate::i18n::join_list(names));
+    let tooltip = ts!("share.badge", names = crate::i18n::join_list(names));
     let selector = format!("project-shared-{project_id}");
     div()
         .id(SharedString::from(selector.clone()))
@@ -678,25 +669,20 @@ pub(crate) fn open_create(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let name = cx
-        .new(|cx| InputState::new(window, cx).placeholder(crate::tr!("spaces.create.placeholder")));
-    let disclosure = crate::tr_s!(
-        "spaces.create.disclosure",
+    let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("create.placeholder")));
+    let disclosure = ts!(
+        "create.disclosure",
         machine = spaces.read(cx).machine_name(cx)
     );
     let on_created: Created = Rc::new(on_created);
     let title = if share.is_some() {
-        crate::tr!("spaces.create.share_title")
+        t!("create.share_title")
     } else {
-        crate::tr!("spaces.create.title")
+        t!("create.title")
     }
     .into_owned();
     open_input_dialog(
-        (
-            "spaces-create",
-            title,
-            crate::tr!("spaces.create.action").into(),
-        ),
+        ("spaces-create", title, t!("create.action").into()),
         name,
         Some((
             Some("spaces-create"),
@@ -715,9 +701,7 @@ pub(crate) fn open_create(
                     let result = task.await;
                     let _ = cx.update(|window, cx| match result {
                         Ok(space) => on_created(&space, window, cx),
-                        Err(error) => {
-                            window.notify_error(crate::tr!("spaces.failed", error = error), cx)
-                        }
+                        Err(error) => window.notify_error(t!("failed", error = error), cx),
                     });
                 })
                 .detach();
@@ -767,7 +751,7 @@ fn open_shared(
             return dialog;
         };
         let refusing = model.refusing(cx);
-        let description = crate::tr_s!("spaces.shared.description", project = project_name.clone());
+        let description = ts!("shared.description", project = project_name.clone());
         let title = quoted("spaces.shared.title", &space.name);
         dialog
             .title(title)
@@ -789,7 +773,7 @@ fn open_shared(
                 DialogActions::new().child(
                     Button::new("spaces-shared-done")
                         .primary()
-                        .label(crate::tr!("spaces.done"))
+                        .label(t!("done"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )
@@ -798,7 +782,7 @@ fn open_shared(
 
 fn copy_link(link: String, window: &mut Window, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(link));
-    window.notify_info(crate::tr!("spaces.link.copied"), cx);
+    window.notify_info(t!("link.copied"), cx);
 }
 
 fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedString> {
@@ -807,13 +791,13 @@ fn link_unavailable(space: &SpaceInfo, refusing: Option<&str>) -> Option<SharedS
     }
     Some(
         if space.link_dead {
-            crate::tr!("spaces.link.dead")
+            t!("link.dead")
         } else if !space.link_enabled {
-            crate::tr!("spaces.link.paused")
+            t!("link.paused")
         } else if let Some(machine) = refusing {
-            crate::tr!("spaces.link.pairing_off", machine = machine)
+            t!("link.pairing_off", machine = machine)
         } else {
-            crate::tr!("spaces.link.unavailable")
+            t!("link.unavailable")
         }
         .into_owned()
         .into(),
@@ -835,12 +819,12 @@ fn link_block(
     cx: &mut App,
 ) -> AnyElement {
     let regenerate_button = |regenerate: Regenerate| {
-        Button::new(crate::ss!("space-regenerate-{}", space.id))
+        Button::new(ss!("space-regenerate-{}", space.id))
             .compact()
-            .label(crate::tr!("spaces.link.regenerate"))
+            .label(t!("link.regenerate"))
             .on_click(move |_, window, cx| regenerate(window, cx))
     };
-    let id = |part: &str| crate::ss!("space-link-{part}-{}", space.id);
+    let id = |part: &str| ss!("space-link-{part}-{}", space.id);
     let reason = crate::motion::shown(
         id("reason"),
         space
@@ -897,9 +881,9 @@ fn link_block(
             .flex_wrap()
             .when(copy, |actions| {
                 actions.child(
-                    Button::new(crate::ss!("space-copy-{}", space.id))
+                    Button::new(ss!("space-copy-{}", space.id))
                         .ghost_outline_compact()
-                        .label(crate::tr!("spaces.link.copy"))
+                        .label(t!("link.copy"))
                         .on_click({
                             let link = link.clone();
                             move |_, window, cx| copy_link(link.clone(), window, cx)
@@ -931,9 +915,9 @@ fn link_block(
 fn summary(space: &SpaceInfo) -> String {
     let counted = |one: &str, many: &str, count: usize| {
         if count == 1 {
-            crate::tr_s!(one)
+            tr_s!(one)
         } else {
-            crate::tr_s!(many, count = count)
+            tr_s!(many, count = count)
         }
     };
     let mut parts = vec![
@@ -954,7 +938,7 @@ fn summary(space: &SpaceInfo) -> String {
         .filter(|member| member.path.is_some())
         .count();
     if online > 0 {
-        parts.push(crate::tr_s!("spaces.summary.online", count = online));
+        parts.push(ts!("summary.online", count = online));
     }
     parts.join(" · ")
 }
@@ -1026,13 +1010,13 @@ mod section {
             let id = space.id.clone();
             let status = if space.link_dead {
                 Some((
-                    crate::tr!("spaces.status.dead"),
+                    t!("status.dead"),
                     cx.theme().danger.opacity(0.14),
                     cx.theme().danger_foreground,
                 ))
             } else if !space.link_enabled {
                 Some((
-                    crate::tr!("spaces.status.paused"),
+                    t!("status.paused"),
                     cx.theme().muted,
                     cx.theme().muted_foreground,
                 ))
@@ -1040,7 +1024,7 @@ mod section {
                 None
             };
             let status = crate::motion::shown(
-                crate::ss!("space-status-{id}"),
+                ss!("space-status-{id}"),
                 status
                     .as_ref()
                     .map(|(label, _, _)| SharedString::from(label.to_string())),
@@ -1052,12 +1036,7 @@ mod section {
                     .map(|(_, bg, fg)| (bg, fg))
                     .unwrap_or((cx.theme().muted, cx.theme().muted_foreground));
                 let glide = |channel: &'static str, color, window: &mut Window, cx: &mut App| {
-                    crate::motion::step(
-                        (crate::ss!("space-status-{id}"), channel),
-                        color,
-                        window,
-                        cx,
-                    )
+                    crate::motion::step((ss!("space-status-{id}"), channel), color, window, cx)
                 };
                 let (bg, fg) = (glide("bg", bg, window, cx), glide("fg", fg, window, cx));
                 shown.fade(crate::material::semantic_chip(
@@ -1070,7 +1049,7 @@ mod section {
             let list_hover = cx.theme().list_hover;
             let (fill, on_hover) = crate::motion::hover_fill(
                 crate::motion::Clock::Element,
-                crate::ss!("space-row-{id}"),
+                ss!("space-row-{id}"),
                 list_hover.opacity(0.),
                 list_hover,
                 &crate::material::HOVER.into(),
@@ -1079,7 +1058,7 @@ mod section {
             );
             crate::material::accessible_clickable(
                 group_row(cx),
-                crate::ss!("space-row-{id}"),
+                ss!("space-row-{id}"),
                 gpui::Role::Button,
                 space.name.clone(),
                 cx,
@@ -1103,7 +1082,7 @@ mod section {
                         div()
                             .text_body(compact, cx)
                             .overflow_hidden()
-                            .child(crate::widgets::fade_text(space.name.clone())),
+                            .child(fade_text(space.name.clone())),
                     )
                     .child(crate::typography::secondary(summary(space), compact, cx)),
             )
@@ -1120,9 +1099,9 @@ mod section {
             self.observer.watch(spaces.as_ref(), cx);
             let Some(spaces) = spaces else {
                 return settings_group(
-                    crate::tr!("spaces.section"),
+                    t!("section"),
                     vec![
-                        crate::material::empty_row(crate::tr!("remote.hosting_off"), cx)
+                        crate::material::empty_row(tr!("remote.hosting_off"), cx)
                             .into_any_element(),
                     ],
                     cx,
@@ -1140,7 +1119,7 @@ mod section {
             let list = spaces
                 .spaces()
                 .iter()
-                .map(|space| (crate::ss!("space-{}", space.id), Row::Space(space.clone())))
+                .map(|space| (ss!("space-{}", space.id), Row::Space(space.clone())))
                 .chain(
                     (!spaces.loaded())
                         .then(|| (SharedString::from("spaces-loading"), Row::Loading)),
@@ -1156,15 +1135,14 @@ mod section {
                     |_, row, window, cx| match row {
                         Row::Space(space) => self.space_row(space, compact, window, cx),
                         Row::Loading => {
-                            crate::material::empty_row(crate::tr!("spaces.share.loading"), cx)
-                                .into_any_element()
+                            crate::material::empty_row(t!("share.loading"), cx).into_any_element()
                         }
                         Row::New => group_row(cx)
                             .child(
                                 Button::new("spaces-new")
                                     .ghost_compact()
                                     .icon(IconName::Plus)
-                                    .label(crate::tr!("spaces.new"))
+                                    .label(t!("new"))
                                     .on_click(cx.listener(|section, _, window, cx| {
                                         section.create(window, cx)
                                     })),
@@ -1175,10 +1153,10 @@ mod section {
             v_flex()
                 .w_full()
                 .debug_selector(|| "spaces-section".into())
-                .child(group_caption(crate::tr!("spaces.section"), cx))
+                .child(group_caption(t!("section"), cx))
                 .child(crate::material::group(cx).child(rows))
                 .child(super::super::footnote_with_docs(
-                    crate::tr!("spaces.intro"),
+                    t!("intro"),
                     "shared-spaces",
                     compact,
                     cx,
@@ -1285,12 +1263,12 @@ mod section {
                                     .flex_1()
                                     .min_w_0()
                                     .text_secondary(compact, cx)
-                                    .child(crate::tr!("space_policy.agents.every")),
+                                    .child(tr!("space_policy.agents.every")),
                             )
                             .child(
-                                Button::new(crate::ss!("space-agents-choose-{space_id}"))
+                                Button::new(ss!("space-agents-choose-{space_id}"))
                                     .ghost_outline_compact()
-                                    .label(crate::tr!("space_policy.agents.choose"))
+                                    .label(tr!("space_policy.agents.choose"))
                                     .on_click(move |_, window, cx| {
                                         window.dispatch_action(Box::new(action.clone()), cx)
                                     }),
@@ -1303,10 +1281,7 @@ mod section {
                         agent_rows.push(
                             row_frame(compact, cx)
                                 .text_secondary(compact, cx)
-                                .child(crate::tr!(
-                                    "space_policy.agents.none_available",
-                                    machine = machine
-                                ))
+                                .child(tr!("space_policy.agents.none_available", machine = machine))
                                 .into_any_element(),
                         );
                     }
@@ -1342,19 +1317,18 @@ mod section {
                                 if choice.acp_agents.is_empty() {
                                     let label = match &grant.models {
                                         ModelGrant::Every => {
-                                            crate::tr_s!("space_policy.models.every")
+                                            tr_s!("space_policy.models.every")
                                         }
-                                        ModelGrant::Only(models) => crate::tr_s!(
-                                            "space_policy.models.some",
-                                            count = models.len()
-                                        ),
+                                        ModelGrant::Only(models) => {
+                                            tr_s!("space_policy.models.some", count = models.len())
+                                        }
                                     };
                                     let every = AgentGrant {
                                         models: ModelGrant::Every,
                                         ..grant.clone()
                                     };
                                     let mut items = vec![(
-                                        crate::tr_s!("space_policy.models.every"),
+                                        tr_s!("space_policy.models.every"),
                                         grant.models == ModelGrant::Every,
                                         set(with(Some(every))),
                                     )];
@@ -1383,7 +1357,7 @@ mod section {
                                     }
                                     (label, items)
                                 } else {
-                                    let label = crate::tr_s!(
+                                    let label = tr_s!(
                                         "space_policy.acp.some",
                                         count = grant.acp_agents.len()
                                     );
@@ -1410,7 +1384,7 @@ mod section {
                                         .collect();
                                     (label, items)
                                 };
-                            Button::new(crate::ss!("space-models-{space_id}-{}", choice.profile_id))
+                            Button::new(ss!("space-models-{space_id}-{}", choice.profile_id))
                                 .ghost_xs()
                                 .label(label)
                                 .dropdown_menu(move |mut menu, _, _| {
@@ -1428,7 +1402,7 @@ mod section {
                         let (on, off) = (set(on), set(off));
                         agent_rows.push(
                             ToggleRow::new(
-                                crate::ss!("space-agent-{space_id}-{}", choice.profile_id),
+                                ss!("space-agent-{space_id}-{}", choice.profile_id),
                                 choice.name.clone(),
                                 grant.is_some(),
                                 compact,
@@ -1439,7 +1413,7 @@ mod section {
                             )
                             .accessory(accessory)
                             .when(!policy.allows_provider(choice.provider), |row| {
-                                row.description(crate::tr!("space_policy.agents.blocked"))
+                                row.description(tr!("space_policy.agents.blocked"))
                             })
                             .into_any_element(),
                         );
@@ -1468,7 +1442,7 @@ mod section {
                 .into_iter()
                 .map(|(approval, name)| {
                     (
-                        crate::tr_s!(&format!("space_policy.approval.{name}")),
+                        tr_s!(&format!("space_policy.approval.{name}")),
                         policy.approval == approval,
                         set(SpacePolicy {
                             approval,
@@ -1482,19 +1456,17 @@ mod section {
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .child(div().child(crate::widgets::fade_text(crate::tr!(
-                            "space_policy.approval.title"
-                        ))))
+                        .child(div().child(fade_text(tr!("space_policy.approval.title"))))
                         .child(crate::typography::secondary(
-                            crate::tr!(&approval_key(policy.approval, "_description")),
+                            tr!(&approval_key(policy.approval, "_description")),
                             compact,
                             cx,
                         )),
                 )
                 .child(checked_menu(
-                    Button::new(crate::ss!("space-approval-{space_id}"))
+                    Button::new(ss!("space-approval-{space_id}"))
                         .ghost_outline_compact()
-                        .label(crate::tr!(&approval_key(policy.approval, ""))),
+                        .label(tr!(&approval_key(policy.approval, ""))),
                     items,
                 ))
                 .into_any_element();
@@ -1515,15 +1487,15 @@ mod section {
                     *field(&mut next) = !checked;
                     let action = set(next);
                     ToggleRow::new(
-                        crate::ss!("space-{id}-{space_id}"),
-                        crate::tr!(&format!("space_policy.{key}.title")),
+                        ss!("space-{id}-{space_id}"),
+                        tr!(&format!("space_policy.{key}.title")),
                         checked,
                         compact,
                         move |_: &bool, window, cx| {
                             window.dispatch_action(Box::new(action.clone()), cx)
                         },
                     )
-                    .description(crate::tr!(
+                    .description(tr!(
                         &format!("space_policy.{key}.description"),
                         machine = machine
                     ))
@@ -1535,17 +1507,17 @@ mod section {
                 .w_full()
                 .gap(crate::material::section_gap(cx))
                 .child(settings_group(
-                    crate::tr!("space_policy.agents.title"),
+                    tr!("space_policy.agents.title"),
                     agent_rows,
                     cx,
                 ))
                 .child(settings_group(
-                    crate::tr!("space_policy.approval.section"),
+                    tr!("space_policy.approval.section"),
                     vec![approval_row],
                     cx,
                 ))
                 .child(settings_group(
-                    crate::tr!("space_policy.reach.title"),
+                    tr!("space_policy.reach.title"),
                     switch_rows,
                     cx,
                 ))
@@ -1603,8 +1575,8 @@ mod section {
             crate::material::section(None, cx)
                 .child(link)
                 .child(crate::material::group(cx).child(ToggleRow::new(
-                    crate::ss!("space-link-enabled-{id}"),
-                    crate::tr!("spaces.link.enabled"),
+                    ss!("space-link-enabled-{id}"),
+                    t!("link.enabled"),
                     space.link_enabled,
                     compact,
                     cx.listener(move |dialog, enabled: &bool, window, cx| {
@@ -1640,11 +1612,8 @@ mod section {
                 });
                 let (label, removed) = match known {
                     Some(Some(name)) => (name, false),
-                    Some(None) => (crate::tr_s!("spaces.projects.removed"), true),
-                    None => (
-                        crate::tr_s!("spaces.projects.unknown", machine = machine),
-                        false,
-                    ),
+                    Some(None) => (ts!("projects.removed"), true),
+                    None => (ts!("projects.unknown", machine = machine), false),
                 };
                 let action = ToggleShare {
                     space_id: space.id.clone(),
@@ -1670,10 +1639,10 @@ mod section {
                         .gap(cx.theme().tokens.spacing.xs)
                         .when(removed, |chip| chip.italic())
                         .child(
-                            Button::new(crate::ss!("space-unshare-{space_id}-{project_id}"))
+                            Button::new(ss!("space-unshare-{space_id}-{project_id}"))
                                 .ghost_xs()
                                 .icon(IconName::Close)
-                                .aria_label(crate::tr!("spaces.projects.remove", name = label))
+                                .aria_label(t!("projects.remove", name = label))
                                 .on_click(cx.listener(move |dialog, _, window, cx| {
                                     dialog.on_toggle_share(&action, window, cx);
                                 })),
@@ -1690,7 +1659,7 @@ mod section {
                 )]
             };
             let shared = crate::motion::keyed(
-                crate::ss!("space-projects-{space_id}"),
+                ss!("space-projects-{space_id}"),
                 shared,
                 window,
                 cx,
@@ -1698,14 +1667,14 @@ mod section {
                     None => div()
                         .pb_2()
                         .text_secondary(compact, cx)
-                        .child(crate::tr!("spaces.projects.empty"))
+                        .child(t!("projects.empty"))
                         .into_any_element(),
                     Some(project_ids) => {
                         let chips = project_ids.iter().map(|project_id| {
                             (SharedString::from(project_id.clone()), project_id.clone())
                         });
                         crate::motion::keyed_across(
-                            crate::ss!("space-project-chips-{space_id}"),
+                            ss!("space-project-chips-{space_id}"),
                             chips,
                             window,
                             cx,
@@ -1726,10 +1695,10 @@ mod section {
                     )
                 })
                 .collect();
-            let add = Button::new(crate::ss!("space-add-project-{space_id}"))
+            let add = Button::new(ss!("space-add-project-{space_id}"))
                 .ghost_outline_compact()
                 .icon(IconName::Plus)
-                .label(crate::tr!("spaces.projects.add"))
+                .label(t!("projects.add"))
                 .disabled(options.is_empty())
                 .dropdown_menu(move |mut menu, _, _| {
                     for (project_id, name, shared) in &options {
@@ -1744,7 +1713,7 @@ mod section {
                     }
                     menu
                 });
-            crate::material::section(Some(crate::tr!("spaces.projects.title").into()), cx)
+            crate::material::section(Some(t!("projects.title").into()), cx)
                 .child(shared.render(v_flex().w_full().mb(gpui::rems(-0.5))))
                 .child(h_flex().child(add))
                 .child(
@@ -1760,13 +1729,13 @@ mod section {
                 hidden: !hidden,
             };
             ToggleRow::new(
-                crate::ss!("space-hidden-from-threads-{}", space.id),
-                crate::tr!("spaces.projects.hide_from_threads"),
+                ss!("space-hidden-from-threads-{}", space.id),
+                t!("projects.hide_from_threads"),
                 hidden,
                 compact,
                 move |_: &bool, window, cx| window.dispatch_action(Box::new(action.clone()), cx),
             )
-            .description(crate::tr!("spaces.projects.hide_from_threads_description"))
+            .description(t!("projects.hide_from_threads_description"))
         }
 
         fn members_section(
@@ -1783,23 +1752,22 @@ mod section {
                 space
                     .members
                     .iter()
-                    .map(|member| (crate::ss!("member-{}", member.id), Some(member.clone())))
+                    .map(|member| (ss!("member-{}", member.id), Some(member.clone())))
                     .collect()
             };
-            let reflow =
-                crate::motion::reflow(crate::ss!("space-members-{}", space.id), window, cx);
+            let reflow = crate::motion::reflow(ss!("space-members-{}", space.id), window, cx);
             let rows = crate::settings_rows::grouped_keyed(
-                crate::ss!("space-members-{}", space.id),
+                ss!("space-members-{}", space.id),
                 members,
                 window,
                 cx,
                 |_, member, window, cx| {
                     let Some(member) = member else {
-                        return crate::material::empty_row(crate::tr!("spaces.members.empty"), cx)
+                        return crate::material::empty_row(t!("members.empty"), cx)
                             .into_any_element();
                     };
                     let status_color = crate::motion::step(
-                        (crate::ss!("member-status-{}", member.id), "color"),
+                        (ss!("member-status-{}", member.id), "color"),
                         match &member.path {
                             Some(_) => cx.theme().success,
                             None => cx.theme().muted_foreground,
@@ -1808,7 +1776,7 @@ mod section {
                         cx,
                     );
                     let path = crate::motion::cross_fade(
-                        crate::ss!("member-path-{}", member.id),
+                        ss!("member-path-{}", member.id),
                         super::super::path_label(member.path.as_ref()),
                         window,
                         cx,
@@ -1816,16 +1784,16 @@ mod section {
                             div()
                                 .text_secondary(compact, cx)
                                 .text_color(status_color)
-                                .child(crate::widgets::fade_text(label.clone()))
+                                .child(fade_text(label.clone()))
                                 .into_any_element()
                         },
                     );
                     let move_to = (!others.is_empty()).then(|| {
                         let device_id = member.id.clone();
                         let others = others.to_vec();
-                        Button::new(crate::ss!("member-move-{}", member.id))
+                        Button::new(ss!("member-move-{}", member.id))
                             .ghost_compact()
-                            .label(crate::tr!("spaces.members.move"))
+                            .label(t!("members.move"))
                             .dropdown_menu(move |mut menu, _, _| {
                                 for (space_id, name) in &others {
                                     menu = menu.menu(
@@ -1853,14 +1821,14 @@ mod section {
                         )
                         .children(move_to)
                         .child(
-                            Button::new(crate::ss!("member-remove-{}", member.id))
+                            Button::new(ss!("member-remove-{}", member.id))
                                 .debug_selector({
                                     let id = member.id.clone();
                                     move || format!("member-remove-{id}")
                                 })
                                 .ghost_compact()
                                 .danger()
-                                .label(crate::tr!("spaces.members.remove"))
+                                .label(t!("members.remove"))
                                 .on_click(cx.listener(move |dialog, _, window, cx| {
                                     open_remove_member(
                                         dialog.spaces.clone(),
@@ -1877,7 +1845,7 @@ mod section {
                         .min_w_0()
                         .text_body(compact, cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(super::super::device_label(
+                        .child(fade_text(super::super::device_label(
                             &member.name,
                             member.platform.as_deref(),
                         )));
@@ -1887,7 +1855,7 @@ mod section {
                         .into_any_element()
                 },
             );
-            crate::material::section(Some(crate::tr!("spaces.members.title").into()), cx)
+            crate::material::section(Some(t!("members.title").into()), cx)
                 .child(reflow.render(crate::material::group(cx).child(rows)))
                 .into_any_element()
         }
@@ -1898,8 +1866,7 @@ mod section {
             let compact = crate::window_seam::window_is_compact(window, cx);
             let model = self.spaces.read(cx);
             let Some(space) = model.space(&self.space_id).cloned() else {
-                return crate::typography::secondary(crate::tr!("spaces.missing"), compact, cx)
-                    .into_any_element();
+                return crate::typography::secondary(t!("missing"), compact, cx).into_any_element();
             };
             let refusing = model.refusing(cx);
             let machine = model.machine_name(cx);
@@ -1911,32 +1878,29 @@ mod section {
                 .filter(|other| other.id != space.id)
                 .map(|other| (other.id.clone(), other.name.clone()))
                 .collect();
-            div()
-                .id("space-dialog-body")
-                .size_full()
-                .overflow_y_scroll_area()
-                .on_action(cx.listener(Self::on_toggle_share))
-                .on_action(cx.listener(Self::on_move_member))
-                .on_action(cx.listener(Self::on_set_policy))
-                .on_action(cx.listener(Self::on_set_hidden_from_threads))
-                .child(
-                    v_flex()
-                        .w_full()
-                        .gap(crate::material::section_gap(cx))
-                        .debug_selector(|| "space-detail".into())
-                        .child(self.link_section(&space, refusing.as_deref(), compact, window, cx))
-                        .child(self.projects_section(
-                            &space,
-                            projects.as_deref(),
-                            &machine,
-                            compact,
-                            window,
-                            cx,
-                        ))
-                        .child(self.members_section(&space, &others, compact, window, cx))
-                        .child(self.permissions_section(&space, &agents, &machine, compact, cx)),
-                )
-                .into_any_element()
+            on_actions!(
+                div().id("space-dialog-body").size_full().overflow_y_scroll_area(), cx =>
+                Self::on_toggle_share, Self::on_move_member, Self::on_set_policy,
+                Self::on_set_hidden_from_threads
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(crate::material::section_gap(cx))
+                    .debug_selector(|| "space-detail".into())
+                    .child(self.link_section(&space, refusing.as_deref(), compact, window, cx))
+                    .child(self.projects_section(
+                        &space,
+                        projects.as_deref(),
+                        &machine,
+                        compact,
+                        window,
+                        cx,
+                    ))
+                    .child(self.members_section(&space, &others, compact, window, cx))
+                    .child(self.permissions_section(&space, &agents, &machine, compact, cx)),
+            )
+            .into_any_element()
         }
     }
 
@@ -1956,17 +1920,17 @@ mod section {
             let mut leading = Vec::new();
             if let Some(space) = &space {
                 leading.push(
-                    Button::new(crate::ss!("space-delete-{}", space.id))
+                    Button::new(ss!("space-delete-{}", space.id))
                         .danger()
-                        .label(crate::tr!("spaces.delete"))
+                        .label(t!("delete"))
                         .on_click({
                             let (spaces, space) = (spaces.clone(), space.clone());
                             move |_, window, cx| confirm_delete(spaces.clone(), &space, window, cx)
                         }),
                 );
                 leading.push(
-                    Button::new(crate::ss!("space-rename-{}", space.id))
-                        .label(crate::tr!("spaces.rename"))
+                    Button::new(ss!("space-rename-{}", space.id))
+                        .label(t!("rename"))
                         .on_click({
                             let (spaces, space) = (spaces.clone(), space.clone());
                             move |_, window, cx| open_rename(spaces.clone(), &space, window, cx)
@@ -1980,7 +1944,7 @@ mod section {
                     DialogActions::new().w_full().leading(leading).child(
                         Button::new("space-done")
                             .primary()
-                            .label(crate::tr!("spaces.done"))
+                            .label(t!("done"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
                 )
@@ -1990,15 +1954,15 @@ mod section {
     fn open_rename(spaces: Entity<Spaces>, space: &SpaceInfo, window: &mut Window, cx: &mut App) {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder(crate::tr!("spaces.create.placeholder"))
+                .placeholder(t!("create.placeholder"))
                 .default_value(space.name.clone())
         });
         let id = space.id.clone();
         open_input_dialog(
             (
                 "spaces-rename",
-                crate::tr_s!("spaces.rename_title"),
-                crate::tr!("spaces.rename_action").into(),
+                ts!("rename_title"),
+                t!("rename_action").into(),
             ),
             name,
             None,
@@ -2031,17 +1995,17 @@ mod section {
         let id = space.id.clone();
         let name = space.name.clone();
         let description = if space.members.is_empty() {
-            crate::tr!("spaces.delete_description_empty")
+            t!("delete_description_empty")
         } else {
-            crate::tr!(
-                "spaces.delete_description",
+            t!(
+                "delete_description",
                 machine = spaces.read(cx).machine_name(cx)
             )
         };
         super::super::confirm_destructive(
             quoted("spaces.delete_title", &name),
             description.into_owned(),
-            crate::tr_s!("spaces.delete_action"),
+            ts!("delete_action"),
             move |window, cx| {
                 dispatch_space(&spaces, SpaceAction::Delete { id: id.clone() }, window, cx);
                 window.close_all_dialogs(cx);
@@ -2060,8 +2024,8 @@ mod section {
         cx: &mut App,
     ) {
         let regenerate = Rc::new(std::cell::Cell::new(true));
-        let description = crate::tr_s!(
-            "spaces.members.remove_description",
+        let description = ts!(
+            "members.remove_description",
             machine = spaces.read(cx).machine_name(cx)
         );
         window.open_dialog(cx, move |dialog, _, _| {
@@ -2073,8 +2037,8 @@ mod section {
             let description = description.clone();
             dialog
                 .close_button(false)
-                .title(crate::tr_s!(
-                    "spaces.members.remove_title",
+                .title(ts!(
+                    "members.remove_title",
                     name = device_name.clone(),
                     space = space_name.clone()
                 ))
@@ -2091,7 +2055,7 @@ mod section {
                             ))
                             .child(
                                 Checkbox::new("spaces-remove-regenerate")
-                                    .label(crate::tr!("spaces.members.regenerate"))
+                                    .label(t!("members.regenerate"))
                                     .checked(checked)
                                     .on_click({
                                         let toggle = toggle.clone();
@@ -2105,11 +2069,11 @@ mod section {
                 })
                 .footer(DialogActions::cancel_primary(
                     "spaces-remove-cancel",
-                    crate::tr!("spaces.cancel"),
+                    t!("cancel"),
                     Button::new("spaces-remove-ok")
                         .debug_selector(|| "spaces-remove-ok".into())
                         .danger()
-                        .label(crate::tr!("spaces.members.remove"))
+                        .label(t!("members.remove"))
                         .on_click(move |_, window, cx| {
                             let task = spaces.update(cx, |spaces, cx| {
                                 spaces.remove_member(device_id.clone(), confirm.get(), cx)
@@ -2133,7 +2097,7 @@ mod section {
             .bg(cx.theme().muted)
             .text_caption(cx)
             .child(Icon::empty().path("icons/users.svg"))
-            .child(crate::widgets::fade_box(name.to_owned()))
+            .child(fade_box(name.to_owned()))
             .into_any_element()
     }
 }
@@ -2168,7 +2132,7 @@ mod machines {
                 Some(reason) => (reason, cx.theme().muted_foreground),
             };
             let status = crate::motion::cross_fade(
-                crate::ss!("machine-space-status-{id}"),
+                ss!("machine-space-status-{id}"),
                 (status, color),
                 window,
                 cx,
@@ -2194,7 +2158,7 @@ mod machines {
                 items.push(("fix".into(), Control::Fix(space.link_dead)));
             }
             let controls = crate::motion::keyed_across(
-                crate::ss!("machine-space-controls-{id}"),
+                ss!("machine-space-controls-{id}"),
                 items,
                 window,
                 cx,
@@ -2202,23 +2166,19 @@ mod machines {
                     let button = match control {
                         Control::Qr => {
                             let toggle_id = id.clone();
-                            Button::new(crate::ss!("machine-space-qr-{id}"))
+                            Button::new(ss!("machine-space-qr-{id}"))
                                 .ghost_outline_compact()
-                                .label(if open {
-                                    crate::tr!("spaces.machines.hide_qr")
-                                } else {
-                                    crate::tr!("spaces.machines.show_qr")
-                                })
+                                .label(t_if!(open, "machines.hide_qr", "machines.show_qr"))
                                 .on_click(cx.listener(move |view, _, _, cx| {
                                     toggle_qr(view, toggle_id.clone(), cx)
                                 }))
                         }
                         Control::Copy(link) => {
                             let link = link.clone();
-                            Button::new(crate::ss!("machine-space-copy-{id}"))
+                            Button::new(ss!("machine-space-copy-{id}"))
                                 .ghost_outline_compact()
                                 .icon(IconName::Copy)
-                                .aria_tooltip(crate::tr!("spaces.link.copy"))
+                                .aria_tooltip(t!("link.copy"))
                                 .on_click(move |_, window, cx| copy_link(link.clone(), window, cx))
                         }
                         Control::Fix(dead) => {
@@ -2231,13 +2191,9 @@ mod machines {
                                 }
                             };
                             let spaces = spaces.clone();
-                            Button::new(crate::ss!("machine-space-fix-{id}"))
+                            Button::new(ss!("machine-space-fix-{id}"))
                                 .ghost_outline_compact()
-                                .label(if *dead {
-                                    crate::tr!("spaces.link.regenerate")
-                                } else {
-                                    crate::tr!("spaces.machines.resume")
-                                })
+                                .label(t_if!(*dead, "link.regenerate", "machines.resume"))
                                 .on_click(move |_, window, cx| {
                                     dispatch_space(&spaces, action.clone(), window, cx);
                                 })
@@ -2261,13 +2217,13 @@ mod machines {
                             div()
                                 .text_title(cx)
                                 .overflow_hidden()
-                                .child(crate::widgets::fade_text(space.name.clone())),
+                                .child(fade_text(space.name.clone())),
                         )
                         .child(status),
                 )
                 .child(controls);
-            let qr = crate::motion::shown_if(crate::ss!("machine-space-qr-{id}"), open, window, cx)
-                .map(|shown| {
+            let qr = crate::motion::shown_if(ss!("machine-space-qr-{id}"), open, window, cx).map(
+                |shown| {
                     shown.fold(
                         div()
                             .px(px(crate::material::CARD_INSET))
@@ -2289,7 +2245,8 @@ mod machines {
                                 cx,
                             )),
                     )
-                });
+                },
+            );
             rows.push(
                 v_flex()
                     .w_full()
@@ -2299,7 +2256,7 @@ mod machines {
             );
         }
         Some(
-            crate::settings_rows::settings_group(crate::tr!("spaces.machines.section"), rows, cx)
+            crate::settings_rows::settings_group(t!("machines.section"), rows, cx)
                 .debug_selector(|| "hosts-spaces".into())
                 .into_any_element(),
         )

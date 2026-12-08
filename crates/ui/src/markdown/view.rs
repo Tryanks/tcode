@@ -1,14 +1,12 @@
-use gpui::prelude::FluentBuilder as _;
+use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
 use gpui::{
-    AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, LongPressEvent,
-    MouseButton, MouseDownEvent, ParentElement as _, Pixels, StyleRefinement, Styled, TouchPhase,
-    Window, div,
+    Bounds, Element, GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, LayoutId,
+    LongPressEvent, MouseButton, MouseDownEvent, StyleRefinement, TouchPhase,
 };
 use gpui_base::StyledExt as _;
 
@@ -186,13 +184,13 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::Link(pending)) => match pending.target {
                             LinkTarget::Web(url) => menu
                                 .separator()
-                                .menu(crate::tr_s!("markdown.link_open"), OpenUrl(url.clone()))
+                                .menu(tr_s!("markdown.link_open"), OpenUrl(url.clone()))
                                 .menu(
-                                    crate::tr_s!("markdown.link_copy_address"),
+                                    tr_s!("markdown.link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 )
                                 .menu(
-                                    crate::tr_s!("markdown.link_copy_text"),
+                                    tr_s!("markdown.link_copy_text"),
                                     CopyText(pending.text.to_string()),
                                 )
                                 .when(
@@ -200,7 +198,7 @@ impl Element for MarkdownView {
                                         && tcode_core::pull_request::is_pull_request_url(&url),
                                     |menu| {
                                         menu.menu(
-                                            crate::tr_s!("pull_requests.link_to_thread"),
+                                            tr_s!("pull_requests.link_to_thread"),
                                             crate::pull_requests::LinkUrl(url),
                                         )
                                     },
@@ -210,32 +208,32 @@ impl Element for MarkdownView {
                                 .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                             LinkTarget::Thread(anchor) => menu
                                 .separator()
-                                .menu(crate::tr_s!("markdown.link_open"), anchor)
+                                .menu(tr_s!("markdown.link_open"), anchor)
                                 .menu(
-                                    crate::tr_s!("markdown.link_copy_address"),
+                                    tr_s!("markdown.link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
-                                .menu(crate::tr_s!("markdown.link_open"), anchor)
+                                .menu(tr_s!("markdown.link_open"), anchor)
                                 .menu(
-                                    crate::tr_s!("markdown.link_copy_address"),
+                                    tr_s!("markdown.link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 ),
                         },
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
-                            .menu(crate::tr_s!("markdown.code_copy"), CopyText(code)),
+                            .menu(tr_s!("markdown.code_copy"), CopyText(code)),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
                             show_source,
                         }) => menu
                             .separator()
-                            .menu(crate::tr_s!("markdown.math_copy"), CopyText(latex))
+                            .menu(tr_s!("markdown.math_copy"), CopyText(latex))
                             .when_some(show_source, |menu, show_source| {
                                 menu.menu(
-                                    crate::tr_s!(if show_source {
+                                    tr_s!(if show_source {
                                         "markdown.math_show_rendered"
                                     } else {
                                         "markdown.math_show_source"
@@ -248,17 +246,15 @@ impl Element for MarkdownView {
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
                             let menu = menu.separator().menu(
-                                crate::tr_s!("markdown.open_image"),
+                                tr_s!("markdown.open_image"),
                                 OpenImage {
                                     url: url.to_string(),
                                     title,
                                 },
                             );
                             match state.read(cx).resolve_link(&url, cx) {
-                                LinkTarget::Web(address) => menu.menu(
-                                    crate::tr_s!("markdown.image_copy_address"),
-                                    CopyText(address),
-                                ),
+                                LinkTarget::Web(address) => menu
+                                    .menu(tr_s!("markdown.image_copy_address"), CopyText(address)),
                                 LinkTarget::Local(path) => menu
                                     .separator()
                                     .path_items(&path.to_string_lossy(), base_dir.as_deref()),

@@ -1,9 +1,7 @@
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    App, Bounds, Context, Entity, EntityId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Render, Styled as _, Subscription, Task, Window, deferred, div,
-};
+use gpui::{Bounds, EntityId, Subscription, Task, deferred};
 use gpui_base::{TooltipDefaults, TooltipPositioner};
 
 use crate::widgets::Tooltip;

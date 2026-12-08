@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Entity, Global, Task, Window};
+use gpui::{Global, Task};
 use tcode_client::HostLink;
 use tcode_client::host::{ClientHost, FileFailure, Transport};
 use tcode_client::pairing::PairedHost;

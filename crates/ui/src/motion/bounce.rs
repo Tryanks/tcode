@@ -1,12 +1,10 @@
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 
-use gpui::{
-    AnyElement, App, Bounds, ContentMask, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Window, point, px,
-};
+use gpui::{Bounds, ContentMask, Element, GlobalElementId, InspectorElementId, LayoutId, point};
 use gpui_base::ScrollBounceMotion;
 
 use super::Instant;

@@ -1,5 +1,5 @@
 use super::super::*;
-use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
+use gpui::{Bounds, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
 
 const CHOICE_GAP: Pixels = px(8.);
@@ -174,12 +174,12 @@ fn render_steer_choices(
                 "steer-gesture-queue"
             };
             let selected = if steer { gesture.armed } else { gesture.queues };
-            let label = crate::tr!(if steer {
+            let label = tr!(if steer {
                 "mobile.steer"
             } else {
                 "mobile.queue"
             });
-            let hint = crate::tr!(match (steer, selected) {
+            let hint = tr!(match (steer, selected) {
                 (true, true) => "mobile.release_to_steer",
                 (false, true) => "mobile.release_to_queue",
                 (true, false) => "mobile.steer",
@@ -225,7 +225,7 @@ fn render_steer_choices(
                         .whitespace_nowrap()
                         .text_token(&cx.theme().tokens.typography.xs)
                         .text_color(hint_color)
-                        .child(crate::widgets::fade_text(hint)),
+                        .child(fade_text(hint)),
                 )
                 .into_any_element();
             let content = div()

@@ -30,8 +30,8 @@ impl PluginsSettingsPanel {
                 .find(|(_, cell)| cell.as_ref().is_some_and(|entry| offers(entry, wanted)))
                 .map(|(account, _)| account.id.clone());
             let label = match scope {
-                PluginScope::Local => crate::tr!("providers.plugins.local_only"),
-                _ => crate::tr!("providers.plugins.this_project"),
+                PluginScope::Local => tr!("providers.plugins.local_only"),
+                _ => tr!("providers.plugins.this_project"),
             };
             let id = format!(
                 "plugin-project-switch-{}-{}",
@@ -49,11 +49,11 @@ impl PluginsSettingsPanel {
                         div()
                             .text_secondary(false, cx)
                             .text_color(muted)
-                            .child(crate::widgets::fade_text(label.into_owned())),
+                            .child(fade_text(label.into_owned())),
                     )
                     .child(
                         div().debug_selector(move || id.clone()).child(
-                            Switch::new(crate::ss!(
+                            Switch::new(ss!(
                                 "plugin-project-switch-{}-{}",
                                 scope_key(scope),
                                 row.entry.id
@@ -115,30 +115,30 @@ impl PluginsSettingsPanel {
                 Some(installation) => (
                     match &installation.version {
                         Some(version) => {
-                            crate::tr!("providers.plugins.ready_version", version = version)
+                            tr!("providers.plugins.ready_version", version = version)
                         }
-                        None => crate::tr!("providers.plugins.ready"),
+                        None => tr!("providers.plugins.ready"),
                     },
                     cx.theme().success,
                     None,
                 ),
                 None if install => (
-                    crate::tr!("providers.plugins.not_installed"),
+                    tr!("providers.plugins.not_installed"),
                     cx.theme().warning,
-                    Some(crate::tr!(
+                    Some(tr!(
                         "providers.plugins.not_installed_here",
                         harness = kind.display_name()
                     )),
                 ),
                 None => (
-                    crate::tr!("providers.plugins.cannot_install"),
+                    tr!("providers.plugins.cannot_install"),
                     cx.theme().danger,
                     Some(match row.entry.source.marketplace.as_deref() {
-                        Some(marketplace) => crate::tr!(
+                        Some(marketplace) => tr!(
                             "providers.plugins.cannot_install_here",
                             marketplace = marketplace
                         ),
-                        None => crate::tr!("providers.plugins.not_offered", name = account.name),
+                        None => tr!("providers.plugins.not_offered", name = account.name),
                     }),
                 ),
             };
@@ -150,10 +150,7 @@ impl PluginsSettingsPanel {
                     .debug_selector(move || button_id.clone())
                     .ghost_xs()
                     .disabled(account.busy())
-                    .label(crate::tr!(
-                        "providers.plugins.install_in",
-                        name = account.name
-                    ))
+                    .label(tr!("providers.plugins.install_in", name = account.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run(
                             &account_id,
@@ -180,13 +177,9 @@ impl PluginsSettingsPanel {
                         .child(
                             div()
                                 .text_color(muted)
-                                .child(crate::widgets::fade_text(account.name.clone())),
+                                .child(fade_text(account.name.clone())),
                         )
-                        .child(
-                            div()
-                                .text_color(color)
-                                .child(crate::widgets::fade_text(state.into_owned())),
-                        )
+                        .child(div().text_color(color).child(fade_text(state.into_owned())))
                         .children(install_button),
                 )
                 .children(why.map(|why| {
@@ -240,7 +233,7 @@ impl PluginsSettingsPanel {
                 ] {
                     if offers(entry, action) {
                         items.push((
-                            crate::tr_s!(key, name = account.name),
+                            tr_s!(key, name = account.name),
                             RunPluginAction {
                                 profile_id: account.id.clone(),
                                 entry_id: entry.id.clone(),
@@ -269,7 +262,7 @@ impl PluginsSettingsPanel {
                     .ghost_xs()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
-                    .tooltip(crate::tr!("providers.plugins.more", name = row.entry.name))
+                    .tooltip(tr!("providers.plugins.more", name = row.entry.name))
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &items {
                             menu = menu.menu(label.clone(), action.clone());
@@ -294,7 +287,7 @@ impl PluginsSettingsPanel {
         let label = project
             .as_ref()
             .map(|project| project.name.clone())
-            .unwrap_or_else(|| crate::tr_s!("providers.plugins.pick_project"));
+            .unwrap_or_else(|| tr_s!("providers.plugins.pick_project"));
         let picker = Button::new_dbg("plugins-project-picker")
             .outline_xs()
             .icon(IconName::Folder)
@@ -315,12 +308,10 @@ impl PluginsSettingsPanel {
             .items_center()
             .gap_2()
             .child(picker)
-            .child(crate::widgets::fade_text(crate::tr!(
-                "providers.plugins.project_shared"
-            )))
+            .child(fade_text(tr!("providers.plugins.project_shared")))
             .into_any_element();
         let body = match &project {
-            None => note_card(crate::tr_s!("providers.plugins.project_needed"), cx),
+            None => note_card(tr_s!("providers.plugins.project_needed"), cx),
             Some(_) => {
                 let project_rows = {
                     let mut rows_found = rows(columns, true, PluginScope::Project);
@@ -352,14 +343,14 @@ impl PluginsSettingsPanel {
                         cx,
                     )
                 } else if listing {
-                    note_card(crate::tr_s!("providers.plugins.listing"), cx)
+                    note_card(tr_s!("providers.plugins.listing"), cx)
                 } else if columns
                     .iter()
                     .any(|account| account.project.as_ref().is_some_and(stopped))
                 {
-                    note_card(crate::tr_s!("providers.plugins.stopped"), cx)
+                    note_card(tr_s!("providers.plugins.stopped"), cx)
                 } else {
-                    note_card(crate::tr_s!("providers.plugins.no_project_plugins"), cx)
+                    note_card(tr_s!("providers.plugins.no_project_plugins"), cx)
                 }
             }
         };
@@ -367,8 +358,8 @@ impl PluginsSettingsPanel {
             && plugins_of(self.store.read(cx), kind)
                 .scopes
                 .contains(&PluginScope::Local))
-        .then(|| crate::tr_s!("providers.plugins.local_note"));
-        let caption = crate::tr_s!("providers.plugins.project_scope");
+        .then(|| tr_s!("providers.plugins.local_note"));
+        let caption = tr_s!("providers.plugins.project_scope");
         self.section(caption, Some(lead), &[], compact, body, note, cx)
     }
 }

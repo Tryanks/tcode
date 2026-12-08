@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::rc::Weak;
 use std::time::Duration;
@@ -6,7 +7,7 @@ use std::time::Duration;
 use super::android::WebView;
 #[cfg(target_os = "windows")]
 use super::webview2::WebView;
-use gpui::{App, AppContext as _, Context, Entity, EntityId, WeakEntity, Window};
+use gpui::{EntityId, WeakEntity};
 #[cfg(not(any(target_os = "android", target_os = "windows")))]
 use gpui_webview::WebView;
 use serde_json::Value;

@@ -1,21 +1,13 @@
-use crate::dsl::ParentUiExt as _;
 use crate::material::event_card::{self, CardTone};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
+use crate::ui_prelude::*;
 use crate::widgets::clock::Clock;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use crate::{icon::IconName, sizing::Sizable as _};
-use gpui::{
-    AnyElement, App, ClickEvent, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
-};
-use gpui_base::h_flex;
+use gpui::ClickEvent;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 fn retry_countdown(left_ms: u64) -> SharedString {
-    crate::tr_s!("chat.capacity_retry.countdown", seconds = left_ms / 1000).into()
+    tr_s!("chat.capacity_retry.countdown", seconds = left_ms / 1000).into()
 }
 
 pub(crate) enum LimitResume {
@@ -42,7 +34,7 @@ pub(crate) fn error_card(
     motion: &crate::motion::owned::Owned,
     cx: &App,
 ) -> AnyElement {
-    let copy = Button::new(crate::ss!("copy-error:{id}"))
+    let copy = Button::new(ss!("copy-error:{id}"))
         .motion(motion)
         .ghost_xs()
         .icon(if copied {
@@ -51,9 +43,9 @@ pub(crate) fn error_card(
             IconName::Copy
         })
         .label(if copied {
-            crate::tr!("chat.copied")
+            tr!("chat.copied")
         } else {
-            crate::tr!("chat.copy")
+            tr!("chat.copy")
         })
         .on_click(on_copy);
     let resume_row = resume.map(|resume| match resume {
@@ -65,7 +57,7 @@ pub(crate) fn error_card(
             .gap_2()
             .items_center()
             .child(
-                Button::new(crate::ss!("retry-turn:{id}"))
+                Button::new(ss!("retry-turn:{id}"))
                     .motion(motion)
                     .outline()
                     .xsmall()
@@ -75,20 +67,20 @@ pub(crate) fn error_card(
                                 retry_at.saturating_sub(crate::time::now_secs(cx)) * 1000,
                             ))
                             .child(Clock::until(
-                                crate::ss!("retry-countdown:{id}"),
+                                ss!("retry-countdown:{id}"),
                                 retry_at,
                                 retry_countdown,
                             )),
-                        None => button.label(crate::tr!("chat.capacity_retry.retry")),
+                        None => button.label(tr!("chat.capacity_retry.retry")),
                     })
                     .on_click(on_retry),
             )
             .when(retry_at.is_some(), |row| {
                 row.child(
-                    Button::new(crate::ss!("cancel-retry:{id}"))
+                    Button::new(ss!("cancel-retry:{id}"))
                         .motion(motion)
                         .ghost_xs()
-                        .label(crate::tr!("chat.limit_resume.cancel"))
+                        .label(tr!("chat.limit_resume.cancel"))
                         .on_click(on_cancel),
                 )
             })
@@ -97,12 +89,12 @@ pub(crate) fn error_card(
             .gap_2()
             .items_center()
             .child(
-                Button::new(crate::ss!("schedule-limit-resume:{id}"))
+                Button::new(ss!("schedule-limit-resume:{id}"))
                     .motion(motion)
                     .outline()
                     .xsmall()
                     .icon(IconName::ArrowUp)
-                    .label(crate::tr!("chat.limit_resume.schedule"))
+                    .label(tr!("chat.limit_resume.schedule"))
                     .on_click(on_schedule),
             )
             .into_any_element(),
@@ -118,10 +110,10 @@ pub(crate) fn error_card(
                     .text_secondary(false, cx)
                     .text_color(cx.theme().danger_foreground)
                     .child(Clock::until(
-                        crate::ss!("limit-resume-countdown:{id}"),
+                        ss!("limit-resume-countdown:{id}"),
                         resets_at,
                         |left| {
-                            crate::tr_s!(
+                            tr_s!(
                                 "chat.limit_resume.resumes_in",
                                 countdown = crate::time::format_countdown(left / 1000)
                             )
@@ -131,11 +123,11 @@ pub(crate) fn error_card(
             )
             .spacer()
             .child(
-                Button::new(crate::ss!("cancel-limit-resume:{id}"))
+                Button::new(ss!("cancel-limit-resume:{id}"))
                     .motion(motion)
                     .ghost_xs()
                     .icon(IconName::Close)
-                    .label(crate::tr!("chat.limit_resume.cancel"))
+                    .label(tr!("chat.limit_resume.cancel"))
                     .on_click(on_cancel),
             )
             .into_any_element(),
@@ -147,11 +139,7 @@ pub(crate) fn error_card(
             theme.danger_foreground,
             cx,
         ))
-        .child(event_card::header_text(
-            crate::tr_s!("chat.error_label"),
-            None,
-            cx,
-        ))
+        .child(event_card::header_text(tr_s!("chat.error_label"), None, cx))
         .child(copy);
     let id_selector = id.to_owned();
     event_card::event_card(CardTone::Danger, cx)
@@ -172,7 +160,7 @@ pub(crate) fn error_card(
         })
         .context_menu({
             let message = message.to_string();
-            move |menu, _, _| menu.menu(crate::tr_s!("chat.copy_error"), CopyText(message.clone()))
+            move |menu, _, _| menu.menu(tr_s!("chat.copy_error"), CopyText(message.clone()))
         })
         .into_any_element()
 }

@@ -1,15 +1,12 @@
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     hash::{DefaultHasher, Hash, Hasher as _},
     rc::Rc,
 };
 
-use gpui::{
-    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, Styled as _, Window, div, prelude::FluentBuilder as _,
-};
+use gpui::{Div, Stateful};
 use gpui_base::motion::{Presence, PresencePhase};
 
 pub(crate) struct Scene<K> {

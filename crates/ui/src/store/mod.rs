@@ -1,5 +1,6 @@
 use crate::motion::Instant;
-use gpui::{App, Context, Entity, EventEmitter, Subscription as GpuiSubscription, Task};
+use crate::ui_prelude::*;
+use gpui::{EventEmitter, Subscription as GpuiSubscription, Task};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -654,7 +655,7 @@ impl WorkspaceStore {
 
     pub(crate) fn host_title(&self) -> gpui::SharedString {
         match self.host_key() {
-            HostKey::Local => crate::tr!("hosts.this_computer").into(),
+            HostKey::Local => tr!("hosts.this_computer").into(),
             HostKey::Remote(_) => self.machine_label().into(),
         }
     }
@@ -664,7 +665,7 @@ impl WorkspaceStore {
         match &self.scope {
             WorkspaceScope::Full => self.group_label.as_deref().unwrap_or(machine).to_owned(),
             WorkspaceScope::Space { space_name, .. } => {
-                crate::tr_s!("member.connection", space = space_name, machine = machine)
+                tr_s!("member.connection", space = space_name, machine = machine)
             }
         }
     }
@@ -673,7 +674,7 @@ impl WorkspaceStore {
         match &self.scope {
             WorkspaceScope::Full => None,
             WorkspaceScope::Space { space_name, .. } => {
-                Some(crate::tr_s!("member.space", space = space_name))
+                Some(tr_s!("member.space", space = space_name))
             }
         }
     }
@@ -1920,9 +1921,9 @@ impl WorkspaceStore {
             return self.machine_label();
         }
         match self.thread_status(session_id, cx) {
-            Some(status) if status.draft => crate::tr_s!("chat.new_thread"),
+            Some(status) if status.draft => tr_s!("chat.new_thread"),
             Some(status) => status.title.clone(),
-            None => crate::tr_s!("app.name"),
+            None => tr_s!("app.name"),
         }
     }
 
@@ -1984,7 +1985,7 @@ impl WorkspaceStore {
     }
 
     pub(super) fn unavailable<T: 'static>(&self, cx: &mut App) -> Task<Result<T, String>> {
-        cx.spawn(async |_| Err(crate::tr_s!("member.unavailable")))
+        cx.spawn(async |_| Err(tr_s!("member.unavailable")))
     }
 
     fn has_full_scope(&self) -> bool {

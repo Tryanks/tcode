@@ -1,5 +1,6 @@
 use super::*;
 
+crate::tr_scope!("providers.harness.");
 impl HarnessDialog {
     pub(super) fn render_profile(
         &mut self,
@@ -9,8 +10,7 @@ impl HarnessDialog {
     ) -> AnyElement {
         let store = self.store.read(cx);
         let Some(description) = describe(store, &self.harness) else {
-            return crate::material::empty_row(crate::tr!("composer.loading"), cx)
-                .into_any_element();
+            return crate::material::empty_row(tr!("composer.loading"), cx).into_any_element();
         };
         let builtin = profile_id == self.builtin_id();
         let endpoint = self.is_endpoint_profile(cx);
@@ -52,7 +52,7 @@ impl HarnessDialog {
             if builtin {
                 advanced.push(self.field_row(
                     Field::ConfigDir,
-                    crate::tr_s!("providers.harness.config_dir"),
+                    ts!("config_dir"),
                     Some(variable),
                     description.default_config_dir.clone(),
                     window,
@@ -61,7 +61,7 @@ impl HarnessDialog {
             } else if let Some(home) = home {
                 let shown = home.display().to_string();
                 advanced.push(self.row(
-                    crate::tr_s!("providers.harness.config_dir"),
+                    ts!("config_dir"),
                     Some(shown),
                     local.then(|| {
                         h_flex()
@@ -70,7 +70,7 @@ impl HarnessDialog {
                             .child(
                                 Button::new("harness-reveal-home")
                                     .ghost_xs()
-                                    .label(crate::tr!("chat.reveal_in_file_manager"))
+                                    .label(tr!("chat.reveal_in_file_manager"))
                                     .on_click(move |_, _, cx| cx.reveal_path(&home)),
                             )
                             .into_any_element()
@@ -82,8 +82,8 @@ impl HarnessDialog {
         if own.as_ref().is_some_and(|own| own.binary_path.is_some()) {
             advanced.push(self.field_row(
                 Field::OwnBinary,
-                crate::tr_s!("providers.harness.binary"),
-                Some(crate::tr_s!("providers.harness.own_override")),
+                ts!("binary"),
+                Some(ts!("own_override")),
                 None,
                 window,
                 cx,
@@ -92,8 +92,8 @@ impl HarnessDialog {
         if own.as_ref().is_some_and(|own| own.launch_args.is_some()) {
             advanced.push(self.field_row(
                 Field::OwnArgs,
-                crate::tr_s!("providers.launch_args"),
-                Some(crate::tr_s!("providers.harness.own_override")),
+                tr_s!("providers.launch_args"),
+                Some(ts!("own_override")),
                 None,
                 window,
                 cx,
@@ -109,11 +109,11 @@ impl HarnessDialog {
                 .gap_1()
                 .child(row_labels(
                     if endpoint {
-                        crate::tr_s!("providers.harness.other_env")
+                        ts!("other_env")
                     } else {
-                        crate::tr_s!("providers.env.title")
+                        tr_s!("providers.env.title")
                     },
-                    Some(crate::tr_s!("providers.harness.this_account").into()),
+                    Some(ts!("this_account").into()),
                     None,
                     self.compact(),
                     cx,
@@ -122,29 +122,19 @@ impl HarnessDialog {
                 .child(env)
                 .into_any_element(),
         );
-        column = column.child(self.group(
-            Some(crate::tr_s!("providers.harness.advanced")),
-            advanced,
-            cx,
-        ));
+        column = column.child(self.group(Some(ts!("advanced")), advanced, cx));
         if !builtin {
             let id = profile_id.clone();
             let (title, body) = if endpoint {
-                (
-                    crate::tr_s!("providers.harness.delete_endpoint"),
-                    crate::tr_s!("providers.harness.delete_endpoint_body"),
-                )
+                (ts!("delete_endpoint"), ts!("delete_endpoint_body"))
             } else {
-                (
-                    crate::tr_s!("providers.harness.delete_account"),
-                    crate::tr_s!("providers.harness.delete_account_body"),
-                )
+                (ts!("delete_account"), ts!("delete_account_body"))
             };
             column = column.child(self.danger_row(
                 "harness-delete-profile",
                 title,
                 body,
-                crate::tr_s!("providers.harness.delete"),
+                ts!("delete"),
                 cx.listener(move |this, _, window, cx| this.confirm_delete(id.clone(), window, cx)),
                 cx,
             ));
@@ -170,46 +160,43 @@ impl HarnessDialog {
                 );
             }
             tabs = tabs.item(
-                TabItem::new(
-                    "harness-preset-custom",
-                    crate::tr_s!("providers.harness.custom"),
-                )
-                .selected(self.preset.is_none())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.preset = None;
-                    this.seed_preset(window, cx);
-                    cx.notify();
-                })),
+                TabItem::new("harness-preset-custom", ts!("custom"))
+                    .selected(self.preset.is_none())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.preset = None;
+                        this.seed_preset(window, cx);
+                        cx.notify();
+                    })),
             );
             column = column.child(tabs).child(crate::typography::secondary(
                 match self.preset.and_then(|index| presets.get(index)) {
                     Some(preset) => {
-                        crate::tr_s!("providers.harness.preset_help", name = preset.name.clone())
+                        ts!("preset_help", name = preset.name.clone())
                     }
-                    None => crate::tr_s!("providers.third_party.custom_help"),
+                    None => tr_s!("providers.third_party.custom_help"),
                 },
                 false,
                 cx,
             ));
         } else {
             column = column.child(crate::typography::secondary(
-                crate::tr!("providers.harness.add_account_help"),
+                t!("add_account_help"),
                 false,
                 cx,
             ));
         }
         let mut rows = vec![self.field_row(
             Field::AddName,
-            crate::tr_s!("providers.harness.name"),
+            ts!("name"),
             None,
-            (!endpoint_page).then(|| crate::tr_s!("providers.account.name_hint")),
+            (!endpoint_page).then(|| tr_s!("providers.account.name_hint")),
             window,
             cx,
         )];
         if endpoint_page {
             rows.push(self.field_row(
                 Field::AddBaseUrl,
-                crate::tr_s!("providers.third_party.base_url"),
+                tr_s!("providers.third_party.base_url"),
                 None,
                 None,
                 window,
@@ -217,7 +204,7 @@ impl HarnessDialog {
             ));
             rows.push(self.field_row(
                 Field::AddModel,
-                crate::tr_s!("providers.third_party.model"),
+                tr_s!("providers.third_party.model"),
                 None,
                 None,
                 window,
@@ -225,9 +212,9 @@ impl HarnessDialog {
             ));
             rows.push(self.field_row(
                 Field::AddKey,
-                crate::tr_s!("providers.third_party.key"),
+                tr_s!("providers.third_party.key"),
                 None,
-                Some(crate::tr_s!("providers.third_party.key_hint")),
+                Some(tr_s!("providers.third_party.key_hint")),
                 window,
                 cx,
             ));
@@ -235,7 +222,7 @@ impl HarnessDialog {
         rows.push(
             ToggleRow::new(
                 "harness-inherit-config",
-                crate::tr_s!("providers.inherit_config"),
+                tr_s!("providers.inherit_config"),
                 self.inherit_config,
                 self.compact(),
                 cx.listener(|this, checked: &bool, _, cx| {
@@ -261,9 +248,9 @@ impl HarnessDialog {
                         .primary_sm()
                         .loading(self.adding)
                         .label(if endpoint_page {
-                            crate::tr!("providers.harness.add")
+                            t!("add")
                         } else {
-                            crate::tr!("providers.login.sign_in")
+                            tr!("providers.login.sign_in")
                         })
                         .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                 ),

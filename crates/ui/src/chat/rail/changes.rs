@@ -1,8 +1,8 @@
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{ChangeCompleteness, FileChange};
-use gpui::{AnyElement, App, Context, SharedString, Window};
 
 use super::RailView;
 use crate::chat::components::changed_files::{ClickHandler, changed_file_rows};
@@ -73,7 +73,7 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
             cx,
         )
         .flatten()?;
-    let mut parts = vec![crate::tr_s!(
+    let mut parts = vec![tr_s!(
         "diff.turn",
         count = store.absolute_turn_for(session, turn) + 1
     )];
@@ -82,12 +82,12 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
             crate::time::humanize_ago(store.host_now_secs(cx).saturating_sub(ms / 1000))
         }));
     let mut files = match files {
-        1 => crate::tr!("diff.files_changed_one"),
-        count => crate::tr!("diff.files_changed", count = count),
+        1 => tr!("diff.files_changed_one"),
+        count => tr!("diff.files_changed", count = count),
     }
     .into_owned();
     if partial {
-        files = format!("{files} {}", crate::tr!("chat.changed_files_partial"));
+        files = format!("{files} {}", tr!("chat.changed_files_partial"));
     }
     parts.push(files);
     parts.push(format!("+{} −{}", sums.added, sums.deleted));

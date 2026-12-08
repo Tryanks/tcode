@@ -25,12 +25,12 @@ pub(crate) fn checkout_row(
     let picker_current = worktree_base.clone().unwrap_or_else(|| branch.clone());
     let worktree_mode = worktree_base.is_some();
     let picker_label = if worktree_mode {
-        crate::tr!(
+        tr!(
             "composer.worktree_base_named",
             branch = picker_current.as_str()
         )
     } else {
-        crate::tr!("composer.branch_named", branch = picker_current.as_str())
+        tr!("composer.branch_named", branch = picker_current.as_str())
     }
     .into_owned();
 
@@ -48,7 +48,7 @@ pub(crate) fn checkout_row(
             .ghost_outline_compact()
             .disabled(true)
             .aria_label(picker_label)
-            .tooltip(crate::tr!("composer.wait_turn"))
+            .tooltip(tr!("composer.wait_turn"))
             .child(
                 h_flex()
                     .min_w_0()
@@ -105,9 +105,14 @@ pub(crate) fn checkout_row(
                     })
                     .gap_0p5();
                 if worktree_mode {
-                    col = col.child(div().flex_none().px_2().py_1().text_caption(cx).child(
-                        crate::widgets::fade_text(crate::tr!("composer.worktree_base")),
-                    ));
+                    col = col.child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .text_caption(cx)
+                            .child(fade_text(tr!("composer.worktree_base"))),
+                    );
                 }
                 let fade = crate::motion::CrossFade::binary(
                     "branch-states",
@@ -118,7 +123,7 @@ pub(crate) fn checkout_row(
                 let loading = fade.shows(0).then(|| {
                     (
                         0,
-                        crate::material::empty_row(crate::tr!("composer.loading"), cx)
+                        crate::material::empty_row(tr!("composer.loading"), cx)
                             .flex_none()
                             .into_any_element(),
                     )
@@ -221,9 +226,9 @@ fn workspace_chip(
     let muted = cx.theme().muted_foreground;
     let worktree_selected = worktree_mode || has_worktree;
     let label = if worktree_selected {
-        crate::tr!("composer.new_worktree")
+        tr!("composer.new_worktree")
     } else {
-        crate::tr!("composer.local_checkout")
+        tr!("composer.local_checkout")
     };
 
     if !is_draft {
@@ -275,7 +280,7 @@ fn workspace_chip(
                     .items_center()
                     .cursor_pointer()
                     .text_body(compact, cx)
-                    .child(crate::widgets::fade_flex(label))
+                    .child(fade_flex(label))
                     .when(selected, |this| {
                         this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
                     })
@@ -289,11 +294,11 @@ fn workspace_chip(
                         .px_2()
                         .py_1()
                         .text_caption(cx)
-                        .child(crate::widgets::fade_text(crate::tr!("composer.workspace"))),
+                        .child(fade_text(tr!("composer.workspace"))),
                 )
                 .child(
                     workspace_row(
-                        crate::tr!("composer.local_checkout").into(),
+                        tr!("composer.local_checkout").into(),
                         !worktree_selected,
                         cx,
                     )
@@ -309,22 +314,18 @@ fn workspace_chip(
                     }),
                 )
                 .child(
-                    workspace_row(
-                        crate::tr!("composer.new_worktree").into(),
-                        worktree_selected,
-                        cx,
-                    )
-                    .id("workspace-worktree")
-                    .on_click(move |_, window, cx| {
-                        let base = base.clone();
-                        store_worktree.update(cx, |store, _cx| {
-                            store.set_draft_workspace_for(
-                                worktree_session.clone().unwrap_or_default(),
-                                WorkspaceMode::NewWorktree { base },
-                            );
-                        });
-                        pop_worktree.update(cx, |st, cx| st.dismiss(window, cx));
-                    }),
+                    workspace_row(tr!("composer.new_worktree").into(), worktree_selected, cx)
+                        .id("workspace-worktree")
+                        .on_click(move |_, window, cx| {
+                            let base = base.clone();
+                            store_worktree.update(cx, |store, _cx| {
+                                store.set_draft_workspace_for(
+                                    worktree_session.clone().unwrap_or_default(),
+                                    WorkspaceMode::NewWorktree { base },
+                                );
+                            });
+                            pop_worktree.update(cx, |st, cx| st.dismiss(window, cx));
+                        }),
                 )
                 .into_any_element()
         })
@@ -332,7 +333,7 @@ fn workspace_chip(
 }
 
 fn fading(label: impl Into<gpui::SharedString>) -> gpui::Div {
-    crate::widgets::fade_box(label)
+    fade_box(label)
 }
 
 fn branch_row(
@@ -354,7 +355,7 @@ fn branch_row(
                 .items_center()
                 .cursor_pointer()
                 .text_body(compact, cx)
-                .child(crate::widgets::fade_flex(name.to_string()))
+                .child(fade_flex(name.to_string()))
                 .when(is_current, |this| {
                     this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
                 })

@@ -67,15 +67,9 @@ impl Composer {
         match trigger.kind {
             TriggerKind::Path => {
                 let (entries, empty) = match self.workspace.as_ref().map(|(_, listed)| listed) {
-                    Some(Err(reason)) => (
-                        &[][..],
-                        crate::tr_s!("composer.files_failed", reason = reason),
-                    ),
-                    Some(Ok(listing)) => (
-                        listing.entries.as_slice(),
-                        crate::tr_s!("composer.no_files"),
-                    ),
-                    None => (&[][..], crate::tr_s!("composer.no_files")),
+                    Some(Err(reason)) => (&[][..], tr_s!("composer.files_failed", reason = reason)),
+                    Some(Ok(listing)) => (listing.entries.as_slice(), tr_s!("composer.no_files")),
+                    None => (&[][..], tr_s!("composer.no_files")),
                 };
                 let threads = self.thread_rows(&trigger.query, cx);
                 let file_group = (!threads.is_empty()).then_some("composer.group_files");
@@ -143,7 +137,7 @@ impl Composer {
                     .filter(|(name, _, _)| fuzzy_score(&trigger.query, name).is_some())
                     .map(|(name, desc, accept)| MenuRow {
                         primary: format!("/{name}"),
-                        secondary: crate::tr_s!(desc, provider = harness),
+                        secondary: tr_s!(desc, provider = harness),
                         icon: MenuIcon::Command,
                         accept,
                         group: Some("composer.group_builtin"),
@@ -290,9 +284,9 @@ impl Composer {
         };
         let truncated = listing
             .truncated
-            .then(|| crate::tr_s!("composer.files_truncated", count = listing.entries.len()));
+            .then(|| tr_s!("composer.files_truncated", count = listing.entries.len()));
         let unreadable = listing.unreadable.first().map(|reason| {
-            crate::tr_s!(
+            tr_s!(
                 "composer.files_unreadable",
                 count = listing.unreadable.len(),
                 reason = reason
@@ -322,7 +316,7 @@ impl Composer {
             .harness_name_for(self.session_id.as_deref(), cx);
         let list = if rows.is_empty() {
             let text: gpui::SharedString = if loading {
-                crate::tr!("composer.searching").into()
+                tr!("composer.searching").into()
             } else {
                 empty_text.into()
             };
@@ -372,12 +366,14 @@ impl Composer {
                         v_flex()
                             .gap_0p5()
                             .when_some(headers[index], |col, group| {
-                                col.child(div().px_2().pt_1p5().pb_0p5().text_caption(cx).child(
-                                    crate::widgets::fade_text(crate::tr!(
-                                        group,
-                                        provider = harness
-                                    )),
-                                ))
+                                col.child(
+                                    div()
+                                        .px_2()
+                                        .pt_1p5()
+                                        .pb_0p5()
+                                        .text_caption(cx)
+                                        .child(fade_text(tr!(group, provider = harness))),
+                                )
                             })
                             .child(render_menu_row(
                                 &rows[index],
@@ -401,7 +397,7 @@ impl Composer {
             .rounded(crate::material::radius_overlay(cx))
             .id("composer-trigger-menu")
             .role(Role::ListBox)
-            .aria_label(crate::tr!("composer.trigger_results"))
+            .aria_label(tr!("composer.trigger_results"))
             .w_full()
             .child(list)
             .when_some(note, |menu, note| {
@@ -433,7 +429,7 @@ fn render_menu_row(
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg"),
         MenuIcon::Thread => Icon::new(IconName::MessageSquare),
     };
-    let accessible_label = crate::tr_s!(
+    let accessible_label = tr_s!(
         "composer.trigger_option",
         primary = row.primary.clone(),
         secondary = row.secondary.clone()
@@ -455,17 +451,13 @@ fn render_menu_row(
     .text_body(compact, cx)
     .cursor_pointer()
     .child(icon.text_color(muted))
-    .child(
-        div()
-            .flex_none()
-            .child(crate::widgets::fade_text(row.primary.clone())),
-    )
+    .child(div().flex_none().child(fade_text(row.primary.clone())))
     .when(!row.secondary.is_empty(), |this| {
         this.child(
             div()
                 .grow_clip()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(row.secondary.clone())),
+                .child(fade_text(row.secondary.clone())),
         )
     })
     .on_mouse_move(cx.listener(move |this, _, _, cx| {

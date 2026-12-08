@@ -1,4 +1,5 @@
-use gpui::{Bounds, Entity, IntoElement, ParentElement as _, Pixels, Styled as _, canvas, div};
+use crate::ui_prelude::*;
+use gpui::{Bounds, canvas};
 use gpui_webview::WebView;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_ui_kit::UIViewAutoresizing;

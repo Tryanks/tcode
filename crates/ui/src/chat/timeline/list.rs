@@ -377,8 +377,8 @@ impl TimelineView {
             .unwrap_or_default();
         crate::material::empty_state(
             Icon::empty().path("icons/message-square.svg"),
-            crate::tr!("mobile.draft_empty_title", project = project),
-            crate::tr!("mobile.draft_empty_body", model = model),
+            tr!("mobile.draft_empty_title", project = project),
+            tr!("mobile.draft_empty_body", model = model),
             cx,
         )
         .into_any_element()
@@ -399,7 +399,7 @@ impl TimelineView {
                 .dbg("scroll-to-end")
                 .outline_sm()
                 .icon(IconName::ChevronDown)
-                .label(crate::tr!("chat.scroll_end"))
+                .label(tr!("chat.scroll_end"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.list_scroll.scroll_to(
                         &this.list_state,

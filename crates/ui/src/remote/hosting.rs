@@ -1,13 +1,7 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
-};
-use gpui_base::v_flex;
+use gpui::{BorrowAppContext as _, Global};
 use tcode_client::HostLink;
 use tcode_core::settings::{Settings, TraverseInstance, TraverseSetting};
 use tcode_protocol::{Command, HostingAction, HostingState, SettingsPatch, TraverseSourceStatus};
@@ -118,14 +112,14 @@ impl RemoteController {
                 },
             )
             .map_err(|error| match error.kind() {
-                std::io::ErrorKind::AddrInUse => crate::tr_s!("remote.host.port_in_use"),
+                std::io::ErrorKind::AddrInUse => tr_s!("remote.host.port_in_use"),
                 _ => error.to_string(),
             })
         });
         let host = match started {
             Ok(host) => host,
             Err(reason) => {
-                let failure = crate::tr_s!("remote.host.start_failed", reason = reason);
+                let failure = tr_s!("remote.host.start_failed", reason = reason);
                 self.start_failure = Some(failure.clone());
                 return Err(failure);
             }
@@ -199,7 +193,7 @@ impl RemoteController {
     pub fn hosting(&self, action: HostingAction) -> Result<HostingState, String> {
         self.host
             .as_ref()
-            .ok_or_else(|| crate::tr_s!("spaces.not_hosting"))?
+            .ok_or_else(|| tr_s!("spaces.not_hosting"))?
             .hosting(action)
             .map_err(|error| error.message)
     }
@@ -235,7 +229,7 @@ fn traverse_sources(setting: &TraverseSetting) -> Result<Vec<ManifestSource>, St
             TraverseInstance::Official => Ok(ManifestSource::Official),
             TraverseInstance::Custom { url } => custom_traverse_url(url)
                 .map(ManifestSource::Custom)
-                .ok_or_else(|| crate::tr_s!("remote.traverse.invalid_url")),
+                .ok_or_else(|| tr_s!("remote.traverse.invalid_url")),
         })
         .collect()
 }
@@ -434,7 +428,7 @@ impl HostingPanel {
         let mut rows = vec![
             ToggleRow::new(
                 "remote-hosting",
-                crate::tr!("remote.host.title"),
+                tr!("remote.host.title"),
                 hosting,
                 compact,
                 cx.listener(|this, checked: &bool, _, cx| {
@@ -447,7 +441,7 @@ impl HostingPanel {
         if let Some(shown) = crate::motion::shown_if("remote-pairing", hosting, window, cx) {
             rows.push(shown.fold(ToggleRow::new(
                 "remote-pairing",
-                crate::tr!("remote.pairing.title"),
+                tr!("remote.pairing.title"),
                 pairing,
                 compact,
                 cx.listener(|this, checked: &bool, window, cx| {
@@ -456,8 +450,8 @@ impl HostingPanel {
             )));
         }
         let labels = field_labels(
-            crate::tr!("remote.host_name.title").into(),
-            Some(crate::tr_s!("remote.host_name.description").into()),
+            tr!("remote.host_name.title").into(),
+            Some(tr_s!("remote.host_name.description").into()),
             compact,
             cx,
         );
@@ -476,7 +470,7 @@ impl HostingPanel {
             window,
             cx,
         ));
-        settings_group(crate::tr!("remote.host.section"), rows, cx).into_any_element()
+        settings_group(tr!("remote.host.section"), rows, cx).into_any_element()
     }
 }
 

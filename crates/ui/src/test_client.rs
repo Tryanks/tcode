@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -5,7 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use agent::ProviderKind;
-use gpui::{App, AppContext as _, Entity, Render, Task, TestAppContext, VisualTestContext, Window};
+use gpui::{Task, TestAppContext, VisualTestContext};
 use tcode_client::{
     ConnectionState, HostLink,
     host::{ClientHost, ClientPreferences, DroppedFiles, FileFailure, HostFuture, Transport},

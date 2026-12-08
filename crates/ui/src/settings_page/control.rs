@@ -1,6 +1,5 @@
 use super::*;
 use crate::control::ActivityDay;
-use crate::dsl::ParentUiExt as _;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
 use gpui_base::StyledExt as _;
@@ -10,6 +9,7 @@ use tcode_core::settings::ChildApprovalMode;
 use tcode_protocol::SettingsPatch;
 use tcode_protocol::{ControlActivityEntry, ControlActivityFilter, ControlActivityPage};
 
+crate::tr_scope!("control.");
 const ACTIVITY_PAGE: u32 = 50;
 
 #[derive(Clone, PartialEq)]
@@ -163,9 +163,9 @@ fn agent_pill(
             .rounded_full()
             .bg(theme.muted_foreground)
             .text_color(theme.background),
-        crate::ss!("{id}-remove"),
+        ss!("{id}-remove"),
         Role::Button,
-        crate::tr_s!("control.agents.remove", name = label.as_str()),
+        ts!("agents.remove", name = label.as_str()),
         cx,
     )
     .debug_selector({
@@ -283,12 +283,12 @@ impl SettingsPage {
         let enabled = self.bool_setting(
             ("control-enabled", "reset-control-enabled"),
             (
-                crate::tr!("control.settings.enabled"),
-                if control.enabled {
-                    crate::tr!("control.settings.enabled_description")
-                } else {
-                    crate::tr!("control.settings.enabled_off_description")
-                },
+                t!("settings.enabled"),
+                t_if!(
+                    control.enabled,
+                    "settings.enabled_description",
+                    "settings.enabled_off_description"
+                ),
             ),
             (control.enabled, true),
             cx,
@@ -296,10 +296,7 @@ impl SettingsPage {
         );
         let machines = self.bool_setting(
             ("control-machines", "reset-control-machines"),
-            (
-                crate::tr!("control.settings.machines"),
-                crate::tr!("control.settings.machines_description"),
-            ),
+            (t!("settings.machines"), t!("settings.machines_description")),
             (control.machines, true),
             cx,
             SettingsPatch::ControlMachines,
@@ -307,12 +304,12 @@ impl SettingsPage {
         let visualize = self.bool_setting(
             ("visualize-enabled", "reset-visualize-enabled"),
             (
-                crate::tr!("control.settings.visualize_enabled"),
-                if settings.visualize.enabled {
-                    crate::tr!("control.settings.visualize_enabled_description")
-                } else {
-                    crate::tr!("control.settings.visualize_enabled_off_description")
-                },
+                t!("settings.visualize_enabled"),
+                t_if!(
+                    settings.visualize.enabled,
+                    "settings.visualize_enabled_description",
+                    "settings.visualize_enabled_off_description"
+                ),
             ),
             (settings.visualize.enabled, true),
             cx,
@@ -423,8 +420,8 @@ impl SettingsPage {
                 if every {
                     let (set, profile_id) = (set.clone(), choice.profile_id.clone());
                     pills.push(agent_pill(
-                        crate::ss!("control-agent-{}-every", choice.profile_id),
-                        crate::tr_s!("control.agents.every_model"),
+                        ss!("control-agent-{}-every", choice.profile_id),
+                        ts!("agents.every_model"),
                         true,
                         compact,
                         move |cx| set(&profile_id, None, cx),
@@ -442,7 +439,7 @@ impl SettingsPage {
                         added.iter().filter(|other| *other != id).cloned().collect();
                     let (set, choice) = (set.clone(), choice.clone());
                     pills.push(agent_pill(
-                        crate::ss!("control-agent-{}-{id}", choice.profile_id),
+                        ss!("control-agent-{}-{id}", choice.profile_id),
                         name,
                         false,
                         compact,
@@ -455,7 +452,7 @@ impl SettingsPage {
                     div()
                         .pt(cx.theme().tokens.spacing.xs)
                         .text_secondary(compact, cx)
-                        .child(crate::tr!("control.agents.none"))
+                        .child(t!("agents.none"))
                         .into_any_element()
                 } else {
                     gpui_base::h_flex()
@@ -482,7 +479,7 @@ impl SettingsPage {
                                 div()
                                     .grow_min()
                                     .text_body(compact, cx)
-                                    .child(crate::widgets::fade_text(choice.name.clone())),
+                                    .child(fade_text(choice.name.clone())),
                             )
                             .child(self.control_agent_add(choice, every, set.clone(), cx)),
                     )
@@ -494,15 +491,12 @@ impl SettingsPage {
             .child(
                 gpui_base::h_flex()
                     .items_center()
-                    .child(crate::material::group_caption(
-                        crate::tr!("control.agents.section"),
-                        cx,
-                    ))
+                    .child(crate::material::group_caption(t!("agents.section"), cx))
                     .child(reset),
             )
             .child(crate::material::grouped(rows, cx))
             .child(crate::settings_rows::footnote(
-                crate::tr!("control.agents.footnote"),
+                t!("agents.footnote"),
                 compact,
                 cx,
             ))
@@ -524,14 +518,11 @@ impl SettingsPage {
             .outline()
             .xsmall()
             .icon(IconName::Plus)
-            .aria_label(crate::tr!(
-                "control.agents.add",
-                name = choice.name.as_str()
-            ))
+            .aria_label(t!("agents.add", name = choice.name.as_str()))
             .tooltip(if every {
-                crate::tr!("control.agents.every_model_held")
+                t!("agents.every_model_held")
             } else {
-                crate::tr!("control.agents.add", name = choice.name.as_str())
+                t!("agents.add", name = choice.name.as_str())
             })
             .disabled(every);
         if every {
@@ -543,7 +534,7 @@ impl SettingsPage {
             .agent_search
             .get(&profile_id)
             .map(|(search, _)| search.clone());
-        crate::material::overlay_popover(crate::ss!("control-agent-add-popover-{profile_id}"), cx)
+        crate::material::overlay_popover(ss!("control-agent-add-popover-{profile_id}"), cx)
             .anchor(gpui::Anchor::TopRight)
             .trigger(trigger)
             .content(move |_, window, cx| {
@@ -597,16 +588,12 @@ impl SettingsPage {
                     .child(
                         v_flex()
                             .grow_min()
-                            .child(
-                                div()
-                                    .overflow_hidden()
-                                    .child(crate::widgets::fade_text(label)),
-                            )
+                            .child(div().overflow_hidden().child(fade_text(label)))
                             .children(detail.map(|detail| {
                                 div()
                                     .overflow_hidden()
                                     .text_meta_mono(false, cx)
-                                    .child(crate::widgets::fade_text(detail))
+                                    .child(fade_text(detail))
                             })),
                     )
                     .when(!then_close, |row| {
@@ -628,8 +615,8 @@ impl SettingsPage {
                 if !choice.acp() {
                     head.push(row(
                         0,
-                        crate::tr_s!("control.agents.use_every_model"),
-                        Some(crate::tr_s!("control.agents.use_every_model_description")),
+                        ts!("agents.use_every_model"),
+                        Some(ts!("agents.use_every_model_description")),
                         true,
                         true,
                         choice.whole(),
@@ -643,7 +630,7 @@ impl SettingsPage {
                         .collect();
                     head.push(row(
                         1,
-                        crate::tr_s!("control.agents.add_all", count = left.len()),
+                        ts!("agents.add_all", count = left.len()),
                         None,
                         false,
                         false,
@@ -670,9 +657,9 @@ impl SettingsPage {
                 let none = matching.is_empty().then(|| {
                     crate::material::empty_row(
                         if left.is_empty() {
-                            crate::tr!("control.agents.all_added")
+                            t!("agents.all_added")
                         } else {
-                            crate::tr!("control.agents.no_match")
+                            t!("agents.no_match")
                         },
                         cx,
                     )
@@ -691,7 +678,7 @@ impl SettingsPage {
                             .border_color(cx.theme().border)
                             .child(
                                 Input::new(search)
-                                    .placeholder(crate::tr!("control.agents.search"))
+                                    .placeholder(t!("agents.search"))
                                     .appearance(false),
                             )
                     }))
@@ -746,13 +733,10 @@ impl SettingsPage {
         .into_iter()
         .map(|(mode, id, label, description)| {
             let page = cx.entity();
-            RadioOption::new(id, crate::tr!(label))
-                .description(crate::tr!(description))
+            RadioOption::new(id, tr!(label))
+                .description(tr!(description))
                 .when(mode == ChildApprovalMode::default(), |option| {
-                    option.badge(crate::material::chip(
-                        crate::tr!("control.preset.default_badge"),
-                        cx,
-                    ))
+                    option.badge(crate::material::chip(t!("preset.default_badge"), cx))
                 })
                 .selected(mode == subagents.child_approval)
                 .on_select(move |_, cx| {
@@ -770,23 +754,20 @@ impl SettingsPage {
         let worktrees = self.bool_setting(
             ("child-worktrees", "reset-child-worktrees"),
             (
-                crate::tr!("control.subagents.child_worktrees.title"),
-                crate::tr!("control.subagents.child_worktrees.description"),
+                t!("subagents.child_worktrees.title"),
+                t!("subagents.child_worktrees.description"),
             ),
             (subagents.child_worktrees, false),
             cx,
             SettingsPatch::OrchestrateChildWorktrees,
         );
         v_flex()
-            .child(crate::material::group_caption(
-                crate::tr!("control.subagents.section"),
-                cx,
-            ))
+            .child(crate::material::group_caption(t!("subagents.section"), cx))
             .child(
                 crate::material::group(cx)
                     .child(crate::settings_rows::row_frame(compact, cx).child(
                         crate::settings_rows::row_labels(
-                            crate::tr!("control.subagents.child_approval.title"),
+                            t!("subagents.child_approval.title"),
                             None,
                             None,
                             compact,
@@ -805,7 +786,7 @@ impl SettingsPage {
                     .child(worktrees),
             )
             .child(crate::settings_rows::footnote(
-                crate::tr!("control.subagents.footnote"),
+                t!("subagents.footnote"),
                 compact,
                 cx,
             ))
@@ -827,7 +808,7 @@ impl SettingsPage {
         let refresh = Button::new_dbg("control-activity-refresh")
             .ghost_xs()
             .icon(IconName::RefreshCw)
-            .label(crate::tr!("control.settings.activity_refresh"))
+            .label(t!("settings.activity_refresh"))
             .disabled(self.control.activity_task.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.refresh_control_activity(cx)));
         let body = crate::motion::cross_fade(
@@ -847,17 +828,14 @@ impl SettingsPage {
                 gpui_base::h_flex()
                     .w_full()
                     .items_end()
-                    .child(
-                        crate::material::group_caption(crate::tr!("control.settings.activity"), cx)
-                            .flex_1(),
-                    )
+                    .child(crate::material::group_caption(t!("settings.activity"), cx).flex_1())
                     .child(div().pb_1().child(refresh)),
             )
             .children(self.control_activity_filters(compact, cx))
             .child(body)
             .children(self.control_activity_more(cx))
             .child(crate::settings_rows::footnote(
-                crate::tr!("control.settings.activity_footnote"),
+                t!("settings.activity_footnote"),
                 compact,
                 cx,
             ))
@@ -878,7 +856,7 @@ impl SettingsPage {
         let filter = &self.control.activity_filter;
         let select = |key: &'static str, value, label: String, selected: bool| SelectRowOption {
             value,
-            id: crate::ss!("control-activity-{key}-{label}"),
+            id: ss!("control-activity-{key}-{label}"),
             label: label.into(),
             description: None,
             selected,
@@ -886,12 +864,12 @@ impl SettingsPage {
         let mut threads = vec![select(
             "thread",
             None,
-            crate::tr_s!("control.settings.activity_all_threads"),
+            ts!("settings.activity_all_threads"),
             filter.thread_id.is_none(),
         )];
         threads.extend(page.threads.iter().map(|thread| {
             let title = if thread.title.is_empty() {
-                crate::tr_s!("control.settings.deleted_thread")
+                ts!("settings.deleted_thread")
             } else {
                 thread.title.clone()
             };
@@ -901,7 +879,7 @@ impl SettingsPage {
         let mut kinds = vec![select(
             "kind",
             None,
-            crate::tr_s!("control.settings.activity_all_kinds"),
+            ts!("settings.activity_all_kinds"),
             filter.action.is_none(),
         )];
         kinds.extend(page.actions.iter().map(|action| {
@@ -924,7 +902,7 @@ impl SettingsPage {
         let page = cx.entity();
         let thread_row = crate::settings_rows::SelectRow::new(
             "control-activity-thread",
-            crate::tr_s!("control.settings.activity_thread"),
+            ts!("settings.activity_thread"),
             selected(&threads),
             threads,
             {
@@ -942,7 +920,7 @@ impl SettingsPage {
         );
         let kind_row = crate::settings_rows::SelectRow::new(
             "control-activity-kind",
-            crate::tr_s!("control.settings.activity_kind"),
+            ts!("settings.activity_kind"),
             selected(&kinds),
             kinds,
             move |action, _, cx| {
@@ -980,7 +958,7 @@ impl SettingsPage {
                 .child(
                     Button::new_dbg("control-activity-more")
                         .ghost_sm()
-                        .label(crate::tr!("control.settings.activity_more"))
+                        .label(t!("settings.activity_more"))
                         .disabled(self.control.activity_task.is_some())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.control.activity_limit += ACTIVITY_PAGE;
@@ -1003,7 +981,7 @@ impl SettingsPage {
                 return vec![
                     crate::material::group(cx)
                         .child(crate::material::empty_row(
-                            crate::tr!("control.settings.activity_loading"),
+                            t!("settings.activity_loading"),
                             cx,
                         ))
                         .into_any_element(),
@@ -1016,13 +994,13 @@ impl SettingsPage {
                     compact,
                 );
                 let layout = row.row(
-                    div().flex_1().text_secondary(compact, cx).child(crate::tr!(
-                        "control.settings.activity_failed",
-                        error = error
-                    )),
+                    div()
+                        .flex_1()
+                        .text_secondary(compact, cx)
+                        .child(t!("settings.activity_failed", error = error)),
                     Button::new("control-activity-retry")
                         .ghost_xs()
-                        .label(crate::tr!("control.settings.activity_retry"))
+                        .label(t!("settings.activity_retry"))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_control_activity(cx))),
                     cx,
                 );
@@ -1037,11 +1015,11 @@ impl SettingsPage {
                 _ => return Vec::new(),
             },
             ActivityState::Empty | ActivityState::NoMatch => {
-                let message = if state == ActivityState::Empty {
-                    crate::tr!("control.settings.activity_empty")
-                } else {
-                    crate::tr!("control.settings.activity_no_match")
-                };
+                let message = t_if!(
+                    state == ActivityState::Empty,
+                    "settings.activity_empty",
+                    "settings.activity_no_match"
+                );
                 return vec![
                     crate::material::group(cx)
                         .child(crate::material::empty_row(message, cx))
@@ -1085,11 +1063,11 @@ impl SettingsPage {
                     );
                     let count = seen.entry(identity.clone()).or_default();
                     *count += 1;
-                    (crate::ss!("{identity}-{count}"), entry)
+                    (ss!("{identity}-{count}"), entry)
                 })
                 .collect();
             let list = crate::settings_rows::grouped_keyed(
-                crate::ss!("control-activity-{day:?}"),
+                ss!("control-activity-{day:?}"),
                 entries,
                 window,
                 cx,
@@ -1111,7 +1089,7 @@ impl SettingsPage {
                         div()
                             .pl(px(crate::material::CARD_INSET))
                             .text_secondary(compact, cx)
-                            .child(crate::widgets::fade_text(day.label())),
+                            .child(fade_text(day.label())),
                     )
                     .child(crate::material::group(cx).child(list))
                     .into_any_element(),
@@ -1132,7 +1110,7 @@ fn activity_row(
     let action = crate::control::action_label(&entry.action.action);
     let own = entry.action.actor_thread_id == entry.target_thread_id;
     let target = if entry.target_title.is_empty() {
-        crate::tr_s!("control.settings.deleted_thread")
+        ts!("settings.deleted_thread")
     } else {
         entry.target_title.clone()
     };
@@ -1140,29 +1118,29 @@ fn activity_row(
         .full_min()
         .gap_2()
         .text_body(compact, cx)
-        .child(div().flex_none().child(crate::widgets::fade_text(action)));
+        .child(div().flex_none().child(fade_text(action)));
     if !own {
-        first = first.child(
-            div()
-                .grow_clip()
-                .font_medium()
-                .child(crate::widgets::fade_text(target)),
-        );
+        first = first.child(div().grow_clip().font_medium().child(fade_text(target)));
     } else {
         first = first.spacer();
     }
-    first = first.child(div().flex_none().text_secondary(compact, cx).child(
-        crate::widgets::fade_text(humanize_ago(now_secs.saturating_sub(entry.at / 1000))),
-    ));
+    first = first.child(
+        div()
+            .flex_none()
+            .text_secondary(compact, cx)
+            .child(fade_text(humanize_ago(
+                now_secs.saturating_sub(entry.at / 1000),
+            ))),
+    );
     let actor = crate::machines::actor_label(
         &entry.action.actor_title,
         entry.action.actor_machine.as_deref(),
         cx,
     );
     let by = if own {
-        crate::tr!("control.settings.activity_self", actor = actor.as_str())
+        t!("settings.activity_self", actor = actor.as_str())
     } else {
-        crate::tr!("control.settings.activity_by", actor = actor.as_str())
+        t!("settings.activity_by", actor = actor.as_str())
     }
     .into_owned();
     let detail = entry
@@ -1175,7 +1153,7 @@ fn activity_row(
         .full_min()
         .gap_2()
         .text_secondary(compact, cx)
-        .child(crate::widgets::fade_box(match detail {
+        .child(fade_box(match detail {
             Some(detail) => format!("{by} · {detail}"),
             None => by,
         }));
@@ -1185,7 +1163,7 @@ fn activity_row(
         let thread_id = entry.target_thread_id.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            crate::ss!("control-activity-open-{key}"),
+            ss!("control-activity-open-{key}"),
             Role::Button,
             SharedString::from(entry.target_title.clone()),
             cx,

@@ -1,8 +1,9 @@
+use crate::ui_prelude::*;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::motion::Instant;
 
-use gpui::{App, FollowMode, ListOffset, ListState, Pixels, Window, px};
+use gpui::{FollowMode, ListOffset, ListState};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ScrollTarget {

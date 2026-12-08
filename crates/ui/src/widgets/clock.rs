@@ -1,9 +1,7 @@
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{
-    App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    RenderOnce, SharedString, Task, Window, div,
-};
+use gpui::{RenderOnce, Task};
 
 pub(crate) type ClockText = fn(u64) -> SharedString;
 

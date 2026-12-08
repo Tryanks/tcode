@@ -7,7 +7,7 @@ use super::arrange::DragAction;
 use super::*;
 use crate::edge_back::{EDGE_WIDTH, SETTLE};
 use gpui::{
-    Bounds, DispatchPhase, HitboxBehavior, Pixels, Point, ScrollDelta, ScrollEvent, SpringConfig,
+    Bounds, DispatchPhase, HitboxBehavior, Point, ScrollDelta, ScrollEvent, SpringConfig,
     SpringState, TouchDragEvent, TouchPhase, Transformation, canvas, size,
 };
 
@@ -432,7 +432,7 @@ fn swiped_surface(
     let reveal = (offset / action_width(width).max(px(1.))).clamp(0., 1.);
     let scale = 0.6 + 0.4 * reveal;
     let under = (offset > px(0.)).then(|| {
-        let key = crate::ss!("row-swipe-{id}");
+        let key = ss!("row-swipe-{id}");
         let fill = crate::motion::step((key.clone(), "fill"), uncovered.colors(cx).0, window, cx);
         let id = id.to_owned();
         let shown = crate::motion::cross_fade_part(
@@ -452,7 +452,7 @@ fn swiped_surface(
                             Icon::new(icon).transform(Transformation::scale(size(scale, scale))),
                         )
                     })
-                    .child(crate::widgets::fade_text(label))
+                    .child(fade_text(label))
                     .into_any_element()
             },
         );

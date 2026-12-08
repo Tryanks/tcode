@@ -1,9 +1,9 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
-use gpui::{App, Window};
 use tcode_protocol::{OriginalTarget, ProtocolError};
 
-use crate::overlay::{Notification, OverlayExt as _};
+use crate::overlay::Notification;
 use crate::remote::ClientAttachment;
 use crate::store::{ImageHost, images::HostImages};
 
@@ -47,12 +47,10 @@ pub(crate) fn open(host: ImageHost, path: &Path, window: &mut Window, cx: &mut A
                     client.deliver_artifact(&name, mime, &bytes)
                 });
             let notification = match delivered {
-                Ok(()) => Notification::success(crate::tr!("export.downloaded", name = name)),
-                Err(error) => Notification::error(crate::tr!(
-                    "errors.download_file",
-                    name = name,
-                    error = error
-                )),
+                Ok(()) => Notification::success(tr!("export.downloaded", name = name)),
+                Err(error) => {
+                    Notification::error(tr!("errors.download_file", name = name, error = error))
+                }
             };
             window.push_notification(notification, cx);
         });

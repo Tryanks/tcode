@@ -1,22 +1,11 @@
-use crate::widgets::TooltipTrigger as _;
 use crate::{
-    icon::{Icon, IconName, IconNamed as _},
-    overlay::{Notification, NotificationType},
-    scroll::ScrollableElement as _,
-    store::{TopicKind, WorkspaceStore, observe_store_topics},
-    widgets::{
-        button::Button,
-        input::{Input, InputEvent, InputState},
-        menu::{ContextMenuExt as _, CopyText, DropdownMenu as _, OpenUrl, PopupMenu},
-    },
-    window_state::WindowState,
+    icon::IconNamed as _, overlay::Notification, overlay::NotificationType, store::TopicKind,
+    store::WorkspaceStore, store::observe_store_topics, widgets::input::Input,
+    widgets::input::InputEvent, widgets::input::InputState, widgets::menu::ContextMenuExt as _,
+    widgets::menu::CopyText, widgets::menu::DropdownMenu as _, widgets::menu::OpenUrl,
+    widgets::menu::PopupMenu, window_state::WindowState,
 };
-use gpui::{
-    Anchor, AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{Anchor, Hsla, ScrollHandle, Subscription};
 use tcode_core::{
     pull_request::{
         self, ChecksState, HostTerms, Mergeability, PullRequestBadgeState, PullRequestKey,
@@ -37,7 +26,7 @@ mod meta;
 mod review;
 mod stack;
 
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 pub use detail::PullRequestView;
 pub use stack::present_result as present_stack_result;
 crate::tr_scope!("pull_requests.");
@@ -170,11 +159,11 @@ pub fn badge_label(links: &[ThreadPullRequestLink], cx: &App) -> Option<String> 
     let number = single_number(links)?;
     let label = format!("{label}_lower");
     let label = if stacked {
-        ts!("badge_stack", count = count, state = crate::tr!(&label))
+        ts!("badge_stack", count = count, state = tr!(&label))
     } else if count > 1 {
-        ts!("badge_several", count = count, state = crate::tr!(&label))
+        ts!("badge_several", count = count, state = tr!(&label))
     } else {
-        ts!("badge_single", number = number, state = crate::tr!(&label))
+        ts!("badge_single", number = number, state = tr!(&label))
     };
     Some(label)
 }
@@ -256,7 +245,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                 appearance(PullRequestBadgeState::of(link.snapshot.as_ref()), cx);
             let number = link.key.number;
             (
-                crate::ss!("{}/{}#{number}", link.key.host, link.key.repository),
+                ss!("{}/{}#{number}", link.key.host, link.key.repository),
                 (number, glyph, color),
             )
         })
@@ -271,7 +260,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                 |_, (number, glyph, color), window, cx| {
                     let number = *number;
                     let color = crate::motion::step(
-                        crate::ss!("pull-request-number-{number}"),
+                        ss!("pull-request-number-{number}"),
                         *color,
                         window,
                         cx,
@@ -321,7 +310,7 @@ pub fn sidebar_badge(
     let hover_links = links.to_vec();
     let hover_store = store.clone();
     let hover_id = id.clone();
-    let trigger = Button::new(crate::ss!("pr-badge-{id}"))
+    let trigger = Button::new(ss!("pr-badge-{id}"))
         .text()
         .aria_label(badge_label(links, cx).unwrap_or_default())
         .cursor_pointer()
@@ -348,10 +337,7 @@ pub fn sidebar_badge(
                     .w(px(320.))
                     .gap(spacing.xxs)
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .child(crate::typography::caption(
-                        crate::widgets::fade_text(t!("title")),
-                        cx,
-                    ));
+                    .child(crate::typography::caption(fade_text(t!("title")), cx));
                 let ordered: Vec<_> = pull_request::groups(&hover_links)
                     .into_iter()
                     .flat_map(|group| {
@@ -375,7 +361,7 @@ pub fn sidebar_badge(
                                     &link.key,
                                     link.snapshot.as_ref(),
                                     if depth == 0 {
-                                        caption.map(|caption| crate::tr_s!(caption, count = count))
+                                        caption.map(|caption| tr_s!(caption, count = count))
                                     } else {
                                         None
                                     },
@@ -388,7 +374,7 @@ pub fn sidebar_badge(
                     let (store, id, open) = (hover_store.clone(), hover_id.clone(), (*key).clone());
                     let (fill, on_hover) = crate::motion::hover_fill(
                         crate::motion::Clock::Element,
-                        crate::ss!("pr-mini-row-{index}"),
+                        ss!("pr-mini-row-{index}"),
                         list_hover.opacity(0.),
                         list_hover,
                         &crate::material::HOVER.into(),
@@ -413,27 +399,20 @@ pub fn sidebar_badge(
                                 })
                                 .child(Icon::new(glyph).text_color(color))
                                 .child(div().child(format!("#{}", key.number)))
-                                .child(div().grow_clip().child(crate::widgets::fade_text(
+                                .child(div().grow_clip().child(fade_text(
                                     snapshot.map_or_else(
                                         || key.repository.clone(),
                                         |s| s.title.clone(),
                                     ),
                                 )))
                                 .children(caption.clone().map(|caption| {
-                                    crate::typography::secondary(
-                                        crate::widgets::fade_text(caption),
-                                        false,
-                                        cx,
-                                    )
+                                    crate::typography::secondary(fade_text(caption), false, cx)
                                 })),
                         );
                 }
                 if ordered.len() > 8 {
                     rows = rows.child(crate::typography::secondary(
-                        crate::widgets::fade_text(t!(
-                            "more",
-                            count = (ordered.len() - 8).to_string()
-                        )),
+                        fade_text(t!("more", count = (ordered.len() - 8).to_string())),
                         false,
                         cx,
                     ));
@@ -475,7 +454,7 @@ pub fn watch_notice_kinds(notice: &WatchNotice) -> String {
         WatchNotice::Merged => vec!["pull_requests.kind_merged"],
         WatchNotice::Unreadable => vec!["pull_requests.kind_unreadable"],
     };
-    crate::i18n::join_list(parts.into_iter().map(|key| crate::tr!(key)))
+    crate::i18n::join_list(parts.into_iter().map(|key| tr!(key)))
 }
 
 pub fn watch_notice_toast(number: u64, notice: &WatchNotice) -> (NotificationType, String) {
@@ -533,7 +512,7 @@ fn source(link: Option<&ThreadPullRequestLink>) -> &'static str {
     }
 }
 fn number_tooltip(link: Option<&ThreadPullRequestLink>, host_now: u64) -> String {
-    let source = crate::tr_s!(source(link));
+    let source = tr_s!(source(link));
     match link.and_then(|link| link.linked_at) {
         Some(linked_at) => ts!(
             "number_tooltip",
@@ -692,8 +671,8 @@ impl Noun {
     pub(crate) fn of(terms: &HostTerms) -> Self {
         let key = host_key(terms);
         Self {
-            pr: crate::tr_s!(&format!("pull_requests.noun.{key}")),
-            title: crate::tr_s!(&format!("pull_requests.noun_title.{key}")),
+            pr: tr_s!(&format!("pull_requests.noun.{key}")),
+            title: tr_s!(&format!("pull_requests.noun_title.{key}")),
         }
     }
 
@@ -741,7 +720,7 @@ fn row_menu(
                     ("pull_requests.watch", IconName::Eye)
                 };
                 menu.menu_with_icon(
-                    crate::tr_s!(label),
+                    tr_s!(label),
                     icon,
                     ChangeWatch {
                         key: key.clone(),
@@ -752,7 +731,7 @@ fn row_menu(
             .when_some(offer(cx), |menu, offer| offer.menu(menu))
             .separator()
             .menu_with_icon(
-                crate::tr_s!(if action.linking {
+                tr_s!(if action.linking {
                     "pull_requests.relink"
                 } else if source_is_stack {
                     "pull_requests.dismiss"
@@ -971,14 +950,14 @@ impl PullRequestsPanel {
             row_state(link.and_then(|link| link.snapshot.as_ref()), state),
             cx,
         );
-        let row_id = crate::ss!("pr-row-{}-{}-{}", key.host, key.repository, key.number);
+        let row_id = ss!("pr-row-{}-{}-{}", key.host, key.repository, key.number);
         let row_key = gpui::ElementId::from(row_id.clone());
         let color = if visible {
             color
         } else {
             cx.theme().muted_foreground
         };
-        let source = crate::tr_s!(source(link));
+        let source = tr_s!(source(link));
         let title: String = snapshot.map(|s| s.title.clone()).unwrap_or_else(|| {
             branch
                 .map(str::to_owned)
@@ -990,7 +969,7 @@ impl PullRequestsPanel {
         let tail_layer = |line: gpui::Div, layer: Option<String>| {
             line.when_some(layer, |line, layer| {
                 line.child(dot())
-                    .child(div().flex_none().child(crate::widgets::fade_text(layer)))
+                    .child(div().flex_none().child(fade_text(layer)))
             })
         };
         let mut detail = vec![source.clone()];
@@ -1029,7 +1008,7 @@ impl PullRequestsPanel {
                 );
                 None
             } else {
-                detail.push(crate::tr_s!(&format!("{state_label}_lower")));
+                detail.push(tr_s!(&format!("{state_label}_lower")));
                 layer.clone()
             };
             let lead = detail.join(" · ");
@@ -1043,7 +1022,7 @@ impl PullRequestsPanel {
                     link.is_some_and(|link| link.source == PullRequestSource::Dismissed),
                     |line| line.child(Icon::new(IconName::Unlink)),
                 )
-                .child(crate::widgets::fade_box(lead));
+                .child(fade_box(lead));
             tail_layer(line, layer).into_any_element()
         };
         let detail = detail.join(" · ");
@@ -1056,7 +1035,7 @@ impl PullRequestsPanel {
             cx,
             |shown, _, _| match shown {
                 _ if *shown == placeholder => synced.take().unwrap_or_else(crate::empty),
-                Some(lead) => crate::widgets::fade_box(lead.clone()).into_any_element(),
+                Some(lead) => fade_box(lead.clone()).into_any_element(),
                 None => crate::empty(),
             },
         );
@@ -1071,7 +1050,7 @@ impl PullRequestsPanel {
                     .when(*mono, |title| {
                         title.font_family(cx.theme().mono_font_family.clone())
                     })
-                    .child(crate::widgets::fade_text(title.clone()))
+                    .child(fade_text(title.clone()))
                     .into_any_element()
             },
         );
@@ -1157,7 +1136,7 @@ impl PullRequestsPanel {
                     }),
             ),
         });
-        let menu_id = gpui::ElementId::from(crate::ss!(
+        let menu_id = gpui::ElementId::from(ss!(
             "pr-menu-{}-{}-{}",
             key.host,
             key.repository,
@@ -1189,7 +1168,7 @@ impl PullRequestsPanel {
                 },
             )
         });
-        let label = crate::ss!("#{} {}", key.number, title_text);
+        let label = ss!("#{} {}", key.number, title_text);
         let spacing = &cx.theme().tokens.spacing;
         let inset = if compact {
             px(crate::material::COMPACT_PAGE_INSET)
@@ -1252,11 +1231,7 @@ impl PullRequestsPanel {
                             .when_some(draft, |row, draft| {
                                 row.child(draft.fold_across_gap(
                                     spacing.sm,
-                                    crate::typography::secondary(
-                                        crate::widgets::fade_text(t!("draft")),
-                                        false,
-                                        cx,
-                                    ),
+                                    crate::typography::secondary(fade_text(t!("draft")), false, cx),
                                 ))
                             })
                             .child(signals),
@@ -1317,7 +1292,7 @@ impl PullRequestsPanel {
             .as_deref()
             .and_then(|id| store.thread_meta(id))
             .is_some_and(|meta| meta.pull_request_watches_paused);
-        let tooltip = crate::tr_s!(if paused {
+        let tooltip = tr_s!(if paused {
             "pull_requests.watching_paused_tooltip"
         } else {
             "pull_requests.watching_tooltip"
@@ -1341,37 +1316,32 @@ impl PullRequestsPanel {
                 key: key.clone(),
                 watching: false,
             };
-            Button::new(crate::ss!(
-                "pr-eye-{}-{}-{}",
-                key.host,
-                key.repository,
-                key.number
-            ))
-            .ghost_xs()
-            .icon(
-                Icon::new(if hovered {
-                    IconName::EyeOff
-                } else {
-                    IconName::Eye
+            Button::new(ss!("pr-eye-{}-{}-{}", key.host, key.repository, key.number))
+                .ghost_xs()
+                .icon(
+                    Icon::new(if hovered {
+                        IconName::EyeOff
+                    } else {
+                        IconName::Eye
+                    })
+                    .text_color(eye_color),
+                )
+                .aria_label(t!("stop_watching_number", number = key.number))
+                .tooltip(tooltip)
+                .on_hover(crate::motion::pointer_hover(cx.listener(
+                    move |this, hovered: &bool, _, cx| {
+                        let key = hovered.then(|| hover_key.clone());
+                        if this.eye_hovered != key {
+                            this.eye_hovered = key;
+                            cx.notify();
+                        }
+                    },
+                )))
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.dispatch_action(Box::new(stop.clone()), cx);
                 })
-                .text_color(eye_color),
-            )
-            .aria_label(t!("stop_watching_number", number = key.number))
-            .tooltip(tooltip)
-            .on_hover(crate::motion::pointer_hover(cx.listener(
-                move |this, hovered: &bool, _, cx| {
-                    let key = hovered.then(|| hover_key.clone());
-                    if this.eye_hovered != key {
-                        this.eye_hovered = key;
-                        cx.notify();
-                    }
-                },
-            )))
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                window.dispatch_action(Box::new(stop.clone()), cx);
-            })
-            .into_any_element()
+                .into_any_element()
         }))
     }
 }
@@ -1395,7 +1365,7 @@ fn synced_line(
     h_flex()
         .items_center()
         .clip_min()
-        .child(crate::widgets::fade_box(source))
+        .child(fade_box(source))
         .when_some(author, |line, author| {
             line.child(
                 h_flex()
@@ -1411,7 +1381,7 @@ fn synced_line(
                         h_flex()
                             .flex_none()
                             .child(sep())
-                            .child(div().ml_1().child(crate::widgets::fade_text(author))),
+                            .child(div().ml_1().child(fade_text(author))),
                     ),
             )
         })
@@ -1423,15 +1393,11 @@ fn synced_line(
                     branches
                 })
                 .font_family(mono.clone())
-                .child(crate::widgets::fade_text(format!(" · {branches}"))),
+                .child(fade_text(format!(" · {branches}"))),
         )
         .when_some(layer, |line, layer| {
-            line.child(sep()).child(
-                div()
-                    .flex_none()
-                    .ml_1()
-                    .child(crate::widgets::fade_text(layer)),
-            )
+            line.child(sep())
+                .child(div().flex_none().ml_1().child(fade_text(layer)))
         })
         .when_some(stat, |line, (additions, deletions)| {
             line.child(sep())
@@ -1449,7 +1415,7 @@ fn synced_line(
                         .ml_1()
                         .font_family(mono)
                         .text_color(cx.theme().danger)
-                        .child(crate::widgets::fade_text(deletions)),
+                        .child(fade_text(deletions)),
                 )
         })
         .into_any_element()
@@ -1481,7 +1447,7 @@ fn snapshot_signals(
                             window,
                             cx,
                         ))
-                        .with_text_tooltip(crate::tr!(label)),
+                        .with_text_tooltip(tr!(label)),
                 ),
             ),
         );
@@ -1505,7 +1471,7 @@ fn snapshot_signals(
                             window,
                             cx,
                         ))
-                        .with_text_tooltip(crate::tr!(label)),
+                        .with_text_tooltip(tr!(label)),
                 ),
             ),
         );
@@ -1538,7 +1504,7 @@ pub(crate) fn agent_sees_body(
     cx: &App,
 ) -> gpui::Div {
     let muted = cx.theme().muted_foreground;
-    let caption = |text: String| crate::typography::caption(crate::widgets::fade_text(text), cx);
+    let caption = |text: String| crate::typography::caption(fade_text(text), cx);
     let tool = |(name, description): &(String, String)| {
         v_flex()
             .gap_0p5()
@@ -1564,7 +1530,7 @@ pub(crate) fn agent_sees_body(
                     div()
                         .pt(cx.theme().tokens.spacing.xs)
                         .text_caption(cx)
-                        .child(crate::widgets::fade_text(t!(
+                        .child(fade_text(t!(
                             "agent_tools_server",
                             name = server.name.as_str()
                         ))),
@@ -1578,14 +1544,11 @@ pub(crate) fn agent_sees_body(
     let instructions = tools.instructions.clone();
     let id = id.to_owned();
     body.child(crate::motion::Sampled::new(move |window, cx| {
-        let caption = |text: String, cx: &App| {
-            crate::typography::caption(crate::widgets::fade_text(text), cx)
-        };
-        let not_attached =
-            crate::motion::shown_if(crate::ss!("{id}-not-attached"), !attached, window, cx)
-                .map(|shown| shown.fold(caption(ts!("agent_not_attached"), cx)));
+        let caption = |text: String, cx: &App| crate::typography::caption(fade_text(text), cx);
+        let not_attached = crate::motion::shown_if(ss!("{id}-not-attached"), !attached, window, cx)
+            .map(|shown| shown.fold(caption(ts!("agent_not_attached"), cx)));
         let heading = crate::motion::fold_if(
-            crate::ss!("{id}-instructions-caption"),
+            ss!("{id}-instructions-caption"),
             !instructions.is_empty(),
             window,
             cx,
@@ -1600,12 +1563,12 @@ pub(crate) fn agent_sees_body(
                     let channel = format!("{:?}", injected.channel);
                     let count = seen.entry(channel.clone()).or_default();
                     *count += 1;
-                    (crate::ss!("{channel}-{count}"), (index, injected.clone()))
+                    (ss!("{channel}-{count}"), (index, injected.clone()))
                 })
                 .collect();
         let id = id.clone();
         let rows = crate::motion::keyed(
-            crate::ss!("{id}-instructions"),
+            ss!("{id}-instructions"),
             items,
             window,
             cx,
@@ -1623,14 +1586,14 @@ pub(crate) fn agent_sees_body(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
                     ) => ts!("channel_per_turn_block"),
                     InjectedChannel::Collaboration(InstructionChannel::SessionAppend) => {
-                        crate::tr_s!("collaborations.channel_system")
+                        tr_s!("collaborations.channel_system")
                     }
                     InjectedChannel::Collaboration(InstructionChannel::DeveloperContext) => {
-                        crate::tr_s!("collaborations.channel_developer_context")
+                        tr_s!("collaborations.channel_developer_context")
                     }
                     InjectedChannel::Collaboration(
                         InstructionChannel::PerPromptUserBlock | InstructionChannel::None,
-                    ) => crate::tr_s!("collaborations.channel_per_turn_block"),
+                    ) => tr_s!("collaborations.channel_per_turn_block"),
                     InjectedChannel::McpServer(name) => {
                         ts!("channel_mcp_server", name = name)
                     }
@@ -1640,10 +1603,7 @@ pub(crate) fn agent_sees_body(
                 };
                 v_flex()
                     .gap_0p5()
-                    .child(crate::typography::caption(
-                        crate::widgets::fade_text(channel),
-                        cx,
-                    ))
+                    .child(crate::typography::caption(fade_text(channel), cx))
                     .child(crate::chat::components::disclosure::disclosure_body(
                         &format!("{id}-instructions-{index}"),
                         &injected.text,
@@ -1736,7 +1696,7 @@ impl PullRequestsPanel {
         .text_secondary(false, cx)
         .cursor_pointer()
         .child(Icon::new(IconName::Bot))
-        .child(crate::widgets::fade_text(label))
+        .child(fade_text(label))
         .on_click(cx.listener(|this, _, _, cx| {
             this.agent_tools_open = !this.agent_tools_open;
             cx.notify();
@@ -1890,7 +1850,7 @@ impl PullRequestsPanel {
                         .child(div().flex_1().child(text.clone()))
                         .when(*credential, |notice| {
                             notice.child(
-                                Button::new(crate::ss!("pr-settings-{host}"))
+                                Button::new(ss!("pr-settings-{host}"))
                                     .ghost_xs()
                                     .label(t!("open_settings"))
                                     .on_click(|_, window, cx| {
@@ -1962,7 +1922,7 @@ impl PullRequestsPanel {
                 } else {
                     IconName::Pause
                 })
-                .label(crate::tr!(if paused {
+                .label(tr!(if paused {
                     "pull_requests.resume_monitoring"
                 } else {
                     "pull_requests.pause_monitoring"
@@ -2002,12 +1962,10 @@ impl PullRequestsPanel {
             let empty = empty_state(cx).opacity(emptied).when(!read_only, |empty| {
                 empty.child(div().pt_1().child(link_button("link-pr-empty")))
             });
-            return v_flex()
-                .size_full()
-                .on_action(cx.listener(Self::change_link))
-                .on_action(cx.listener(Self::change_watch))
-                .on_action(cx.listener(Self::run_lifecycle))
-                .child(rows.p_2())
+            return on_actions!(
+                v_flex().size_full(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+            )
+            .child(rows.p_2())
                 .child(empty)
                 .children(agent_tools)
                 .into_any_element();
@@ -2015,30 +1973,23 @@ impl PullRequestsPanel {
         let summary = self.summary(&links, count, cx);
         let summary = div().flex_1().text_secondary(compact, cx).child(summary);
         if compact {
-            return v_flex()
-                .relative()
-                .w_full()
-                .gap_3()
-                .children(was_empty)
-                .on_action(cx.listener(Self::change_link))
-                .on_action(cx.listener(Self::change_watch))
-                .on_action(cx.listener(Self::run_lifecycle))
-                .child(rows)
-                .child(summary)
-                .children(agent_tools)
-                .children(monitoring.map(|(kept, button)| kept.fold(button.outline().w_full())))
-                .when(!read_only, |sheet| {
-                    sheet.child(link_button("link-pr").w_full())
-                })
-                .into_any_element();
+            return on_actions!(
+                v_flex().relative().w_full().gap_3().children(was_empty), cx =>
+                Self::change_link, Self::change_watch, Self::run_lifecycle
+            )
+            .child(rows)
+            .child(summary)
+            .children(agent_tools)
+            .children(monitoring.map(|(kept, button)| kept.fold(button.outline().w_full())))
+            .when(!read_only, |sheet| {
+                sheet.child(link_button("link-pr").w_full())
+            })
+            .into_any_element();
         }
-        v_flex()
-            .size_full()
-            .min_w_0()
-            .on_action(cx.listener(Self::change_link))
-            .on_action(cx.listener(Self::change_watch))
-            .on_action(cx.listener(Self::run_lifecycle))
-            .child(
+        on_actions!(
+            v_flex().size_full().min_w_0(), cx => Self::change_link, Self::change_watch, Self::run_lifecycle
+        )
+        .child(
                 div()
                     .relative()
                     .grow_min_h()
@@ -2136,7 +2087,7 @@ fn list_entries(
             });
         if let Some((text, credential)) = notice {
             entries.push((
-                crate::ss!("notice-{host}"),
+                ss!("notice-{host}"),
                 ListEntry::Notice {
                     host,
                     text,
@@ -2146,15 +2097,14 @@ fn list_entries(
         }
     }
     let shared: std::rc::Rc<[ThreadPullRequestLink]> = links.into();
-    let row_key =
-        |key: &PullRequestKey| crate::ss!("row-{}/{}#{}", key.host, key.repository, key.number);
+    let row_key = |key: &PullRequestKey| ss!("row-{}/{}#{}", key.host, key.repository, key.number);
     for group in pull_request::groups(links) {
         if let Some(stack) = group.stack {
             let anchor = group.links[0];
             let operation =
                 tcode_core::pull_request::stack_operation(operations, links, &anchor.key).cloned();
             entries.push((
-                crate::ss!(
+                ss!(
                     "stack-{}/{}#{}",
                     anchor.key.host,
                     anchor.key.repository,
@@ -2292,14 +2242,14 @@ impl Render for LinkDialog {
                         Button::new("pr-cancel")
                             .outline_sm()
                             .disabled(self.pending)
-                            .label(crate::tr!("sidebar.cancel"))
+                            .label(tr!("sidebar.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
                         Button::new("pr-link")
                             .primary_sm()
                             .disabled(self.pending || self.input.read(cx).value().trim().is_empty())
-                            .label(crate::tr!(if self.pending {
+                            .label(tr!(if self.pending {
                                 "pull_requests.dialog_linking"
                             } else {
                                 "pull_requests.dialog_link"

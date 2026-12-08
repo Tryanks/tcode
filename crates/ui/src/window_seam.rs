@@ -1,4 +1,5 @@
-use gpui::{App, Edges, Global, Pixels, Window, px};
+use crate::ui_prelude::*;
+use gpui::{Edges, Global};
 
 pub(crate) const COMPACT_BREAKPOINT: f32 = 900.;
 

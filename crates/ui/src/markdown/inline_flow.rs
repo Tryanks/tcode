@@ -1,4 +1,5 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     ops::Range,
     rc::Rc,
@@ -7,12 +8,9 @@ use std::{
 
 use crate::widgets::tooltip::{Tooltip, tooltip_area};
 use gpui::{
-    AbsoluteLength, AnyElement, App, AvailableSpace, Bounds, Element, ElementId, Entity,
-    GlobalElementId, HighlightStyle, Hsla, InspectorElementId, InteractiveElement as _,
-    IntoElement, LayoutId, LineFragment as WrapLineFragment, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, Role, SharedString, SharedUri, Size,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, TextStyle, WhiteSpace, Window,
-    div, img, point, px, relative, size,
+    AbsoluteLength, AvailableSpace, Bounds, Element, GlobalElementId, HighlightStyle, Hsla,
+    InspectorElementId, LayoutId, LineFragment as WrapLineFragment, MouseButton, ObjectFit, Role,
+    SharedUri, Size, StyledImage as _, TextStyle, WhiteSpace, img, point, relative, size,
 };
 
 use super::{
@@ -167,7 +165,7 @@ pub(super) fn image_with_actions<E: IntoElement>(
     } else if let Some(link) = &link {
         link.url.to_string()
     } else {
-        crate::tr_s!("markdown.open_image")
+        tr_s!("markdown.open_image")
     };
     let role = if has_link { Role::Link } else { Role::Button };
     let image = crate::material::accessible_clickable(img(source.clone()), ix, role, label, cx)

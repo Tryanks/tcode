@@ -1,10 +1,5 @@
-use gpui::{
-    AnyElement, App, ElementId, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
 use qrcode::render::svg;
-
-use crate::theme::ActiveTheme as _;
 
 pub(super) fn beside_qr(
     id: impl Into<ElementId>,

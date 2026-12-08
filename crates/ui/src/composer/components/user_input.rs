@@ -1,6 +1,5 @@
 use super::super::*;
 use crate::material::event_card::{self, CardTone};
-use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 use tcode_core::session::PendingUserInput;
 
@@ -76,8 +75,8 @@ impl Composer {
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Info)
-                    .label(crate::tr!("userinput.async_header"))
-                    .tooltip(crate::tr!("userinput.answer"))
+                    .label(tr!("userinput.async_header"))
+                    .tooltip(tr!("userinput.answer"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.ui_dismissed_request_id = None;
                         this.ui_expanded = true;
@@ -121,9 +120,9 @@ impl Composer {
                 Icon::new(IconName::ChevronUp).rotate(gpui::radians(turn * std::f32::consts::PI))
             })
             .tooltip(if expanded {
-                crate::tr!("userinput.collapse")
+                tr!("userinput.collapse")
             } else {
-                crate::tr!("userinput.answer")
+                tr!("userinput.answer")
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -133,7 +132,7 @@ impl Composer {
         let title = if !question.header.trim().is_empty() {
             question.header.clone()
         } else {
-            crate::tr_s!("userinput.async_header")
+            tr_s!("userinput.async_header")
         };
         let mut strip = crate::material::accessible_clickable(
             event_card::header(true, cx),
@@ -151,14 +150,14 @@ impl Composer {
                 .overflow_hidden()
                 .text_token(&cx.theme().tokens.typography.sm)
                 .font_medium()
-                .child(crate::widgets::fade_text(title)),
+                .child(fade_text(title)),
         )
         .when(question.optional, |strip| {
             strip.child(
                 div()
                     .flex_none()
                     .text_secondary(self.compact, cx)
-                    .child(crate::tr!("userinput.optional")),
+                    .child(tr!("userinput.optional")),
             )
         })
         .child({
@@ -174,7 +173,7 @@ impl Composer {
                 .text_body(self.compact, cx)
                 .text_color(muted)
                 .when(preview > 0., |text| {
-                    text.child(crate::widgets::fade_text(question.question.clone()))
+                    text.child(fade_text(question.question.clone()))
                 })
         })
         .when(total > 1, |strip| {
@@ -189,20 +188,23 @@ impl Composer {
                         .touch(self.compact)
                         .icon(IconName::ChevronLeft)
                         .disabled(index == 0)
-                        .tooltip(crate::tr!("userinput.previous"))
+                        .tooltip(tr!("userinput.previous"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.ui_expanded = true;
                             this.ui_go(-1, &questions_previous, window, cx);
                         })),
                 )
-                .child(div().flex_none().text_secondary(self.compact, cx).child(
-                    crate::widgets::fade_text(crate::tr!(
-                        "userinput.question_count",
-                        index = index + 1,
-                        total = total
-                    )),
-                ))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_secondary(self.compact, cx)
+                        .child(fade_text(tr!(
+                            "userinput.question_count",
+                            index = index + 1,
+                            total = total
+                        ))),
+                )
                 .child(
                     Button::new("ui-next")
                         .motion(&self.button_motion())
@@ -211,7 +213,7 @@ impl Composer {
                         .touch(self.compact)
                         .icon(IconName::ChevronRight)
                         .disabled(index + 1 >= total)
-                        .tooltip(crate::tr!("userinput.next_question"))
+                        .tooltip(tr!("userinput.next_question"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.ui_expanded = true;
@@ -229,7 +231,7 @@ impl Composer {
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Close)
-                    .tooltip(crate::tr!("userinput.dismiss"))
+                    .tooltip(tr!("userinput.dismiss"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ui_dismissed_request_id = Some(request_dismiss.clone());
@@ -280,9 +282,9 @@ impl Composer {
                             .chip()
                             .touch(self.compact)
                             .label(if shown.value {
-                                crate::tr!("userinput.done")
+                                tr!("userinput.done")
                             } else {
-                                crate::tr!("userinput.next_question")
+                                tr!("userinput.next_question")
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let text =
@@ -320,7 +322,7 @@ impl Composer {
             crate::motion::SizeGlide::new(
                 &self.user_input_custom_glide,
                 Textarea::new(&self.user_input_custom)
-                    .placeholder(crate::tr!("userinput.custom_placeholder"))
+                    .placeholder(tr!("userinput.custom_placeholder"))
                     .appearance(false),
             )
             .on_change(answer_key),
@@ -337,9 +339,9 @@ impl Composer {
         });
 
         let hint = if multi {
-            Some(crate::tr!("userinput.multi_hint"))
+            Some(tr!("userinput.multi_hint"))
         } else if !blocking {
-            Some(crate::tr!("userinput.async_hint"))
+            Some(tr!("userinput.async_hint"))
         } else {
             None
         };
@@ -661,9 +663,9 @@ impl Composer {
 
 pub(crate) fn question_send_tooltip(skips: bool) -> Cow<'static, str> {
     if skips {
-        crate::tr!("userinput.skip")
+        tr!("userinput.skip")
     } else {
-        crate::tr!("userinput.submit_custom")
+        tr!("userinput.submit_custom")
     }
 }
 

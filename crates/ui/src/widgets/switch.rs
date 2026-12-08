@@ -1,9 +1,5 @@
-use crate::theme::ActiveTheme as _;
-use crate::widgets::TooltipTrigger as _;
-use gpui::{
-    App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _, px,
-};
+use crate::ui_prelude::*;
+use gpui::{RenderOnce, StyleRefinement};
 use gpui_base::StyledExt as _;
 use gpui_base::{SwitchThumb, SwitchTrack};
 

@@ -1,20 +1,11 @@
-use crate::dsl::StyledUiExt as _;
-use crate::icon::Icon;
+use crate::ui_prelude::*;
 use crate::{
-    harness_dialog::{HarnessId, describe, harness_name, harness_profiles, set_harness_enabled},
-    provider_status::ProviderSnapshot,
-    store::WorkspaceStore,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::TooltipTrigger as _,
-    widgets::switch::Switch,
+    harness_dialog::HarnessId, harness_dialog::describe, harness_dialog::harness_name,
+    harness_dialog::harness_profiles, harness_dialog::set_harness_enabled,
+    provider_status::ProviderSnapshot, store::WorkspaceStore, widgets::switch::Switch,
 };
 use agent::ProviderKind;
-use gpui::{
-    AnyElement, App, ClickEvent, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, rgb,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, rgb};
 use tcode_core::provider_status::{AuthStatus, ProviderProbeDiagnostic, ProviderStatusKind};
 use tcode_core::settings::{ResolvedProfile, builtin_provider_color};
 
@@ -36,14 +27,14 @@ pub(crate) fn row_summary(
         let line = if enabled {
             "ACP".to_owned()
         } else {
-            crate::tr_s!("providers.status.disabled")
+            tr_s!("providers.status.disabled")
         };
         return (line, None);
     }
     let builtin = profiles.first().and_then(|(_, snapshot)| snapshot.as_ref());
     let Some(builtin) = builtin.filter(|snapshot| !snapshot.checking && snapshot.status.is_some())
     else {
-        return (crate::tr_s!("providers.status.checking"), None);
+        return (tr_s!("providers.status.checking"), None);
     };
     let trouble = if !builtin.installed {
         Some(Trouble::NotInstalled)
@@ -76,9 +67,9 @@ pub(crate) fn row_summary(
             })
     };
     let line = if !enabled {
-        crate::tr_s!("providers.status.disabled")
+        tr_s!("providers.status.disabled")
     } else if profiles.len() > 1 {
-        crate::tr_s!("providers.harness.profile_count", count = profiles.len())
+        tr_s!("providers.harness.profile_count", count = profiles.len())
     } else {
         builtin
             .auth
@@ -160,15 +151,15 @@ pub(crate) fn harness_row(
                 theme.warning_foreground,
             ),
         };
-        crate::material::semantic_chip(crate::tr!(label), bg.opacity(0.12), fg, cx).flex_none()
+        crate::material::semantic_chip(tr!(label), bg.opacity(0.12), fg, cx).flex_none()
     });
     let store = store.clone();
     let toggled = harness.clone();
     let body = crate::material::accessible_clickable(
         h_flex(),
-        crate::ss!("harness-row-{key}"),
+        ss!("harness-row-{key}"),
         gpui::Role::Button,
-        crate::tr!("providers.configure", name = name.clone()),
+        tr!("providers.configure", name = name.clone()),
         cx,
     )
     .debug_selector({
@@ -193,7 +184,7 @@ pub(crate) fn harness_row(
                         div()
                             .clip_min()
                             .text_title(cx)
-                            .child(crate::widgets::fade_text(name.clone())),
+                            .child(fade_text(name.clone())),
                     )
                     .children(version.map(|version| {
                         div()
@@ -207,7 +198,7 @@ pub(crate) fn harness_row(
                     div()
                         .clip_min()
                         .text_secondary(false, cx)
-                        .child(crate::widgets::fade_text(line)),
+                        .child(fade_text(line)),
                 )
             }),
     )
@@ -215,23 +206,23 @@ pub(crate) fn harness_row(
     .when(update, |row| {
         row.child(
             div()
-                .id(crate::ss!("harness-update-{key}"))
+                .id(ss!("harness-update-{key}"))
                 .flex_none()
                 .child(
                     Icon::empty()
                         .path("icons/download.svg")
                         .text_color(cx.theme().info),
                 )
-                .with_text_tooltip(crate::tr!("providers.update_title")),
+                .with_text_tooltip(tr!("providers.update_title")),
         )
     })
     .on_click(on_open);
     crate::material::group_row(cx)
         .child(body)
         .child(
-            Switch::new(crate::ss!("harness-enable-{key}"))
+            Switch::new(ss!("harness-enable-{key}"))
                 .checked(enabled)
-                .tooltip(crate::tr!("providers.enable", name = name))
+                .tooltip(tr!("providers.enable", name = name))
                 .on_click(move |checked: &bool, _, cx| {
                     set_harness_enabled(&store, &toggled, *checked, cx)
                 }),

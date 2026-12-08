@@ -1,9 +1,8 @@
+use crate::ui_prelude::*;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Div, Element, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, ParentElement as _, Pixels, SharedString, Styled as _, Window, div, px,
-    size,
+    AvailableSpace, Bounds, Div, Element, GlobalElementId, InspectorElementId, LayoutId, size,
 };
 
 #[derive(Clone, Default)]

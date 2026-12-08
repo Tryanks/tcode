@@ -1,18 +1,17 @@
-use gpui::{App, Hsla};
+use crate::ui_prelude::*;
+use gpui::Hsla;
 use tcode_core::usage::{UsageWindow, UsageWindowKind};
-
-use crate::theme::ActiveTheme as _;
 
 pub(crate) fn window_label(window: &UsageWindow) -> String {
     let base = match window.kind {
-        UsageWindowKind::FiveHour => crate::tr_s!("usage.window.five_hour"),
-        UsageWindowKind::Weekly => crate::tr_s!("usage.window.weekly"),
+        UsageWindowKind::FiveHour => tr_s!("usage.window.five_hour"),
+        UsageWindowKind::Weekly => tr_s!("usage.window.weekly"),
         UsageWindowKind::Other { minutes } => {
-            crate::tr_s!("usage.window.minutes", count = minutes)
+            tr_s!("usage.window.minutes", count = minutes)
         }
     };
     match &window.scope {
-        Some(scope) => crate::tr_s!("usage.window.scoped", window = base, scope = scope),
+        Some(scope) => tr_s!("usage.window.scoped", window = base, scope = scope),
         None => base,
     }
 }
@@ -20,10 +19,10 @@ pub(crate) fn window_label(window: &UsageWindow) -> String {
 pub(crate) fn resets_label(resets_at: Option<u64>, now: u64) -> Option<String> {
     let resets_at = resets_at?;
     if resets_at <= now {
-        return Some(crate::tr_s!("usage.resets_now"));
+        return Some(tr_s!("usage.resets_now"));
     }
     let duration = crate::time::format_span(resets_at - now);
-    Some(crate::tr_s!("usage.resets_in", duration = duration))
+    Some(tr_s!("usage.resets_in", duration = duration))
 }
 
 pub(crate) fn percent_label(pct: f32) -> String {

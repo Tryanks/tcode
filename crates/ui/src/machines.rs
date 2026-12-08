@@ -1,4 +1,5 @@
-use gpui::{App, Context, Entity, SharedString, Subscription};
+use crate::ui_prelude::*;
+use gpui::Subscription;
 use tcode_core::control::{RemoteChild, RemoteChildOp, RemoteChildState};
 use tcode_core::settlement::AgentExecution;
 
@@ -148,7 +149,7 @@ fn resolve(id: &str, group_title: Option<String>, cx: &App) -> Machine {
 
 pub(crate) fn on_machine_parts(machine: &str) -> (String, String) {
     const ACTOR: &str = "\u{2}";
-    let template = crate::tr_s!(
+    let template = tr_s!(
         "machines.dispatch.on_machine",
         actor = ACTOR,
         machine = machine
@@ -163,7 +164,7 @@ pub(crate) fn actor_label(actor: &str, machine: Option<&str>, cx: &App) -> Strin
     match machine {
         Some(machine) => {
             let name = self::machine(machine, cx).name;
-            crate::tr_s!(
+            tr_s!(
                 "machines.dispatch.on_machine",
                 actor = actor,
                 machine = name.as_str()
@@ -191,7 +192,7 @@ pub(crate) fn open_thread(
 }
 
 pub(crate) fn not_open(machine: &str) -> SharedString {
-    crate::tr_s!("machines.dispatch.not_open", machine = machine).into()
+    tr_s!("machines.dispatch.not_open", machine = machine).into()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,19 +237,19 @@ pub(crate) fn notes(
             RemoteChildOp::Interrupt => "machines.dispatch.pending_interrupt",
             RemoteChildOp::Settle => "machines.dispatch.pending_settle",
         };
-        notes.push(crate::tr_s!(key, machine = name));
+        notes.push(tr_s!(key, machine = name));
     }
     if standing == Standing::Unreachable {
         notes.push(match machine.last_connected {
             Some(at) => {
                 let ago = crate::time::humanize_ago(crate::time::now_secs(cx).saturating_sub(at));
-                crate::tr_s!(
+                tr_s!(
                     "machines.dispatch.unreachable_since",
                     machine = name,
                     ago = ago.as_str()
                 )
             }
-            None => crate::tr_s!("machines.dispatch.unreachable_now", machine = name),
+            None => tr_s!("machines.dispatch.unreachable_now", machine = name),
         });
     }
     notes

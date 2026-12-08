@@ -7,10 +7,9 @@
 //! ([`crate::material::Raised`]), reads it here instead, from each fade that
 //! declares its content faint through [`faded`] (a raised surface declares
 //! its own opacity for what it holds).
+use crate::ui_prelude::*;
 
 use std::cell::Cell;
-
-use gpui::{AnyElement, IntoElement};
 
 thread_local! {
     static OPACITY: Cell<f32> = const { Cell::new(1.) };

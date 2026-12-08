@@ -21,6 +21,7 @@
 //!
 //! A mouse wheel's notches are not a gesture: each goes to the area under
 //! the pointer, as before.
+use crate::ui_prelude::*;
 
 use crate::motion::Instant;
 
@@ -28,8 +29,8 @@ use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use gpui::{
-    App, DispatchPhase, GlobalElementId, HitboxId, IntoElement, IsZero as _, ScrollDelta,
-    ScrollEvent, ScrollSource, Styled as _, TouchPhase, Window, WindowId, canvas, point, px,
+    DispatchPhase, GlobalElementId, HitboxId, IsZero as _, ScrollDelta, ScrollEvent, ScrollSource,
+    TouchPhase, WindowId, canvas, point,
 };
 use gpui_base::ScrollbarHandle;
 

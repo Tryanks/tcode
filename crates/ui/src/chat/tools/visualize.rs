@@ -1,13 +1,12 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ItemStatus, McpRegistration};
-use gpui::AnyElement;
 use serde::Deserialize;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, code_section, copy, output_section};
-use crate::icon::IconName;
 
 #[derive(Deserialize)]
 struct Input<'a> {

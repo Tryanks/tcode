@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use agent::{
     FileChangeKind, ModelSpec, OptionDescriptor, ProviderCommand, ProviderCommandKind,
     UserInputQuestion,
@@ -288,8 +289,8 @@ impl OptionStates {
 
     pub(crate) fn unconfirmed_note(&self, id: &str) -> Option<std::borrow::Cow<'static, str>> {
         self.unconfirmed(id).then(|| match self.running(id) {
-            Some(_) => crate::tr!("composer.option_sent", harness = self.harness),
-            None => crate::tr!("composer.option_unknown", harness = self.harness),
+            Some(_) => tr!("composer.option_sent", harness = self.harness),
+            None => tr!("composer.option_unknown", harness = self.harness),
         })
     }
 }
@@ -325,13 +326,13 @@ pub(super) fn traits_chip_label(spec: &ModelSpec, states: &OptionStates) -> Opti
                     continue;
                 };
                 if *role == agent::OptionRole::Speed {
-                    parts.push(crate::tr_s!(if on {
+                    parts.push(tr_s!(if on {
                         "composer.trait_fast"
                     } else {
                         "composer.trait_normal"
                     }));
                 } else {
-                    let state = crate::tr!(if on { "composer.on" } else { "composer.off" });
+                    let state = tr!(if on { "composer.on" } else { "composer.off" });
                     parts.push(format!("{label} {state}"));
                 }
             }
@@ -477,7 +478,7 @@ pub(super) fn current_model_name(catalog: &[ModelSpec], model: Option<&str>) -> 
             .find(|m| m.id == id)
             .map(|m| m.display_name.clone())
             .unwrap_or_else(|| id.to_string()),
-        None => crate::tr_s!("composer.default_model"),
+        None => tr_s!("composer.default_model"),
     }
 }
 
@@ -487,7 +488,7 @@ pub(super) fn current_model_name_resolved(
     model: Option<&str>,
 ) -> String {
     let Some(id) = model else {
-        return crate::tr_s!("composer.default_model");
+        return tr_s!("composer.default_model");
     };
     resolved
         .iter()
@@ -498,11 +499,11 @@ pub(super) fn current_model_name_resolved(
 
 pub(super) fn file_change_kind_label(kind: FileChangeKind) -> std::borrow::Cow<'static, str> {
     match kind {
-        FileChangeKind::Create => crate::tr!("diff.created"),
-        FileChangeKind::Modify => crate::tr!("diff.modified"),
-        FileChangeKind::Delete => crate::tr!("diff.deleted"),
-        FileChangeKind::Rename => crate::tr!("diff.renamed"),
-        FileChangeKind::Changed => crate::tr!("diff.changed"),
+        FileChangeKind::Create => tr!("diff.created"),
+        FileChangeKind::Modify => tr!("diff.modified"),
+        FileChangeKind::Delete => tr!("diff.deleted"),
+        FileChangeKind::Rename => tr!("diff.renamed"),
+        FileChangeKind::Changed => tr!("diff.changed"),
     }
 }
 

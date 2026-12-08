@@ -1,20 +1,11 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::HashSet;
 
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 use crate::widgets::checkbox::Checkbox;
 use crate::widgets::input::{Textarea, TextareaState};
-use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Task, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Task;
 use tcode_core::git::{GitAction, GitFileEntry, feature_branch_name, included_paths};
 
-use crate::overlay::OverlayExt as _;
 use crate::store::WorkspaceStore;
 
 pub struct CommitDialog {
@@ -50,7 +41,7 @@ impl CommitDialog {
         let message = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
-                .placeholder(crate::tr!("git.commit.message_placeholder"))
+                .placeholder(tr!("git.commit.message_placeholder"))
         });
         let mut this = Self {
             store,
@@ -142,11 +133,11 @@ impl CommitDialog {
                     .next()
                     .unwrap_or("update"),
             );
-            return crate::tr_s!("git.commit.confirm_feature", branch = branch);
+            return tr_s!("git.commit.confirm_feature", branch = branch);
         }
         match self.action {
-            GitAction::CommitPush => crate::tr_s!("git.commit.confirm_push"),
-            _ => crate::tr_s!("git.commit.confirm"),
+            GitAction::CommitPush => tr_s!("git.commit.confirm_push"),
+            _ => tr_s!("git.commit.confirm"),
         }
     }
 
@@ -172,12 +163,7 @@ impl CommitDialog {
                         dialog.toggle_file(&path_for_toggle, cx);
                     })),
             )
-            .child(
-                div()
-                    .grow_clip()
-                    .text_code(cx)
-                    .child(crate::widgets::fade_text(path)),
-            )
+            .child(div().grow_clip().text_code(cx).child(fade_text(path)))
             .when(file.insertions > 0, |this| {
                 this.child(
                     div()
@@ -212,19 +198,19 @@ impl Render for CommitDialog {
         let branch_label = self
             .branch
             .clone()
-            .unwrap_or_else(|| crate::tr_s!("git.commit.detached"));
+            .unwrap_or_else(|| tr_s!("git.commit.detached"));
         let branch_row = h_flex()
             .w_full()
             .gap_1p5()
             .items_center()
             .text_secondary(false, cx)
             .child(Icon::empty().path("icons/git-branch.svg"))
-            .child(crate::widgets::fade_text(crate::tr!("git.commit.branch")))
+            .child(fade_text(tr!("git.commit.branch")))
             .child(
                 div()
                     .font_family(cx.theme().mono_font_family.clone())
                     .fg(cx)
-                    .child(crate::widgets::fade_text(branch_label)),
+                    .child(fade_text(branch_label)),
             );
 
         let mut body = v_flex().w_full().gap_3().child(branch_row);
@@ -243,20 +229,18 @@ impl Render for CommitDialog {
                                 .text_title(cx)
                                 .text_color(cx.theme().warning)
                                 .child(Icon::new(IconName::TriangleAlert))
-                                .child(crate::widgets::fade_text(crate::tr!(
-                                    "git.commit.default_warning_title"
-                                ))),
+                                .child(fade_text(tr!("git.commit.default_warning_title"))),
                         )
                         .child(
                             div()
                                 .text_body(false, cx)
                                 .text_color(muted)
-                                .child(crate::tr!("git.commit.default_warning_body")),
+                                .child(tr!("git.commit.default_warning_body")),
                         )
                         .child(
                             Checkbox::new("commit-feature-branch")
                                 .checked(create)
-                                .label(crate::tr!("git.commit.create_feature_branch"))
+                                .label(tr!("git.commit.create_feature_branch"))
                                 .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
                                     dialog.create_feature_branch = *checked;
                                     cx.notify();
@@ -272,16 +256,13 @@ impl Render for CommitDialog {
                 .justify_between()
                 .items_center()
                 .child(crate::typography::caption(
-                    crate::widgets::fade_text(crate::tr!(
-                        "git.commit.files_count",
-                        count = self.files.len()
-                    )),
+                    fade_text(tr!("git.commit.files_count", count = self.files.len())),
                     cx,
                 ));
         let file_list = if let Some(error) = &self.status_error {
             crate::material::empty_row(error.clone(), cx).into_any_element()
         } else if self.files.is_empty() {
-            crate::material::empty_row(crate::tr!("git.commit.no_changes"), cx).into_any_element()
+            crate::material::empty_row(tr!("git.commit.no_changes"), cx).into_any_element()
         } else {
             crate::scroll::VirtualList::uniform(
                 "commit-files",
@@ -325,7 +306,7 @@ impl Render for CommitDialog {
             .justify_between()
             .items_center()
             .child(crate::typography::caption(
-                crate::widgets::fade_text(crate::tr!("git.commit.message_label")),
+                fade_text(tr!("git.commit.message_label")),
                 cx,
             ))
             .child(
@@ -333,9 +314,9 @@ impl Render for CommitDialog {
                     .ghost_xs()
                     .icon(IconName::Undo)
                     .label(if self.generating {
-                        crate::tr!("git.commit.generating")
+                        tr!("git.commit.generating")
                     } else {
-                        crate::tr!("git.commit.regenerate")
+                        tr!("git.commit.regenerate")
                     })
                     .disabled(self.generating)
                     .on_click(cx.listener(|dialog, _, window, cx| {

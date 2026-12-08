@@ -1,19 +1,14 @@
+use crate::ui_prelude::*;
 #[path = "input_configuration.rs"]
 mod input_configuration;
 
-use crate::dsl::StyledUiExt as _;
 use crate::{
-    material,
-    theme::ActiveTheme as _,
-    touch_selection::{EditMenuItem, TouchSelectionOverlay},
-    typography::TextRole as _,
+    material, touch_selection::EditMenuItem, touch_selection::TouchSelectionOverlay,
     widgets::menu::ContextMenuExt as _,
 };
 use gpui::{
-    Action, AnyElement, App, DefiniteLength, Edges, Entity, Focusable as _, HitboxBehavior,
-    InteractiveElement as _, IntoElement, LongPressEvent, MouseButton, MouseUpEvent,
-    ParentElement as _, RenderOnce, SharedString, StyleRefinement, Styled, TextAlign, TouchPhase,
-    Window, div, prelude::FluentBuilder as _, px,
+    Action, DefiniteLength, Edges, Focusable as _, HitboxBehavior, LongPressEvent, MouseButton,
+    MouseUpEvent, RenderOnce, StyleRefinement, TextAlign, TouchPhase,
 };
 use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
@@ -110,7 +105,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let dispatch = dispatch.clone();
         items.push(EditMenuItem::new(
             "cut",
-            crate::tr_s!("edit_menu.cut"),
+            tr_s!("edit_menu.cut"),
             move |window, cx| dispatch(&gpui_base::input::Cut, window, cx),
         ));
     }
@@ -119,7 +114,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "copy",
-            crate::tr_s!("edit_menu.copy"),
+            tr_s!("edit_menu.copy"),
             move |window, cx| {
                 dispatch(&Copy, window, cx);
                 dispatch_state!(&state, |base| base
@@ -130,11 +125,9 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
     if pasteable {
         let dispatch = dispatch.clone();
         items.push(
-            EditMenuItem::new(
-                "paste",
-                crate::tr_s!("edit_menu.paste"),
-                move |window, cx| dispatch(&Paste, window, cx),
-            )
+            EditMenuItem::new("paste", tr_s!("edit_menu.paste"), move |window, cx| {
+                dispatch(&Paste, window, cx)
+            })
             .native_paste(),
         );
     }
@@ -142,7 +135,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "select-all",
-            crate::tr_s!("edit_menu.select_all"),
+            tr_s!("edit_menu.select_all"),
             move |window, cx| {
                 dispatch_state!(&state, |base| base
                     .update(cx, |base, cx| base.select_all_from_edit_menu(window, cx)))
@@ -387,25 +380,21 @@ impl RenderOnce for Input {
                     let copyable = capabilities.is_copyable();
                     let has_selection = capabilities.has_selection();
                     menu.menu_with_enable(
-                        crate::tr_s!("edit_menu.cut"),
+                        tr_s!("edit_menu.cut"),
                         InputMenu::Cut,
                         editable && copyable && has_selection,
                     )
                     .menu_with_enable(
-                        crate::tr_s!("edit_menu.copy"),
+                        tr_s!("edit_menu.copy"),
                         InputMenu::Copy,
                         copyable && has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu_with_enable(
-                            crate::tr_s!("edit_menu.paste"),
-                            InputMenu::Paste,
-                            editable,
-                        )
+                        menu.menu_with_enable(tr_s!("edit_menu.paste"), InputMenu::Paste, editable)
                     })
                     .separator()
                     .menu_with_enable(
-                        crate::tr_s!("edit_menu.select_all"),
+                        tr_s!("edit_menu.select_all"),
                         InputMenu::SelectAll,
                         has_text,
                     )

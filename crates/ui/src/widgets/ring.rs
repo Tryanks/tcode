@@ -1,4 +1,5 @@
-use gpui::{Bounds, Hsla, IntoElement, PathBuilder, Pixels, Styled as _, canvas, point, px};
+use crate::ui_prelude::*;
+use gpui::{Bounds, Hsla, PathBuilder, canvas, point};
 
 pub(crate) fn ring_canvas(pct: f32, fg: Hsla, track: Hsla) -> impl IntoElement {
     canvas(

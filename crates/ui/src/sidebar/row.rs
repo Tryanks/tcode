@@ -1,5 +1,4 @@
 use super::*;
-use crate::dsl::ParentUiExt as _;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
@@ -58,13 +57,13 @@ pub(super) enum StatusKind {
 impl StatusKind {
     fn verb(self) -> Cow<'static, str> {
         match self {
-            StatusKind::Approval => crate::tr!("sidebar.waiting_approval"),
-            StatusKind::Answer => crate::tr!("sidebar.waiting_input"),
-            StatusKind::Working => crate::tr!("sidebar.working"),
-            StatusKind::Failed => crate::tr!("sidebar.failed"),
-            StatusKind::Background => crate::tr!("sidebar.background"),
-            StatusKind::Waiting => crate::tr!("sidebar.waiting"),
-            StatusKind::Draft => crate::tr!("sidebar.draft"),
+            StatusKind::Approval => tr!("sidebar.waiting_approval"),
+            StatusKind::Answer => tr!("sidebar.waiting_input"),
+            StatusKind::Working => tr!("sidebar.working"),
+            StatusKind::Failed => tr!("sidebar.failed"),
+            StatusKind::Background => tr!("sidebar.background"),
+            StatusKind::Waiting => tr!("sidebar.waiting"),
+            StatusKind::Draft => tr!("sidebar.draft"),
         }
     }
 
@@ -233,7 +232,7 @@ impl RowShows {
         details.extend(self.status.as_ref().map(RowStatus::spoken));
         details.push(self.model.to_string());
         if self.pinned {
-            details.push(crate::tr_s!("sidebar.pinned"));
+            details.push(tr_s!("sidebar.pinned"));
         }
         details
     }
@@ -310,7 +309,7 @@ impl SessionsSidebar {
                 })
         });
         let pin = if compact {
-            crate::motion::shown_if(crate::ss!("compact-pin-{name}"), shows.pinned, window, cx).map(
+            crate::motion::shown_if(ss!("compact-pin-{name}"), shows.pinned, window, cx).map(
                 |shown| {
                     shown.fold_across_gap(
                         scale.gap,
@@ -342,7 +341,7 @@ impl SessionsSidebar {
                         let project = project.clone();
                         label.debug_selector(move || format!("compact-project-{project}"))
                     })
-                    .child(crate::widgets::fade_text(project))
+                    .child(fade_text(project))
             }))
             .children(shows.host.clone().map(|host| {
                 div()
@@ -353,7 +352,7 @@ impl SessionsSidebar {
                     .min_w_0()
                     .flex_shrink(1000.)
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(host))
+                    .child(fade_text(host))
             }))
             .spacer()
             .children(Self::follow_up_glyph(meta, name, window, cx))
@@ -433,16 +432,15 @@ impl SessionsSidebar {
             },
         );
         let verb = crate::motion::shown(
-            crate::ss!("row-verb-{name}"),
+            ss!("row-verb-{name}"),
             status.map(|status| (status.kind, status.name.is_some())),
             window,
             cx,
         )
         .map(|shown| {
-            let glide =
-                crate::motion::GlideState::keyed(crate::ss!("row-verb-width-{name}"), window, cx);
+            let glide = crate::motion::GlideState::keyed(ss!("row-verb-width-{name}"), window, cx);
             let word = crate::motion::cross_fade(
-                crate::ss!("row-verb-swap-{name}"),
+                ss!("row-verb-swap-{name}"),
                 shown.value,
                 window,
                 cx,
@@ -482,19 +480,19 @@ impl SessionsSidebar {
                     .pr(STATUS_GAP)
                     .text_color(*color)
                     .child(div().flex_none().child("·"))
-                    .child(crate::widgets::fade_box(who.clone()))
+                    .child(fade_box(who.clone()))
                     .into_any_element()
             },
         );
         let model = crate::motion::cross_fade(
-            crate::ss!("row-model-{name}"),
+            ss!("row-model-{name}"),
             shows.model.clone(),
             window,
             cx,
-            |model, _, _| crate::widgets::fade_box(model.clone()).into_any_element(),
+            |model, _, _| fade_box(model.clone()).into_any_element(),
         );
         let spinner = crate::motion::shown_if(
-            crate::ss!("title-spinner-{}", state.row_key),
+            ss!("title-spinner-{}", state.row_key),
             state.title_generating,
             window,
             cx,
@@ -503,13 +501,13 @@ impl SessionsSidebar {
             shown.fold_across_gap(px(4.), Spinner::new().with_size(scale.glyph).color(muted))
         });
         let line_three = sized_text(h_flex(), scale.small)
-            .id(crate::ss!("thread-status-{name}"))
+            .id(ss!("thread-status-{name}"))
             .full_min()
             .items_center()
             .when(status.is_some(), |line| {
                 line.when_some(keeps, |line, keeps| line.with_text_tooltip(keeps))
                     .when(failed, |line| {
-                        line.with_text_tooltip(crate::tr!("sidebar.failed_tooltip"))
+                        line.with_text_tooltip(tr!("sidebar.failed_tooltip"))
                     })
             })
             .children(lamp)

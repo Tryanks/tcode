@@ -1,17 +1,10 @@
-use crate::dsl::StyledUiExt as _;
-use gpui::{
-    AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
 use serde_json::Value;
 use tcode_core::session::{identifying_argument, other_argument};
 
 use super::window::{Argument, Header, Verb, section};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const ICON: &str = "icons/wrench.svg";
 
@@ -68,7 +61,7 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
     if is_empty(call.input) {
         return None;
     }
-    let label = crate::tr!("tools.input");
+    let label = tr!("tools.input");
     let content = match call.input {
         Value::Object(map) => {
             let rows: Vec<AnyElement> = map
@@ -111,7 +104,7 @@ fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> An
                 .max_w(px(180.))
                 .overflow_hidden()
                 .text_meta_mono(false, cx)
-                .child(crate::widgets::fade_text(key.to_owned())),
+                .child(fade_text(key.to_owned())),
         )
         .child(div().grow_min().child(value))
         .into_any_element()
@@ -149,8 +142,8 @@ fn value_element(
             let fold_key = format!("tool-nested-{}-{key}", call.id());
             let open = ctx.is_open(&fold_key);
             let summary = match value {
-                Value::Array(items) => crate::tr!("tools.items", count = items.len()),
-                Value::Object(map) => crate::tr!("tools.keys", count = map.len()),
+                Value::Array(items) => tr!("tools.items", count = items.len()),
+                Value::Object(map) => tr!("tools.keys", count = map.len()),
                 _ => unreachable!(),
             }
             .into_owned();

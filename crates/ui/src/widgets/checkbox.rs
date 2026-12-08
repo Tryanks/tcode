@@ -1,13 +1,6 @@
-use crate::{
-    icon::{Icon, IconName},
-    sizing::{Sizable, Size},
-    theme::ActiveTheme as _,
-};
-use gpui::{
-    AnyElement, App, ElementId, InteractiveElement, Interactivity, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, StyleRefinement, Styled, Transformation,
-    Window, div, prelude::FluentBuilder as _, px, relative,
-};
+use crate::sizing::{Sizable, Size};
+use crate::ui_prelude::*;
+use gpui::{Interactivity, RenderOnce, StyleRefinement, Transformation, relative};
 use gpui_base::CheckboxIndicator;
 use gpui_base::StyledExt as _;
 

@@ -1,7 +1,5 @@
-use crate::dsl::StyledUiExt as _;
-use gpui::{
-    App, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, div,
-};
+use crate::ui_prelude::*;
+use gpui::{Hsla, RenderOnce};
 use gpui_base::motion::{Easing, IterationCount, Keyframe, Keyframes, Timing, animate_keyframes};
 use std::time::Duration;
 

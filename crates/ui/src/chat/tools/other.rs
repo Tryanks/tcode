@@ -1,12 +1,11 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::ToolFamily;
-use gpui::AnyElement;
 
 use super::window::{Argument, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
 use crate::chat::model::{format_elapsed, one_line};
-use crate::icon::IconName;
 
 enum Kind<'a> {
     Wait(u64),

@@ -1,8 +1,9 @@
+use crate::ui_prelude::*;
 #[cfg(any(target_os = "ios", target_family = "wasm"))]
 use gpui::Focusable as _;
 use gpui::{
-    App, Bounds, ClipboardItem, ElementInputHandler, Entity, InputHandler, Pixels, Point,
-    TextInputConfiguration, UTF16Selection, Window,
+    Bounds, ClipboardItem, ElementInputHandler, InputHandler, Point, TextInputConfiguration,
+    UTF16Selection,
 };
 use gpui_base::input::{InputBaseState, InputModeKind, RopeExt as _};
 use std::ops::Range;

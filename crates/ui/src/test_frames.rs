@@ -1,8 +1,9 @@
+use crate::ui_prelude::*;
 use std::time::Duration;
 
 use gpui::{
-    Edges, GestureTuning, Modifiers, Pixels, Point, TouchEvent, TouchId, TouchPhase,
-    VisualTestContext, px, size,
+    Edges, GestureTuning, Modifiers, Point, TouchEvent, TouchId, TouchPhase, VisualTestContext,
+    size,
 };
 
 const FRAME: Duration = Duration::from_millis(16);

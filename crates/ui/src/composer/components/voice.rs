@@ -2,7 +2,6 @@ use super::super::*;
 use crate::motion::STEP;
 use crate::overlay::Notification;
 use client::{DictationEvent as SpeechEvent, SpeechState, SpeechStatus};
-use gpui::SharedString;
 use gpui_base::input::InputEditsEvent;
 use tcode_client::speech::Revision;
 
@@ -92,15 +91,15 @@ impl Composer {
         let preparing = matches!(status, SpeechStatus::Connecting | SpeechStatus::Stopping);
         let available = state.is_available(cx);
         let tooltip: SharedString = if !available {
-            crate::tr!("composer.voice_unavailable")
+            tr!("composer.voice_unavailable")
         } else if status == SpeechStatus::Stopping {
-            crate::tr!("composer.voice_stop_waiting")
+            tr!("composer.voice_stop_waiting")
         } else if preparing {
-            crate::tr!("composer.voice_preparing")
+            tr!("composer.voice_preparing")
         } else if status.is_active() {
-            crate::tr!("composer.voice_stop")
+            tr!("composer.voice_stop")
         } else {
-            crate::tr!("composer.voice_start")
+            tr!("composer.voice_start")
         }
         .into_owned()
         .into();
@@ -231,19 +230,18 @@ impl Composer {
             SpeechEvent::Error(error) => {
                 self.voice.insertion = None;
                 self.voice.pending_submit = None;
-                let notification =
-                    Notification::error(crate::tr!("composer.voice_error", error = error));
+                let notification = Notification::error(tr!("composer.voice_error", error = error));
                 #[cfg(target_os = "macos")]
                 let notification = match error {
                     tcode_client::speech::SpeechError::Recognizer(error) if error.ends_with("(kLSRErrorDomain 201)") =>
                     {
-                        Notification::error(crate::tr!("composer.voice_enable_dictation"))
+                        Notification::error(tr!("composer.voice_enable_dictation"))
                             .id1::<Voice>("dictation-disabled")
                             .autohide(false)
                             .action(|_, _, _| {
                                 Button::new("open-dictation-settings")
                                     .outline()
-                                    .label(crate::tr!("composer.voice_open_dictation_settings"))
+                                    .label(tr!("composer.voice_open_dictation_settings"))
                                     .on_click(|_, _, cx| {
                                         cx.open_url(
                                             "x-apple.systempreferences:com.apple.preference.keyboard?Dictation",

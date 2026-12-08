@@ -1,5 +1,5 @@
 use crate::motion::Instant;
-use gpui::{AnyElement, App, ElementId, IntoElement, SharedString, Window};
+use crate::ui_prelude::*;
 use gpui_base::motion::{Interpolate, MotionStatus, Presence, PresencePhase, PresenceSample};
 use std::any::Any;
 use std::cell::RefCell;

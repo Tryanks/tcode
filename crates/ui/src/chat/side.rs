@@ -1,27 +1,18 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, DragMoveEvent, Entity, EntityId,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative,
-};
+use gpui::{DragMoveEvent, EntityId, WeakEntity, relative};
 use gpui_base::{
     FocusTrapElement as _, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleState,
 };
 
 use super::ChatView;
-use crate::icon::IconName;
 use crate::material::CHAT_SIDE_GRIP;
 use crate::motion::Colour;
 use crate::motion::owned::Owned;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 
 pub(crate) fn agent_host(
     chat: &WeakEntity<ChatView>,
@@ -1095,8 +1086,8 @@ impl ChatView {
             .shown("side-back", (on_sheet || nested).then_some(()), window, cx)
             .map(|shown| {
                 let name: SharedString = match &up_title {
-                    Some(title) => crate::tr!("agents.back_to_parent", title = title.as_str()),
-                    None => crate::tr!("settings.back"),
+                    Some(title) => tr!("agents.back_to_parent", title = title.as_str()),
+                    None => tr!("settings.back"),
                 }
                 .into_owned()
                 .into();
@@ -1104,7 +1095,7 @@ impl ChatView {
                     div()
                         .dbg("side-back-title")
                         .clip_min()
-                        .child(crate::widgets::fade_text(title))
+                        .child(fade_text(title))
                 });
                 shown.fold_across(
                     div().min_w_0().child(
@@ -1126,8 +1117,7 @@ impl ChatView {
             .shown("side-badge", on_sheet.then_some(()), window, cx)
             .map(|shown| {
                 shown.fold_across(
-                    crate::material::chip(crate::tr_s!("agents.side_badge"), cx)
-                        .dbg("chat-side-badge"),
+                    crate::material::chip(tr_s!("agents.side_badge"), cx).dbg("chat-side-badge"),
                 )
             });
         let close = self
@@ -1139,7 +1129,7 @@ impl ChatView {
                 cx,
             )
             .map(|shown| {
-                let name: SharedString = crate::tr!("agents.close_side").into();
+                let name: SharedString = tr!("agents.close_side").into();
                 shown.fold_across(
                     Button::new("side-close")
                         .motion(&self.motion)
@@ -1163,7 +1153,7 @@ impl ChatView {
                         .dbg("chat-side-title")
                         .grow_clip()
                         .text_body(false, cx)
-                        .child(crate::widgets::fade_text(title)),
+                        .child(fade_text(title)),
                 )
                 .children(close)
                 .into_any_element(),

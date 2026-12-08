@@ -1,4 +1,5 @@
-use gpui::{App, Bounds, Pixels};
+use crate::ui_prelude::*;
+use gpui::Bounds;
 
 pub use crate::chat::CaptureScroll;
 use crate::chat::TimelineView;

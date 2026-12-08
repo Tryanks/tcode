@@ -1,4 +1,5 @@
-use gpui::{Context, EventEmitter, SharedString};
+use crate::ui_prelude::*;
+use gpui::EventEmitter;
 use serde::{Deserialize, Serialize};
 
 use crate::store::{HostKey, ThreadKey};
@@ -136,7 +137,7 @@ impl Destination {
     }
 
     pub fn back_label(self) -> SharedString {
-        crate::tr_s!(match self {
+        tr_s!(match self {
             Self::Hosts | Self::Pair => "hosts.title",
             Self::Threads | Self::ArrangeThreads => "mobile.threads",
             Self::Thread => "mobile.thread",

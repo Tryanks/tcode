@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
@@ -9,8 +10,6 @@ use tcode_protocol::{
     Command, SessionStatus, Subscription, TerminalSelection, TerminalSplitStatus, Topic,
     terminal::{MAX_TERMINAL_CELLS, TerminalClipboard, TerminalDelta, TerminalFrame, TerminalMode},
 };
-
-use gpui::{App, Entity};
 
 use super::{WorkspaceStore, thread::Revision};
 

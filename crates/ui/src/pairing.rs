@@ -1,6 +1,6 @@
+use crate::ui_prelude::*;
 use std::net::IpAddr;
 
-use gpui::{App, AppContext as _, Entity, Window};
 use tcode_client::pairing::{PairError, PairInvite, PairedHost, parse_pair_url};
 
 use crate::widgets::input::InputState;
@@ -114,9 +114,9 @@ impl PairForm {
             }
             Err(PairError::Unreachable(_)) => {
                 self.unreachable = self.attempted.clone();
-                self.address_error = self.attempted_address.map(|address| {
-                    crate::tr_s!("hosts.pair.address_unreachable", address = address)
-                });
+                self.address_error = self
+                    .attempted_address
+                    .map(|address| tr_s!("hosts.pair.address_unreachable", address = address));
                 None
             }
             Err(error) => {
@@ -163,23 +163,23 @@ impl PairForm {
 pub fn joined_message(host: &PairedHost) -> Option<String> {
     host.space_name
         .as_ref()
-        .map(|space| crate::tr_s!("member.joined", space = space, machine = host.title()))
+        .map(|space| tr_s!("member.joined", space = space, machine = host.title()))
 }
 
 pub fn pair_error(error: &PairError) -> String {
     match error {
-        PairError::Invalid => crate::tr_s!("hosts.pair.rejected"),
-        PairError::AlreadyMember => crate::tr_s!("member.already_member"),
-        PairError::SpaceUnavailable => crate::tr_s!("member.space_unavailable"),
-        PairError::Disabled => crate::tr_s!("hosts.pair.disabled"),
-        PairError::Protocol(_) => crate::tr_s!("hosts.pair.unconfirmed"),
-        PairError::Busy => crate::tr_s!("hosts.pair.busy"),
-        PairError::Lost(reason) => crate::tr_s!("hosts.pair.lost", reason = reason),
+        PairError::Invalid => tr_s!("hosts.pair.rejected"),
+        PairError::AlreadyMember => tr_s!("member.already_member"),
+        PairError::SpaceUnavailable => tr_s!("member.space_unavailable"),
+        PairError::Disabled => tr_s!("hosts.pair.disabled"),
+        PairError::Protocol(_) => tr_s!("hosts.pair.unconfirmed"),
+        PairError::Busy => tr_s!("hosts.pair.busy"),
+        PairError::Lost(reason) => tr_s!("hosts.pair.lost", reason = reason),
         PairError::Unreachable(reason) | PairError::Device(reason) => {
-            crate::tr_s!("hosts.pair.failed", reason = reason)
+            tr_s!("hosts.pair.failed", reason = reason)
         }
         PairError::Unsupported => {
-            crate::tr_s!("hosts.pair.failed", reason = error)
+            tr_s!("hosts.pair.failed", reason = error)
         }
     }
 }

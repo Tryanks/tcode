@@ -1,16 +1,11 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::PathBuf;
 
-use gpui::{App, ClipboardItem, Context, Entity, Window};
+use gpui::ClipboardItem;
 use tcode_protocol::ThreadExportFormat;
 
-use crate::overlay::{DialogActions, Notification, OverlayExt as _};
+use crate::overlay::{DialogActions, Notification};
 use crate::store::{ThreadExportArtifact, WorkspaceStore};
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{IntoElement, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
-use gpui_base::v_flex;
 
 pub(crate) fn prompt_thread_export<V: 'static>(
     store: Entity<WorkspaceStore>,
@@ -33,9 +28,7 @@ pub(crate) fn prompt_thread_export<V: 'static>(
         request,
         move |_view, result, window, cx| match result {
             Ok(artifact) => open_delivery_dialog(store, artifact, start_directory, window, cx),
-            Err(error) => {
-                window.notify_error(crate::tr!("errors.export_thread", error = error), cx)
-            }
+            Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
         },
     );
 }
@@ -48,7 +41,7 @@ fn open_delivery_dialog(
     cx: &mut App,
 ) {
     let name = artifact.suggested_name.clone();
-    let summary = crate::tr_s!(
+    let summary = tr_s!(
         "export.ready",
         name = name.clone(),
         size = format_size(artifact.bytes.len() as u64)
@@ -63,7 +56,7 @@ fn open_delivery_dialog(
         let directory = directory.clone();
         builder
             .sheet()
-            .title(crate::tr_s!("export.title"))
+            .title(tr_s!("export.title"))
             .content(move |content, _, cx| {
                 content.child(
                     v_flex().gap_1().child(
@@ -76,17 +69,17 @@ fn open_delivery_dialog(
             })
             .footer(
                 DialogActions::new()
-                    .cancel("export-cancel", crate::tr!("export.cancel"))
+                    .cancel("export-cancel", tr!("export.cancel"))
                     .child(
                         Button::new("export-copy")
-                            .label(crate::tr!("export.copy"))
+                            .label(tr!("export.copy"))
                             .on_click(move |_, window, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(
                                     String::from_utf8_lossy(&copy_artifact.bytes).into_owned(),
                                 ));
                                 window.close_dialog(cx);
                                 window.push_notification(
-                                    Notification::success(crate::tr!("export.copied")),
+                                    Notification::success(tr!("export.copied")),
                                     cx,
                                 );
                             }),
@@ -96,7 +89,7 @@ fn open_delivery_dialog(
                         let store = download_store.clone();
                         actions.child(
                             Button::new("export-download")
-                                .label(crate::tr!("export.download"))
+                                .label(tr!("export.download"))
                                 .on_click(move |_, window, cx| {
                                     let result = store.read(cx).deliver_artifact(
                                         &artifact.suggested_name,
@@ -106,14 +99,14 @@ fn open_delivery_dialog(
                                     window.close_dialog(cx);
                                     match result {
                                         Ok(()) => window.push_notification(
-                                            Notification::success(crate::tr!(
+                                            Notification::success(tr!(
                                                 "export.downloaded",
                                                 name = artifact.suggested_name.clone()
                                             )),
                                             cx,
                                         ),
                                         Err(error) => window.notify_error(
-                                            crate::tr!("errors.export_thread", error = error),
+                                            tr!("errors.export_thread", error = error),
                                             cx,
                                         ),
                                     }
@@ -126,7 +119,7 @@ fn open_delivery_dialog(
                         actions.child(
                             Button::new("export-save")
                                 .primary()
-                                .label(crate::tr!("export.save"))
+                                .label(tr!("export.save"))
                                 .on_click(move |_, window, cx| {
                                     window.close_dialog(cx);
                                     save_to_disk(artifact.clone(), directory.clone(), window, cx);
@@ -166,7 +159,7 @@ fn save_to_disk(
         };
         let _ = handle.update(cx, |_, window, cx| match outcome {
             Ok(destination) => window.push_notification(
-                Notification::success(crate::tr!(
+                Notification::success(tr!(
                     "export.saved",
                     name = destination
                         .file_name()
@@ -175,9 +168,7 @@ fn save_to_disk(
                 )),
                 cx,
             ),
-            Err(error) => {
-                window.notify_error(crate::tr!("errors.export_thread", error = error), cx)
-            }
+            Err(error) => window.notify_error(tr!("errors.export_thread", error = error), cx),
         });
     })
     .detach();

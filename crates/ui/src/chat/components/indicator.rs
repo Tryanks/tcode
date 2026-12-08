@@ -1,20 +1,12 @@
-use crate::dsl::StyledUiExt as _;
-use crate::widgets::TooltipTrigger as _;
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::time::Duration;
 
-use crate::icon::Icon;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, ClickEvent, Context, Div,
-    ElementId, Entity, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    StyledText, Task, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, ClickEvent, Div, Hsla, RenderOnce, Role, Stateful, StyledText,
+    Task,
 };
-use gpui_base::{h_flex, v_flex};
 use std::rc::Rc;
 
 use super::super::model::{TurnTimeClause, format_elapsed, format_local_time, turn_time_clauses};
@@ -91,7 +83,7 @@ pub(crate) fn shimmer_label(id: SharedString, label: Cow<'static, str>, cx: &App
         .children(char_starts.iter().enumerate().map(|(index, &start)| {
             let end = char_starts.get(index + 1).copied().unwrap_or(label.len());
             let glyph = SharedString::from(label[start..end].to_owned());
-            let animation_id = crate::ss!("{id}-glyph-{index}");
+            let animation_id = ss!("{id}-glyph-{index}");
             let position = (index as f32 + 0.5) / char_count;
 
             div().child(StyledText::new(glyph)).with_animation(
@@ -125,7 +117,7 @@ pub(crate) fn working_indicator(
     let foreground = cx.theme().foreground;
     let mut pixels = div().grid().grid_cols(3).gap(px(1.5));
     for (cell, delay_ms) in DELAYS_MS.into_iter().enumerate() {
-        let animation_id = crate::ss!("{id}-pixel-{cell}");
+        let animation_id = ss!("{id}-pixel-{cell}");
         pixels = pixels.child(
             div()
                 .size(px(4.))
@@ -145,9 +137,9 @@ pub(crate) fn working_indicator(
     }
 
     let label = if stopping {
-        crate::tr!("background.stopping")
+        tr!("background.stopping")
     } else {
-        crate::tr!("chat.working")
+        tr!("chat.working")
     };
     let timer = started_at.map(|start| {
         let elapsed = format_elapsed(now_millis(cx).saturating_sub(start));
@@ -175,7 +167,7 @@ pub(crate) fn working_indicator(
         .items_center()
         .muted_fg(cx)
         .child(pixels)
-        .child(shimmer_label(crate::ss!("{id}-label"), label, cx))
+        .child(shimmer_label(ss!("{id}-label"), label, cx))
         .children(timer)
 }
 
@@ -213,15 +205,15 @@ pub(crate) fn turn_working_indicator(
         .text_body(false, cx)
         .text_color(muted)
         .child(WorkingIndicator {
-            id: crate::ss!("working-{turn}").into(),
+            id: ss!("working-{turn}").into(),
             started_at,
             stopping,
         })
         .child(crate::motion::Sampled::new(move |window, cx| {
-            let id = crate::ss!("served-model-{turn}");
+            let id = ss!("served-model-{turn}");
             match motion.shown(id.clone(), served_model, window, cx) {
                 Some(served) => {
-                    let tooltip = crate::tr_s!("chat.served_model_tooltip");
+                    let tooltip = tr_s!("chat.served_model_tooltip");
                     served.fade(
                         h_flex()
                             .id(id)
@@ -229,7 +221,7 @@ pub(crate) fn turn_working_indicator(
                             .items_center()
                             .text_color(warning)
                             .child(crate::icon::Icon::new(crate::icon::IconName::TriangleAlert))
-                            .child(crate::widgets::fade_text(served.value.clone()))
+                            .child(fade_text(served.value.clone()))
                             .with_text_tooltip(tooltip),
                     )
                 }
@@ -246,7 +238,7 @@ pub(crate) fn turn_working_indicator(
         let on_click = row.on_click.clone();
         crate::material::accessible_clickable(
             h_flex(),
-            crate::ss!("working-activity-{}", row.id),
+            ss!("working-activity-{}", row.id),
             Role::Button,
             row.label.clone(),
             cx,
@@ -281,7 +273,7 @@ pub(crate) fn turn_working_indicator(
                         text.text_secondary(false, cx)
                     }
                 })
-                .child(crate::widgets::fade_text(row.label.clone())),
+                .child(fade_text(row.label.clone())),
         )
         .on_click(move |event, window, cx| on_click(event, window, cx))
     });
@@ -296,7 +288,7 @@ pub(crate) fn turn_working_indicator(
                     .px_1p5()
                     .text_secondary(false, cx)
                     .text_color(muted)
-                    .child(crate::tr!("chat.working_activities_more", count = more)),
+                    .child(tr!("chat.working_activities_more", count = more)),
             )
         })
         .into_any_element()
@@ -352,7 +344,7 @@ fn turn_time_footer(
                         .relative()
                         .top(drop)
                         .debug_selector(move || selector.into())
-                        .child(crate::widgets::fade_text(line).with_highlights(highlights))
+                        .child(fade_text(line).with_highlights(highlights))
                         .when_some(clause.tooltip, |text, tooltip| {
                             text.with_text_tooltip(tooltip)
                         })
@@ -378,7 +370,7 @@ pub(crate) fn finished_turn_time(
         served_model,
     );
     turn_time_footer(
-        crate::ss!("turn-time-{}", timestamp.unwrap_or_default()),
+        ss!("turn-time-{}", timestamp.unwrap_or_default()),
         clauses,
         actions,
         before_time,

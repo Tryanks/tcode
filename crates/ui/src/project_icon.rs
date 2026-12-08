@@ -1,26 +1,15 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
-    icon::{Icon, IconName},
-    overlay::OverlayExt as _,
-    store::{WorkspaceStore, images},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{
-        button::{Button, ButtonVariants as _},
-        input::{Input, InputEvent, InputState},
-    },
+    store::WorkspaceStore, store::images, widgets::input::Input, widgets::input::InputEvent,
+    widgets::input::InputState,
 };
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, ImageSource, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, RenderOnce, Role, ScrollStrategy,
-    SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription,
-    UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, uniform_list,
+    ImageSource, RenderOnce, Role, ScrollStrategy, StyledImage as _, Subscription,
+    UniformListScrollHandle, img, uniform_list,
 };
-use gpui_base::{ElementExt as _, h_flex, v_flex};
+use gpui_base::ElementExt as _;
 use std::{path::PathBuf, rc::Rc};
 use tcode_core::project::Project;
 use tcode_protocol::{IconImageEntry, QueryResponse};
@@ -30,7 +19,7 @@ const TILE_GAP: f32 = 8.;
 
 pub(crate) fn label(project: &Project) -> String {
     if project.quick_chat {
-        crate::tr_s!("sidebar.quick_chat")
+        tr_s!("sidebar.quick_chat")
     } else {
         project.name.clone()
     }
@@ -38,7 +27,7 @@ pub(crate) fn label(project: &Project) -> String {
 
 pub(crate) fn group_label(project: &Project) -> String {
     if project.quick_chat {
-        crate::tr_s!("sidebar.quick_chats")
+        tr_s!("sidebar.quick_chats")
     } else {
         project.name.clone()
     }
@@ -103,7 +92,7 @@ pub(crate) fn open(
     window.open_entity_dialog(cx, picker, |dialog, _, _, _| {
         dialog
             .on_ok(|_, _, _| false)
-            .title(crate::tr!("project_icon.title"))
+            .title(tr!("project_icon.title"))
             .wide()
     });
 }
@@ -134,7 +123,7 @@ impl Picker {
     ) -> Self {
         let path = cx.new(|cx| InputState::new(window, cx));
         let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder(crate::tr!("project_icon.search")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("project_icon.search")));
         let subscriptions = vec![
             cx.subscribe_in(&path, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) && !this.saving {
@@ -199,7 +188,7 @@ impl Picker {
                     this.entries = entries;
                 }
                 Err(error) => this.error = Some(error.message),
-                _ => this.error = Some(crate::tr_s!("project_icon.load_failed")),
+                _ => this.error = Some(tr_s!("project_icon.load_failed")),
             }
             cx.notify();
         });
@@ -246,7 +235,7 @@ impl Picker {
             let source = images::icon_thumbnail(self.store.read(cx).image_host(), path.clone());
             let arrived = crate::motion::image_arrival(
                 crate::motion::Clock::Element,
-                crate::ss!("icon-thumbnail-{}", entry.name),
+                ss!("icon-thumbnail-{}", entry.name),
                 &source,
                 STEP,
                 window,
@@ -263,7 +252,7 @@ impl Picker {
                 })
                 .into_any_element()
         };
-        let id = crate::ss!("icon-file-{}", entry.name);
+        let id = ss!("icon-file-{}", entry.name);
         let (border, bg) = if is_selected {
             (cx.theme().primary, cx.theme().accent)
         } else {
@@ -311,7 +300,7 @@ impl Picker {
                     .w_full()
                     .overflow_hidden()
                     .text_secondary(false, cx)
-                    .child(crate::widgets::fade_text(entry.name.clone())),
+                    .child(fade_text(entry.name.clone())),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 if this.saving {
@@ -341,7 +330,7 @@ impl Render for Picker {
             .read(cx)
             .remote_host_name()
             .map(str::to_owned)
-            .unwrap_or_else(|| crate::tr_s!("project_icon.this_machine"));
+            .unwrap_or_else(|| tr_s!("project_icon.this_machine"));
         let matches: Rc<Vec<usize>> = Rc::new(
             (0..self.entries.len())
                 .filter(|&index| self.entries[index].name.to_lowercase().contains(&search))
@@ -360,9 +349,9 @@ impl Render for Picker {
             cx,
         );
         let content = if self.loading {
-            crate::material::empty_row(crate::tr!("project_icon.loading"), cx).into_any_element()
+            crate::material::empty_row(tr!("project_icon.loading"), cx).into_any_element()
         } else if matches.is_empty() {
-            crate::material::empty_row(crate::tr!("project_icon.empty"), cx).into_any_element()
+            crate::material::empty_row(tr!("project_icon.empty"), cx).into_any_element()
         } else {
             let rows = matches.len().div_ceil(columns);
             let list = uniform_list(
@@ -413,7 +402,7 @@ impl Render for Picker {
                     .child(
                         v_flex()
                             .child(crate::typography::body(
-                                crate::widgets::fade_text(self.project.name.clone()),
+                                fade_text(self.project.name.clone()),
                                 false,
                                 cx,
                             ))
@@ -427,7 +416,7 @@ impl Render for Picker {
                         Button::new("icon-project-root")
                             .ghost()
                             .icon(IconName::Folder)
-                            .tooltip(crate::tr!("project_icon.project_folder"))
+                            .tooltip(tr!("project_icon.project_folder"))
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.browse(root.clone(), window, cx)
@@ -437,7 +426,7 @@ impl Render for Picker {
                         Button::new("icon-parent")
                             .ghost()
                             .icon(IconName::ArrowUp)
-                            .tooltip(crate::tr!("project_icon.parent"))
+                            .tooltip(tr!("project_icon.parent"))
                             .disabled(parent.is_none() || busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if let Some(parent) = &parent {
@@ -448,13 +437,13 @@ impl Render for Picker {
                     .child(
                         div().id_dbg("icon-path").grow_min().child(
                             Input::new(&self.path)
-                                .aria_label(crate::tr!("project_icon.folder"))
+                                .aria_label(tr!("project_icon.folder"))
                                 .disabled(busy),
                         ),
                     )
                     .child(
                         Button::new("icon-go")
-                            .label(crate::tr!("project_icon.go"))
+                            .label(tr!("project_icon.go"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.browse(
@@ -465,7 +454,7 @@ impl Render for Picker {
                             })),
                     ),
             )
-            .child(Input::new(&self.search).aria_label(crate::tr!("project_icon.search")))
+            .child(Input::new(&self.search).aria_label(tr!("project_icon.search")))
             .child(
                 div()
                     .id("icon-file-grid")
@@ -479,15 +468,12 @@ impl Render for Picker {
                     )
                     .when_some(leaving.filter(|_| !self.loading), |grid, leaving| {
                         grid.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .right_0()
-                                .child(leaving.fade(crate::material::empty_row(
-                                    crate::tr!("project_icon.loading"),
+                            div().absolute().top_0().left_0().right_0().child(
+                                leaving.fade(crate::material::empty_row(
+                                    tr!("project_icon.loading"),
                                     cx,
-                                ))),
+                                )),
+                            ),
                         )
                     })
                     .on_prepaint(move |bounds, _, cx| {
@@ -517,7 +503,7 @@ impl Render for Picker {
                     .iter()
                     .find(|entry| Some(&entry.path) == selected.as_ref())
                     .map(|entry| entry.name.clone())
-                    .unwrap_or_else(|| crate::tr_s!("project_icon.hint")),
+                    .unwrap_or_else(|| tr_s!("project_icon.hint")),
                 false,
                 cx,
             ))
@@ -529,7 +515,7 @@ impl Render for Picker {
                     .child(
                         Button::new("icon-reset")
                             .ghost()
-                            .label(crate::tr!("project_icon.default"))
+                            .label(tr!("project_icon.default"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.save(None, window, cx)),
@@ -540,7 +526,7 @@ impl Render for Picker {
                             .gap_2()
                             .child(
                                 Button::new("icon-cancel")
-                                    .label(crate::tr!("sidebar.cancel"))
+                                    .label(tr!("sidebar.cancel"))
                                     .disabled(busy)
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
@@ -548,9 +534,9 @@ impl Render for Picker {
                                 Button::new("icon-save")
                                     .primary()
                                     .label(if busy {
-                                        crate::tr!("project_icon.saving")
+                                        tr!("project_icon.saving")
                                     } else {
-                                        crate::tr!("project_icon.choose")
+                                        tr!("project_icon.choose")
                                     })
                                     .disabled(selected.is_none() || busy)
                                     .on_click(cx.listener(move |this, _, window, cx| {

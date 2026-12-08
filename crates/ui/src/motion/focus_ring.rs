@@ -15,6 +15,7 @@
 //! their keyboard focus only through `focus_visible`, so Tcode's facades
 //! hand each its focus handle ([`handle`]) and draw the ring over it with
 //! [`Ringed`]. Remove both once gpui-base's controls fade their own ring.
+use crate::ui_prelude::*;
 
 use crate::motion::STEP;
 use std::cell::RefCell;
@@ -23,9 +24,8 @@ use std::collections::HashMap;
 use crate::motion::Instant;
 
 use gpui::{
-    AbsoluteLength, AnyElement, App, Bounds, BoxShadow, Corners, CornersRefinement, ElementId,
-    Entity, EntityId, FocusHandle, Global, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, WeakEntity, WeakFocusHandle, Window,
+    AbsoluteLength, Bounds, BoxShadow, Corners, CornersRefinement, EntityId, FocusHandle, Global,
+    GlobalElementId, InspectorElementId, LayoutId, WeakEntity, WeakFocusHandle,
 };
 
 type Fade = (f32, f32, Instant);

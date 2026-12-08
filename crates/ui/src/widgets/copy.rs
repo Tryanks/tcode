@@ -1,12 +1,7 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
-
-use crate::{
-    icon::{Icon, IconName},
-    widgets::button::Button,
-};
+use gpui::{ClickEvent, Task};
 
 pub(crate) fn action_button(
     id: impl Into<SharedString>,
@@ -28,16 +23,16 @@ pub(crate) fn copy_button(
     cx: &App,
 ) -> Button {
     action_button(
-        crate::ss!("copy-{key}"),
+        ss!("copy-{key}"),
         if copied {
             IconName::Check
         } else {
             IconName::Copy
         },
         if copied {
-            crate::tr_s!("chat.copied")
+            tr_s!("chat.copied")
         } else {
-            crate::tr_s!("chat.copy")
+            tr_s!("chat.copy")
         },
         cx,
     )

@@ -1,19 +1,16 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use gpui::{
-    Along as _, AnyElement, AnyView, App, AppContext as _, Axis, Bounds, Context, Div, Empty,
-    Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, Size, Stateful, Styled as _, Subscription,
-    WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    Along as _, AnyView, Axis, Bounds, Div, Empty, EventEmitter, FocusHandle, Focusable, Point,
+    Size, Stateful, Subscription, WeakEntity, actions,
 };
 use gpui_base::dock::{
     DockAreaRenderer, DockLayout, NodeId, PaneNode, PaneRef, Panel, PanelEvent, PanelId, TabGroup,
     TabGroupContext, TabGroupRenderer,
 };
 use gpui_base::motion::Interpolate as _;
-use gpui_base::{ElementExt as _, Placement, ResizeHandleContext, v_flex};
+use gpui_base::{ElementExt as _, Placement, ResizeHandleContext};
 use serde::Deserialize;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -29,11 +26,8 @@ pub(crate) use layout_swap::LayoutSwap;
 pub(crate) use zoom::{PaneZoom, Zoom};
 
 use crate::chat::{ChatView, WindowEdges};
-use crate::icon::{Icon, IconName};
 use crate::shell::PaneCommand;
 use crate::store::{HostKey, ThreadKey, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
-use crate::widgets::button::Button;
 
 const ROW_HOVERED_FILL: f32 = 0.6;
 
@@ -88,10 +82,10 @@ impl FocusPane {
 impl SwapPane {
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self.0 {
-            Side::Left => crate::tr!("panes.swap_left"),
-            Side::Right => crate::tr!("panes.swap_right"),
-            Side::Up => crate::tr!("panes.swap_up"),
-            Side::Down => crate::tr!("panes.swap_down"),
+            Side::Left => tr!("panes.swap_left"),
+            Side::Right => tr!("panes.swap_right"),
+            Side::Up => tr!("panes.swap_up"),
+            Side::Down => tr!("panes.swap_down"),
         }
     }
 }
@@ -99,10 +93,10 @@ impl SwapPane {
 impl MoveThreadToPane {
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self.0 {
-            Side::Left => crate::tr!("panes.move_left"),
-            Side::Right => crate::tr!("panes.move_right"),
-            Side::Up => crate::tr!("panes.move_up"),
-            Side::Down => crate::tr!("panes.move_down"),
+            Side::Left => tr!("panes.move_left"),
+            Side::Right => tr!("panes.move_right"),
+            Side::Up => tr!("panes.move_up"),
+            Side::Down => tr!("panes.move_down"),
         }
     }
 }
@@ -146,11 +140,11 @@ impl PaneLayout {
 
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self {
-            Self::Columns => crate::tr!("panes.layout_columns"),
-            Self::Grid => crate::tr!("panes.layout_grid"),
-            Self::OneBesideTwo => crate::tr!("panes.layout_one_beside_two"),
-            Self::Single => crate::tr!("panes.layout_single"),
-            Self::SpreadAgents => crate::tr!("panes.spread_agents"),
+            Self::Columns => tr!("panes.layout_columns"),
+            Self::Grid => tr!("panes.layout_grid"),
+            Self::OneBesideTwo => tr!("panes.layout_one_beside_two"),
+            Self::Single => tr!("panes.layout_single"),
+            Self::SpreadAgents => tr!("panes.spread_agents"),
         }
     }
 }
@@ -552,9 +546,9 @@ impl ThreadPanel {
                         crate::material::empty_state(
                             Icon::new(IconName::ArrowRightLeft),
                             if moved.project {
-                                crate::tr!("machines.move.project_moved", machine = moved.machine)
+                                tr!("machines.move.project_moved", machine = moved.machine)
                             } else {
-                                crate::tr!("machines.move.thread_moved", machine = moved.machine)
+                                tr!("machines.move.thread_moved", machine = moved.machine)
                             },
                             "",
                             cx,
@@ -583,7 +577,7 @@ impl ThreadPanel {
                     .size_full()
                     .child(crate::material::empty_state(
                         Icon::new(IconName::Columns2),
-                        crate::tr!("panes.waiting"),
+                        tr!("panes.waiting"),
                         "",
                         cx,
                     ))
@@ -700,7 +694,7 @@ impl Panel for ThreadPanel {
 }
 
 pub(crate) fn close_button(id: &'static str, pane: WeakEntity<ThreadPanel>) -> Button {
-    crate::widgets::button::close_button(id, crate::tr!("panes.close")).on_click(move |_, _, cx| {
+    crate::widgets::button::close_button(id, tr!("panes.close")).on_click(move |_, _, cx| {
         if let Some(pane) = pane.upgrade() {
             crate::shell::pane_command(pane, PaneCommand::Close, cx);
         }

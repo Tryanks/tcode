@@ -1,6 +1,7 @@
 use super::*;
 use tcode_protocol::SettingsPatch;
 
+crate::tr_scope!("settings.");
 impl SettingsPage {
     pub(super) fn render_general(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let language = DevicePreferences::language(cx);
@@ -26,12 +27,12 @@ impl SettingsPage {
         v_flex()
             .gap(crate::material::section_gap(cx))
             .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.appearance_section"),
+                t!("appearance_section"),
                 appearance,
                 cx,
             ))
             .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.device_section"),
+                t!("device_section"),
                 device,
                 cx,
             ))
@@ -50,8 +51,8 @@ impl SettingsPage {
         let performance = vec![self.bool_setting(
             ("inactive-frame-throttle", "reset-inactive-frame-throttle"),
             (
-                crate::tr!("settings.inactive_frame_throttle.title"),
-                crate::tr!("settings.inactive_frame_throttle.description"),
+                t!("inactive_frame_throttle.title"),
+                t!("inactive_frame_throttle.description"),
             ),
             (!throttle_disabled, true),
             cx,
@@ -65,12 +66,12 @@ impl SettingsPage {
             .children(migration)
             .children(self.disk_usage_groups(window, cx))
             .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.performance_section"),
+                t!("performance_section"),
                 performance,
                 cx,
             ))
             .child(crate::settings_rows::settings_group(
-                crate::tr!("settings.reset_section"),
+                t!("reset_section"),
                 vec![self.restore_all_row(cx)],
                 cx,
             ))
@@ -92,7 +93,7 @@ impl SettingsPage {
                     .justify_between()
                     .gap_3()
                     .child(crate::typography::caption(
-                        crate::widgets::fade_text(crate::tr!("settings.storage_migration.title")),
+                        fade_text(t!("storage_migration.title")),
                         cx,
                     ))
                     .child(
@@ -109,13 +110,13 @@ impl SettingsPage {
             )
             .when(migration.waiting_for_space, |row| {
                 row.child(crate::typography::secondary(
-                    crate::tr!("settings.storage_migration.waiting_for_space"),
+                    t!("storage_migration.waiting_for_space"),
                     compact,
                     cx,
                 ))
             });
         crate::settings_rows::settings_group(
-            crate::tr!("settings.storage_migration.section"),
+            t!("storage_migration.section"),
             vec![row.into_any_element()],
             cx,
         )
@@ -125,8 +126,8 @@ impl SettingsPage {
         let row = self.flip_row("restore-all", cx);
         let layout = row.row(
             crate::settings_rows::row_labels(
-                crate::tr!("settings.reset_all"),
-                Some(crate::tr!("settings.restore_description").into()),
+                t!("reset_all"),
+                Some(t!("restore_description").into()),
                 None,
                 row.compact(),
                 cx,
@@ -134,7 +135,7 @@ impl SettingsPage {
             Button::new("restore-defaults")
                 .danger()
                 .outline_sm()
-                .label(crate::tr!("settings.restore"))
+                .label(t!("restore"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.confirm_restore(window, cx);
                 })),
@@ -154,8 +155,8 @@ impl SettingsPage {
         self.labeled_row(
             "title-generation",
             (
-                crate::tr!("settings.title_generation.title"),
-                crate::tr!("settings.title_generation.description"),
+                t!("title_generation.title"),
+                t!("title_generation.description"),
             ),
             reset,
             None,
@@ -176,16 +177,13 @@ impl SettingsPage {
         );
         self.labeled_row(
             "device-name",
-            (
-                crate::tr!("settings.device_name.title"),
-                crate::tr!("settings.device_name.description"),
-            ),
+            (t!("device_name.title"), t!("device_name.description")),
             reset,
             Some("settings-device-name-row"),
             |row, cx| {
                 row.field(
                     Input::new(&self.device_name_input.state)
-                        .placeholder(crate::tr!("settings.device_name.placeholder")),
+                        .placeholder(t!("device_name.placeholder")),
                     cx,
                 )
                 .into_any_element()
@@ -199,12 +197,12 @@ impl SettingsPage {
         let compact = self.window_state.read(cx).compact;
         ToggleRow::new(
             "system-notifications",
-            crate::tr!("settings.system_notifications.title"),
+            t!("system_notifications.title"),
             enabled,
             compact,
             |enabled: &bool, _, cx| DevicePreferences::set_system_notifications(*enabled, cx),
         )
-        .description(crate::tr!("settings.system_notifications.description"))
+        .description(t!("system_notifications.description"))
         .reset(crate::settings_rows::reset_action(
             "reset-system-notifications",
             enabled,
@@ -230,14 +228,14 @@ impl SettingsPage {
         self.labeled_row(
             "remote-attachment-limit",
             (
-                crate::tr!("settings.remote_attachment_limit.title"),
-                crate::tr!("settings.remote_attachment_limit.description"),
+                t!("remote_attachment_limit.title"),
+                t!("remote_attachment_limit.description"),
             ),
             reset,
             Some("settings-remote-attachment-limit-row"),
             |_, _| {
                 crate::widgets::input::NumberInput::new(&self.remote_attachment_limit_input.state)
-                    .accessibility_label(crate::tr!("settings.remote_attachment_limit.title"))
+                    .accessibility_label(t!("remote_attachment_limit.title"))
                     .into_any_element()
             },
             cx,
@@ -258,11 +256,8 @@ impl SettingsPage {
                 Button::new("tcode-update-available")
                     .ghost_xs()
                     .icon(Icon::empty().path("icons/download.svg"))
-                    .label(crate::tr!(
-                        "providers.tcode_update_available",
-                        version = version
-                    ))
-                    .tooltip(crate::tr!("providers.tcode_update_aria")),
+                    .label(tr!("providers.tcode_update_available", version = version))
+                    .tooltip(tr!("providers.tcode_update_aria")),
             )
             .content(move |_, _, cx| {
                 let release_url = release_url.clone();
@@ -270,18 +265,18 @@ impl SettingsPage {
                     .w(px(320.))
                     .gap_2()
                     .child(crate::typography::title(
-                        crate::tr!("providers.tcode_update_title"),
+                        tr!("providers.tcode_update_title"),
                         cx,
                     ))
                     .child(crate::typography::secondary(
-                        crate::tr!("providers.tcode_update_message"),
+                        tr!("providers.tcode_update_message"),
                         false,
                         cx,
                     ))
                     .child(
                         Button::new("view-tcode-release")
                             .primary_sm()
-                            .label(crate::tr!("providers.view_release"))
+                            .label(tr!("providers.view_release"))
                             .on_click(move |_, _, cx| cx.open_url(&release_url)),
                     )
             })

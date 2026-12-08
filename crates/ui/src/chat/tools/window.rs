@@ -1,18 +1,11 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::ops::Range;
 
 use agent::ItemStatus;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, HighlightStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui::{ClickEvent, Div, HighlightStyle, Role};
+use gpui_base::StyledExt as _;
 
-use crate::icon::{Icon, IconName, IconNamed};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use crate::icon::IconNamed;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::{BreathingDot, Spinner};
 
@@ -28,7 +21,7 @@ impl Verb {
             ItemStatus::Completed | ItemStatus::Failed | ItemStatus::Interrupted => "done",
             ItemStatus::Declined => "asked",
         };
-        crate::tr_s!(&format!("tools.verb.{}.{form}", self.0)).into()
+        tr_s!(&format!("tools.verb.{}.{form}", self.0)).into()
     }
 }
 
@@ -137,7 +130,7 @@ impl Header {
 
     pub(in crate::chat) fn verb_text(&self, status: ItemStatus) -> Option<SharedString> {
         if self.background {
-            return Some(crate::tr!("tools.status.background").into());
+            return Some(tr!("tools.status.background").into());
         }
         let status = if self.undone_when_failed && status == ItemStatus::Failed {
             ItemStatus::Declined
@@ -264,7 +257,7 @@ pub(in crate::chat) fn tool_window(
     let row: AnyElement = if folds {
         crate::material::accessible_clickable(
             row,
-            crate::ss!("activity-row-{key}"),
+            ss!("activity-row-{key}"),
             Role::Button,
             label,
             cx,
@@ -311,7 +304,7 @@ pub(in crate::chat) fn tool_window(
         Detail::None | Detail::Shut => None,
     };
     v_flex()
-        .id(crate::ss!("tool-window-{key}"))
+        .id(ss!("tool-window-{key}"))
         .w_full()
         .child(row)
         .when_some(error.filter(|_| !open), |window, error| {
@@ -349,7 +342,7 @@ fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
         .text_color(cx.theme().danger)
         .font_family(cx.theme().mono_font_family.clone())
         .debug_selector(move || format!("tool-error-{key}"))
-        .child(crate::widgets::fade_text(error))
+        .child(fade_text(error))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -383,12 +376,12 @@ fn header_row(
     let verb = verb.map(|text| {
         if shimmer && status == ItemStatus::InProgress && !background {
             super::super::components::indicator::shimmer_label(
-                crate::ss!("tool-verb-{key}"),
+                ss!("tool-verb-{key}"),
                 text.to_string().into(),
                 cx,
             )
         } else {
-            crate::widgets::fade_text(text).into_any_element()
+            fade_text(text).into_any_element()
         }
     });
     h_flex()
@@ -427,7 +420,7 @@ fn header_row(
                             .overflow_hidden()
                             .font_medium()
                             .text_color(theme.foreground)
-                            .child(crate::widgets::fade_text(subject)),
+                            .child(fade_text(subject)),
                     )
                 })
                 .when_some(title, |row, title| {
@@ -438,7 +431,7 @@ fn header_row(
                             .font_medium()
                             .text_color(theme.foreground)
                             .debug_selector(move || format!("tool-title-{key}"))
-                            .child(crate::widgets::fade_text(title)),
+                            .child(fade_text(title)),
                     )
                 })
                 .when_some(argument, |row, argument| {
@@ -474,7 +467,7 @@ fn header_row(
                             .when(monospace, |text| text.font_family(mono.clone()))
                             .overflow_hidden()
                             .debug_selector(move || format!("tool-argument-{key}"))
-                            .child(crate::widgets::fade_text(text).with_highlights(highlights)),
+                            .child(fade_text(text).with_highlights(highlights)),
                     )
                     .when_some(detail, |row, detail| {
                         row.child(
@@ -484,7 +477,7 @@ fn header_row(
                                 .text_secondary(false, cx)
                                 .text_color(muted.opacity(0.75))
                                 .overflow_hidden()
-                                .child(crate::widgets::fade_text(detail)),
+                                .child(fade_text(detail)),
                         )
                     })
                 }),
@@ -500,9 +493,7 @@ fn header_row(
                         .flex_none()
                         .text_meta_mono(false, cx)
                         .debug_selector(move || format!("tool-elapsed-{key}"))
-                        .child(crate::widgets::fade_text(
-                            super::super::model::format_elapsed(elapsed),
-                        )),
+                        .child(fade_text(super::super::model::format_elapsed(elapsed))),
                 )
             },
         )
@@ -511,7 +502,7 @@ fn header_row(
         })
         .when(folds, |row| {
             row.child(
-                crate::widgets::Chevron::new(crate::ss!("tool-chevron-{key}"), open)
+                crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
                     .owned(motion)
                     .text_color(muted),
             )
@@ -532,7 +523,7 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
             .child(div().text_color(theme.danger).child(format!("-{deleted}")))
             .into_any_element(),
         Chip::Exit(code) => crate::material::semantic_chip(
-            crate::tr!("tools.exit_code", code = code),
+            tr!("tools.exit_code", code = code),
             theme.danger.opacity(0.12),
             theme.danger,
             cx,
@@ -554,8 +545,8 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
 pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> Option<AnyElement> {
     let theme = cx.theme();
     let (label, color) = match status {
-        ItemStatus::Interrupted => (crate::tr!("tools.status.interrupted"), theme.warning),
-        ItemStatus::Declined => (crate::tr!("tools.status.declined"), theme.muted_foreground),
+        ItemStatus::Interrupted => (tr!("tools.status.interrupted"), theme.warning),
+        ItemStatus::Declined => (tr!("tools.status.declined"), theme.muted_foreground),
         ItemStatus::InProgress | ItemStatus::Completed | ItemStatus::Failed => return None,
     };
     Some(
@@ -590,7 +581,7 @@ fn status_glyph(
             failed: status == ItemStatus::Failed,
         },
     };
-    let id = crate::ss!("tool-status-{key}");
+    let id = ss!("tool-status-{key}");
     let motion = motion.clone();
     let primary = cx.theme().primary;
     let muted = cx.theme().muted_foreground;

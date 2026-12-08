@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::{collections::VecDeque, rc::Rc, sync::Arc};
 
-use gpui::{App, ImageSource, Pixels, RenderImage, Size, SvgRenderer};
+use gpui::{ImageSource, RenderImage, Size, SvgRenderer};
 
 pub(crate) const MAX_PIXELS: f32 = 16_000_000.;
 

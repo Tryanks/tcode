@@ -1,9 +1,5 @@
-use crate::theme::ActiveTheme as _;
-use gpui::{
-    App, BoxShadow, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled, Window, div, hsla, point, prelude::FluentBuilder as _, px, relative,
-};
+use crate::ui_prelude::*;
+use gpui::{BoxShadow, Hsla, RenderOnce, StyleRefinement, hsla, point, relative};
 use gpui_base::slider::SliderState;
 use gpui_base::{SliderIndicator, SliderThumb, SliderTrack, StyledExt as _};
 

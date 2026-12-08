@@ -1,5 +1,4 @@
 use super::*;
-use crate::ContextSpawnExt as _;
 use crate::panes::MovedAway;
 use crate::store::{HostKey, ThreadKey};
 use crate::toast::{ToastAction, ToastKind};
@@ -56,7 +55,7 @@ impl AppShell {
                 id,
                 ToastKind::Info,
                 (
-                    crate::tr_s!(
+                    tr_s!(
                         "machines.move.cancelled",
                         project = ended.project_name.clone()
                     ),
@@ -73,7 +72,7 @@ impl AppShell {
             let shell = cx.entity().downgrade();
             let threads = ended.thread_ids.clone();
             ToastAction {
-                label: crate::tr!("machines.move.open").into(),
+                label: tr!("machines.move.open").into(),
                 handler: Rc::new(move |_, cx| {
                     let _ = shell.update(cx, |shell, cx| {
                         shell.open_moved_project(&host, &threads, cx)
@@ -85,7 +84,7 @@ impl AppShell {
             id,
             ToastKind::Success,
             (
-                crate::tr_s!(
+                tr_s!(
                     "machines.move.moved",
                     project = ended.project_name.clone(),
                     machine = machine
@@ -163,7 +162,7 @@ impl AppShell {
     ) -> (String, Option<(String, crate::panes::OpenMachine)>) {
         let stores: Vec<_> = self.links.iter().map(|link| link.store.clone()).collect();
         let name = crate::machines::machine_in_groups(&stores, machine, cx).name;
-        let label = crate::tr_s!("machines.move.open_machine", machine = name.clone());
+        let label = tr_s!("machines.move.open_machine", machine = name.clone());
         let shell = cx.entity().downgrade();
         if let Some(host) = self.machine_host(machine, cx) {
             let open: crate::panes::OpenMachine = Rc::new(move |_, cx| {
@@ -264,7 +263,7 @@ impl AppShell {
                 )
             }),
             None => {
-                let text = crate::tr_s!("machines.move.thread_moved", machine = machine);
+                let text = tr_s!("machines.move.thread_moved", machine = machine);
                 let mut note = Notification::info(text);
                 if let Some((label, open)) = open {
                     note = note.action(move |_, _, _| {
@@ -297,10 +296,7 @@ impl AppShell {
             .is_none()
         {
             if !pending.moved && store.read(cx).index_hydrated() {
-                window.push_notification(
-                    Notification::warning(crate::tr!("control.anchor_missing")),
-                    cx,
-                );
+                window.push_notification(Notification::warning(tr!("control.anchor_missing")), cx);
                 return true;
             }
             return false;

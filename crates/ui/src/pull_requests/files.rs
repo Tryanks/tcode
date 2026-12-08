@@ -1,15 +1,9 @@
 use crate::scroll::AutoscrollTarget as _;
-use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
 use std::rc::Rc;
 
 use agent::FileChangeKind;
-use gpui::{
-    AnyElement, App, AppContext as _, Context, HighlightStyle, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::HighlightStyle;
 use tcode_core::session::ReviewSide;
 use tcode_protocol::{
     PullRequestFile, PullRequestFileText, PullRequestPatch, PullRequestRead,
@@ -17,27 +11,16 @@ use tcode_protocol::{
 };
 
 use super::detail::{PullRequestView, TextState, reason};
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    diff::{
-        list::{
-            DiffList, DiffListHost, DiffSelectionMenu, FileLayout, FileMenu, GapState, kind_rail,
-            render_list, render_notice,
-        },
-        model::{
-            DiffColors, ExpandDir, FileDiffInput, RenderedFile, build_file, reconstruct_from_text,
-        },
-    },
-    icon::{Icon, IconName},
-    material,
-    overlay::Notification,
-    widgets::{
-        Popover,
-        button::Button,
-        checkbox::Checkbox,
-        input::{Input, InputState},
-        menu::{CopyText, DropdownMenu as _, OpenUrl},
-    },
+    diff::list::DiffList, diff::list::DiffListHost, diff::list::DiffSelectionMenu,
+    diff::list::FileLayout, diff::list::FileMenu, diff::list::GapState, diff::list::kind_rail,
+    diff::list::render_list, diff::list::render_notice, diff::model::DiffColors,
+    diff::model::ExpandDir, diff::model::FileDiffInput, diff::model::RenderedFile,
+    diff::model::build_file, diff::model::reconstruct_from_text, material, overlay::Notification,
+    widgets::Popover, widgets::checkbox::Checkbox, widgets::input::Input,
+    widgets::input::InputState, widgets::menu::CopyText, widgets::menu::DropdownMenu as _,
+    widgets::menu::OpenUrl,
 };
 crate::tr_scope!("pull_requests.");
 
@@ -566,7 +549,7 @@ impl PullRequestView {
             .map(|comment| comment.body.lines().next().unwrap_or_default().to_owned())
             .unwrap_or_default();
         let id = thread.id.clone();
-        let row_id = crate::ss!("pr-off-diff-{}", thread.id);
+        let row_id = ss!("pr-off-diff-{}", thread.id);
         let (fill, on_hover) = crate::motion::hover_fill(
             crate::motion::Clock::Element,
             row_id.clone(),
@@ -652,7 +635,7 @@ impl PullRequestView {
                 .text_token(&xs)
                 .cursor_pointer()
                 .child(chevron.text_color(muted))
-                .child(crate::widgets::fade_text(label))
+                .child(fade_text(label))
                 .on_click(cx.listener(|this, _, _, cx| {
                     if let Some(page) = this.page_mut() {
                         page.files_view.off_diff_open = !page.files_view.off_diff_open;
@@ -691,10 +674,10 @@ impl PullRequestView {
                 file,
                 false,
                 div()
-                    .id(crate::ss!("pr-viewed-unknown-{file}"))
+                    .id(ss!("pr-viewed-unknown-{file}"))
                     .flex_none()
                     .child(crate::muted_icon(IconName::CircleQuestionMark, cx))
-                    .with_text_tooltip(crate::tr!(if unreadable {
+                    .with_text_tooltip(tr!(if unreadable {
                         "pull_requests.files.viewed_unreadable"
                     } else {
                         "pull_requests.files.viewed_unknown"
@@ -715,7 +698,7 @@ impl PullRequestView {
         }
         .into_owned();
         let view = cx.entity();
-        let mut checkbox = Checkbox::new(crate::ss!("pr-viewed-{file}"))
+        let mut checkbox = Checkbox::new(ss!("pr-viewed-{file}"))
             .checked(checked)
             .disabled(read_only)
             .on_click(move |checked, window, cx| {
@@ -730,7 +713,7 @@ impl PullRequestView {
             file,
             true,
             div()
-                .id(crate::ss!("pr-viewed-box-{file}"))
+                .id(ss!("pr-viewed-box-{file}"))
                 .flex_none()
                 .center()
                 .text_token(&cx.theme().tokens.typography.xs)
@@ -825,7 +808,7 @@ impl PullRequestView {
                         |text, _, _| {
                             div()
                                 .whitespace_nowrap()
-                                .child(crate::widgets::fade_text(text.clone()))
+                                .child(fade_text(text.clone()))
                                 .into_any_element()
                         },
                     )
@@ -882,7 +865,7 @@ impl PullRequestView {
                 material::toolbar_icon_button(
                     "pr-files-options",
                     IconName::Ellipsis,
-                    crate::tr!("mobile.more_actions"),
+                    tr!("mobile.more_actions"),
                     true,
                 )
                 .dropdown_menu(move |mut menu, _, _| {
@@ -895,7 +878,7 @@ impl PullRequestView {
                         menu = menu.menu_with_check(label.clone(), *on, *option);
                     }
                     menu.separator().menu(
-                        crate::tr_s!(if all_collapsed {
+                        tr_s!(if all_collapsed {
                             "pull_requests.files.expand_all"
                         } else {
                             "pull_requests.files.collapse_all"
@@ -1018,13 +1001,13 @@ impl PullRequestView {
         material::selectable_row_gliding(
             material::accessible_clickable(
                 h_flex(),
-                crate::ss!("pr-file-row-{in_popover}-{index}"),
+                ss!("pr-file-row-{in_popover}-{index}"),
                 gpui::Role::Button,
                 file.path.clone(),
                 cx,
             ),
             &self.motion,
-            crate::ss!("pr-file-fill-{in_popover}-{index}"),
+            ss!("pr-file-fill-{in_popover}-{index}"),
             top == Some(index) && !in_popover,
             compact,
             cx,
@@ -1041,14 +1024,9 @@ impl PullRequestView {
                         .flex_shrink(8.)
                         .clip_min()
                         .text_color(muted)
-                        .child(crate::widgets::fade_text(directory)),
+                        .child(fade_text(directory)),
                 )
-                .child(
-                    div()
-                        .flex_shrink(1.)
-                        .clip_min()
-                        .child(crate::widgets::fade_text(name)),
-                ),
+                .child(div().flex_shrink(1.).clip_min().child(fade_text(name))),
         )
         .children(availability.map(|(icon, color)| Icon::new(icon).text_color(color)))
         .children(
@@ -1096,7 +1074,7 @@ impl PullRequestView {
                 .items_center()
                 .text_body(false, cx)
                 .child(Icon::new(IconName::Files))
-                .child(crate::widgets::fade_text(label))
+                .child(fade_text(label))
                 .child(Icon::new(IconName::ChevronDown).text_color(muted)),
         );
         let popover = Popover::new("pr-file-jump-popover").trigger(trigger);
@@ -1135,7 +1113,7 @@ impl PullRequestView {
                 div()
                     .px_2()
                     .text_secondary(false, cx)
-                    .child(crate::widgets::fade_text(count)),
+                    .child(fade_text(count)),
             )
             .child(Input::new(&input).placeholder(t!("files.filter")))
             .child(self.file_list("pr-file-column-rows", &filter, false, cx))
@@ -1253,7 +1231,7 @@ impl PullRequestView {
                     .gap_2()
                     .items_center()
                     .child(crate::widgets::spinner::Spinner::new())
-                    .child(crate::widgets::fade_text(t!("files.loading_more")))
+                    .child(fade_text(t!("files.loading_more")))
             };
             let bar = material::bar("pr-files-footer", material::Bar::Toolbar, compact, cx)
                 .items_center()
@@ -1276,7 +1254,7 @@ impl PullRequestView {
                     row.child(
                         div()
                             .opacity(failing)
-                            .child(crate::widgets::fade_text(t!("files.rest_failed"))),
+                            .child(fade_text(t!("files.rest_failed"))),
                     )
                     .child(
                         Button::new("pr-files-rest-retry")
@@ -1381,7 +1359,7 @@ impl PullRequestView {
             .child(div().grow_min().child(text))
             .children(url.map(|url| {
                 let host_name = self.host_name(cx);
-                Button::new(crate::ss!("pr-file-open-{file}"))
+                Button::new(ss!("pr-file-open-{file}"))
                     .ghost_xs()
                     .icon(IconName::ExternalLink)
                     .label(t!("open_on_host", host_name = &host_name))
@@ -1467,14 +1445,9 @@ impl DiffListHost for PullRequestView {
                 div()
                     .clip_min()
                     .muted_fg(cx)
-                    .child(crate::widgets::fade_text(format!("{previous} →")))
+                    .child(fade_text(format!("{previous} →")))
             }))
-            .child(
-                div()
-                    .clip_min()
-                    .fg(cx)
-                    .child(crate::widgets::fade_text(entry.path.clone())),
-            )
+            .child(div().clip_min().fg(cx).child(fade_text(entry.path.clone())))
             .into_any_element()
     }
 
@@ -1482,13 +1455,13 @@ impl DiffListHost for PullRequestView {
         let path = self.files_of()?.get(file)?.path.clone();
         let collapsed = self.collapsed(&path);
         let muted = cx.theme().muted_foreground;
-        let id = crate::ss!("pr-file-chevron-{file}");
+        let id = ss!("pr-file-chevron-{file}");
         Some(
             div()
                 .id(id.clone())
                 .flex_none()
                 .child(crate::widgets::Chevron::new(id, !collapsed).text_color(muted))
-                .with_text_tooltip(crate::tr!(if collapsed {
+                .with_text_tooltip(tr!(if collapsed {
                     "pull_requests.files.expand_file"
                 } else {
                     "pull_requests.files.collapse_file"
@@ -1507,7 +1480,7 @@ impl DiffListHost for PullRequestView {
             crate::motion::sampled_fade_if(
                 gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
                 changed,
-                |_, _| text.child(crate::widgets::fade_text(t!("files.changed_since_viewed"))),
+                |_, _| text.child(fade_text(t!("files.changed_since_viewed"))),
             )
             .into_any_element(),
         )

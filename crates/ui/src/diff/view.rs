@@ -1,6 +1,4 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -8,21 +6,12 @@ use std::rc::Rc;
 
 use super::{RenderAppearance, view_toggles};
 use crate::highlight::HighlightTheme;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::Popover;
-use crate::widgets::button::Button;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};
 use agent::FileChange;
-use gpui::{
-    AnyElement, App, AppContext as _, AvailableSpace, Context, Entity, HighlightStyle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
-    prelude::FluentBuilder as _, px, size,
-};
-use gpui_base::{PopoverState, StyledExt as _, h_flex, v_flex};
+use gpui::{AvailableSpace, HighlightStyle, Role, Subscription, canvas, size};
+use gpui_base::{PopoverState, StyledExt as _};
 
 use super::list::{
     DiffList, DiffListHost, DiffSelectionMenu, FileMenu, GapState, LineSelection,
@@ -802,14 +791,14 @@ impl DiffPanel {
                         .on_click(move |_, _, cx| select_diff(RightTab::Diff, cx)),
                 )
                 .item(
-                    TabItem::new("plan-tab", crate::tr_s!("tasks.tab"))
+                    TabItem::new("plan-tab", tr_s!("tasks.tab"))
                         .icon(IconName::Map)
                         .selected(active == RightTab::Plan)
                         .on_click(move |_, _, cx| select_plan(RightTab::Plan, cx)),
                 );
             let tabs = if let Some(listed) = agents {
                 tabs.item(
-                    TabItem::new("agents-tab", crate::tr_s!("agents.title"))
+                    TabItem::new("agents-tab", tr_s!("agents.title"))
                         .icon(IconName::Bot)
                         .selected(active == RightTab::Agents)
                         .count(listed)
@@ -819,7 +808,7 @@ impl DiffPanel {
                 tabs
             };
             tabs.item(
-                TabItem::new("pull-requests-tab", crate::tr_s!("pull_requests.title"))
+                TabItem::new("pull-requests-tab", tr_s!("pull_requests.title"))
                     .icon(IconName::GitPullRequest)
                     .selected(active == RightTab::PullRequests)
                     .count(count)
@@ -854,7 +843,7 @@ impl DiffPanel {
                         .flex_shrink(1.)
                         .min_w_0()
                         .max_w(px(SUBJECT_WIDEST))
-                        .child(crate::widgets::fade_box(label)),
+                        .child(fade_box(label)),
                 )
             });
         let tabs = canvas(
@@ -1083,7 +1072,7 @@ impl DiffPanel {
                     .items_center()
                     .text_body(compact, cx)
                     .font_medium()
-                    .child(crate::widgets::fade_text(label))
+                    .child(fade_text(label))
                     .child(Icon::new(IconName::ChevronDown).text_color(muted)),
             );
 
@@ -1107,7 +1096,7 @@ impl DiffPanel {
                                 compact,
                                 cx,
                             )
-                            .child(div().flex_1().child(crate::widgets::fade_text(label)))
+                            .child(div().flex_1().child(fade_text(label)))
                             .when(selected_scope == Some(scope), |row| {
                                 row.child(Icon::new(IconName::Check))
                             })
@@ -1190,7 +1179,7 @@ impl DiffPanel {
                                 .pt_2()
                                 .pb_1()
                                 .text_caption(cx)
-                                .child(crate::widgets::fade_text(t!("turns"))),
+                                .child(fade_text(t!("turns"))),
                         )
                         .children(turn_rows)
                 });
@@ -1324,7 +1313,7 @@ impl DiffPanel {
                 material::toolbar_icon_button(
                     "diff-view-options",
                     IconName::Ellipsis,
-                    crate::tr!("mobile.more_actions"),
+                    tr!("mobile.more_actions"),
                     true,
                 )
                 .dropdown_menu(move |mut menu, _, _| {
@@ -1694,7 +1683,7 @@ fn turn_row(
         compact,
         cx,
     )
-    .child(crate::widgets::fade_flex(label))
+    .child(fade_flex(label))
     .when(selected, |this| this.child(Icon::new(IconName::Check)))
     .on_click(move |_, window, cx| {
         panel.update(cx, |this, cx| {
@@ -1725,7 +1714,7 @@ fn base_row(
         compact,
         cx,
     )
-    .child(crate::widgets::fade_flex(branch.to_string()))
+    .child(fade_flex(branch.to_string()))
     .when(selected, |row| row.child(Icon::new(IconName::Check)))
     .on_click(move |_, window, cx| on_pick(chosen.clone(), window, cx))
 }

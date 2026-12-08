@@ -1,16 +1,6 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::material;
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
-use gpui::{
-    App, Context, EventEmitter, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, Window, px,
-};
-use gpui_base::h_flex;
+use crate::ui_prelude::*;
+use gpui::{EventEmitter, FocusHandle};
 use tcode_protocol::terminal::{
     KeyboardModes, TerminalMode,
     mappings::{self, Modifiers},
@@ -238,21 +228,21 @@ impl Render for TerminalKeyBar {
             .child(self.key_button(
                 "terminal-key-escape",
                 "Esc",
-                crate::tr_s!("terminal.key_escape"),
+                tr_s!("terminal.key_escape"),
                 TerminalKey::Escape,
                 cx,
             ))
             .child(self.key_button(
                 "terminal-key-tab",
                 "Tab",
-                crate::tr_s!("terminal.key_tab"),
+                tr_s!("terminal.key_tab"),
                 TerminalKey::Tab,
                 cx,
             ))
             .child(self.modifier_button(
                 "terminal-key-control",
                 "Ctrl",
-                crate::tr_s!("terminal.key_control"),
+                tr_s!("terminal.key_control"),
                 self.encoder.modifiers.control,
                 true,
                 cx,
@@ -260,7 +250,7 @@ impl Render for TerminalKeyBar {
             .child(self.modifier_button(
                 "terminal-key-alt",
                 "Alt",
-                crate::tr_s!("terminal.key_alt"),
+                tr_s!("terminal.key_alt"),
                 self.encoder.modifiers.alt,
                 false,
                 cx,
@@ -288,7 +278,7 @@ impl Render for TerminalKeyBar {
         ];
         let mut tail = h_flex().flex_none().pr(px(material::COMPACT_PAGE_INSET));
         for (id, label, translation, key) in arrows {
-            tail = tail.child(self.key_button(id, label, crate::tr_s!(translation), key, cx));
+            tail = tail.child(self.key_button(id, label, tr_s!(translation), key, cx));
         }
 
         for (id, label, translation, key) in [
@@ -305,14 +295,14 @@ impl Render for TerminalKeyBar {
                 TerminalKey::Control('d'),
             ),
         ] {
-            tail = tail.child(self.key_button(id, label, crate::tr_s!(translation), key, cx));
+            tail = tail.child(self.key_button(id, label, tr_s!(translation), key, cx));
         }
 
         for (id, symbol) in SYMBOL_KEYS {
             tail = tail.child(self.key_button(
                 id,
                 symbol.to_string(),
-                crate::tr_s!("terminal.key_symbol", symbol = symbol),
+                tr_s!("terminal.key_symbol", symbol = symbol),
                 TerminalKey::Symbol(symbol),
                 cx,
             ));
@@ -320,7 +310,7 @@ impl Render for TerminalKeyBar {
 
         material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
             .dbg("terminal-key-bar")
-            .aria_label(crate::tr!("terminal.key_bar"))
+            .aria_label(tr!("terminal.key_bar"))
             .pr_0()
             .clip_min()
             .text_body(true, cx)

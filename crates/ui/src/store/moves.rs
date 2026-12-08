@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::collections::HashMap;
 
-use gpui::{App, Context, Task};
+use gpui::Task;
 use tcode_protocol::{
     Command, EndedProjectMove, MoveOutcome, ProjectMovePreview, ProjectMoveStatus,
     ProjectMovesState, ProtocolError, Query, QueryResponse, Topic,

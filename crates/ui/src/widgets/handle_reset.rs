@@ -1,10 +1,7 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Axis, ClickEvent, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Styled as _, Window, div, px,
-};
+use gpui::{Axis, ClickEvent};
 use gpui_base::{
     HandleEdge, InteractiveElementExt as _, ResizeHandleContext, ResizeHandleRenderer,
 };

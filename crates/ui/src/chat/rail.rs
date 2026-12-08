@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 mod agents;
 mod changes;
 pub(super) mod commands;
@@ -8,32 +9,21 @@ pub(super) mod screen;
 mod stack;
 mod thread;
 
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, WeakEntity, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::WeakEntity;
 use gpui_base::StyledExt as _;
 use tcode_core::ui::RightTab;
 
 use super::{ChatView, TimelineView};
-use crate::icon::{Icon, IconName};
 use crate::material::{
     CARD_INSET, CHAT_CONTENT_MAX_WIDTH, CHAT_CONTENT_MIN_PADDING, CHAT_RAIL_EDGE, CHAT_RAIL_GAP,
     CHAT_RAIL_NARROWEST, CHAT_RAIL_WIDEST, CHAT_SIDE_GRIP, PANEL_CONTENT_MIN_WIDTH,
 };
-use crate::scroll::ScrollableElement as _;
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::window_state::WindowState;
 
 const SLIDE: f32 = 16.;
@@ -297,14 +287,14 @@ impl RailCard {
 
     fn title(self) -> Cow<'static, str> {
         match self {
-            Self::Goal => crate::tr!("chat.rail_goal"),
-            Self::Plan => crate::tr!("chat.rail_plan"),
-            Self::Agents => crate::tr!("chat.rail_agents"),
-            Self::Commands => crate::tr!("chat.rail_commands"),
-            Self::Screen => crate::tr!("chat.rail_screen"),
-            Self::Changes => crate::tr!("chat.rail_changes"),
-            Self::PullRequests => crate::tr!("chat.rail_pull_requests"),
-            Self::Thread => crate::tr!("chat.rail_thread"),
+            Self::Goal => tr!("chat.rail_goal"),
+            Self::Plan => tr!("chat.rail_plan"),
+            Self::Agents => tr!("chat.rail_agents"),
+            Self::Commands => tr!("chat.rail_commands"),
+            Self::Screen => tr!("chat.rail_screen"),
+            Self::Changes => tr!("chat.rail_changes"),
+            Self::PullRequests => tr!("chat.rail_pull_requests"),
+            Self::Thread => tr!("chat.rail_thread"),
         }
     }
 
@@ -606,7 +596,7 @@ impl RailView {
                         .text_body(false, cx)
                         .font_medium()
                         .fg(cx)
-                        .child(crate::widgets::fade_text(card.title())),
+                        .child(fade_text(card.title())),
                 )
                 .child(div().grow_clip().text_secondary(false, cx).child(
                     self.motion.cross_fade_part(
@@ -614,16 +604,14 @@ impl RailView {
                         summary.unwrap_or_default(),
                         window,
                         cx,
-                        |summary, _, _| {
-                            crate::widgets::fade_text(summary.clone()).into_any_element()
-                        },
+                        |summary, _, _| fade_text(summary.clone()).into_any_element(),
                     ),
                 ))
                 .into_any_element();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()
-                .id(crate::ss!("rail-card-body-{key}"))
+                .id(ss!("rail-card-body-{key}"))
                 .relative()
                 .size_full()
                 .opacity(presence)

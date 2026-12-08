@@ -10,14 +10,12 @@
 //! GPUI's overlay surface, which takes the pointer before the native view
 //! does; a view that cannot be covered that way stops taking input through
 //! [`NativeView::set_inert`].
+use crate::ui_prelude::*;
 
 use crate::motion::STEP;
 use std::time::Duration;
 
-use gpui::{
-    App, Bounds, ElementId, HitboxBehavior, IntoElement, Pixels, SharedString, Styled as _, canvas,
-    deferred,
-};
+use gpui::{Bounds, HitboxBehavior, canvas, deferred};
 use gpui_base::motion::{Presence, Transition};
 
 const LEAVE: Duration = Duration::from_millis(120);

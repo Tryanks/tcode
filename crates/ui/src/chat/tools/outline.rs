@@ -1,15 +1,8 @@
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
 
 use super::window::section;
 use super::{Call, ToolCtx};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 const MAX_ROWS: usize = 400;
 
@@ -155,7 +148,7 @@ pub(in crate::chat) fn section_of(
                         div()
                             .clip_min()
                             .text_color(theme.foreground.opacity(0.9))
-                            .child(crate::widgets::fade_text(name)),
+                            .child(fade_text(name)),
                     )
                 })
                 .when_some(node.value.clone(), |row, value| {
@@ -165,7 +158,7 @@ pub(in crate::chat) fn section_of(
                             .max_w(px(220.))
                             .overflow_hidden()
                             .text_color(theme.muted_foreground)
-                            .child(crate::widgets::fade_text(format!("= {value}"))),
+                            .child(fade_text(format!("= {value}"))),
                     )
                 })
                 .when_some(node.detail.clone(), |row, detail| {
@@ -176,7 +169,7 @@ pub(in crate::chat) fn section_of(
                             .overflow_hidden()
                             .font_family(mono.clone())
                             .text_color(theme.muted_foreground.opacity(0.6))
-                            .child(crate::widgets::fade_text(detail)),
+                            .child(fade_text(detail)),
                     )
                 })
                 .when_some(node.reference.clone(), |row, reference| {
@@ -187,7 +180,7 @@ pub(in crate::chat) fn section_of(
                             .overflow_hidden()
                             .font_family(mono.clone())
                             .text_color(theme.muted_foreground.opacity(0.45))
-                            .child(crate::widgets::fade_text(reference)),
+                            .child(fade_text(reference)),
                     )
                 })
                 .into_any_element()
@@ -195,7 +188,7 @@ pub(in crate::chat) fn section_of(
         let beyond = (nodes.len() > MAX_ROWS).then(|| {
             div()
                 .text_color(theme.muted_foreground)
-                .child(crate::tr!(
+                .child(tr!(
                     "tools.elements_not_shown",
                     count = nodes.len() - MAX_ROWS
                 ))

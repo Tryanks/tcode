@@ -1,18 +1,11 @@
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use crate::icon::{Icon, IconName};
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::tabs::{TabBar, TabItem};
 use agent::ProviderKind;
-use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{PopoverState, h_flex, v_flex};
+use gpui::{EventEmitter, Subscription};
+use gpui_base::PopoverState;
 use tcode_core::control::AgentScope;
 use tcode_core::settings::Settings;
 
@@ -67,7 +60,7 @@ impl ProviderModelPicker {
                 })
                 .unwrap_or_default(),
             selected,
-            unchosen: crate::tr!("model_picker.automatic").into(),
+            unchosen: tr!("model_picker.automatic").into(),
             adding: None,
             taken: Vec::new(),
             startable: false,
@@ -212,7 +205,7 @@ impl ProviderModelPicker {
                 .gap_2()
                 .text_body(false, cx)
                 .children(glyph)
-                .child(div().grow_min().child(crate::widgets::fade_text(display)))
+                .child(div().grow_min().child(fade_text(display)))
                 .child(crate::muted_icon(IconName::ChevronDown, cx)),
         )
     }
@@ -251,7 +244,7 @@ impl Render for ProviderModelPicker {
                             ))
                             .p_1()
                             .child(crate::material::empty_row(
-                                crate::tr!("model_picker.none_startable"),
+                                tr!("model_picker.none_startable"),
                                 cx,
                             ))
                             .into_any_element();
@@ -335,7 +328,7 @@ impl Render for ProviderModelPicker {
                                 .py_1()
                                 .text_secondary(false, cx)
                                 .clip_min()
-                                .child(crate::widgets::fade_text(account)),
+                                .child(fade_text(account)),
                         )
                     })
                     .child(crate::material::faded_hairline(cx))
@@ -346,7 +339,7 @@ impl Render for ProviderModelPicker {
                                 .px_2()
                                 .py_1p5()
                                 .text_caption(cx)
-                                .child(crate::tr!("model_picker.startable_only")),
+                                .child(tr!("model_picker.startable_only")),
                         )
                     })
                     .into_any_element()
@@ -373,9 +366,9 @@ fn option_list(
             .p_1()
             .child(crate::material::empty_row(
                 match &unlisted {
-                    Some(error) => crate::tr!("model_picker.models_unlisted", error = error),
-                    None if adding => crate::tr!("model_picker.all_added"),
-                    None => crate::tr!("model_picker.no_models"),
+                    Some(error) => tr!("model_picker.models_unlisted", error = error),
+                    None if adding => tr!("model_picker.all_added"),
+                    None => tr!("model_picker.no_models"),
                 },
                 cx,
             ))
@@ -470,13 +463,13 @@ fn option_row(
             .child(
                 div()
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(option.name.clone())),
+                    .child(fade_text(option.name.clone())),
             )
             .child(
                 div()
                     .overflow_hidden()
                     .text_meta_mono(false, cx)
-                    .child(crate::widgets::fade_text(option.id.clone())),
+                    .child(fade_text(option.id.clone())),
             ),
     )
     .when(is_selected, |row| row.child(Icon::new(IconName::Check)))

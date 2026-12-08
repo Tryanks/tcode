@@ -1,11 +1,5 @@
-use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div, px,
-};
-use gpui_base::{h_flex, v_flex};
 use serde::Deserialize;
 use tcode_core::pull_request::{
     ChecksState, Mergeability, PullRequestKey, PullRequestMergeMethod, PullRequestStackRoute,
@@ -17,20 +11,12 @@ use tcode_protocol::{
 };
 
 use super::compose::{answer_of, rejection_reason};
-use crate::dsl::ui_prelude::*;
+use crate::ui_prelude::*;
 use crate::{
-    icon::{Icon, IconName},
-    material,
-    overlay::{ConfirmSpec, Notification},
-    store::WorkspaceStore,
-    widgets::{
-        button::{Button, ButtonVariant},
-        checkbox::Checkbox,
-        choice::{Choice, ChoiceGroup},
-        menu::{OpenUrl, PopupMenu},
-        spinner::Spinner,
-    },
-    window_state::{Destination, WindowState},
+    material, overlay::ConfirmSpec, overlay::Notification, store::WorkspaceStore,
+    widgets::button::ButtonVariant, widgets::checkbox::Checkbox, widgets::choice::Choice,
+    widgets::choice::ChoiceGroup, widgets::menu::OpenUrl, widgets::menu::PopupMenu,
+    widgets::spinner::Spinner, window_state::Destination, window_state::WindowState,
 };
 crate::tr_scope!("pull_requests.");
 
@@ -229,7 +215,7 @@ impl Offer {
                 .is_none_or(|stack| stack.operation_here().is_none());
         let write = |menu: PopupMenu, label: &str, icon: IconName, kind: Lifecycle| {
             menu.menu_with_icon_and_enable(
-                crate::tr_s!(label, pr = &self.noun.pr),
+                tr_s!(label, pr = &self.noun.pr),
                 icon,
                 self.item(kind),
                 free,
@@ -444,7 +430,7 @@ pub(super) fn merge_method(
 }
 
 pub(super) fn method_label(method: PullRequestMergeMethod) -> String {
-    crate::tr_s!(match method {
+    tr_s!(match method {
         PullRequestMergeMethod::Merge => "pull_requests.merge.method_merge",
         PullRequestMergeMethod::Squash => "pull_requests.merge.method_squash",
         PullRequestMergeMethod::Rebase => "pull_requests.merge.method_rebase",
@@ -452,7 +438,7 @@ pub(super) fn method_label(method: PullRequestMergeMethod) -> String {
 }
 
 pub(super) fn segment_label(method: PullRequestMergeMethod) -> String {
-    crate::tr_s!(match method {
+    tr_s!(match method {
         PullRequestMergeMethod::Merge => "pull_requests.merge.segment_merge",
         PullRequestMergeMethod::Squash => "pull_requests.merge.segment_squash",
         PullRequestMergeMethod::Rebase => "pull_requests.merge.segment_rebase",
@@ -825,7 +811,7 @@ impl Target {
         if let Some(note) = self.toast(kind, result) {
             let key = &self.offer.key;
             window.push_notification(
-                note.id1::<super::compose::PullRequestWrite>(crate::ss!(
+                note.id1::<super::compose::PullRequestWrite>(ss!(
                     "{}/{}#{}",
                     key.host,
                     key.repository,
@@ -906,7 +892,7 @@ impl Target {
                 } else {
                     ts!(
                         "result.action_failed",
-                        verb = crate::tr!(match kind {
+                        verb = tr!(match kind {
                             Lifecycle::Ready => "pull_requests.actions.verb_ready",
                             Lifecycle::Draft => "pull_requests.actions.verb_draft",
                             Lifecycle::Close => "pull_requests.actions.verb_close",
@@ -1045,7 +1031,7 @@ impl MergeDialog {
     fn confirm_label(&self) -> String {
         let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
         if self.sending {
-            return crate::tr_s!(if self.auto {
+            return tr_s!(if self.auto {
                 "pull_requests.merge.enabling"
             } else {
                 "pull_requests.merge.merging"
@@ -1062,7 +1048,7 @@ impl MergeDialog {
 
     fn fact(&self, label: &str, value: impl IntoElement, cx: &App) -> AnyElement {
         fact_row(
-            crate::tr_s!(label),
+            tr_s!(label),
             value,
             Some(self.target.window_state.read(cx).compact),
             cx,
@@ -1101,7 +1087,7 @@ pub(super) fn fact_row(
     h_flex()
         .gap_2()
         .items_start()
-        .child(heading.child(crate::widgets::fade_text(label)))
+        .child(heading.child(fade_text(label)))
         .child(
             div()
                 .grow_min()
@@ -1123,12 +1109,9 @@ pub(super) fn merge_method_control(
             let segments = methods.iter().map(|method| {
                 let method = *method;
                 let on_select = on_select.clone();
-                Choice::new(
-                    crate::ss!("pr-merge-method-{method:?}"),
-                    segment_label(method),
-                )
-                .selected(chosen == method)
-                .on_select(move |_, cx| on_select(method, cx))
+                Choice::new(ss!("pr-merge-method-{method:?}"), segment_label(method))
+                    .selected(chosen == method)
+                    .on_select(move |_, cx| on_select(method, cx))
             });
             ChoiceGroup::new("pr-merge-method")
                 .compact(compact.unwrap_or(false))
@@ -1244,7 +1227,7 @@ pub(super) fn merge_method_section<V: Render + 'static>(
         .w_full()
         .gap_2()
         .child(crate::typography::caption(
-            crate::widgets::fade_text(t!("merge.method")),
+            fade_text(t!("merge.method")),
             cx,
         ))
         .child(wrap_control(control))
@@ -1313,52 +1296,51 @@ impl Render for MergeDialog {
         let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
         let head = state.map(|state| state.head.clone());
         let compact = target.window_state.read(cx).compact;
-        let facts =
-            v_flex()
-                .gap_1p5()
-                .child(self.fact("pull_requests.merge.host", key.host.clone(), cx))
-                .child(repo_fact_row(&key.repository, Some(compact), cx))
-                .child(
-                    self.fact(
-                        "pull_requests.merge.pull_request",
-                        div()
-                            .overflow_hidden()
-                            .child(crate::widgets::fade_text(format!(
-                                "#{number} {}",
-                                target.title
-                            ))),
-                        cx,
-                    ),
-                )
-                .child(self.fact(
+        let facts = v_flex()
+            .gap_1p5()
+            .child(self.fact("pull_requests.merge.host", key.host.clone(), cx))
+            .child(repo_fact_row(&key.repository, Some(compact), cx))
+            .child(
+                self.fact(
+                    "pull_requests.merge.pull_request",
+                    div()
+                        .overflow_hidden()
+                        .child(fade_text(format!("#{number} {}", target.title))),
+                    cx,
+                ),
+            )
+            .child(
+                self.fact(
                     "pull_requests.merge.into",
-                    div().overflow_hidden().font_family(mono.clone()).child(
-                        crate::widgets::fade_text(format!(
+                    div()
+                        .overflow_hidden()
+                        .font_family(mono.clone())
+                        .child(fade_text(format!(
                             "{} ← {}",
                             target.base_branch, target.head_branch
-                        )),
-                    ),
+                        ))),
                     cx,
-                ))
-                .child(self.fact(
-                    "pull_requests.merge.head",
-                    crate::motion::cross_fade(
-                        "pr-merge-head",
-                        head.clone(),
-                        window,
-                        cx,
-                        |head, _, cx| {
-                            match head {
-                                Some(head) => div()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .child(short(head))
-                                    .into_any_element(),
-                                None => Spinner::new().into_any_element(),
-                            }
-                        },
-                    ),
+                ),
+            )
+            .child(self.fact(
+                "pull_requests.merge.head",
+                crate::motion::cross_fade(
+                    "pr-merge-head",
+                    head.clone(),
+                    window,
                     cx,
-                ));
+                    |head, _, cx| {
+                        match head {
+                            Some(head) => div()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .child(short(head))
+                                .into_any_element(),
+                            None => Spinner::new().into_any_element(),
+                        }
+                    },
+                ),
+                cx,
+            ));
         let view = cx.entity();
         let reading = crate::motion::step(
             "pr-merge-reading",
@@ -1515,7 +1497,7 @@ impl Render for MergeDialog {
             .filter_map(|kind| {
                 let current = notes.iter().find(|(key, ..)| *key == kind);
                 let shown = crate::motion::shown(
-                    crate::ss!("pr-merge-note-{kind}"),
+                    ss!("pr-merge-note-{kind}"),
                     current.map(|(_, icon, color, text)| {
                         (
                             crate::icon::IconNamed::path(icon.clone()),
@@ -1586,7 +1568,7 @@ fn open_merge_dialog(target: Target, auto: bool, window: &mut Window, cx: &mut A
         dialog.load(cx);
         dialog
     });
-    let title = crate::tr_s!(
+    let title = tr_s!(
         if auto {
             "pull_requests.merge.title_auto"
         } else {
@@ -1614,7 +1596,7 @@ pub(super) fn primary_element(
     let key = target.offer.key.clone();
     let url = target.offer.url.clone();
     let chip = |icon: IconName, color, label: String, tooltip: Option<String>| {
-        let id = crate::ss!("pr-primary-chip-{}", key.number);
+        let id = ss!("pr-primary-chip-{}", key.number);
         let chip = h_flex()
             .id(id)
             .flex_none()
@@ -1627,7 +1609,7 @@ pub(super) fn primary_element(
             .text_secondary(compact, cx)
             .text_color(color)
             .child(Icon::new(icon))
-            .child(crate::widgets::fade_text(label));
+            .child(fade_text(label));
         match tooltip {
             Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
             None => chip.into_any_element(),
@@ -1694,7 +1676,7 @@ pub(super) fn primary_element(
             button(icon, label)
                 .dropdown_menu(move |menu, _, _| {
                     menu.menu_with_enable(
-                        crate::tr_s!(if can_ask {
+                        tr_s!(if can_ask {
                             "pull_requests.actions.ask_agent"
                         } else {
                             "pull_requests.actions.thread_unavailable"

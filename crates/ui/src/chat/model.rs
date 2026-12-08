@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -59,7 +60,7 @@ pub(crate) fn displayed_error_text<'a>(content: &'a EntryContent, harness: &str)
     match content {
         EntryContent::Error { message, .. } => Cow::Borrowed(message),
         EntryContent::ProviderStartError { error } => {
-            crate::tr!("errors.provider_start", harness = harness, error = error)
+            tr!("errors.provider_start", harness = harness, error = error)
         }
         _ => unreachable!("displayed_error_text requires error timeline content"),
     }
@@ -509,51 +510,51 @@ pub(crate) fn work_log_capsule_label(counts: &WorkLogCounts, activity_count: usi
     let mut clauses = Vec::new();
     if counts.tools > 0 {
         clauses.push(if counts.tools == 1 {
-            crate::tr_s!("chat.work_log_tool_one")
+            tr_s!("chat.work_log_tool_one")
         } else {
-            crate::tr_s!("chat.work_log_tools", count = counts.tools)
+            tr_s!("chat.work_log_tools", count = counts.tools)
         });
     }
     if counts.computer > 0 {
         clauses.push(if counts.computer == 1 {
-            crate::tr_s!("chat.work_log_computer_one")
+            tr_s!("chat.work_log_computer_one")
         } else {
-            crate::tr_s!("chat.work_log_computer", count = counts.computer)
+            tr_s!("chat.work_log_computer", count = counts.computer)
         });
     }
     if counts.files > 0 {
         clauses.push(if counts.files == 1 {
-            crate::tr_s!("chat.work_log_edit_one")
+            tr_s!("chat.work_log_edit_one")
         } else {
-            crate::tr_s!("chat.work_log_edits", count = counts.files)
+            tr_s!("chat.work_log_edits", count = counts.files)
         });
     }
     if counts.commands > 0 {
         clauses.push(if counts.commands == 1 {
-            crate::tr_s!("chat.work_log_command_one")
+            tr_s!("chat.work_log_command_one")
         } else {
-            crate::tr_s!("chat.work_log_commands", count = counts.commands)
+            tr_s!("chat.work_log_commands", count = counts.commands)
         });
     }
     if counts.reads > 0 {
         clauses.push(if counts.reads == 1 {
-            crate::tr_s!("chat.work_log_read_one")
+            tr_s!("chat.work_log_read_one")
         } else {
-            crate::tr_s!("chat.work_log_reads", count = counts.reads)
+            tr_s!("chat.work_log_reads", count = counts.reads)
         });
     }
     if counts.searches > 0 {
         clauses.push(if counts.searches == 1 {
-            crate::tr_s!("chat.work_log_search_one")
+            tr_s!("chat.work_log_search_one")
         } else {
-            crate::tr_s!("chat.work_log_searches", count = counts.searches)
+            tr_s!("chat.work_log_searches", count = counts.searches)
         });
     }
     if clauses.is_empty() && activity_count > 0 {
         clauses.push(if activity_count == 1 {
-            crate::tr_s!("chat.work_log_activity_one")
+            tr_s!("chat.work_log_activity_one")
         } else {
-            crate::tr_s!("chat.work_log_activities", count = activity_count)
+            tr_s!("chat.work_log_activities", count = activity_count)
         });
     }
     clauses.join(" · ")
@@ -622,25 +623,25 @@ pub(crate) fn format_elapsed(elapsed_ms: u64) -> String {
     let secs = elapsed_ms / 1000;
     if secs < MINUTE {
         let tenths = elapsed_ms / 100;
-        crate::tr_s!(
+        tr_s!(
             "time.duration_seconds",
             seconds = format!("{}.{}", tenths / 10, tenths % 10)
         )
     } else if secs < HOUR {
-        crate::tr_s!(
+        tr_s!(
             "time.duration_minutes",
             minutes = secs / MINUTE,
             seconds = format!("{:02}", secs % MINUTE)
         )
     } else if secs < DAY {
-        crate::tr_s!(
+        tr_s!(
             "time.duration_hours",
             hours = secs / HOUR,
             minutes = format!("{:02}", (secs % HOUR) / MINUTE),
             seconds = format!("{:02}", secs % MINUTE)
         )
     } else {
-        crate::tr_s!(
+        tr_s!(
             "time.duration_days",
             days = secs / DAY,
             hours = format!("{:02}", (secs % DAY) / HOUR),
@@ -652,7 +653,7 @@ pub(crate) fn format_elapsed(elapsed_ms: u64) -> String {
 pub(crate) fn format_elapsed_seconds(elapsed_ms: u64) -> String {
     let secs = elapsed_ms / 1000;
     if secs < MINUTE {
-        crate::tr_s!("time.duration_seconds", seconds = secs)
+        tr_s!("time.duration_seconds", seconds = secs)
     } else {
         format_elapsed(elapsed_ms)
     }
@@ -686,8 +687,8 @@ pub(crate) fn format_cost_usd(cost: f64) -> String {
 pub(crate) fn turn_time_breakdown(timing: TurnTiming) -> String {
     let ai = timing.total_ms - timing.tool_ms;
     [
-        crate::tr_s!("chat.turn_ai", duration = format_elapsed(ai)),
-        crate::tr_s!("chat.turn_tools", duration = format_elapsed(timing.tool_ms)),
+        tr_s!("chat.turn_ai", duration = format_elapsed(ai)),
+        tr_s!("chat.turn_tools", duration = format_elapsed(timing.tool_ms)),
     ]
     .join(" · ")
 }
@@ -801,8 +802,7 @@ impl ChangeTotals {
     }
 
     pub(crate) fn uncounted_label(&self) -> Option<String> {
-        (self.uncounted > 0)
-            .then(|| crate::tr_s!("chat.changed_files_uncounted", count = self.uncounted))
+        (self.uncounted > 0).then(|| tr_s!("chat.changed_files_uncounted", count = self.uncounted))
     }
 }
 

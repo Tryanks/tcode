@@ -1,7 +1,5 @@
 use super::compact::back_button;
 use super::*;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 
 impl AppShell {
     pub(super) fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -60,9 +58,9 @@ impl AppShell {
         );
         let pairing = self.destination(cx) == Destination::Pair;
         let title: SharedString = if pairing {
-            crate::tr!("hosts.pair.page_title").into()
+            tr!("hosts.pair.page_title").into()
         } else {
-            crate::tr!("hosts.title").into()
+            tr!("hosts.title").into()
         };
         let gap = cx.theme().tokens.spacing.xs;
         let back = crate::motion::shown_if("hosts-back-shown", pairing, window, cx).map(|shown| {
@@ -83,20 +81,20 @@ impl AppShell {
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),
         ));
-        let close = self
-            .window_state
-            .read(cx)
-            .history()
-            .iter()
-            .any(|destination| destination.route() != Route::Hosts)
-            .then(|| {
-                crate::widgets::button::close_button("hosts-close", crate::tr!("hosts.close"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.window_state.update(cx, |state, cx| {
-                            state.back(cx);
-                        });
-                    }))
-            });
+        let close =
+            self.window_state
+                .read(cx)
+                .history()
+                .iter()
+                .any(|destination| destination.route() != Route::Hosts)
+                .then(|| {
+                    crate::widgets::button::close_button("hosts-close", tr!("hosts.close"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.window_state.update(cx, |state, cx| {
+                                state.back(cx);
+                            });
+                        }))
+                });
         let (close, below_caption) = if hosts_caption {
             (
                 None,
@@ -487,21 +485,16 @@ impl AppShell {
     }
 
     fn shell_root(&self, fullscreen: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        div()
-            .id("app-shell")
-            .size_full()
-            .when(fullscreen, |this| {
-                this.bg(crate::material::opaque_canvas(cx))
-            })
-            .fg(cx)
-            .on_action(cx.listener(Self::on_toggle_palette))
-            .on_action(cx.listener(Self::on_open_source_control))
-            .key_context("TcodeShell")
-            .on_action(cx.listener(Self::on_thread_undo))
-            .on_action(cx.listener(Self::on_open_thread_anchor))
-            .on_action(cx.listener(Self::on_open_machine_thread_anchor))
-            .on_action(cx.listener(Self::on_start_draft_for_project))
-            .on_action(cx.listener(Self::on_quick_chat))
+        Self::bind_shell_actions(
+            div()
+                .id("app-shell")
+                .size_full()
+                .when(fullscreen, |this| {
+                    this.bg(crate::material::opaque_canvas(cx))
+                })
+                .fg(cx),
+            cx,
+        )
     }
 
     pub(super) fn sidebar_overlay_presence(

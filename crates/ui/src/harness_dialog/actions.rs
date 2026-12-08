@@ -1,5 +1,4 @@
 use super::*;
-use crate::ContextSpawnExt as _;
 
 impl HarnessDialog {
     pub(super) fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -20,7 +19,7 @@ impl HarnessDialog {
                     value(self, Field::AddKey, cx),
                 );
                 if base_url.is_empty() || key.is_empty() {
-                    self.add_error = Some(crate::tr_s!("providers.harness.endpoint_required"));
+                    self.add_error = Some(tr_s!("providers.harness.endpoint_required"));
                     cx.notify();
                     return;
                 }
@@ -62,14 +61,14 @@ impl HarnessDialog {
                         }
                         Ok(other) => {
                             log::error!("unexpected create-account response: {other:?}");
-                            this.add_error = Some(crate::tr_s!("providers.account.create_failed"));
+                            this.add_error = Some(tr_s!("providers.account.create_failed"));
                         }
                         Err(error) => {
                             this.add_error = Some(match error.code.as_str() {
                                 "profile_exists" => {
-                                    crate::tr_s!("providers.account.profile_exists")
+                                    tr_s!("providers.account.profile_exists")
                                 }
-                                _ => crate::tr_s!(
+                                _ => tr_s!(
                                     "providers.account.create_failed_reason",
                                     reason = error.message
                                 ),
@@ -111,9 +110,9 @@ impl HarnessDialog {
                 title,
                 body,
                 if endpoint {
-                    crate::tr!("providers.harness.delete_endpoint")
+                    tr!("providers.harness.delete_endpoint")
                 } else {
-                    crate::tr!("providers.harness.delete_account")
+                    tr!("providers.harness.delete_account")
                 },
                 move |window, cx| {
                     store.update(cx, |store, _| store.delete_profile(profile_id.clone()));
@@ -141,9 +140,9 @@ impl HarnessDialog {
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("providers.harness.remove_title", name = name),
-                crate::tr!("providers.harness.remove_body"),
-                crate::tr!("providers.acp.remove"),
+                tr!("providers.harness.remove_title", name = name),
+                tr!("providers.harness.remove_body"),
+                tr!("providers.acp.remove"),
                 move |window, cx| {
                     store.update(cx, |store, _| store.remove_acp_agent(id.clone()));
                     if embedded {
@@ -170,9 +169,9 @@ impl HarnessDialog {
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("providers.login.sign_out_confirm_title", name = name),
-                crate::tr!("providers.login.sign_out_confirm_body"),
-                crate::tr!("providers.login.sign_out"),
+                tr!("providers.login.sign_out_confirm_title", name = name),
+                tr!("providers.login.sign_out_confirm_body"),
+                tr!("providers.login.sign_out"),
                 move |_, cx| {
                     store.update(cx, |store, _| store.logout_provider(profile_id.clone()));
                     true

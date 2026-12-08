@@ -1,9 +1,6 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 
 use agent::{PlanStep, PlanStepStatus};
-use gpui::prelude::FluentBuilder as _;
-use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Window};
-use gpui_base::v_flex;
 use tcode_protocol::SessionPlan;
 
 use super::RailView;
@@ -31,7 +28,7 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
         .iter()
         .filter(|step| step.status == PlanStepStatus::Completed)
         .count();
-    let progress = crate::tr!("tasks.progress", done = done, total = steps.len());
+    let progress = tr!("tasks.progress", done = done, total = steps.len());
     Some(
         match steps
             .iter()

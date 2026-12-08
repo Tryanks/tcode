@@ -1,17 +1,11 @@
-use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
+use gpui::{ClipboardItem, Subscription};
 #[cfg(preview_backend)]
 use tcode_protocol::PreviewResponse;
 
-use crate::icon::IconName;
 use crate::material;
 use crate::preview_backend;
 use crate::store::{PreviewPlace, PreviewReleased, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::DropdownMenu as _;
 use crate::window_caption;
@@ -330,15 +324,15 @@ impl PreviewPanel {
         use crate::sizing::Sizable as _;
         material::empty_state(
             crate::icon::Icon::new(IconName::Monitor),
-            crate::tr!("preview.elsewhere", device = self.rendered_on),
-            crate::tr!("preview.elsewhere_hint"),
+            tr!("preview.elsewhere", device = self.rendered_on),
+            tr!("preview.elsewhere_hint"),
             cx,
         )
         .child(
             crate::widgets::button::Button::new("preview-show-here")
                 .motion(&self.motion)
                 .small()
-                .label(crate::tr!("preview.show_here"))
+                .label(tr!("preview.show_here"))
                 .on_click(cx.listener(|this, _, _, cx| this.show_here(cx))),
         )
         .into_any_element()
@@ -375,7 +369,7 @@ impl PreviewPanel {
             cx.open_url(&url);
         } else {
             use crate::overlay::OverlayExt as _;
-            window.notify_error(crate::tr!("preview.external_unavailable"), cx);
+            window.notify_error(tr!("preview.external_unavailable"), cx);
         }
     }
 
@@ -449,7 +443,7 @@ impl PreviewPanel {
                     material::toolbar_icon_button(
                         "preview-ports",
                         IconName::Globe,
-                        crate::tr!("preview.dev_servers"),
+                        tr!("preview.dev_servers"),
                         false,
                     )
                     .selected(self.dev_servers.is_some())
@@ -460,7 +454,7 @@ impl PreviewPanel {
                 material::toolbar_icon_button(
                     "preview-copy-url",
                     IconName::Copy,
-                    crate::tr!("preview.copy_url"),
+                    tr!("preview.copy_url"),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.copy_url(cx))),
@@ -469,7 +463,7 @@ impl PreviewPanel {
                 material::toolbar_icon_button(
                     "preview-open-external",
                     IconName::ExternalLink,
-                    crate::tr!("preview.open_external"),
+                    tr!("preview.open_external"),
                     false,
                 )
                 .on_click(
@@ -485,9 +479,9 @@ impl PreviewPanel {
                         IconName::Maximize
                     },
                     if expanded {
-                        crate::tr!("diff.restore_width")
+                        tr!("diff.restore_width")
                     } else {
-                        crate::tr!("diff.expand_width")
+                        tr!("diff.expand_width")
                     },
                     false,
                 )
@@ -503,7 +497,7 @@ impl PreviewPanel {
                 material::toolbar_icon_button(
                     "preview-close",
                     IconName::Close,
-                    crate::tr!("preview.close"),
+                    tr!("preview.close"),
                     false,
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
@@ -517,7 +511,7 @@ impl PreviewPanel {
         material::toolbar_icon_button(
             "preview-overflow",
             IconName::Ellipsis,
-            crate::tr!("mobile.more_actions"),
+            tr!("mobile.more_actions"),
             true,
         )
         .dropdown_menu(move |menu, _, cx| {
@@ -534,15 +528,12 @@ impl PreviewPanel {
                 });
             })
             .detach();
-            menu.menu(crate::tr_s!("preview.close_compact"), PreviewAction::Close)
-                .menu(crate::tr_s!("preview.copy_url"), PreviewAction::CopyUrl)
-                .menu(
-                    crate::tr_s!("preview.open_external"),
-                    PreviewAction::OpenExternal,
-                )
+            menu.menu(tr_s!("preview.close_compact"), PreviewAction::Close)
+                .menu(tr_s!("preview.copy_url"), PreviewAction::CopyUrl)
+                .menu(tr_s!("preview.open_external"), PreviewAction::OpenExternal)
                 .when(offer_ports, |menu| {
                     menu.menu_with_check(
-                        crate::tr_s!("preview.dev_servers"),
+                        tr_s!("preview.dev_servers"),
                         shows_dev_servers,
                         PreviewAction::DevServers,
                     )
@@ -584,9 +575,12 @@ impl PreviewPanel {
                     .into_iter()
                     .flatten(),
             )
-            .child(div().flex_1().min_w_0().child(
-                Input::new(&self.url_input).placeholder(crate::tr!("preview.url_placeholder")),
-            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(&self.url_input).placeholder(tr!("preview.url_placeholder"))),
+            )
             .child({
                 let swap = self
                     .motion
@@ -641,7 +635,7 @@ impl Render for PreviewPanel {
         if !self.store.read(cx).preview_browser_settings().enabled {
             return v_flex().size_full().child(material::empty_state(
                 crate::icon::Icon::new(IconName::EyeOff),
-                crate::tr!("browser.disabled_panel"),
+                tr!("browser.disabled_panel"),
                 "",
                 cx,
             ));
@@ -673,7 +667,7 @@ impl Render for PreviewPanel {
                 1 => self.render_elsewhere(cx),
                 _ => material::empty_state(
                     crate::icon::Icon::new(IconName::Globe),
-                    crate::tr!("preview.starting"),
+                    tr!("preview.starting"),
                     "",
                     cx,
                 )

@@ -1,5 +1,4 @@
 use super::*;
-use crate::dsl::StyledUiExt as _;
 
 impl PluginsSettingsPanel {
     pub(super) fn marketplaces(
@@ -50,16 +49,16 @@ impl PluginsSettingsPanel {
                         div()
                             .text_secondary(self.touch, cx)
                             .text_color(success)
-                            .child(crate::widgets::fade_text(crate::tr!("providers.plugins.added")))
+                            .child(fade_text(tr!("providers.plugins.added")))
                             .into_any_element()
                     } else if can_add {
                         let (profile_id, source) = (account.id.clone(), marketplace.source.clone());
                         let store = self.store.clone();
-                        Button::new(crate::ss!("{id}-add"))
+                        Button::new(ss!("{id}-add"))
                             .outline()
                             .small()
                             .disabled(account.busy())
-                            .label(crate::tr!("providers.plugins.add"))
+                            .label(tr!("providers.plugins.add"))
                             .on_click(move |_, _, cx| {
                                 let (profile_id, source) = (profile_id.clone(), source.clone());
                                 store.update(cx, |store, _| {
@@ -79,7 +78,7 @@ impl PluginsSettingsPanel {
                                     .gap_2()
                                     .items_center()
                                     .child(material::status_dot(account.color))
-                                    .child(crate::widgets::fade_flex(account.name.clone()))
+                                    .child(fade_flex(account.name.clone()))
                                     .child(content),
                             )
                             .into_any_element()
@@ -98,7 +97,7 @@ impl PluginsSettingsPanel {
                     })
                     .map(|account| {
                         (
-                            crate::tr_s!("providers.plugins.menu.remove_marketplace", name = account.name),
+                            tr_s!("providers.plugins.menu.remove_marketplace", name = account.name),
                             RemoveMarketplace {
                                 profile_id: account.id.clone(),
                                 name: marketplace.name.clone(),
@@ -113,7 +112,7 @@ impl PluginsSettingsPanel {
                         .w(px(MENU_WIDTH))
                         .flex_none()
                         .child(
-                            Button::new(crate::ss!("plugin-marketplace-menu-{}", marketplace.name))
+                            Button::new(ss!("plugin-marketplace-menu-{}", marketplace.name))
                                 .ghost_xs()
                                 .icon(IconName::Ellipsis)
                                 .dropdown_menu(move |mut menu, _, _| {
@@ -133,7 +132,7 @@ impl PluginsSettingsPanel {
                             .flex_wrap()
                             .items_center()
                             .gap_2()
-                            .child(crate::typography::body(crate::widgets::fade_text(marketplace.name.clone()), self.touch, cx))
+                            .child(crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx))
                             .child(material::semantic_chip(
                                 source_kind_label(marketplace.kind),
                                 cx.theme().muted,
@@ -176,7 +175,7 @@ impl PluginsSettingsPanel {
                         Button::new_dbg("plugin-marketplace-add")
                             .ghost_sm()
                             .icon(IconName::Plus)
-                            .label(crate::tr!("providers.plugins.add_marketplace"))
+                            .label(tr!("providers.plugins.add_marketplace"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.open_add_source(
                                     AddedSource::Marketplace,
@@ -191,20 +190,20 @@ impl PluginsSettingsPanel {
             );
         }
         let body = if listing {
-            note_card(crate::tr_s!("providers.plugins.listing"), cx)
+            note_card(tr_s!("providers.plugins.listing"), cx)
         } else if names_empty
             && columns
                 .iter()
                 .any(|account| account.user.as_ref().is_some_and(stopped))
         {
-            note_card(crate::tr_s!("providers.plugins.stopped"), cx)
+            note_card(tr_s!("providers.plugins.stopped"), cx)
         } else if rows.is_empty() {
-            note_card(crate::tr_s!("providers.plugins.no_marketplaces"), cx)
+            note_card(tr_s!("providers.plugins.no_marketplaces"), cx)
         } else {
             material::grouped(rows, cx).into_any_element()
         };
         self.section(
-            crate::tr_s!("providers.plugins.marketplaces"),
+            tr_s!("providers.plugins.marketplaces"),
             None,
             columns,
             compact,
@@ -260,7 +259,7 @@ impl PluginsSettingsPanel {
                         .is_some_and(|text| text.to_lowercase().contains(&query))
             })
             .collect();
-        let chips = std::iter::once((None, crate::tr_s!("providers.plugins.all"), total))
+        let chips = std::iter::once((None, tr_s!("providers.plugins.all"), total))
             .chain(
                 marketplaces
                     .into_iter()
@@ -287,11 +286,11 @@ impl PluginsSettingsPanel {
         let body = if matches.is_empty() {
             note_card(
                 if listing && total == 0 {
-                    crate::tr!("providers.plugins.listing")
+                    tr!("providers.plugins.listing")
                 } else if total == 0 {
-                    crate::tr!("providers.plugins.no_available")
+                    tr!("providers.plugins.no_available")
                 } else {
-                    crate::tr!("providers.plugins.no_matches")
+                    tr!("providers.plugins.no_matches")
                 }
                 .into_owned(),
                 cx,
@@ -308,10 +307,10 @@ impl PluginsSettingsPanel {
             .gap_3()
             .child(self.back_bar(kind.display_name().to_string(), compact, cx))
             .child(crate::typography::title(
-                crate::tr!("providers.plugins.browse_title", name = kind.display_name()),
+                tr!("providers.plugins.browse_title", name = kind.display_name()),
                 cx,
             ))
-            .child(Input::new(&self.search).placeholder(crate::tr!("providers.plugins.search")))
+            .child(Input::new(&self.search).placeholder(tr!("providers.plugins.search")))
             .child(TabBar::new("plugins-filters").segmented().items(chips))
             .child(body)
             .into_any_element()
@@ -352,13 +351,13 @@ impl PluginsSettingsPanel {
                 .debug_selector(move || trigger_id.clone())
                 .outline()
                 .small()
-                .label(crate::tr!("providers.plugins.install_more"))
+                .label(tr!("providers.plugins.install_more"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.begin_install(entry_id.clone(), &accounts_for, cx)
                 }));
             let panel = cx.entity();
             let accounts = accounts.to_vec();
-            let popover = Popover::new(crate::ss!("plugin-install-{}", entry.id))
+            let popover = Popover::new(ss!("plugin-install-{}", entry.id))
                 .open(open)
                 .anchor(gpui::Anchor::TopRight)
                 .on_open_change({
@@ -374,10 +373,7 @@ impl PluginsSettingsPanel {
                 })
                 .trigger(trigger);
             let popover = if self.touch {
-                popover.bottom_sheet(crate::tr!(
-                    "providers.plugins.install_title",
-                    name = entry.name
-                ))
+                popover.bottom_sheet(tr!("providers.plugins.install_title", name = entry.name))
             } else {
                 popover
             };
@@ -399,7 +395,7 @@ impl PluginsSettingsPanel {
         });
         let badges = installed_in.iter().map(|account| {
             material::semantic_chip(
-                crate::tr!("providers.plugins.installed_in", name = account.name),
+                tr!("providers.plugins.installed_in", name = account.name),
                 cx.theme().success.opacity(0.12),
                 cx.theme().success,
                 cx,
@@ -428,7 +424,7 @@ impl PluginsSettingsPanel {
                                 div()
                                     .text_body(self.touch, cx)
                                     .font_medium()
-                                    .child(crate::widgets::fade_text(entry.name.clone())),
+                                    .child(fade_text(entry.name.clone())),
                             )
                             .child(source_chip(entry, cx))
                             .children(badges)
@@ -445,7 +441,7 @@ impl PluginsSettingsPanel {
                             div()
                                 .text_secondary(self.touch, cx)
                                 .text_color(cx.theme().warning)
-                                .child(crate::tr!("providers.plugins.command_source")),
+                                .child(tr!("providers.plugins.command_source")),
                         )
                     }),
             )

@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::{
     borrow::BorrowMut,
     cell::{Cell, RefCell},
@@ -7,10 +8,7 @@ use std::{
 };
 
 use super::{Clock, Curve, Shown, wrap_prepaint};
-use gpui::{
-    AnyElement, App, Bounds, ElementId, IntoElement, ParentElement, Pixels, Point, SharedString,
-    Window, px,
-};
+use gpui::{Bounds, Point};
 
 #[derive(Clone, Default)]
 pub(crate) struct FlipBounds(Rc<RefCell<HashMap<SharedString, Bounds<Pixels>>>>);

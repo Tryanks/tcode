@@ -21,22 +21,18 @@
 //! A press a field or a terminal claims (it stops the press propagating)
 //! does not start one: there the middle button pastes the primary selection
 //! on Linux, or is reported to the program reading the mouse.
+use crate::ui_prelude::*;
 
-use crate::dsl::DbgExt as _;
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Element, Entity, Global, GlobalElementId,
-    HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId, Modifiers, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, PlatformInput, Point,
-    RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, Stateful,
-    StatefulInteractiveElement, Styled as _, TouchPhase, Window, anchored, canvas, deferred, div,
-    point, px,
+    Bounds, DispatchPhase, Element, Global, GlobalElementId, HitboxBehavior, HitboxId,
+    InspectorElementId, LayoutId, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle,
+    ScrollSource, Stateful, TouchPhase, anchored, canvas, deferred, point,
 };
 use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions};
 use gpui_base::ScrollbarHandle;
-
-use crate::theme::ActiveTheme as _;
 
 const DEAD_ZONE: f32 = 12.;
 const SPEED_FRAME_MS: f32 = 20.;

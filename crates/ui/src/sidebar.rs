@@ -1,4 +1,4 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -9,27 +9,21 @@ use crate::device::DevicePreferences;
 use crate::material::{Bar, COMPACT_PAGE_INSET, bar, bar_height, empty_row, selectable_row};
 use crate::motion::drag_ghost;
 use crate::motion::list_rows::Glide;
-use crate::overlay::{ConfirmSpec, Notification, OverlayExt as _};
+use crate::overlay::ConfirmSpec;
+use crate::overlay::Notification;
 use crate::remote::spaces::{self, ShareTarget, SpacesObserver};
-use crate::theme::ActiveTheme as _;
-use crate::widgets::TooltipTrigger as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::widgets::scrollbar::Scrollbar;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::Tooltip;
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
-use gpui::{
-    Action, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ListAlignment, ListState, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, list,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui::Action;
+use gpui::ListAlignment;
+use gpui::ListState;
+use gpui::Role;
+use gpui::Subscription;
+use gpui::list;
+use gpui_base::StyledExt as _;
 use serde::Deserialize;
 use tcode_core::thread_sort::{
     Standing, ThreadSection, ThreadSections, merge_hosts, partition_threads, shown_timestamp,
@@ -44,7 +38,6 @@ use tcode_core::{
 
 use crate::store::{HostKey, SettledHeld, StoreChange, ThreadKey, TopicKind, WorkspaceStore};
 use crate::time::{humanize_ago, now_secs};
-use crate::typography::TextRole as _;
 use crate::window_drag_area;
 use crate::window_state::{Destination, Route, WindowState};
 
@@ -69,9 +62,9 @@ const THREADS_COLLAPSED_LIMIT: usize = 6;
 fn thread_list_toggle_label(total: usize, expanded: bool) -> Option<Cow<'static, str>> {
     (total > THREADS_COLLAPSED_LIMIT).then(|| {
         if expanded {
-            crate::tr!("sidebar.show_less")
+            tr!("sidebar.show_less")
         } else {
-            crate::tr!("sidebar.show_more")
+            tr!("sidebar.show_more")
         }
     })
 }
@@ -106,19 +99,19 @@ impl MapCell {
         let across = side(self.rect.origin.x, self.rect.size.width);
         let down = side(self.rect.origin.y, self.rect.size.height);
         match (across, down) {
-            (Some(Ordering::Less), Some(Ordering::Less)) => crate::tr!("panes.place_top_left"),
-            (Some(Ordering::Greater), Some(Ordering::Less)) => crate::tr!("panes.place_top_right"),
+            (Some(Ordering::Less), Some(Ordering::Less)) => tr!("panes.place_top_left"),
+            (Some(Ordering::Greater), Some(Ordering::Less)) => tr!("panes.place_top_right"),
             (Some(Ordering::Less), Some(Ordering::Greater)) => {
-                crate::tr!("panes.place_bottom_left")
+                tr!("panes.place_bottom_left")
             }
             (Some(Ordering::Greater), Some(Ordering::Greater)) => {
-                crate::tr!("panes.place_bottom_right")
+                tr!("panes.place_bottom_right")
             }
-            (Some(Ordering::Less), _) => crate::tr!("panes.place_left"),
-            (Some(Ordering::Greater), _) => crate::tr!("panes.place_right"),
-            (_, Some(Ordering::Less)) => crate::tr!("panes.place_top"),
-            (_, Some(Ordering::Greater)) => crate::tr!("panes.place_bottom"),
-            _ => crate::tr!("panes.place_middle"),
+            (Some(Ordering::Less), _) => tr!("panes.place_left"),
+            (Some(Ordering::Greater), _) => tr!("panes.place_right"),
+            (_, Some(Ordering::Less)) => tr!("panes.place_top"),
+            (_, Some(Ordering::Greater)) => tr!("panes.place_bottom"),
+            _ => tr!("panes.place_middle"),
         }
     }
 }
@@ -363,7 +356,7 @@ fn nested_fold(outer: f32, inner: f32) -> f32 {
 }
 
 fn sidebar_label(text: impl Into<SharedString>) -> gpui::Div {
-    crate::widgets::fade_flex(text)
+    fade_flex(text)
 }
 
 fn collapse_chevron(progress: f32, cx: &App) -> Icon {
@@ -428,26 +421,26 @@ fn keeps_going(state: &ThreadRowState) -> Option<String> {
     let (tasks, agents) = state.background;
     let mut parts = Vec::new();
     if tasks > 0 {
-        parts.push(crate::tr_s!("sidebar.keeps_background", count = tasks));
+        parts.push(tr_s!("sidebar.keeps_background", count = tasks));
     }
     if agents > 0 {
-        parts.push(crate::tr_s!("sidebar.keeps_agents", count = agents));
+        parts.push(tr_s!("sidebar.keeps_agents", count = agents));
     }
     let wakes = &state.wakes;
     parts.extend(
         wakes
             .pull_requests
             .iter()
-            .map(|key| crate::tr_s!("background.keeps_watch", number = key.number)),
+            .map(|key| tr_s!("background.keeps_watch", number = key.number)),
     );
     if let Some(at) = wakes.scheduled_at {
-        parts.push(crate::tr_s!(
+        parts.push(tr_s!(
             "sidebar.keeps_scheduled",
             time = crate::chat::model::format_local_time(at.saturating_mul(1000))
         ));
     }
     if wakes.notify > 0 {
-        parts.push(crate::tr_s!("sidebar.keeps_notify", count = wakes.notify));
+        parts.push(tr_s!("sidebar.keeps_notify", count = wakes.notify));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
@@ -583,12 +576,12 @@ pub(super) fn confirm_remove_project(
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
-            crate::tr!(
+            tr!(
                 "sidebar.remove_project_title",
                 project = project_name.clone()
             ),
-            crate::tr!("sidebar.remove_project_description", count = count),
-            crate::tr!("sidebar.remove_project_action"),
+            tr!("sidebar.remove_project_description", count = count),
+            tr!("sidebar.remove_project_action"),
             move |_, cx| {
                 store.update(cx, |store, _cx| {
                     store.delete_project(project_id.clone());
@@ -624,26 +617,26 @@ impl HostMenu {
         let mut menu = menu;
         if let Some(projects) = &self.projects {
             menu = menu
-                .label(crate::tr!("sidebar.create_thread"))
-                .menu(crate::tr!("sidebar.quick_chat"), QuickChat(host.clone()));
+                .label(tr!("sidebar.create_thread"))
+                .menu(tr!("sidebar.quick_chat"), QuickChat(host.clone()));
             for (project, name) in projects {
                 menu = menu.menu(name.clone(), StartDraftForProject(project.clone()));
             }
             menu = menu
                 .separator()
-                .menu(crate::tr!("sidebar.add_project"), AddProject(host.clone()))
-                .menu(crate::tr!("settings.title"), HostSettings(host.clone()));
+                .menu(tr!("sidebar.add_project"), AddProject(host.clone()))
+                .menu(tr!("settings.title"), HostSettings(host.clone()));
         }
         if let Some(sort) = &self.sort {
             menu = menu.menu(
-                crate::tr!("sidebar.sort", mode = sort.clone()),
+                tr!("sidebar.sort", mode = sort.clone()),
                 SortProjects(host.clone()),
             );
         }
         let menu = menu.separator().when(*host != HostKey::Local, |menu| {
-            menu.menu(crate::tr!("hosts.disconnect"), LeaveHost(host.clone()))
+            menu.menu(tr!("hosts.disconnect"), LeaveHost(host.clone()))
         });
-        menu.menu(crate::tr!("sidebar.manage_hosts"), ManageHosts)
+        menu.menu(tr!("sidebar.manage_hosts"), ManageHosts)
     }
 }
 
@@ -1131,7 +1124,7 @@ impl SessionsSidebar {
                     h_flex(),
                     "sidebar-settings",
                     Role::Button,
-                    crate::tr!("settings.title"),
+                    tr!("settings.title"),
                     cx,
                 ),
                 false,
@@ -1147,7 +1140,7 @@ impl SessionsSidebar {
                     .update(cx, |state, cx| state.open_settings(cx));
             }))
             .child(crate::muted_icon(IconName::Settings, cx))
-            .child(crate::widgets::fade_text(crate::tr!("settings.title"))),
+            .child(fade_text(tr!("settings.title"))),
         )
     }
 }
@@ -1168,9 +1161,7 @@ pub(crate) fn confirm_delete(
     let count = store.update(cx, |store, cx| store.fetch_deletion_count(&session_id, cx));
     window.spawn_then(cx, count, |count, window, cx| match count {
         Ok(count) => open_delete_confirmation(store, session_id, title, ok_text, count, window, cx),
-        Err(error) => {
-            window.notify_error(crate::tr!("settings.archived_failed", error = error), cx)
-        }
+        Err(error) => window.notify_error(tr!("settings.archived_failed", error = error), cx),
     });
 }
 
@@ -1184,14 +1175,14 @@ fn open_delete_confirmation(
     cx: &mut gpui::App,
 ) {
     let description = if count > 1 {
-        crate::tr!("sidebar.delete_tree_description", count = count)
+        tr!("sidebar.delete_tree_description", count = count)
     } else {
-        crate::tr!("sidebar.delete_description")
+        tr!("sidebar.delete_description")
     };
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
-            crate::tr!("sidebar.delete_title", title = title),
+            tr!("sidebar.delete_title", title = title),
             description,
             ok_text,
             move |window, cx| {
@@ -1226,9 +1217,9 @@ pub(crate) fn proceed_delete(
     window.confirm_dialog(
         cx,
         ConfirmSpec::new(
-            crate::tr!("sidebar.worktree_cleanup_title"),
-            crate::tr!("sidebar.worktree_cleanup_description", path = path),
-            crate::tr!("sidebar.worktree_cleanup_remove"),
+            tr!("sidebar.worktree_cleanup_title"),
+            tr!("sidebar.worktree_cleanup_description", path = path),
+            tr!("sidebar.worktree_cleanup_remove"),
             move |_, cx| {
                 store.update(cx, |store, _| {
                     store.delete_session(session_id.clone(), true)
@@ -1237,7 +1228,7 @@ pub(crate) fn proceed_delete(
             },
         )
         .danger()
-        .cancel_text(crate::tr!("sidebar.worktree_cleanup_keep"))
+        .cancel_text(tr!("sidebar.worktree_cleanup_keep"))
         .on_cancel(move |_, cx| {
             store_keep.update(cx, |store, _| store.delete_session(keep.clone(), false));
             true

@@ -1,4 +1,5 @@
-use gpui::{App, AppContext as _, Entity, Task};
+use crate::ui_prelude::*;
+use gpui::Task;
 use std::collections::HashMap;
 use tcode_core::{session::Timeline, ui::ConversationDestination};
 use tcode_protocol::{GitStatusStatus, SessionPlan, SessionStatus};

@@ -1,13 +1,9 @@
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Role;
 use tcode_core::settlement::AgentExecution;
 use tcode_protocol::BackgroundTaskStatus;
 
@@ -17,8 +13,6 @@ use crate::chat::ChatView;
 use crate::chat::background::{Background, Place};
 use crate::material::CARD_INSET;
 use crate::scroll::{LeftRows, VirtualList, row_key};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 fn agents(rail: &RailView, cx: &App) -> Option<Agents> {
     let lead = rail.session_id.as_deref()?;
@@ -39,8 +33,8 @@ pub(super) fn summary(rail: &RailView, cx: &App) -> Option<SharedString> {
         agents
             .summary()
             .unwrap_or_else(|| match agents.count() {
-                1 => crate::tr_s!("agents.pill_one"),
-                count => crate::tr_s!("agents.pill", count = count),
+                1 => tr_s!("agents.pill_one"),
+                count => tr_s!("agents.pill", count = count),
             })
             .into(),
     )
@@ -135,7 +129,7 @@ fn row(
     cx: &mut App,
 ) -> AnyElement {
     let title = if line.title.trim().is_empty() {
-        crate::tr_s!("agents.untitled")
+        tr_s!("agents.untitled")
     } else {
         line.title.clone()
     };
@@ -147,15 +141,13 @@ fn row(
     let elapsed = match (line.running_since, &line.elapsed) {
         (Some(since), _) => Some(
             crate::widgets::clock::Clock::since(
-                crate::ss!("rail-agent-elapsed-{}", line.key),
+                ss!("rail-agent-elapsed-{}", line.key),
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
             .into_any_element(),
         ),
-        (None, Some(elapsed)) => {
-            Some(crate::widgets::fade_text(elapsed.clone()).into_any_element())
-        }
+        (None, Some(elapsed)) => Some(fade_text(elapsed.clone()).into_any_element()),
         (None, None) => None,
     };
     let title_line = h_flex()
@@ -163,7 +155,7 @@ fn row(
         .gap_2()
         .items_center()
         .text_body(false, cx)
-        .child(crate::widgets::fade_flex(title))
+        .child(fade_flex(title))
         .children(elapsed.map(|elapsed| {
             div()
                 .flex_none()
@@ -189,45 +181,39 @@ fn row(
         .collect();
     let about =
         (line.state.is_some() || !facts.is_empty()).then(|| (line.state, facts.join(" · ")));
-    let about = crate::motion::shown(
-        crate::ss!("rail-agent-about-{}", line.key),
-        about,
-        window,
-        cx,
-    )
-    .map(|shown| {
-        let (state, facts) = shown.value.clone();
-        let muted = cx.theme().muted_foreground;
-        let word = state.map(|state| {
-            crate::motion::cross_fade_part(
-                crate::ss!("rail-agent-state-{}", line.key),
-                state,
-                window,
-                cx,
-                |state: &AgentState, _, cx| {
-                    div()
-                        .whitespace_nowrap()
-                        .text_color(state.color(cx))
-                        .child(crate::widgets::fade_text(state.label()))
-                        .into_any_element()
-                },
+    let about = crate::motion::shown(ss!("rail-agent-about-{}", line.key), about, window, cx).map(
+        |shown| {
+            let (state, facts) = shown.value.clone();
+            let muted = cx.theme().muted_foreground;
+            let word = state.map(|state| {
+                crate::motion::cross_fade_part(
+                    ss!("rail-agent-state-{}", line.key),
+                    state,
+                    window,
+                    cx,
+                    |state: &AgentState, _, cx| {
+                        div()
+                            .whitespace_nowrap()
+                            .text_color(state.color(cx))
+                            .child(fade_text(state.label()))
+                            .into_any_element()
+                    },
+                )
+            });
+            let separator = word.is_some() && !facts.is_empty();
+            shown.fold(
+                h_flex()
+                    .full_min()
+                    .gap_1()
+                    .text_secondary(false, cx)
+                    .text_color(muted)
+                    .children(word.map(|word| div().flex_none().child(word)))
+                    .when(separator, |line| line.child(div().flex_none().child("·")))
+                    .when(!facts.is_empty(), |line| line.child(fade_flex(facts)))
+                    .into_any_element(),
             )
-        });
-        let separator = word.is_some() && !facts.is_empty();
-        shown.fold(
-            h_flex()
-                .full_min()
-                .gap_1()
-                .text_secondary(false, cx)
-                .text_color(muted)
-                .children(word.map(|word| div().flex_none().child(word)))
-                .when(separator, |line| line.child(div().flex_none().child("·")))
-                .when(!facts.is_empty(), |line| {
-                    line.child(crate::widgets::fade_flex(facts))
-                })
-                .into_any_element(),
-        )
-    });
+        },
+    );
     let activity = crate::agents_panel::activity_line(
         "rail-agent",
         &line.key,
@@ -237,7 +223,7 @@ fn row(
     );
     let failed = line.execution == Some(AgentExecution::Failed);
     let result = crate::motion::fold_opt(
-        crate::ss!("rail-agent-result-{}", line.key),
+        ss!("rail-agent-result-{}", line.key),
         line.preview.clone(),
         window,
         cx,
@@ -253,13 +239,13 @@ fn row(
                 } else {
                     cx.theme().muted_foreground
                 })
-                .child(crate::widgets::fade_text(preview.clone()))
+                .child(fade_text(preview.clone()))
         },
     );
-    let origin = crate::ss!("rail-agent-{}", line.key);
+    let origin = ss!("rail-agent-{}", line.key);
     let row = crate::material::accessible_clickable(
         v_flex(),
-        crate::ss!("rail-agent-{}", line.key),
+        ss!("rail-agent-{}", line.key),
         Role::Button,
         label,
         cx,

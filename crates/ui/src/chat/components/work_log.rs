@@ -1,16 +1,10 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use crate::material::{Bar, TOUCH_TARGET, bar_height};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
 use agent::TurnStatus;
-use gpui::{
-    AnyElement, App, ClickEvent, Div, InteractiveElement as _, IntoElement as _,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClickEvent, Div, Role};
 use tcode_core::session::{TimelineEntry, TurnMeta};
 
 use super::super::timeline::rows::RowPart;
@@ -84,15 +78,15 @@ pub(crate) fn work_log(
     .on_click(on_toggle)
     .child(fill)
     .child(
-        crate::widgets::Chevron::new(crate::ss!("worklog-chevron-{index}-{segment_id}"), expanded)
+        crate::widgets::Chevron::new(ss!("worklog-chevron-{index}-{segment_id}"), expanded)
             .owned(&motion)
             .text_color(muted),
     )
     .child(capsule_label.clone())
     .child(settled_state(
         &motion,
-        crate::ss!("worklog-state-{index}-{segment_id}"),
-        crate::ss!("worklog-running-{index}-{segment_id}"),
+        ss!("worklog-state-{index}-{segment_id}"),
+        ss!("worklog-running-{index}-{segment_id}"),
         running,
         outcome,
         capsule_label,
@@ -140,8 +134,8 @@ fn settled_state(
             }
             let failure = match outcome {
                 TurnStatus::Completed => None,
-                TurnStatus::Failed => Some(crate::tr!("chat.work_log_failed")),
-                TurnStatus::Interrupted => Some(crate::tr!("chat.work_log_interrupted")),
+                TurnStatus::Failed => Some(tr!("chat.work_log_failed")),
+                TurnStatus::Interrupted => Some(tr!("chat.work_log_interrupted")),
             };
             let theme = cx.theme();
             let typography = &theme.tokens.typography;

@@ -1,21 +1,10 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, ClickEvent, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement, Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _,
-    StyleRefinement, Styled, WeakFocusHandle, Window, div, prelude::FluentBuilder as _, px,
-};
+use gpui::{ClickEvent, FocusHandle, RenderOnce, StyleRefinement, WeakFocusHandle};
 use gpui_base::motion::PresenceSample;
 
-use crate::{
-    icon::IconName,
-    motion::{self, PresencePhase},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{Button, ButtonVariant, ButtonVariants as _},
-};
+use crate::{motion, motion::PresencePhase, widgets::Button, widgets::ButtonVariant};
 use gpui_base::StyledExt as _;
 
 use super::OverlayExt as _;
@@ -603,7 +592,7 @@ impl AlertDialog {
                 .button_props
                 .cancel_text
                 .clone()
-                .unwrap_or_else(|| crate::tr!("settings.cancel").into());
+                .unwrap_or_else(|| tr!("settings.cancel").into());
             Button::new("alert-cancel")
                 .label(label)
                 .on_click(move |event, window, cx| {
@@ -617,7 +606,7 @@ impl AlertDialog {
             .button_props
             .ok_text
             .clone()
-            .unwrap_or_else(|| crate::tr!("dialog.ok").into());
+            .unwrap_or_else(|| tr!("dialog.ok").into());
         let ok = Button::new("alert-ok")
             .label(ok_label)
             .with_variant(self.button_props.ok_variant)

@@ -1,5 +1,4 @@
 use super::*;
-use crate::dsl::ParentUiExt as _;
 
 impl SettingsPage {
     pub(super) fn render_archived(
@@ -31,14 +30,14 @@ impl SettingsPage {
                     slot => v_flex()
                         .gap(crate::material::section_gap(cx))
                         .child(crate::material::group_caption(
-                            crate::tr!("settings.archived_section"),
+                            tr!("settings.archived_section"),
                             cx,
                         ))
                         .child(if slot == "loading" {
-                            crate::material::empty_row(crate::tr!("settings.archived_loading"), cx)
+                            crate::material::empty_row(tr!("settings.archived_loading"), cx)
                         } else if slot == "failed" {
                             crate::material::empty_row(
-                                crate::tr!(
+                                tr!(
                                     "settings.archived_failed",
                                     error = failure.clone().unwrap_or_default()
                                 ),
@@ -47,7 +46,7 @@ impl SettingsPage {
                         } else {
                             crate::material::empty_state(
                                 Icon::new(Section::Archived.icon()),
-                                crate::tr!("settings.archived_empty"),
+                                tr!("settings.archived_empty"),
                                 String::new(),
                                 cx,
                             )
@@ -91,7 +90,7 @@ impl SettingsPage {
                     .items_center()
                     .gap_2()
                     .child(crate::typography::secondary(
-                        crate::widgets::fade_text(crate::tr!(
+                        fade_text(tr!(
                             "settings.archived_range",
                             from = start + 1,
                             to = end,
@@ -104,7 +103,7 @@ impl SettingsPage {
                     .child(
                         Button::new("archived-prev")
                             .outline_sm()
-                            .label(crate::tr!("settings.archived_prev"))
+                            .label(tr!("settings.archived_prev"))
                             .disabled(page == 0)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.archived_page = this.archived_page.saturating_sub(1);
@@ -114,7 +113,7 @@ impl SettingsPage {
                     .child(
                         Button::new("archived-next")
                             .outline_sm()
-                            .label(crate::tr!("settings.archived_next"))
+                            .label(tr!("settings.archived_next"))
                             .disabled(end >= total)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.archived_page += 1;
@@ -126,7 +125,7 @@ impl SettingsPage {
                             Button::new("archived-delete-all")
                                 .danger()
                                 .small()
-                                .label(crate::tr!("settings.archived_delete_all"))
+                                .label(tr!("settings.archived_delete_all"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.confirm_delete_all_archived(window, cx);
                                 })),
@@ -134,7 +133,7 @@ impl SettingsPage {
                     }),
             )
             .child(div().pt(gap).child(crate::material::group_caption(
-                crate::tr!("settings.archived_section"),
+                tr!("settings.archived_section"),
                 cx,
             )));
         let mut projects: Vec<(SharedString, (SharedString, Vec<SessionMeta>))> = Vec::new();
@@ -158,7 +157,7 @@ impl SettingsPage {
                     .iter()
                     .map(|meta| (SharedString::from(meta.id.clone()), meta.clone()));
                 let rows = crate::motion::keyed(
-                    crate::ss!("archived-rows-{project_id}"),
+                    ss!("archived-rows-{project_id}"),
                     rows,
                     window,
                     cx,
@@ -182,14 +181,14 @@ impl SettingsPage {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let created = crate::tr!(
+        let created = tr!(
             "settings.archived_created",
             when = humanize_ago(now.saturating_sub(meta.created_at))
         );
         let desc = match meta.archived_at {
             Some(archived_at) => format!(
                 "{} · {created}",
-                crate::tr!(
+                tr!(
                     "settings.archived_at",
                     when = humanize_ago(now.saturating_sub(archived_at))
                 ),
@@ -214,10 +213,10 @@ impl SettingsPage {
                 .gap_2()
                 .when(!self.store.read(cx).view_only(), |row| {
                     row.child(
-                        Button::new(crate::ss!("unarchive-{}", meta.id))
+                        Button::new(ss!("unarchive-{}", meta.id))
                             .outline()
                             .small()
-                            .label(crate::tr!("settings.unarchive"))
+                            .label(tr!("settings.unarchive"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let id = id_unarchive.clone();
                                 this.store.update(cx, |store, _cx| {
@@ -228,10 +227,10 @@ impl SettingsPage {
                 })
                 .when(full, |row| {
                     row.child(
-                        Button::new(crate::ss!("delete-perm-{}", meta.id))
+                        Button::new(ss!("delete-perm-{}", meta.id))
                             .danger()
                             .small()
-                            .label(crate::tr!("settings.delete_permanently"))
+                            .label(tr!("settings.delete_permanently"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm_delete_archived(&id_delete, &title, window, cx);
                             })),
@@ -253,7 +252,7 @@ impl SettingsPage {
             self.store.clone(),
             session_id.to_string(),
             title.to_string(),
-            crate::tr!("settings.delete_permanently").into(),
+            tr!("settings.delete_permanently").into(),
             window,
             cx,
         );
@@ -265,20 +264,20 @@ impl SettingsPage {
         };
         let (title, description) = if deletion.unarchived == 0 {
             (
-                crate::tr!(
+                tr!(
                     "settings.archived_delete_all_title",
                     count = deletion.archived
                 ),
-                crate::tr!("settings.archived_delete_all_description"),
+                tr!("settings.archived_delete_all_description"),
             )
         } else {
             (
-                crate::tr!(
+                tr!(
                     "settings.archived_delete_all_tree_title",
                     count = deletion.archived,
                     unarchived = deletion.unarchived
                 ),
-                crate::tr!(
+                tr!(
                     "settings.archived_delete_all_tree_description",
                     total = deletion.archived + deletion.unarchived
                 ),
@@ -290,7 +289,7 @@ impl SettingsPage {
             ConfirmSpec::new(
                 title,
                 description,
-                crate::tr!("settings.delete_permanently"),
+                tr!("settings.delete_permanently"),
                 move |_, cx| {
                     store.update(cx, |store, _| store.delete_archived(deletion.clone()));
                     true

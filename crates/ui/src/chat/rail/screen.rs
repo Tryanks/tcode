@@ -1,24 +1,15 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, App, Context, IntoElement as _, ObjectFit, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ObjectFit, Role, StyledImage as _, img};
 use tcode_core::session::TimelineEntry;
 
 use super::RailView;
 use crate::chat::tools::{Call, desktop};
-use crate::icon::IconName;
 use crate::material::{CARD_INSET, CHAT_RAIL_WIDEST};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::Button;
 
 const MIN_PICTURE: f32 = 80.;
 const ASPECT: f32 = 10. / 16.;
@@ -174,7 +165,7 @@ pub(super) fn body(
             let source = preview(shot);
             let arrived = crate::motion::image_arrival(
                 crate::motion::Clock::from(&rail.motion),
-                crate::ss!("rail-screen-{}-{}", shot.entry_id, shot.index),
+                ss!("rail-screen-{}-{}", shot.entry_id, shot.index),
                 &source,
                 STEP,
                 window,
@@ -207,19 +198,14 @@ pub(super) fn body(
                         .fg(cx)
                         .children(shot.label().map(crate::widgets::fade_text)),
                 )
-                .children(ago.map(|ago| {
-                    div()
-                        .flex_none()
-                        .text_color(muted)
-                        .child(crate::widgets::fade_text(ago))
-                }))
+                .children(ago.map(|ago| div().flex_none().text_color(muted).child(fade_text(ago))))
                 .into_any_element()
         },
     );
 
     let name: SharedString = current
         .label()
-        .unwrap_or_else(|| crate::tr_s!("chat.rail_screen"))
+        .unwrap_or_else(|| tr_s!("chat.rail_screen"))
         .into();
     let open = {
         let session_id = session_id.clone();
@@ -253,7 +239,7 @@ pub(super) fn body(
             .child(picture),
         "rail-screen-picture",
         Role::Button,
-        crate::tr!("chat.screen_open", name = name),
+        tr!("chat.screen_open", name = name),
         cx,
     )
     .dbg("rail-screen-picture")
@@ -278,7 +264,7 @@ pub(super) fn body(
                     div()
                         .text_secondary(false, cx)
                         .text_color(muted)
-                        .child(crate::widgets::fade_text(crate::tr!(
+                        .child(fade_text(tr!(
                             "chat.screen_position",
                             index = position + 1,
                             total = total
@@ -298,7 +284,7 @@ pub(super) fn body(
                             .ghost_xs()
                             .icon(IconName::ChevronLeft)
                             .disabled(position == 0)
-                            .tooltip(crate::tr!("chat.screen_earlier"))
+                            .tooltip(tr!("chat.screen_earlier"))
                             .on_click(cx.listener(|rail, _, _, cx| {
                                 rail.screen.step(-1);
                                 cx.notify();
@@ -311,7 +297,7 @@ pub(super) fn body(
                             .ghost_xs()
                             .icon(IconName::ChevronRight)
                             .disabled(position + 1 >= total)
-                            .tooltip(crate::tr!("chat.screen_later"))
+                            .tooltip(tr!("chat.screen_later"))
                             .on_click(cx.listener(|rail, _, _, cx| {
                                 rail.screen.step(1);
                                 cx.notify();

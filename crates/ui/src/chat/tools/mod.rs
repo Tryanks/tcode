@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 pub(in crate::chat) mod desktop;
 pub(in crate::chat) mod diff;
 pub(in crate::chat) mod generic;
@@ -18,24 +19,15 @@ pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
 
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
 
 use agent::{Attachment, ItemContent, ItemStatus, ToolFamily, ToolName};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px,
-};
-use gpui_base::{h_flex, v_flex};
 use serde::Deserialize;
 use serde_json::Value;
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use super::timeline::TimelineView;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 pub(in crate::chat) use window::{ClickHandler, Header};
 
@@ -298,15 +290,15 @@ pub(in crate::chat) fn copy_items(entry: &TimelineEntry) -> Vec<(String, String)
 
 pub(in crate::chat) fn counted(key: &str, count: usize) -> String {
     if count == 1 {
-        crate::tr_s!(&format!("{key}_one"))
+        tr_s!(&format!("{key}_one"))
     } else {
-        crate::tr_s!(key, count = count)
+        tr_s!(key, count = count)
     }
 }
 
 pub(in crate::chat) fn copy(items: &mut Vec<(String, String)>, key: &str, text: &str) {
     if !text.trim().is_empty() {
-        items.push((crate::tr_s!(key), text.to_owned()));
+        items.push((tr_s!(key), text.to_owned()));
     }
 }
 
@@ -519,7 +511,7 @@ pub(in crate::chat) fn bounded_text(
         h_flex()
             .child(div().debug_selector(move || selector.clone()).child(
                 super::components::changed_files::quiet_control(
-                    crate::ss!("{key}-more"),
+                    ss!("{key}-more"),
                     label.into(),
                     on_click,
                     ctx.app(),
@@ -529,7 +521,7 @@ pub(in crate::chat) fn bounded_text(
     };
     if let Shown::Open(shown) = &*shown {
         let shown = shown.clone();
-        let less = control(crate::tr_s!("tools.show_less"), ctx);
+        let less = control(tr_s!("tools.show_less"), ctx);
         return tagged(
             v_flex()
                 .w_full()
@@ -549,7 +541,7 @@ pub(in crate::chat) fn bounded_text(
     let Shown::Folded { head, hidden, tail } = &*shown else {
         unreachable!("a text is shown whole, open or folded")
     };
-    let more = control(crate::tr_s!("tools.more_lines", count = hidden), ctx);
+    let more = control(tr_s!("tools.more_lines", count = hidden), ctx);
     let cx = ctx.app();
     tagged(
         v_flex()
@@ -660,13 +652,12 @@ pub(in crate::chat) fn text_section(
     ctx: &mut ToolCtx<'_, '_>,
 ) -> AnyElement {
     let label = if failed {
-        crate::tr!("tools.error")
+        tr!("tools.error")
     } else {
-        crate::tr!("tools.output")
+        tr!("tools.output")
     };
     let body = if text.trim().is_empty() {
-        crate::typography::secondary(crate::tr!("tools.no_output"), false, ctx.app())
-            .into_any_element()
+        crate::typography::secondary(tr!("tools.no_output"), false, ctx.app()).into_any_element()
     } else {
         bounded_text(entry, "output", text, true, limit, ctx)
     };
@@ -722,7 +713,7 @@ fn elided_control(
     let motion = motion.clone();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            let control_id = crate::ss!("load-output-{id}");
+            let control_id = ss!("load-output-{id}");
             let mut on_load = on_load;
             motion.cross_fade(
                 format!("load-output-state-{id}"),
@@ -743,7 +734,7 @@ fn elided_control(
                         div().debug_selector(move || selector.clone()).child(
                             super::components::changed_files::quiet_control(
                                 control_id.clone(),
-                                crate::tr!("chat.load_full_output").into(),
+                                tr!("chat.load_full_output").into(),
                                 on_load.unwrap_or_else(|| Box::new(|_, _, _| {})),
                                 cx,
                             ),
@@ -751,17 +742,17 @@ fn elided_control(
                     };
                     let (text, offer) = match state {
                         Elision::Preview(size) => (
-                            crate::tr_s!(
+                            tr_s!(
                                 "chat.output_elided",
                                 size = crate::thread_export::format_size(*size as u64)
                             ),
                             true,
                         ),
                         Elision::Loading => {
-                            return note(crate::tr_s!("chat.full_output_loading"));
+                            return note(tr_s!("chat.full_output_loading"));
                         }
                         Elision::Failed(error) => {
-                            (crate::tr_s!("chat.full_output_failed", error = error), true)
+                            (tr_s!("chat.full_output_failed", error = error), true)
                         }
                     };
                     h_flex()
@@ -800,7 +791,7 @@ pub(in crate::chat) fn thumbnails_titled(
             (tile.key(), tile)
         })
         .collect();
-    let id = crate::ss!("call-tiles-{}", call.id());
+    let id = ss!("call-tiles-{}", call.id());
     Some(super::components::images::sampled_tile_row(
         ctx.chat.workspace_store.read(ctx.cx).image_host(),
         id,
@@ -850,9 +841,9 @@ pub(in crate::chat) fn code_section(
     let on_click = ctx.toggle(call.entry, key.clone());
     let lines = code.lines().count().max(1);
     let label = if open {
-        crate::tr!("tools.hide_code")
+        tr!("tools.hide_code")
     } else {
-        crate::tr!("tools.code_lines", count = lines)
+        tr!("tools.code_lines", count = lines)
     };
     let block = open.then(|| code_block(key.clone(), code, language, ctx));
     toggle_section(key, label.into_owned(), block, on_click, ctx.app())
@@ -896,9 +887,9 @@ pub(in crate::chat) fn raw_section(
     let open = ctx.is_open(&key);
     let on_click = ctx.toggle(entry, key.clone());
     let label = if open {
-        crate::tr!("tools.hide_raw")
+        tr!("tools.hide_raw")
     } else {
-        crate::tr!("tools.show_raw")
+        tr!("tools.show_raw")
     };
     let raw = open.then(|| bounded_text(entry, "output", text, true, Bound::HEAD, ctx));
     toggle_section(key, label.into_owned(), raw, on_click, ctx.app())

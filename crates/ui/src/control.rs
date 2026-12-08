@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 pub(crate) fn action_detail_readable(key: &str) -> bool {
     use tcode_core::control::action;
     !matches!(
@@ -41,9 +42,9 @@ impl ActivityDay {
 
     pub(crate) fn label(self) -> String {
         match self {
-            Self::Today => crate::tr!("control.settings.activity_today"),
-            Self::Yesterday => crate::tr!("control.settings.activity_yesterday"),
-            Self::Earlier => crate::tr!("control.settings.activity_earlier"),
+            Self::Today => tr!("control.settings.activity_today"),
+            Self::Yesterday => tr!("control.settings.activity_yesterday"),
+            Self::Earlier => tr!("control.settings.activity_earlier"),
         }
         .into_owned()
     }
@@ -139,5 +140,5 @@ pub(crate) fn action_label(key: &str) -> String {
         action::MOVE => "control.action.move",
         _ => return key.to_owned(),
     };
-    crate::tr_s!(key)
+    tr_s!(key)
 }

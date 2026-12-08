@@ -1,8 +1,7 @@
 use super::super::*;
 use crate::motion::drag_ghost;
-use crate::scroll::ScrollableElement as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
-use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, SharedString, WeakEntity};
+use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity};
 
 pub(in super::super) struct DraggedQueued {
     id: u64,
@@ -103,7 +102,7 @@ impl Composer {
                     .text_body(compact, cx)
                     .fg(cx)
                     .overflow_hidden()
-                    .child(crate::widgets::fade_text(label.clone()))
+                    .child(fade_text(label.clone()))
                     .into_any_element()
             },
             window,
@@ -232,7 +231,7 @@ impl Composer {
                 .pb_1()
                 .text_token(&cx.theme().tokens.typography.xs)
                 .muted_fg(cx)
-                .child(crate::tr!("rewind.queue_held"))
+                .child(tr!("rewind.queue_held"))
         });
         let strip = v_flex().w_full().children(held).child(strip);
         Some(super::super::column_fold(
@@ -283,11 +282,11 @@ impl Composer {
             });
             let scheduled = message.fire_at_unix_secs.is_some();
             let steer_tooltip = if scheduled {
-                crate::tr_s!("composer.send_now")
+                tr_s!("composer.send_now")
             } else if can_steer {
-                crate::tr_s!("composer.steer_queued")
+                tr_s!("composer.steer_queued")
             } else {
-                crate::tr_s!("composer.steer_unsupported_tooltip", agent = agent)
+                tr_s!("composer.steer_unsupported_tooltip", agent = agent)
             };
             let countdown = message.fire_at_unix_secs.map(|fire_at| {
                 crate::widgets::clock::Clock::until(
@@ -327,7 +326,7 @@ impl Composer {
                             .id(("queue-grip", id as usize))
                             .debug_selector(move || format!("queue-grip-{id}"))
                             .role(Role::Button)
-                            .aria_label(crate::tr!("composer.reorder_queued"))
+                            .aria_label(tr!("composer.reorder_queued"))
                             .flex_none()
                             .size(px(crate::material::TOUCH_TARGET))
                             .center()
@@ -347,7 +346,7 @@ impl Composer {
                         .text_body(self.compact, cx)
                         .fg(cx)
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(label)),
+                        .child(fade_text(label)),
                 )
                 .when_some(countdown, |row, countdown| {
                     row.child(
@@ -363,9 +362,7 @@ impl Composer {
                             .debug_selector(move || format!("queued-held-{id}"))
                             .flex_none()
                             .text_secondary(self.compact, cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "space_policy.queued_held"
-                            ))),
+                            .child(fade_text(tr!("space_policy.queued_held"))),
                     )
                 })
                 .child(
@@ -396,7 +393,7 @@ impl Composer {
                         .icon(IconName::Undo)
                         .cursor_default()
                         .disabled(!editable || !self.interactive(cx))
-                        .tooltip(crate::tr!("composer.edit_queued"))
+                        .tooltip(tr!("composer.edit_queued"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.drop_queued_and_refill(id, text.clone(), window, cx);
                         })),
@@ -405,19 +402,19 @@ impl Composer {
                     let text = message.text.clone();
                     let interactive = editable && self.interactive(cx);
                     move |menu, _, _| {
-                        menu.menu(crate::tr_s!("chat.copy_text"), CopyText(text.clone()))
+                        menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
                             .separator()
                             .menu_with_enable(
                                 if scheduled {
-                                    crate::tr_s!("composer.send_now")
+                                    tr_s!("composer.send_now")
                                 } else {
-                                    crate::tr_s!("composer.steer_queued")
+                                    tr_s!("composer.steer_queued")
                                 },
                                 ComposerMenu::QueueSteer(id),
                                 interactive && (scheduled || can_steer),
                             )
                             .menu_with_enable(
-                                crate::tr_s!("composer.edit_queued"),
+                                tr_s!("composer.edit_queued"),
                                 ComposerMenu::QueueEdit {
                                     id,
                                     text: text.clone(),
@@ -425,7 +422,7 @@ impl Composer {
                                 interactive,
                             )
                             .menu_with_enable(
-                                crate::tr_s!("composer.drop_queued"),
+                                tr_s!("composer.drop_queued"),
                                 ComposerMenu::QueueDrop(id),
                                 interactive,
                             )

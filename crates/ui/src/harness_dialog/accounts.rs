@@ -8,8 +8,7 @@ impl HarnessDialog {
     ) -> AnyElement {
         let store = self.store.read(cx);
         let Some(description) = describe(store, &self.harness) else {
-            return crate::material::empty_row(crate::tr!("composer.loading"), cx)
-                .into_any_element();
+            return crate::material::empty_row(tr!("composer.loading"), cx).into_any_element();
         };
         let snapshot = store.provider_profile_snapshot(self.builtin_id());
         let missing = description.acp_agent_id.is_none()
@@ -45,9 +44,9 @@ impl HarnessDialog {
             let name = harness_name(self.store.read(cx), &self.harness);
             column = column.child(self.danger_row(
                 "harness-remove-agent",
-                crate::tr_s!("providers.harness.remove_title", name = name),
-                crate::tr_s!("providers.harness.remove_body"),
-                crate::tr_s!("providers.harness.remove"),
+                tr_s!("providers.harness.remove_title", name = name),
+                tr_s!("providers.harness.remove_body"),
+                tr_s!("providers.harness.remove"),
                 cx.listener(move |this, _, window, cx| {
                     this.confirm_remove_agent(id.clone(), window, cx)
                 }),
@@ -79,7 +78,7 @@ impl HarnessDialog {
                     Button::new_dbg("harness-add-account")
                         .ghost_xs()
                         .icon(IconName::Plus)
-                        .label(crate::tr!("providers.harness.add_account"))
+                        .label(tr!("providers.harness.add_account"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(Page::AddAccount, window, cx)
                         })),
@@ -90,7 +89,7 @@ impl HarnessDialog {
                     Button::new_dbg("harness-add-endpoint")
                         .ghost_xs()
                         .icon(IconName::Plus)
-                        .label(crate::tr!("providers.harness.add_endpoint"))
+                        .label(tr!("providers.harness.add_endpoint"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(Page::AddEndpoint, window, cx)
                         })),
@@ -111,9 +110,9 @@ impl HarnessDialog {
                     .justify_between()
                     .child(crate::material::group_caption(
                         if endpoints {
-                            crate::tr!("providers.harness.accounts")
+                            tr!("providers.harness.accounts")
                         } else {
-                            crate::tr!("providers.harness.accounts_only")
+                            tr!("providers.harness.accounts_only")
                         }
                         .into_owned(),
                         cx,
@@ -160,7 +159,7 @@ impl HarnessDialog {
         let enabled = profile.settings.enabled;
         let body = crate::material::accessible_clickable(
             h_flex(),
-            crate::ss!("harness-account-{id}"),
+            ss!("harness-account-{id}"),
             gpui::Role::Button,
             label,
             cx,
@@ -182,14 +181,10 @@ impl HarnessDialog {
                     h_flex()
                         .gap_2()
                         .items_center()
-                        .child(crate::typography::body(
-                            crate::widgets::fade_text(name),
-                            false,
-                            cx,
-                        ))
+                        .child(crate::typography::body(fade_text(name), false, cx))
                         .when(is_default, |row| {
                             row.child(crate::material::chip(
-                                crate::tr_s!("providers.harness.default"),
+                                tr_s!("providers.harness.default"),
                                 cx,
                             ))
                         })
@@ -200,15 +195,15 @@ impl HarnessDialog {
                         div()
                             .clip_min()
                             .text_secondary(false, cx)
-                            .child(crate::widgets::fade_text(detail)),
+                            .child(fade_text(detail)),
                     )
                 }),
         )
         .when(signed_out, |row| {
             row.child(
-                Button::new(crate::ss!("harness-sign-in-{login_id}"))
+                Button::new(ss!("harness-sign-in-{login_id}"))
                     .primary_xs()
-                    .label(crate::tr!("providers.login.sign_in"))
+                    .label(tr!("providers.login.sign_in"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         crate::provider_login_dialog::open(
@@ -227,9 +222,9 @@ impl HarnessDialog {
         crate::material::group_row(cx)
             .child(body)
             .child(
-                Switch::new(crate::ss!("harness-account-enabled-{id}"))
+                Switch::new(ss!("harness-account-enabled-{id}"))
                     .checked(enabled)
-                    .tooltip(crate::tr!("providers.enable", name = tooltip_name))
+                    .tooltip(tr!("providers.enable", name = tooltip_name))
                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                         this.update_profile(
                             enabled_id.clone(),
@@ -280,7 +275,7 @@ impl HarnessDialog {
             let email = account.and_then(|auth| auth.email);
             let reveal_id = id.clone();
             let title: AnyElement = match email {
-                Some(email) => Button::new(crate::ss!("harness-email-{id}"))
+                Some(email) => Button::new(ss!("harness-email-{id}"))
                     .text()
                     .label(if revealed {
                         email
@@ -288,9 +283,9 @@ impl HarnessDialog {
                         redact_email(&email)
                     })
                     .tooltip(if revealed {
-                        crate::tr!("providers.hide_email")
+                        tr!("providers.hide_email")
                     } else {
-                        crate::tr!("providers.reveal_email")
+                        tr!("providers.reveal_email")
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.email_revealed.remove(&reveal_id) {
@@ -300,7 +295,7 @@ impl HarnessDialog {
                     }))
                     .into_any_element(),
                 None => crate::typography::body(
-                    crate::widgets::fade_text(crate::tr!("providers.status.authenticated")),
+                    fade_text(tr!("providers.status.authenticated")),
                     false,
                     cx,
                 )
@@ -309,7 +304,7 @@ impl HarnessDialog {
             let hint = (!manages)
                 .then(|| description.sign_in_command.clone())
                 .flatten()
-                .map(|command| crate::tr_s!("providers.harness.switch_account", command = command));
+                .map(|command| tr_s!("providers.harness.switch_account", command = command));
             let sign_out_id = id.clone();
             crate::material::group_row(cx)
                 .child(
@@ -333,7 +328,7 @@ impl HarnessDialog {
                     row.child(
                         Button::new("harness-sign-out")
                             .ghost_xs()
-                            .label(crate::tr!("providers.login.sign_out"))
+                            .label(tr!("providers.login.sign_out"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.confirm_sign_out(sign_out_id.clone(), window, cx)
                             })),
@@ -345,10 +340,10 @@ impl HarnessDialog {
                 Some(snapshot) if !snapshot.checking && snapshot.status.is_some() => {
                     crate::provider_status::snapshot_detail(description, snapshot)
                 }
-                _ => crate::tr_s!("providers.status.checking"),
+                _ => tr_s!("providers.status.checking"),
             };
             let detail = if manages {
-                crate::tr_s!("providers.harness.sign_in_help")
+                tr_s!("providers.harness.sign_in_help")
             } else {
                 detail
             };
@@ -358,7 +353,7 @@ impl HarnessDialog {
                         .grow_min()
                         .gap_0p5()
                         .child(crate::typography::body(
-                            crate::tr!("providers.harness.signed_out"),
+                            tr!("providers.harness.signed_out"),
                             false,
                             cx,
                         ))
@@ -368,7 +363,7 @@ impl HarnessDialog {
                     row.child(
                         Button::new_dbg("harness-sign-in")
                             .primary_xs()
-                            .label(crate::tr!("providers.login.sign_in"))
+                            .label(tr!("providers.login.sign_in"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 crate::provider_login_dialog::open(
                                     this.store.clone(),
@@ -382,10 +377,6 @@ impl HarnessDialog {
                 })
                 .into_any_element()
         };
-        Some(self.group(
-            Some(crate::tr_s!("providers.harness.account")),
-            vec![row],
-            cx,
-        ))
+        Some(self.group(Some(tr_s!("providers.harness.account")), vec![row], cx))
     }
 }

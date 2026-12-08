@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 mod color;
 mod css;
 mod dom;
@@ -14,10 +15,7 @@ use std::sync::Arc;
 
 use css::{Budget, MediaEnv, PseudoElement, Stylesheet};
 use dom::{Document, NodeId};
-use gpui::{
-    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Size, Styled as _, Window, canvas, div,
-};
+use gpui::{FocusHandle, RenderOnce, Size, canvas};
 use gpui_base::input::SelectAll;
 use render::{Frame, Wanted};
 use style::{Cascade, ComputedStyle, DisplayKind, Palette};
@@ -26,7 +24,6 @@ pub(crate) use text::PageText;
 use text::Selecting;
 
 use crate::markdown::selection::{Membership, PaintedRuns, SelectionDocument};
-use crate::theme::ActiveTheme as _;
 
 pub(crate) const CONTEXT: &str = "HtmlView";
 

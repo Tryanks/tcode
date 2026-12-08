@@ -2,10 +2,9 @@ use super::{
     ReplyTx,
     events::{self, Event},
 };
+use crate::ui_prelude::*;
 use futures::StreamExt as _;
-use gpui::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Window, canvas, div, point,
-};
+use gpui::{canvas, point};
 use gpui_android::webview::{Browser, Event as JniEvent, Reply};
 use preview_mcp::page::ConsoleEntry;
 use std::{cell::RefCell, rc::Rc};

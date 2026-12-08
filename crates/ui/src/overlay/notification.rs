@@ -1,6 +1,5 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     any::TypeId,
     collections::HashMap,
@@ -9,24 +8,13 @@ use std::{
     time::Duration,
 };
 
-use gpui::{
-    AnyElement, App, AppContext as _, Context, DismissEvent, ElementId, Entity, EventEmitter,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{DismissEvent, EventEmitter, FocusHandle, Subscription};
 use gpui_base::{
     Toast as BaseToast, ToastManager, ToastMotion, ToastOptions, ToastStack, ToastStackState,
     ToastTransitionStatus,
 };
 
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{Button, ButtonVariants as _},
-};
+use crate::widgets::Button;
 use gpui_base::StyledExt as _;
 
 const DEFAULT_WIDTH: gpui::Pixels = px(356.);

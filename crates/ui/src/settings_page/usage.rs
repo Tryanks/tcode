@@ -36,7 +36,7 @@ impl SettingsPage {
                 .flex_1()
                 .pl(px(crate::material::CARD_INSET))
                 .text_caption(cx)
-                .child(crate::widgets::fade_text(crate::tr!("usage.section"))),
+                .child(fade_text(tr!("usage.section"))),
         );
         let updated = updated_at.map(|updated_at| {
             let ago = humanize_ago(
@@ -45,11 +45,11 @@ impl SettingsPage {
                     .host_now_secs(cx)
                     .saturating_sub(updated_at),
             );
-            crate::tr_s!("usage.updated", when = ago)
+            tr_s!("usage.updated", when = ago)
         });
         if let Some(updated) = crate::motion::shown("usage-updated", updated, window, cx) {
             header = header.child(updated.fade(crate::typography::secondary(
-                crate::widgets::fade_text(updated.value.clone()),
+                fade_text(updated.value.clone()),
                 compact,
                 cx,
             )));
@@ -59,7 +59,7 @@ impl SettingsPage {
                 .ghost_xs()
                 .loading(checking)
                 .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                .tooltip(crate::tr!("usage.refresh"))
+                .tooltip(tr!("usage.refresh"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.store
                         .update(cx, |store, _cx| store.refresh_provider_usage());
@@ -72,7 +72,7 @@ impl SettingsPage {
         {
             section = section.child(div().w_full().pt_3().child(none.fade(
                 crate::material::grouped(
-                    vec![self.usage_note_row(crate::tr_s!("usage.no_profiles"), None, cx)],
+                    vec![self.usage_note_row(tr_s!("usage.no_profiles"), None, cx)],
                     cx,
                 ),
             )));
@@ -115,7 +115,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let card_id = gpui::ElementId::from(crate::ss!("usage-card-{profile_id}"));
+        let card_id = gpui::ElementId::from(ss!("usage-card-{profile_id}"));
         let plan = crate::motion::shown(
             (card_id.clone(), "plan"),
             usage.and_then(|u| u.plan.clone()),
@@ -147,7 +147,7 @@ impl SettingsPage {
                     let error = match error.as_ref() {
                         Some(error) => {
                             error.fold(div().child(hairline(cx)).child(self.usage_note_row(
-                                crate::tr_s!("usage.unavailable"),
+                                tr_s!("usage.unavailable"),
                                 Some(error.value.clone()),
                                 cx,
                             )))
@@ -187,9 +187,9 @@ impl SettingsPage {
                     .child(hairline(cx))
                     .child(self.usage_note_row(
                         if slot == "checking" {
-                            crate::tr_s!("usage.checking")
+                            tr_s!("usage.checking")
                         } else {
-                            crate::tr_s!("usage.no_data")
+                            tr_s!("usage.no_data")
                         },
                         None,
                         cx,
@@ -220,11 +220,7 @@ impl SettingsPage {
                 kind,
                 Some(profile_id),
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .child(crate::widgets::fade_text(name.to_owned())),
-            )
+            .child(div().flex_1().child(fade_text(name.to_owned())))
             .when_some(plan, |row, plan| {
                 row.child(plan.fade(crate::material::semantic_chip(
                     crate::usage::plan_label(&plan.value),
@@ -255,10 +251,7 @@ impl SettingsPage {
                     .child(
                         v_flex()
                             .gap_0p5()
-                            .child(crate::typography::caption(
-                                crate::widgets::fade_text(label.clone()),
-                                cx,
-                            ))
+                            .child(crate::typography::caption(fade_text(label.clone()), cx))
                             .when_some(
                                 crate::usage::resets_label(window.resets_at, now),
                                 |col, label| {
@@ -274,7 +267,7 @@ impl SettingsPage {
                     ),
             )
             .child(
-                crate::widgets::progress::Progress::new(crate::ss!("usage-window-{label}"))
+                crate::widgets::progress::Progress::new(ss!("usage-window-{label}"))
                     .small()
                     .color(fill)
                     .value(window.used_percent),

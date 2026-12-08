@@ -1,15 +1,8 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
-use crate::widgets::TooltipTrigger as _;
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Hsla,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::{ClipboardItem, Hsla};
 use tcode_core::pull_request::{
     self as core_pr, PullRequestKey, PullRequestMergeMethod, PullRequestStackOperation,
     PullRequestState, StackBlocker, StackLayerCondition, StackLayerRole, StackMap,
@@ -29,18 +22,8 @@ use super::{
     row_state,
 };
 use crate::{
-    icon::{Icon, IconName},
-    material,
-    overlay::{Notification, OverlayExt as _},
-    sizing::Sizable as _,
-    store::WorkspaceStore,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::Popover,
-    widgets::{
-        button::{Button, ButtonVariants as _},
-        spinner::Spinner,
-    },
+    material, overlay::Notification, store::WorkspaceStore, widgets::Popover,
+    widgets::spinner::Spinner,
 };
 
 macro_rules! stack_tr {
@@ -203,7 +186,7 @@ pub(super) fn list(numbers: &[u64]) -> String {
 use super::short;
 
 fn state_word(state: PullRequestState, draft: bool) -> String {
-    crate::tr_s!(match (state, draft) {
+    tr_s!(match (state, draft) {
         (PullRequestState::Open, true) => "pull_requests.state_draft",
         (PullRequestState::Open, false) => "pull_requests.state_open",
         (PullRequestState::Merged, _) => "pull_requests.state_merged",
@@ -212,7 +195,7 @@ fn state_word(state: PullRequestState, draft: bool) -> String {
 }
 
 fn state_lower(state: PullRequestState, draft: bool) -> String {
-    crate::tr_s!(match (state, draft) {
+    tr_s!(match (state, draft) {
         (PullRequestState::Open, true) => "pull_requests.state_draft_lower",
         (PullRequestState::Open, false) => "pull_requests.state_open_lower",
         (PullRequestState::Merged, _) => "pull_requests.state_merged_lower",
@@ -315,7 +298,7 @@ pub(super) fn operation_chip(
         StackOperationKind::Rebasing { .. } => None,
         _ => Some(crate::icon::IconNamed::path(icon)),
     };
-    let chip_id = crate::ss!("pr-stack-operation-{}", operation.stack);
+    let chip_id = ss!("pr-stack-operation-{}", operation.stack);
     let chip = || {
         let (id, glyph, label) = (chip_id.clone(), glyph.clone(), label.clone());
         h_flex()
@@ -365,17 +348,14 @@ pub(super) fn operation_chip(
     | StackOperationKind::MergeUnconfirmed { id, layers, .. }) = &operation.kind
     else {
         return match target {
-            Some(target) => Button::new(crate::ss!(
-                "pr-stack-operation-progress-{}",
-                operation.stack
-            ))
-            .text()
-            .rounded(material::radius_chip(cx))
-            .aria_label(label.clone())
-            .tooltip(tooltip.clone())
-            .on_click(move |_, window, cx| open_progress(target.clone(), window, cx))
-            .child(chip())
-            .into_any_element(),
+            Some(target) => Button::new(ss!("pr-stack-operation-progress-{}", operation.stack))
+                .text()
+                .rounded(material::radius_chip(cx))
+                .aria_label(label.clone())
+                .tooltip(tooltip.clone())
+                .on_click(move |_, window, cx| open_progress(target.clone(), window, cx))
+                .child(chip())
+                .into_any_element(),
             None => chip().with_text_tooltip(tooltip).into_any_element(),
         };
     };
@@ -396,15 +376,14 @@ pub(super) fn operation_chip(
             (number, title)
         })
         .collect();
-    let popover = Popover::new(crate::ss!("pr-stack-operation-popover-{}", operation.stack))
-        .trigger(
-            Button::new(crate::ss!("pr-stack-operation-trigger-{}", operation.stack))
-                .text()
-                .rounded(material::radius_chip(cx))
-                .aria_label(format!("{label}, {}", stack_tr!("operation_id", id = id)))
-                .tooltip(tooltip.clone())
-                .child(chip()),
-        );
+    let popover = Popover::new(ss!("pr-stack-operation-popover-{}", operation.stack)).trigger(
+        Button::new(ss!("pr-stack-operation-trigger-{}", operation.stack))
+            .text()
+            .rounded(material::radius_chip(cx))
+            .aria_label(format!("{label}, {}", stack_tr!("operation_id", id = id)))
+            .tooltip(tooltip.clone())
+            .child(chip()),
+    );
     let popover = if compact {
         popover.bottom_sheet(tr("popover_title"))
     } else {
@@ -427,7 +406,7 @@ pub(super) fn operation_chip(
                             h_flex()
                                 .gap_2()
                                 .child(div().font_family(mono.clone()).child(format!("#{number}")))
-                                .child(crate::widgets::fade_flex(title.clone()))
+                                .child(fade_flex(title.clone()))
                         })),
                 )
                 .child(
@@ -439,10 +418,7 @@ pub(super) fn operation_chip(
                                 .grow_clip()
                                 .font_family(mono.clone())
                                 .text_color(muted)
-                                .child(crate::widgets::fade_text(stack_tr!(
-                                    "operation_id",
-                                    id = id
-                                ))),
+                                .child(fade_text(stack_tr!("operation_id", id = id))),
                         )
                         .child(
                             Button::new("pr-stack-copy-id")
@@ -572,7 +548,7 @@ pub(super) fn map_selector(
                 .items_center()
                 .text_body(compact, cx)
                 .child(Icon::new(IconName::Layers))
-                .child(crate::widgets::fade_text(crate::tr!(
+                .child(fade_text(tr!(
                     "pull_requests.layer_position",
                     index = index,
                     count = count
@@ -594,7 +570,7 @@ pub(super) fn map_selector(
         );
     let popover = Popover::new("pr-layer-popover").trigger(trigger);
     let popover = if compact {
-        popover.bottom_sheet(crate::tr!("pull_requests.detail.stack_title"))
+        popover.bottom_sheet(tr!("pull_requests.detail.stack_title"))
     } else {
         popover
     };
@@ -637,7 +613,7 @@ fn map_content(
         .items_center()
         .text_secondary(compact, cx)
         .child(Icon::new(IconName::Layers))
-        .child(crate::widgets::fade_flex(stack_tr!(
+        .child(fade_flex(stack_tr!(
             "head",
             stack = map.stack.number,
             count = map.rows.len(),
@@ -705,7 +681,7 @@ fn map_content(
             StackLayerRole::Above => (
                 div()
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(state_word(
+                    .child(fade_text(state_word(
                         row.layer.state,
                         row.draft == Some(true),
                     )))
@@ -715,7 +691,7 @@ fn map_content(
             StackLayerRole::InScope => (
                 div()
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(stack_tr!(
+                    .child(fade_text(stack_tr!(
                         "role_in_scope",
                         number = selected_number
                     )))
@@ -733,7 +709,7 @@ fn map_content(
                         .items_center()
                         .text_color(color)
                         .child(Icon::new(IconName::Lock))
-                        .child(crate::widgets::fade_text(label))
+                        .child(fade_text(label))
                         .into_any_element(),
                     stack_tr!("role_label_blocks", number = selected_number),
                 )
@@ -741,16 +717,14 @@ fn map_content(
             StackLayerRole::BelowMerged => (
                 div()
                     .text_color(muted)
-                    .child(crate::widgets::fade_text(tr("role_merged")))
+                    .child(fade_text(tr("role_merged")))
                     .into_any_element(),
                 tr("role_label_merged"),
             ),
         };
         let condition = match row.condition {
-            StackLayerCondition::Dismissed => Some(crate::tr!("pull_requests.source_dismissed")),
-            StackLayerCondition::NotLinked => {
-                Some(crate::tr!("pull_requests.detail.layer_not_linked"))
-            }
+            StackLayerCondition::Dismissed => Some(tr!("pull_requests.source_dismissed")),
+            StackLayerCondition::NotLinked => Some(tr!("pull_requests.detail.layer_not_linked")),
             StackLayerCondition::Linked => None,
         };
         let name = title
@@ -803,13 +777,13 @@ fn map_content(
                 .when(title.is_none(), |text| {
                     text.font_family(mono.clone()).text_color(muted)
                 })
-                .child(crate::widgets::fade_text(name)),
+                .child(fade_text(name)),
         )
         .child(trailing)
         .children(condition.map(|condition| {
             div()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(condition.into_owned()))
+                .child(fade_text(condition.into_owned()))
         }))
         .on_click(move |_, window, cx| {
             view.update(cx, |view, cx| view.select_layer(layer_key.clone(), cx));
@@ -823,7 +797,7 @@ fn map_content(
         .items_center()
         .text_meta_mono(compact, cx)
         .child(Icon::new(IconName::CornerDownRight))
-        .child(crate::widgets::fade_text(map.stack.base.clone()));
+        .child(fade_text(map.stack.base.clone()));
     let summary = v_flex()
         .px_2()
         .py_1()
@@ -934,19 +908,19 @@ pub(super) fn caption(
         .child(
             h_flex()
                 .text_caption(cx)
-                .id(crate::ss!("pr-stack-{}", stack.id))
+                .id(ss!("pr-stack-{}", stack.id))
                 .gap_2()
                 .items_center()
-                .with_text_tooltip(crate::tr!("pull_requests.stack_tooltip"))
+                .with_text_tooltip(tr!("pull_requests.stack_tooltip"))
                 .child(Icon::new(IconName::Layers))
-                .child(crate::widgets::fade_flex(crate::tr!(
+                .child(fade_flex(tr!(
                     "pull_requests.stack_caption",
                     count = stack.layers.len(),
                     base = stack.base.clone()
                 )))
                 .child({
                     let (operation, links) = (operation.cloned(), links.to_vec());
-                    let id = crate::ss!("pr-stack-caption-operation-{}", stack.id);
+                    let id = ss!("pr-stack-caption-operation-{}", stack.id);
                     crate::motion::Sampled::new(move |window, cx| {
                         match crate::motion::shown(id, operation, window, cx) {
                             Some(shown) => shown.fade(operation_chip(
@@ -969,7 +943,7 @@ pub(super) fn caption(
                 .items_center()
                 .child(tr("note_short"))
                 .child(
-                    Button::new(crate::ss!("pr-stack-docs-{}", stack.id))
+                    Button::new(ss!("pr-stack-docs-{}", stack.id))
                         .ghost_xs()
                         .compact()
                         .icon(IconName::ExternalLink)
@@ -996,7 +970,7 @@ pub(super) fn row_blocker(links: &[ThreadPullRequestLink], key: &PullRequestKey)
 struct StackWrite;
 
 fn slot(stack: &StackId) -> SharedString {
-    crate::ss!("{}/{}/{}", stack.0, stack.1, stack.2)
+    ss!("{}/{}/{}", stack.0, stack.1, stack.2)
 }
 
 pub(super) struct Answer<'a> {
@@ -1442,7 +1416,7 @@ fn layer_row(
     );
     let head = layer.head.clone();
     material::group_row(cx)
-        .id(crate::ss!("pr-stack-layer-{}", layer.number))
+        .id(ss!("pr-stack-layer-{}", layer.number))
         .when(muted_row, |row| row.text_color(theme.muted_foreground))
         .children(index.map(|index| step_number(index, cx)))
         .child(Icon::new(glyph).text_color(if muted_row {
@@ -1458,23 +1432,23 @@ fn layer_row(
                     div()
                         .overflow_hidden()
                         .text_body(false, cx)
-                        .child(crate::widgets::fade_text(layer.title.clone())),
+                        .child(fade_text(layer.title.clone())),
                 )
                 .when(branch, |text| {
                     text.child(
                         div()
                             .overflow_hidden()
                             .text_meta_mono(false, cx)
-                            .child(crate::widgets::fade_text(layer.head_branch.clone())),
+                            .child(fade_text(layer.head_branch.clone())),
                     )
                 }),
         )
         .when(index.is_some(), |row| {
             row.child(
                 div()
-                    .id(crate::ss!("pr-stack-head-{}", layer.number))
+                    .id(ss!("pr-stack-head-{}", layer.number))
                     .text_meta_mono(false, cx)
-                    .child(crate::widgets::fade_text(
+                    .child(fade_text(
                         head.as_deref().map(short).unwrap_or_else(|| "—".into()),
                     ))
                     .when_some(head, |cell, head| cell.with_text_tooltip(head)),
@@ -1630,8 +1604,7 @@ impl Render for MergeStackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = super::lifecycle::read_phase(&self.state);
         let read =
-            crate::motion::appear(crate::ss!("pr-stack-merge-phase-{phase}"), true, window, cx)
-                .progress;
+            crate::motion::appear(ss!("pr-stack-merge-phase-{phase}"), true, window, cx).progress;
         let target = &self.target;
         let key = &target.offer.key;
         let theme = cx.theme().clone();
@@ -1692,14 +1665,12 @@ impl Render for MergeStackDialog {
                                     cx,
                                 ))
                                 .child(
-                                    div().grow_clip().text_body(false, cx).child(
-                                        crate::widgets::fade_text(
-                                            row.link
-                                                .and_then(|link| link.snapshot.as_ref())
-                                                .map(|snapshot| snapshot.title.clone())
-                                                .unwrap_or_else(|| row.layer.head_branch.clone()),
-                                        ),
-                                    ),
+                                    div().grow_clip().text_body(false, cx).child(fade_text(
+                                        row.link
+                                            .and_then(|link| link.snapshot.as_ref())
+                                            .map(|snapshot| snapshot.title.clone())
+                                            .unwrap_or_else(|| row.layer.head_branch.clone()),
+                                    )),
                                 )
                                 .child(Spinner::new())
                                 .into_any_element()
@@ -1745,7 +1716,7 @@ impl Render for MergeStackDialog {
                                 .gap_1()
                                 .text_color(color)
                                 .child(Icon::new(IconName::Lock))
-                                .child(crate::widgets::fade_text(tr(if layer.draft {
+                                .child(fade_text(tr(if layer.draft {
                                     "blocks_draft"
                                 } else {
                                     "blocks_closed"
@@ -1754,7 +1725,7 @@ impl Render for MergeStackDialog {
                         } else {
                             div()
                                 .text_color(muted)
-                                .child(crate::widgets::fade_text(tr("tag_ready")))
+                                .child(fade_text(tr("tag_ready")))
                                 .into_any_element()
                         };
                         layer_row(Some(index), layer, tag, false, false, cx)
@@ -1764,10 +1735,7 @@ impl Render for MergeStackDialog {
                     v_flex()
                         .gap_1()
                         .child(crate::typography::caption(
-                            crate::widgets::fade_text(stack_tr!(
-                                "scope_label",
-                                count = scope.len()
-                            )),
+                            fade_text(stack_tr!("scope_label", count = scope.len())),
                             cx,
                         ))
                         .children(merged_below.iter().map(|number| {
@@ -1788,10 +1756,7 @@ impl Render for MergeStackDialog {
                         v_flex()
                             .gap_1()
                             .child(crate::typography::caption(
-                                crate::widgets::fade_text(stack_tr!(
-                                    "above_label",
-                                    count = above.len()
-                                )),
+                                fade_text(stack_tr!("above_label", count = above.len())),
                                 cx,
                             ))
                             .children(above.iter().map(|layer| {
@@ -1799,10 +1764,7 @@ impl Render for MergeStackDialog {
                                     None,
                                     layer,
                                     div()
-                                        .child(crate::widgets::fade_text(stack_tr!(
-                                            "above_tag",
-                                            base = state.base
-                                        )))
+                                        .child(fade_text(stack_tr!("above_tag", base = state.base)))
                                         .into_any_element(),
                                     false,
                                     true,
@@ -1828,7 +1790,7 @@ impl Render for MergeStackDialog {
                 let blockers = self.blockers(state);
                 for blocker in &blockers {
                     notes.push((
-                        crate::ss!("blocker-{blocker}"),
+                        ss!("blocker-{blocker}"),
                         (IconName::Lock, theme.danger, blocker.clone()),
                     ));
                 }
@@ -1854,7 +1816,7 @@ impl Render for MergeStackDialog {
                     .collect();
                 for number in failing {
                     notes.push((
-                        crate::ss!("checks-{number}"),
+                        ss!("checks-{number}"),
                         (
                             IconName::CircleX,
                             theme.danger,
@@ -1867,7 +1829,7 @@ impl Render for MergeStackDialog {
                         snapshot.review_decision == Some(core_pr::ReviewDecision::ChangesRequested)
                     }) {
                         notes.push((
-                            crate::ss!("changes-{number}"),
+                            ss!("changes-{number}"),
                             (
                                 IconName::MessageSquareWarning,
                                 theme.danger,
@@ -2090,13 +2052,8 @@ impl RebaseStackDialog {
 
     fn confirm_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let phase = super::lifecycle::read_phase(&self.state);
-        let read = crate::motion::appear(
-            crate::ss!("pr-stack-rebase-phase-{phase}"),
-            true,
-            window,
-            cx,
-        )
-        .progress;
+        let read =
+            crate::motion::appear(ss!("pr-stack-rebase-phase-{phase}"), true, window, cx).progress;
         let target = &self.target;
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
@@ -2159,17 +2116,17 @@ impl RebaseStackDialog {
                                 .gap_1()
                                 .text_color(muted)
                                 .child(Icon::new(IconName::Check))
-                                .child(crate::widgets::fade_text(tr("access_write"))),
+                                .child(fade_text(tr("access_write"))),
                             Some(PullRequestStackPushAccess::MaintainerCanModify) => h_flex()
                                 .gap_1()
                                 .text_color(muted)
                                 .child(Icon::new(IconName::Check))
-                                .child(crate::widgets::fade_text(tr("access_maintainer"))),
+                                .child(fade_text(tr("access_maintainer"))),
                             _ => h_flex()
                                 .gap_1()
                                 .text_color(theme.danger)
                                 .child(Icon::new(IconName::Lock))
-                                .child(crate::widgets::fade_text(tr("access_denied"))),
+                                .child(fade_text(tr("access_denied"))),
                         };
                         layer_row(Some(index), layer, tag.into_any_element(), true, false, cx)
                     })
@@ -2184,10 +2141,7 @@ impl RebaseStackDialog {
                     v_flex()
                         .gap_1()
                         .child(crate::typography::caption(
-                            crate::widgets::fade_text(stack_tr!(
-                                "rebase_layers_label",
-                                count = count
-                            )),
+                            fade_text(stack_tr!("rebase_layers_label", count = count)),
                             cx,
                         ))
                         .children(merged.iter().map(|number| {
@@ -2270,7 +2224,7 @@ impl RebaseStackDialog {
 impl Render for RebaseStackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shown = crate::motion::appear(
-            crate::ss!("pr-stack-rebase-view-{}", self.started),
+            ss!("pr-stack-rebase-view-{}", self.started),
             true,
             window,
             cx,
@@ -2406,8 +2360,7 @@ fn progress_view(
                 .checked_sub(1)
                 .and_then(|below| last.get(below))
                 .map(|below| below.number);
-            let row_id =
-                gpui::ElementId::from(crate::ss!("pr-stack-progress-step-{}", layer.number));
+            let row_id = gpui::ElementId::from(ss!("pr-stack-progress-step-{}", layer.number));
             let step = (layer.step.clone(), below);
             let icon = crate::motion::cross_fade(
                 (row_id.clone(), "icon"),
@@ -2424,14 +2377,12 @@ fn progress_view(
                 |(step, below), _, cx| {
                     div()
                         .whitespace_nowrap()
-                        .child(crate::widgets::fade_text(
-                            step_parts(step, *below, &base, cx).1,
-                        ))
+                        .child(fade_text(step_parts(step, *below, &base, cx).1))
                         .into_any_element()
                 },
             );
             material::group_row(cx)
-                .id(crate::ss!("pr-stack-progress-{}", layer.number))
+                .id(ss!("pr-stack-progress-{}", layer.number))
                 .text_token(&theme.tokens.typography.xs)
                 .child(step_number(index, cx))
                 .child(icon)
@@ -2440,7 +2391,7 @@ fn progress_view(
                     div()
                         .grow_clip()
                         .text_meta_mono(false, cx)
-                        .child(crate::widgets::fade_text(layer.branch.clone())),
+                        .child(fade_text(layer.branch.clone())),
                 )
                 .child(div().flex_none().child(text))
                 .into_any_element()
@@ -2518,7 +2469,7 @@ fn progress_view(
             Button::new("pr-stack-ask")
                 .outline_xs()
                 .disabled(!can_ask)
-                .label(crate::tr!(if can_ask {
+                .label(tr!(if can_ask {
                     "pull_requests.actions.ask_agent"
                 } else {
                     "pull_requests.actions.thread_unavailable"

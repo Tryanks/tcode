@@ -5,8 +5,8 @@ impl ChatView {
         if !self.workspace_store.read(cx).scope().is_full() {
             return crate::material::empty_state(
                 Icon::new(IconName::Folder),
-                crate::tr!("member.empty_title"),
-                crate::tr!("member.empty_description"),
+                tr!("member.empty_title"),
+                tr!("member.empty_description"),
                 cx,
             )
             .into_any_element();
@@ -14,8 +14,8 @@ impl ChatView {
         if self.workspace_store.read(cx).view_only() {
             return crate::material::empty_state(
                 Icon::new(IconName::Folder),
-                crate::tr!("machines.access.mark"),
-                crate::tr!(
+                tr!("machines.access.mark"),
+                tr!(
                     "machines.access.composer",
                     machine = self.workspace_store.read(cx).host_title()
                 ),
@@ -26,8 +26,8 @@ impl ChatView {
         if self.window_state.read(cx).compact {
             return crate::material::empty_state(
                 Icon::new(IconName::Folder),
-                crate::tr!("mobile.projects_empty"),
-                crate::tr!("mobile.projects_help"),
+                tr!("mobile.projects_empty"),
+                tr!("mobile.projects_help"),
                 cx,
             )
             .into_any_element();
@@ -86,7 +86,7 @@ impl ChatView {
                 .text_token(slogan)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .fg(cx)
-                .child(crate::widgets::fade_text(text.trim().to_owned()))
+                .child(fade_text(text.trim().to_owned()))
         };
         let picker = |id: &'static str, lead: AnyElement, label: AnyElement| {
             Button::new(id)
@@ -95,7 +95,7 @@ impl ChatView {
                 .ghost()
                 .outline()
                 .chip()
-                .aria_label(crate::tr!("chat.choose_project"))
+                .aria_label(tr!("chat.choose_project"))
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -112,7 +112,7 @@ impl ChatView {
                 .motion(&self.motion)
                 .ghost()
                 .chip()
-                .aria_label(crate::tr!("sidebar.add_project"))
+                .aria_label(tr!("sidebar.add_project"))
                 .child(
                     h_flex()
                         .gap_1p5()
@@ -124,7 +124,7 @@ impl ChatView {
                                 .text_color(muted),
                         )
                         .child(crate::typography::body(
-                            crate::widgets::fade_text(crate::tr!("sidebar.add_project")),
+                            fade_text(tr!("sidebar.add_project")),
                             false,
                             cx,
                         )),
@@ -148,7 +148,7 @@ impl ChatView {
             .pr(px(CONTENT_MIN_PADDING) + shift);
         let hero = match project.as_ref().filter(|project| !project.quick_chat) {
             None => hero
-                .child(title.child(words(&crate::tr!(crate::i18n::variant_key(
+                .child(title.child(words(&tr!(crate::i18n::variant_key(
                     "chat.slogan_quick",
                     seed
                 )))))
@@ -164,7 +164,7 @@ impl ChatView {
                                 .text_color(muted)
                                 .into_any_element(),
                             crate::typography::body(
-                                crate::widgets::fade_text(crate::tr!("sidebar.quick_chat")),
+                                fade_text(tr!("sidebar.quick_chat")),
                                 false,
                                 cx,
                             )
@@ -173,7 +173,7 @@ impl ChatView {
                         .children(add_project),
                 ),
             Some(project) => {
-                let sentence = crate::tr_s!(crate::i18n::variant_key("chat.slogan_project", seed));
+                let sentence = tr_s!(crate::i18n::variant_key("chat.slogan_project", seed));
                 let (before, after) = sentence
                     .split_once("%{project}")
                     .unwrap_or((sentence.as_str(), ""));
@@ -228,42 +228,39 @@ impl ChatView {
             return None;
         }
         let now = self.workspace_store.read(cx).host_now_secs(cx);
-        let rows =
-            threads.into_iter().map(|meta| {
-                let id = meta.id.clone();
-                crate::material::accessible_clickable(
-                    crate::material::selectable_row(h_flex(), false, false, cx)
-                        .w_full()
-                        .gap_3()
-                        .cursor_pointer()
-                        .debug_selector({
-                            let id = meta.id.clone();
-                            move || format!("new-thread-recent-{id}")
-                        }),
-                    crate::ss!("new-thread-recent-{}", meta.id),
-                    Role::Button,
-                    meta.title.clone(),
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
-                    this.workspace_store
-                        .update(cx, |store, cx| store.show_thread(id, cx));
-                }))
-                .child(
-                    div()
-                        .grow_clip()
-                        .text_body(false, cx)
-                        .fg(cx)
-                        .child(crate::widgets::fade_text(meta.title.clone())),
-                )
-                .child(div().flex_none().text_secondary(false, cx).child(
-                    crate::widgets::fade_text(crate::time::humanize_ago(
-                        now.saturating_sub(meta.updated_at),
-                    )),
-                ))
-                .into_any_element()
-            });
+        let rows = threads.into_iter().map(|meta| {
+            let id = meta.id.clone();
+            crate::material::accessible_clickable(
+                crate::material::selectable_row(h_flex(), false, false, cx)
+                    .w_full()
+                    .gap_3()
+                    .cursor_pointer()
+                    .debug_selector({
+                        let id = meta.id.clone();
+                        move || format!("new-thread-recent-{id}")
+                    }),
+                ss!("new-thread-recent-{}", meta.id),
+                Role::Button,
+                meta.title.clone(),
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let id = id.clone();
+                this.workspace_store
+                    .update(cx, |store, cx| store.show_thread(id, cx));
+            }))
+            .child(
+                div()
+                    .grow_clip()
+                    .text_body(false, cx)
+                    .fg(cx)
+                    .child(fade_text(meta.title.clone())),
+            )
+            .child(div().flex_none().text_secondary(false, cx).child(fade_text(
+                crate::time::humanize_ago(now.saturating_sub(meta.updated_at)),
+            )))
+            .into_any_element()
+        });
         Some(
             h_flex()
                 .w_full()
@@ -283,9 +280,7 @@ impl ChatView {
                                 .px(crate::material::selectable_row_inset(false))
                                 .pb_1()
                                 .text_caption(cx)
-                                .child(crate::widgets::fade_text(crate::tr!(
-                                    "chat.continue_recent"
-                                ))),
+                                .child(fade_text(tr!("chat.continue_recent"))),
                         )
                         .children(rows),
                 )

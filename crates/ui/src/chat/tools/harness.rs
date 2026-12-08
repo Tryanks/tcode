@@ -1,17 +1,11 @@
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ItemStatus, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-};
-use gpui_base::h_flex;
 
 use super::window::{Argument, Chip, Header, Verb, first_line, section};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 enum Kind<'a> {
     LoadTools {
@@ -65,7 +59,7 @@ impl ToolView for Harness<'_> {
                     _ => Verb("review_denied"),
                 };
                 let risk = risk.map(|risk| {
-                    let label = crate::tr_s!("tools.risk", level = risk);
+                    let label = tr_s!("tools.risk", level = risk);
                     if risk == "low" {
                         Chip::Count(label)
                     } else {
@@ -104,7 +98,7 @@ impl ToolView for Harness<'_> {
                     .flex_wrap()
                     .text_secondary(false, cx)
                     .children(names);
-                let loaded = section(&crate::tr!("tools.loaded"), list, cx).into_any_element();
+                let loaded = section(&tr!("tools.loaded"), list, cx).into_any_element();
                 let raw = (!output.trim().is_empty())
                     .then(|| super::raw_section(call.entry, output, ctx));
                 super::body(std::iter::once(loaded).chain(raw))
@@ -114,7 +108,7 @@ impl ToolView for Harness<'_> {
                 let text = (!rationale.is_empty()).then(|| {
                     let text =
                         bounded_text(call.entry, "output", rationale, false, Bound::HEAD, ctx);
-                    section(&crate::tr!("tools.rationale"), text, ctx.app()).into_any_element()
+                    section(&tr!("tools.rationale"), text, ctx.app()).into_any_element()
                 });
                 super::body(text)
             }

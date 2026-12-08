@@ -1,9 +1,7 @@
-use crate::scroll::ScrollableElement as _;
+use crate::ui_prelude::*;
 use std::borrow::Cow;
 
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use gpui::{App, Div, InteractiveElement as _, ParentElement as _, Styled as _, div, px};
+use gpui::Div;
 
 use tcode_core::notice::{CallbackEvent, HostNotice, OrchestrateCallback};
 
@@ -18,12 +16,12 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             .map(callback_label)
             .collect::<Vec<_>>()
             .join(" · "),
-        HostNotice::PullRequest { number, notice } => crate::tr_s!(
+        HostNotice::PullRequest { number, notice } => tr_s!(
             "pull_requests.update_label",
             number = number,
             kinds = crate::pull_requests::watch_notice_kinds(notice)
         ),
-        HostNotice::ReportReminder => crate::tr_s!("chat.report_reminder"),
+        HostNotice::ReportReminder => tr_s!("chat.report_reminder"),
         HostNotice::Control(messages) => messages.join(" · "),
     }
 }
@@ -39,8 +37,8 @@ fn callback_label(callback: &OrchestrateCallback) -> String {
 fn callback_event_label(callback: &OrchestrateCallback) -> Cow<'static, str> {
     match &callback.event {
         CallbackEvent::Ended(state) => localized_callback_state(state),
-        CallbackEvent::Approval => crate::tr!("chat.orchestrate_state_approval"),
-        CallbackEvent::Question => crate::tr!("chat.orchestrate_state_question"),
+        CallbackEvent::Approval => tr!("chat.orchestrate_state_approval"),
+        CallbackEvent::Question => tr!("chat.orchestrate_state_question"),
     }
 }
 
@@ -51,7 +49,7 @@ pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
         .block_mouse_except_scroll()
         .child(
             div()
-                .id(crate::ss!("disclosure-body-{key}"))
+                .id(ss!("disclosure-body-{key}"))
                 .w_full()
                 .max_h(px(DISCLOSURE_CARD_MAX_HEIGHT))
                 .overflow_y_scroll_area()
@@ -67,11 +65,11 @@ pub(crate) fn disclosure_body(key: &str, full_text: &str, cx: &App) -> Div {
 
 fn localized_callback_state(state: &str) -> Cow<'static, str> {
     match state {
-        "completed" => crate::tr!("chat.orchestrate_state_completed"),
-        "reported" => crate::tr!("chat.orchestrate_state_reported"),
-        "updated" => crate::tr!("chat.orchestrate_state_updated"),
-        "unreported" => crate::tr!("chat.orchestrate_state_unreported"),
-        "failed" => crate::tr!("chat.orchestrate_state_failed"),
+        "completed" => tr!("chat.orchestrate_state_completed"),
+        "reported" => tr!("chat.orchestrate_state_reported"),
+        "updated" => tr!("chat.orchestrate_state_updated"),
+        "unreported" => tr!("chat.orchestrate_state_unreported"),
+        "failed" => tr!("chat.orchestrate_state_failed"),
         other => Cow::Owned(other.to_string()),
     }
 }

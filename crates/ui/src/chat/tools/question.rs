@@ -1,19 +1,12 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{AskedQuestion, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::{StyledExt as _, h_flex, v_flex};
+use gpui_base::StyledExt as _;
 
 use super::window::{Argument, Chip, Header, Verb};
 use super::{Call, ToolCtx, ToolView, copy_pairs};
 use crate::chat::model::one_line;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
     let Some(ToolFamily::Question { questions }) = call.family else {
@@ -33,7 +26,7 @@ impl ToolView for Ask<'_> {
             .argument(Argument::plain(one_line(&questions[0].question)))
             .chip(
                 (questions.len() > 1)
-                    .then(|| Chip::Count(crate::tr_s!("tools.questions", count = questions.len()))),
+                    .then(|| Chip::Count(tr_s!("tools.questions", count = questions.len()))),
             )
     }
 
@@ -107,7 +100,7 @@ impl ToolView for Ask<'_> {
                 .children(typed.map(|answer| {
                     div()
                         .text_color(theme.foreground)
-                        .child(crate::tr!("tools.answered", answer = answer))
+                        .child(tr!("tools.answered", answer = answer))
                 }))
                 .into_any_element()
         });

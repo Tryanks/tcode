@@ -115,9 +115,9 @@ impl SessionsSidebar {
         selectable_row(
             crate::material::accessible_clickable(
                 h_flex(),
-                crate::ss!("settled-more-{key}"),
+                ss!("settled-more-{key}"),
                 Role::Button,
-                crate::tr!("sidebar.show_more_settled", count = count),
+                tr!("sidebar.show_more_settled", count = count),
                 cx,
             ),
             false,
@@ -129,10 +129,7 @@ impl SessionsSidebar {
         .text_secondary(compact, cx)
         .cursor_pointer()
         .child(Icon::new(IconName::Plus))
-        .child(crate::widgets::fade_text(crate::tr!(
-            "sidebar.show_more_settled",
-            count = count
-        )))
+        .child(fade_text(tr!("sidebar.show_more_settled", count = count)))
         .on_click(cx.listener(move |this, _, _, cx| {
             *this.settled_limits.entry(shelf.clone()).or_insert(10) += 25;
             this.compact_model_dirty = true;
@@ -142,7 +139,7 @@ impl SessionsSidebar {
     }
 
     pub(super) fn render_active_empty(&self, cx: &App) -> gpui::AnyElement {
-        empty_row(crate::tr!("sidebar.active_empty"), cx).into_any_element()
+        empty_row(tr!("sidebar.active_empty"), cx).into_any_element()
     }
 
     pub(super) fn render_settled_header(
@@ -160,7 +157,7 @@ impl SessionsSidebar {
             Some(drag) if drag.target(scope) == Some(ThreadSection::Settled) => cx.theme().primary,
             Some(_) => cx.theme().sidebar_foreground,
         };
-        let color = crate::motion::step((crate::ss!("settled-{key}"), "color"), color, window, cx);
+        let color = crate::motion::step((ss!("settled-{key}"), "color"), color, window, cx);
         let turned = self.fold_progress(&fold_key(Fold::Shelf, &key), expanded);
         let shelf = shelf.clone();
         let compact = self.compact(cx);
@@ -172,9 +169,9 @@ impl SessionsSidebar {
         };
         crate::material::accessible_clickable(
             h_flex(),
-            crate::ss!("settled-{key}"),
+            ss!("settled-{key}"),
             Role::Button,
-            crate::tr!("sidebar.settled"),
+            tr!("sidebar.settled"),
             cx,
         )
         .aria_expanded(expanded)
@@ -195,7 +192,7 @@ impl SessionsSidebar {
             cx.notify();
         }))
         .child(collapse_chevron(turned, cx).text_color(color))
-        .child(crate::widgets::fade_text(crate::tr!("sidebar.settled")))
+        .child(fade_text(tr!("sidebar.settled")))
         .child(count.to_string())
         .into_any_element()
     }

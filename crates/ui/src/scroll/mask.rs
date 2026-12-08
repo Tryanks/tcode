@@ -8,12 +8,13 @@
 //! [`gesture`](super::gesture) as well: it moves only for a gesture that is
 //! open or its own, and keeps its own gesture at its ends. Remove it with
 //! [`gesture`](super::gesture).
+use crate::ui_prelude::*;
 
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    App, Axis, Bounds, ContentMask, Element, ElementId, GlobalElementId, Hitbox, IsZero as _,
-    LayoutId, OngoingScroll, Pixels, Position, ScrollEvent, Style, Window, px, relative,
+    Axis, Bounds, ContentMask, Element, GlobalElementId, Hitbox, IsZero as _, LayoutId,
+    OngoingScroll, Position, ScrollEvent, Style, relative,
 };
 use gpui_base::{OngoingScrollExt as _, ScrollbarHandle};
 

@@ -1,7 +1,8 @@
 use crate::motion::Instant;
+use crate::ui_prelude::*;
 use gpui::{
-    App, AsyncApp, BorrowAppContext as _, ElementId, EntityId, Global, ImageCacheError,
-    ImageSource, RenderImage, SharedString, SharedUri, Task, Window, WindowId,
+    AsyncApp, BorrowAppContext as _, EntityId, Global, ImageCacheError, ImageSource, RenderImage,
+    SharedUri, Task, WindowId,
 };
 use std::{
     cell::{Cell, RefCell},

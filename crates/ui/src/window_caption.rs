@@ -1,12 +1,5 @@
-use crate::theme::ActiveTheme as _;
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
-use gpui::{
-    App, InteractiveElement, IntoElement, ParentElement as _, Pixels,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, px,
-};
+use crate::ui_prelude::*;
+use gpui::WindowControlArea;
 use tcode_core::ui::RightTab;
 
 use crate::window_state::Route;

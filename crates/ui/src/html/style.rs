@@ -1,3 +1,4 @@
+use crate::ui_prelude::*;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -5,9 +6,9 @@ use gpui::{
     AbsoluteLength, AlignContent, AlignItems, AlignSelf, Background, BorderStyle, BoxShadow,
     CornersRefinement, DefiniteLength, Display, EdgesRefinement, Fill, FlexDirection, FlexWrap,
     FontStyle, FontWeight, GridLocation, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla,
-    JustifyContent, Length, Overflow, Pixels, Position, SharedString, StrikethroughStyle,
-    StyleRefinement, TextAlign, UnderlineStyle, Visibility, WhiteSpace, linear_color_stop,
-    linear_gradient, point, px, relative, rems,
+    JustifyContent, Length, Overflow, Position, StrikethroughStyle, StyleRefinement, TextAlign,
+    UnderlineStyle, Visibility, WhiteSpace, linear_color_stop, linear_gradient, point, relative,
+    rems,
 };
 
 use super::color::{hsla_to_css, parse_color_for_mode, split_top_level_commas};

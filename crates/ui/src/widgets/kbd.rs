@@ -1,9 +1,7 @@
-use crate::dsl::StyledUiExt as _;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use crate::ui_prelude::*;
 use gpui::{
-    Action, AsKeystroke, IntoElement, KeyContext, Keystroke, OperatingSystem, ParentElement as _,
-    RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _, relative,
+    Action, AsKeystroke, KeyContext, Keystroke, OperatingSystem, RenderOnce, StyleRefinement,
+    relative,
 };
 use gpui_base::StyledExt as _;
 

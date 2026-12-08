@@ -1,24 +1,11 @@
+use crate::ui_prelude::*;
 mod add;
 mod host;
 
 pub(crate) use host::HostEditor;
 
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
-use crate::{
-    icon::{Icon, IconName},
-    overlay::OverlayExt as _,
-    store::{StoreChange, TopicKind, WorkspaceStore},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::button::{Button, ButtonVariants as _},
-};
-use gpui::{
-    AnyElement, App, Context, Entity, EventEmitter, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::store::{StoreChange, TopicKind, WorkspaceStore};
+use gpui::{EventEmitter, Hsla, Role, Subscription};
 use std::collections::BTreeSet;
 use tcode_core::{
     pull_request::HostKind,
@@ -134,7 +121,7 @@ impl Platform {
         let mut line = self.kind.terms().name.to_owned();
         if self.added {
             line.push_str(" · ");
-            line.push_str(&crate::tr!("source_control.origin_added"));
+            line.push_str(&tr!("source_control.origin_added"));
         }
         line
     }
@@ -212,56 +199,56 @@ pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
     let text = |text: String| div().child(text).into_any_element();
     match standing {
         Standing::Connected { login: Some(login) } => connected_as(login, None, cx),
-        Standing::Connected { login: None } => text(crate::tr!("source_control.connected").into()),
-        Standing::Rejected { .. } => text(crate::tr!("source_control.rejected").into()),
-        Standing::Unverified => text(crate::tr!("source_control.unverified").into()),
+        Standing::Connected { login: None } => text(tr!("source_control.connected").into()),
+        Standing::Rejected { .. } => text(tr!("source_control.rejected").into()),
+        Standing::Unverified => text(tr!("source_control.unverified").into()),
         Standing::NotSignedIn { tool } => {
-            text(crate::tr!("source_control.not_signed_in", tool = tool).into())
+            text(tr!("source_control.not_signed_in", tool = tool).into())
         }
         Standing::CredentialsUnreadable { error } => {
-            text(crate::tr!("source_control.credentials_unreadable", error = error).into())
+            text(tr!("source_control.credentials_unreadable", error = error).into())
         }
         Standing::CliFailed { tool, error } => {
-            text(crate::tr!("source_control.cli_failed", tool = tool, error = error).into())
+            text(tr!("source_control.cli_failed", tool = tool, error = error).into())
         }
-        Standing::NotConnected => text(crate::tr!("source_control.not_connected").into()),
-        Standing::Paused => text(crate::tr!("source_control.paused").into()),
+        Standing::NotConnected => text(tr!("source_control.not_connected").into()),
+        Standing::Paused => text(tr!("source_control.paused").into()),
     }
 }
 
 pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElement {
     const AT: &str = "\u{1}";
     let sentence = match name {
-        Some(name) => crate::tr!("source_control.connected_as_named", login = AT, name = name),
-        None => crate::tr!("source_control.connected_as", login = AT),
+        Some(name) => tr!("source_control.connected_as_named", login = AT, name = name),
+        None => tr!("source_control.connected_as", login = AT),
     };
     let (before, after) = sentence.split_once(AT).unwrap_or((&sentence, ""));
     h_flex()
         .flex_wrap()
-        .child(crate::widgets::fade_text(before.to_owned()))
+        .child(fade_text(before.to_owned()))
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .fg(cx)
-                .child(crate::widgets::fade_text(format!("@{login}"))),
+                .child(fade_text(format!("@{login}"))),
         )
-        .child(crate::widgets::fade_text(after.to_owned()))
+        .child(fade_text(after.to_owned()))
         .into_any_element()
 }
 
 pub(crate) fn source_label(source: &CredentialSource) -> String {
     match source {
         CredentialSource::Saved | CredentialSource::SavedBearer => {
-            crate::tr_s!("source_control.order_saved")
+            tr_s!("source_control.order_saved")
         }
         CredentialSource::SavedBasic { email } => {
-            crate::tr_s!("source_control.source_api_token", email = email)
+            tr_s!("source_control.source_api_token", email = email)
         }
         CredentialSource::Env { name } => {
-            crate::tr_s!("source_control.source_env", name = name)
+            tr_s!("source_control.source_env", name = name)
         }
         CredentialSource::Cli { tool } => {
-            crate::tr_s!("source_control.order_cli", tool = tool)
+            tr_s!("source_control.order_cli", tool = tool)
         }
     }
 }
@@ -319,7 +306,7 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
                 .child(status_text(&standing, cx)),
         )
         .child(div().flex_none().child("·"))
-        .child(crate::widgets::fade_box(detail))
+        .child(fade_box(detail))
 }
 
 pub(crate) struct ManageHost(pub String);
@@ -388,9 +375,9 @@ impl SourceControlPanel {
             let button_host = host.clone();
             let open = open.clone();
             let label = if connect {
-                crate::tr!("source_control.connect")
+                tr!("source_control.connect")
             } else {
-                crate::tr!("source_control.manage")
+                tr!("source_control.manage")
             };
             let id = format!(
                 "source-control-{}-{host}",
@@ -414,7 +401,7 @@ impl SourceControlPanel {
         let row_host = host.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
-            crate::ss!("source-control-row-{host}"),
+            ss!("source-control-row-{host}"),
             Role::Button,
             host.clone(),
             cx,
@@ -442,7 +429,7 @@ impl SourceControlPanel {
                             div()
                                 .text_body(compact, cx)
                                 .overflow_hidden()
-                                .child(crate::widgets::fade_text(host.clone())),
+                                .child(fade_text(host.clone())),
                         )
                         .child(status_line(platform, compact, cx)),
                 ),
@@ -454,7 +441,7 @@ impl SourceControlPanel {
     fn add_row(&self, listed: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
-        let label = crate::tr_s!("source_control.add_host_menu");
+        let label = tr_s!("source_control.add_host_menu");
         crate::material::accessible_clickable(
             crate::material::group_row(cx),
             "source-control-add-host",
@@ -470,7 +457,7 @@ impl SourceControlPanel {
         .text_body(compact, cx)
         .text_color(cx.theme().link)
         .child(Icon::new(IconName::Plus).flex_none())
-        .child(crate::widgets::fade_text(label))
+        .child(fade_text(label))
         .into_any_element()
     }
 }
@@ -503,14 +490,14 @@ impl Render for SourceControlPanel {
         v_flex()
             .gap(crate::material::section_gap(cx))
             .child(crate::typography::secondary(
-                crate::tr!("source_control.description"),
+                tr!("source_control.description"),
                 compact,
                 cx,
             ))
             .child(
                 v_flex()
                     .child(crate::material::group_caption(
-                        crate::tr!("settings.hosts_section"),
+                        tr!("settings.hosts_section"),
                         cx,
                     ))
                     .child(
@@ -523,7 +510,7 @@ impl Render for SourceControlPanel {
                             .child(add),
                     )
                     .child(crate::settings_rows::footnote(
-                        crate::tr_s!("source_control.detection_note"),
+                        tr_s!("source_control.detection_note"),
                         compact,
                         cx,
                     )),
@@ -542,9 +529,9 @@ pub(crate) fn confirm_remove(
     window.confirm_dialog(
         cx,
         crate::overlay::ConfirmSpec::new(
-            crate::tr!("source_control.remove_title", host = &host),
-            crate::tr!("source_control.remove_desc", pr = noun(kind)),
-            crate::tr!("source_control.remove"),
+            tr!("source_control.remove_title", host = &host),
+            tr!("source_control.remove_desc", pr = noun(kind)),
+            tr!("source_control.remove"),
             move |window, cx| {
                 store.update(cx, |store, _| {
                     store.remove_source_control_host(host.clone())

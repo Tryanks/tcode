@@ -1,19 +1,11 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{ToolFamily, WebLink};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, px,
-};
-use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb, section};
 use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl};
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
@@ -50,7 +42,7 @@ impl ToolView for Fetch<'_> {
             .filter(|prompt| !prompt.is_empty())
             .map(|prompt| {
                 let text = bounded_text(call.entry, "prompt", prompt, false, Bound::HEAD, ctx);
-                section(&crate::tr!("tools.prompt"), text, ctx.app()).into_any_element()
+                section(&tr!("tools.prompt"), text, ctx.app()).into_any_element()
             });
         let output = output_section(call, Bound::HEAD, ctx);
         super::body(prompt.into_iter().chain(output))
@@ -72,7 +64,7 @@ struct Search<'a> {
 impl ToolView for Search<'_> {
     fn header(&self, _call: &Call<'_>, _cwd: &Path) -> Header {
         let count = (!self.links.is_empty())
-            .then(|| Chip::Count(crate::tr_s!("tools.links", count = self.links.len())));
+            .then(|| Chip::Count(tr_s!("tools.links", count = self.links.len())));
         search_item_header(self.query).chip(count)
     }
 
@@ -110,19 +102,19 @@ impl ToolView for Search<'_> {
                     div()
                         .clip_min()
                         .text_color(theme.foreground.opacity(0.85))
-                        .child(crate::widgets::fade_text(title)),
+                        .child(fade_text(title)),
                 )
                 .child(
                     div()
                         .flex_none()
                         .max_w(px(220.))
                         .overflow_hidden()
-                        .child(crate::widgets::fade_text(host)),
+                        .child(fade_text(host)),
                 )
                 .on_click(move |_, _, cx| cx.open_url(&url))
                 .context_menu(move |menu, _, _| {
-                    menu.menu(crate::tr_s!("chat.open"), OpenUrl(menu_url.clone()))
-                        .menu(crate::tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
+                    menu.menu(tr_s!("chat.open"), OpenUrl(menu_url.clone()))
+                        .menu(tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
                 })
                 .into_any_element()
         });

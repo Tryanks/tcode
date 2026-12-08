@@ -8,8 +8,8 @@ impl SettingsPage {
             self.bool_setting(
                 ("browser-enabled", "reset-browser-enabled"),
                 (
-                    crate::tr!("browser.enable.title"),
-                    crate::tr!("browser.enable.description"),
+                    tr!("browser.enable.title"),
+                    tr!("browser.enable.description"),
                 ),
                 (settings.browser.enabled, true),
                 cx,
@@ -19,8 +19,8 @@ impl SettingsPage {
             self.bool_setting(
                 ("browser-allow-eval", "reset-browser-allow-eval"),
                 (
-                    crate::tr!("browser.allow_evaluate.title"),
-                    crate::tr!("browser.allow_evaluate.description"),
+                    tr!("browser.allow_evaluate.title"),
+                    tr!("browser.allow_evaluate.description"),
                 ),
                 (settings.browser.allow_evaluate, true),
                 cx,
@@ -29,10 +29,7 @@ impl SettingsPage {
         ];
         v_flex().gap(crate::material::section_gap(cx)).child(
             v_flex()
-                .child(crate::material::group_caption(
-                    crate::tr!("browser.section"),
-                    cx,
-                ))
+                .child(crate::material::group_caption(tr!("browser.section"), cx))
                 .child(crate::material::group(cx).children(rows)),
         )
     }
@@ -50,15 +47,15 @@ impl SettingsPage {
         self.labeled_row(
             "browser-home-url",
             (
-                crate::tr!("browser.home_url.title"),
-                crate::tr!("browser.home_url.description"),
+                tr!("browser.home_url.title"),
+                tr!("browser.home_url.description"),
             ),
             reset,
             None,
             |row, cx| {
                 row.field(
                     Input::new(&self.home_url_input.state)
-                        .placeholder(crate::tr!("browser.home_url.placeholder")),
+                        .placeholder(tr!("browser.home_url.placeholder")),
                     cx,
                 )
                 .into_any_element()
@@ -75,21 +72,21 @@ impl SettingsPage {
             cx,
         );
         let label = match mode {
-            ImageMode::Auto => crate::tr!("computer_use.image_mode.auto"),
-            ImageMode::Always => crate::tr!("computer_use.image_mode.always"),
-            ImageMode::Never => crate::tr!("computer_use.image_mode.never"),
+            ImageMode::Auto => tr!("computer_use.image_mode.auto"),
+            ImageMode::Always => tr!("computer_use.image_mode.always"),
+            ImageMode::Never => tr!("computer_use.image_mode.never"),
         };
         let option = |value, label_key: &'static str, desc_key: &'static str| SelectRowOption {
             value,
             id: label_key.into(),
-            label: crate::tr!(label_key).into(),
-            description: Some(crate::tr!(desc_key).into()),
+            label: tr!(label_key).into(),
+            description: Some(tr!(desc_key).into()),
             selected: value == mode,
         };
         let page = cx.entity();
         crate::settings_rows::SelectRow::new(
             "cu-image-mode-dropdown",
-            crate::tr_s!("computer_use.image_mode.title"),
+            tr_s!("computer_use.image_mode.title"),
             label.into_owned(),
             vec![
                 option(
@@ -120,7 +117,7 @@ impl SettingsPage {
         .popover_id("cu-image-mode-popover")
         .menu_id("cu-image-mode-menu")
         .menu_width(260.)
-        .description(crate::tr_s!("computer_use.image_mode.description"))
+        .description(tr_s!("computer_use.image_mode.description"))
         .reset(reset)
         .render_with(self.flip_row("cu-image-mode-dropdown", cx), cx)
     }

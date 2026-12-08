@@ -1,5 +1,4 @@
 use super::*;
-use crate::widgets::TooltipTrigger as _;
 use tcode_core::project::SessionMeta;
 
 crate::actions!(tcode_chat @copy => pub(super) enum TogglePanel { Terminal, Plan, Agents, Preview, Diff, PullRequests });
@@ -72,7 +71,7 @@ fn pane_menu(
         .dbg("pane-menu")
         .ghost_sm_compact()
         .icon(IconName::Columns2)
-        .tooltip(crate::tr!("panes.menu"))
+        .tooltip(tr!("panes.menu"))
         .dropdown_menu(move |menu, _, _| {
             pane_items(menu, panes).after_choose(crate::shell::focus_pane_composer)
         })
@@ -117,18 +116,18 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
         CloseOtherPanes, ClosePane, MoveThreadToPane, SplitDown, SplitRight, SwapPane, ZoomPane,
     };
     let (zoom, zoom_icon) = if panes.zoomed {
-        (crate::tr!("panes.unzoom"), IconName::Minimize2)
+        (tr!("panes.unzoom"), IconName::Minimize2)
     } else {
-        (crate::tr!("panes.zoom"), IconName::Maximize2)
+        (tr!("panes.zoom"), IconName::Maximize2)
     };
     menu.menu_with_icon_and_enable(
-        crate::tr_s!("panes.split_right"),
+        tr_s!("panes.split_right"),
         IconName::Columns2,
         SplitRight,
         panes.split_right,
     )
     .menu_with_icon_and_enable(
-        crate::tr_s!("panes.split_down"),
+        tr_s!("panes.split_down"),
         IconName::Rows2,
         SplitDown,
         panes.split_down,
@@ -136,13 +135,13 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     .separator()
     .menu_with_icon_and_enable(zoom.into_owned(), zoom_icon, ZoomPane, panes.zoom)
     .menu_with_icon_and_enable(
-        crate::tr_s!("panes.close"),
+        tr_s!("panes.close"),
         IconName::Close,
         ClosePane,
         panes.close,
     )
     .menu_with_icon_and_enable(
-        crate::tr_s!("panes.close_others"),
+        tr_s!("panes.close_others"),
         IconName::Close,
         CloseOtherPanes,
         panes.close_others,
@@ -256,13 +255,13 @@ impl ChatView {
                 cx,
                 |key, line, window, cx| {
                     let title = SharedString::from(if line.title.trim().is_empty() {
-                        crate::tr_s!("agents.untitled")
+                        tr_s!("agents.untitled")
                     } else {
                         line.title.clone()
                     });
                     let (store, host, open) = (store.clone(), host.clone(), line.open.clone());
                     let selector = format!("agent-chip-{key}");
-                    let chip = Button::new(crate::ss!("agent-chip-{key}"))
+                    let chip = Button::new(ss!("agent-chip-{key}"))
                         .motion(&self.motion)
                         .debug_selector(move || selector.clone())
                         .ghost()
@@ -283,7 +282,7 @@ impl ChatView {
                                     window,
                                     cx,
                                 ))
-                                .child(crate::widgets::fade_box(title)),
+                                .child(fade_box(title)),
                         )
                         .on_click(move |_, window, cx| {
                             if let Some(id) = open.clone() {
@@ -401,7 +400,7 @@ impl ChatView {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let label: SharedString = crate::tr_s!("background.pill", count = count).into();
+        let label: SharedString = tr_s!("background.pill", count = count).into();
         let place = self.background_place("popover", cx)?;
         let view = cx.entity().downgrade();
         let pill = self
@@ -415,7 +414,7 @@ impl ChatView {
                     .child(crate::widgets::breathing::BreathingDot::new(
                         cx.theme().muted_foreground,
                     ))
-                    .child(crate::widgets::fade_text(label)),
+                    .child(fade_text(label)),
             );
         let popover = crate::widgets::Popover::new("background-sheet")
             .anchor(gpui::Anchor::BottomLeft)
@@ -435,26 +434,27 @@ impl ChatView {
                 else {
                     return crate::empty();
                 };
-                let header =
-                    h_flex()
-                        .w_full()
-                        .px_1()
-                        .gap_2()
-                        .items_center()
-                        .when(!place.touch, |header| {
-                            header.child(
-                                div().flex_none().text_body(false, cx).font_medium().child(
-                                    crate::widgets::fade_text(crate::tr!("background.title")),
-                                ),
-                            )
-                        })
-                        .child(
+                let header = h_flex()
+                    .w_full()
+                    .px_1()
+                    .gap_2()
+                    .items_center()
+                    .when(!place.touch, |header| {
+                        header.child(
                             div()
-                                .grow_clip()
-                                .text_secondary(place.touch, cx)
-                                .muted_fg(cx)
-                                .child(crate::widgets::fade_text(background.summary())),
-                        );
+                                .flex_none()
+                                .text_body(false, cx)
+                                .font_medium()
+                                .child(fade_text(tr!("background.title"))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .grow_clip()
+                            .text_secondary(place.touch, cx)
+                            .muted_fg(cx)
+                            .child(fade_text(background.summary())),
+                    );
                 v_flex()
                     .w_full()
                     .when(!place.touch, |list| list.w(px(340.)))
@@ -464,7 +464,7 @@ impl ChatView {
                     .into_any_element()
             });
         let popover = if compact {
-            popover.bottom_sheet(crate::tr!("background.title"))
+            popover.bottom_sheet(tr!("background.title"))
         } else {
             popover
         };
@@ -479,9 +479,9 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> Button {
         let label: SharedString = match count {
-            0 => crate::tr_s!("agents.title"),
-            1 => crate::tr_s!("agents.pill_one"),
-            count => crate::tr_s!("agents.pill", count = count),
+            0 => tr_s!("agents.title"),
+            1 => tr_s!("agents.pill_one"),
+            count => tr_s!("agents.pill", count = count),
         }
         .into();
         self.header_pill("agents-pill")
@@ -515,7 +515,7 @@ impl ChatView {
         let pill = self.agents_pill_button(count, cue, window, cx);
         let view = cx.entity().downgrade();
         crate::widgets::Popover::new("agents-sheet")
-            .bottom_sheet(crate::tr!("agents.title"))
+            .bottom_sheet(tr!("agents.title"))
             .open(self.agents_sheet_open)
             .on_open_change(move |open, _, cx| {
                 let (shown, view, open) = (shown.clone(), view.clone(), *open);
@@ -545,8 +545,7 @@ impl ChatView {
         disabled: bool,
         tip: Option<SharedString>,
     ) -> Button {
-        let name: SharedString =
-            crate::tr_s!("agents.back_to_parent", title = title.as_str()).into();
+        let name: SharedString = tr_s!("agents.back_to_parent", title = title.as_str()).into();
         Button::new("agent-parent-link")
             .motion(&self.motion)
             .dbg("agent-parent-link")
@@ -554,9 +553,7 @@ impl ChatView {
             .ghost_xs()
             .icon(IconName::ArrowLeft)
             .disabled(disabled)
-            .when(labelled, |link| {
-                link.max_w(px(160.)).child(crate::widgets::fade_box(title))
-            })
+            .when(labelled, |link| link.max_w(px(160.)).child(fade_box(title)))
             .aria_label(name.clone())
             .tooltip(tip.unwrap_or(name))
     }
@@ -598,14 +595,14 @@ impl ChatView {
 
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, thread_id) = self.fork_source(cx)?;
-        let label = crate::tr_s!("fork.forked_from", title = title);
+        let label = tr_s!("fork.forked_from", title = title);
         let link = self
             .header_pill("fork-origin")
             .text_body(false, cx)
             .max_w(px(240.))
             .icon(IconName::GitBranch)
             .disabled(thread_id.is_none())
-            .child(crate::widgets::fade_box(SharedString::from(label)))
+            .child(fade_box(SharedString::from(label)))
             .on_click({
                 let store = self.workspace_store.clone();
                 move |_, _, cx| {
@@ -676,7 +673,7 @@ impl ChatView {
         let panel = self.pull_requests.clone();
         Some(
             crate::widgets::Popover::new("phone-pull-requests")
-                .bottom_sheet(crate::tr!("pull_requests.title"))
+                .bottom_sheet(tr!("pull_requests.title"))
                 .trigger(pill)
                 .content(move |_, _, _| panel.clone())
                 .into_any_element(),
@@ -914,7 +911,7 @@ impl ChatView {
                                 .flex_shrink(1.)
                                 .clip_min()
                                 .text_secondary(false, cx)
-                                .child(crate::widgets::fade_text(host)),
+                                .child(fade_text(host)),
                         )
                     }),
             )
@@ -978,7 +975,7 @@ impl ChatView {
                                         IconName::PanelBottom,
                                         (
                                             terminal_open,
-                                            crate::tr!("chat.toggle_terminal").into(),
+                                            tr!("chat.toggle_terminal").into(),
                                             TogglePanel::Terminal,
                                         ),
                                         cx,
@@ -989,7 +986,7 @@ impl ChatView {
                                     IconName::Map,
                                     (
                                         plan_showing,
-                                        crate::tr!("chat.toggle_tasks").into(),
+                                        tr!("chat.toggle_tasks").into(),
                                         TogglePanel::Plan,
                                     ),
                                     cx,
@@ -1008,7 +1005,7 @@ impl ChatView {
                                             IconName::Globe,
                                             (
                                                 preview_showing,
-                                                crate::tr!("chat.toggle_preview").into(),
+                                                tr!("chat.toggle_preview").into(),
                                                 TogglePanel::Preview,
                                             ),
                                             cx,
@@ -1020,7 +1017,7 @@ impl ChatView {
                                     IconName::PanelRight,
                                     (
                                         diff_showing,
-                                        crate::tr!("chat.toggle_diff").into(),
+                                        tr!("chat.toggle_diff").into(),
                                         TogglePanel::Diff,
                                     ),
                                     cx,
@@ -1071,9 +1068,9 @@ impl ChatView {
                 IconName::PanelLeft
             })
             .tooltip(if collapsed {
-                crate::tr!("sidebar.expand")
+                tr!("sidebar.expand")
             } else {
-                crate::tr!("sidebar.collapse")
+                tr!("sidebar.collapse")
             })
             .on_click(|_, _, cx| crate::device::DevicePreferences::toggle_sidebar_collapsed(cx))
     }
@@ -1086,15 +1083,16 @@ impl ChatView {
         cx: &App,
     ) -> gpui::Div {
         if is_draft {
-            crate::material::bar_title(crate::tr!("chat.new_thread"), cx).text_color(muted)
+            crate::material::bar_title(tr!("chat.new_thread"), cx).text_color(muted)
         } else {
             match title {
                 Some(title) => crate::material::bar_title(title.clone(), cx)
                     .dbg("chat-title")
                     .text_color(foreground)
                     .min_w(px(120.)),
-                None => crate::material::bar_title(crate::tr!("chat.no_active_thread"), cx)
-                    .text_color(muted),
+                None => {
+                    crate::material::bar_title(tr!("chat.no_active_thread"), cx).text_color(muted)
+                }
             }
         }
     }
@@ -1162,7 +1160,7 @@ impl ChatView {
         move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
             let menu = menu.when_some(title.clone(), |menu, title| {
                 menu.menu(
-                    crate::tr_s!("chat.copy_title"),
+                    tr_s!("chat.copy_title"),
                     crate::widgets::menu::CopyText(title),
                 )
             });
@@ -1170,22 +1168,19 @@ impl ChatView {
                 .separator()
                 .when(changes, |menu| {
                     menu.menu(
-                        crate::tr_s!("pull_requests.link_menu"),
+                        tr_s!("pull_requests.link_menu"),
                         crate::pull_requests::OpenLinkDialog,
                     )
                 })
                 .when(movable, |menu| {
-                    menu.menu(
-                        crate::tr_s!("sidebar.ctx_move_thread"),
-                        OpenMoveThreadDialog,
-                    )
+                    menu.menu(tr_s!("sidebar.ctx_move_thread"), OpenMoveThreadDialog)
                 })
                 .when(self_settles, |menu| {
-                    menu.menu(crate::tr_s!("control.self_settle.revoke"), RevokeSelfSettle)
+                    menu.menu(tr_s!("control.self_settle.revoke"), RevokeSelfSettle)
                 })
                 .when(agent_tools, |menu| {
                     menu.menu(
-                        crate::tr_s!("pull_requests.agent_sees"),
+                        tr_s!("pull_requests.agent_sees"),
                         crate::pull_requests::ShowAgentTools,
                     )
                 });
@@ -1269,7 +1264,7 @@ impl ChatView {
                 IconName::Bot,
                 (
                     agents_showing,
-                    crate::tr!("agents.toggle").into(),
+                    tr!("agents.toggle").into(),
                     TogglePanel::Agents,
                 ),
                 cx,
@@ -1399,13 +1394,13 @@ impl ChatView {
                     .dbg("header-overflow")
                     .ghost_sm_compact()
                     .icon(IconName::Ellipsis)
-                    .tooltip(crate::tr!("chat.header_more"))
+                    .tooltip(tr!("chat.header_more"))
                     .dropdown_menu(move |menu, _, _| {
                         let menu =
                             rows.iter()
                                 .fold(menu, |menu, (key, checked, panel)| match checked {
                                     Some(checked) => {
-                                        menu.menu_with_check(crate::tr_s!(*key), *checked, *panel)
+                                        menu.menu_with_check(tr_s!(*key), *checked, *panel)
                                     }
                                     None => menu,
                                 });
@@ -1438,7 +1433,7 @@ impl ChatView {
         };
         let border = cx.theme().border;
 
-        let label: SharedString = crate::tr_s!(git_action_label_key(quick.label)).into();
+        let label: SharedString = tr_s!(git_action_label_key(quick.label)).into();
         let main_icon = quick
             .action
             .map(git_action_icon)
@@ -1454,7 +1449,7 @@ impl ChatView {
             .when(labelled, |main| main.label(label.clone()));
         if quick.disabled {
             if let Some(hint) = quick.hint {
-                main = main.tooltip(crate::tr!(git_hint_key(hint)));
+                main = main.tooltip(tr!(git_hint_key(hint)));
             }
         } else if let Some(action) = quick.action {
             main = main
@@ -1479,8 +1474,7 @@ impl ChatView {
                 let popover = cx.entity();
                 let mut menu = v_flex().w(px(210.)).p_1().gap_0p5();
                 for (index, item) in items.clone().into_iter().enumerate() {
-                    let label: SharedString =
-                        crate::tr_s!(git_action_label_key(item.action)).into();
+                    let label: SharedString = tr_s!(git_action_label_key(item.action)).into();
                     let action = item.action;
                     let disabled = item.disabled;
                     let popover = popover.clone();
@@ -1495,11 +1489,7 @@ impl ChatView {
                         .items_center()
                         .text_body(false, cx)
                         .child(git_action_icon(action).text_color(muted))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(crate::widgets::fade_text(label.clone())),
-                        );
+                        .child(div().flex_1().child(fade_text(label.clone())));
                     let row = if disabled {
                         let mut row = frame
                             .id(("git-menu-item", index))
@@ -1507,7 +1497,7 @@ impl ChatView {
                             .aria_label(label)
                             .text_color(muted);
                         if let Some(hint) = item.hint {
-                            let text: SharedString = crate::tr!(git_hint_key(hint)).into();
+                            let text: SharedString = tr!(git_hint_key(hint)).into();
                             row = row.with_text_tooltip(text);
                         }
                         row.into_any_element()
@@ -1616,7 +1606,7 @@ impl ChatView {
         window.open_dialog(cx, move |dlg, window, cx| {
             let content = dialog.clone();
             let footer_dialog = dialog.clone();
-            dlg.title(crate::tr_s!("git.commit.title"))
+            dlg.title(tr_s!("git.commit.title"))
                 .wide()
                 .content(move |content_el, _window, _cx| content_el.child(content.clone()))
                 .footer(render_commit_footer(&footer_dialog, window, cx))
@@ -1648,13 +1638,13 @@ impl ChatView {
                 .motion(motion)
                 .ghost_sm()
                 .rounded_corners(segment_corners(true, cx))
-                .aria_label(crate::tr!("chat.open"))
+                .aria_label(tr!("chat.open"))
                 .icon(crate::muted_icon(IconName::ExternalLink, cx))
                 .map(|main| {
                     if labelled {
-                        main.label(crate::tr!("chat.open"))
+                        main.label(tr!("chat.open"))
                     } else {
-                        main.tooltip(crate::tr!("chat.open"))
+                        main.tooltip(tr!("chat.open"))
                     }
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -1677,7 +1667,7 @@ fn directory_items(
     use crate::widgets::menu::{CopyText, OpenPathInZed, RevealPath};
     menu.when_some(zed, |menu, label| {
         menu.menu_with_icon(
-            crate::tr_s!(label),
+            tr_s!(label),
             IconName::ExternalLink,
             OpenPathInZed {
                 path: cwd.to_owned(),
@@ -1686,12 +1676,12 @@ fn directory_items(
         )
     })
     .menu_with_icon(
-        crate::tr_s!("chat.reveal_in_file_manager"),
+        tr_s!("chat.reveal_in_file_manager"),
         IconName::FolderOpen,
         RevealPath(cwd.to_owned()),
     )
     .menu_with_icon(
-        crate::tr_s!("chat.copy_path"),
+        tr_s!("chat.copy_path"),
         IconName::Copy,
         CopyText(cwd.to_owned()),
     )
@@ -1716,7 +1706,7 @@ fn render_commit_footer(
         .child(
             Button::new("commit-cancel")
                 .ghost()
-                .label(crate::tr!("git.commit.cancel"))
+                .label(tr!("git.commit.cancel"))
                 .on_click(move |_, window, cx| window.close_dialog(cx)),
         )
         .child(

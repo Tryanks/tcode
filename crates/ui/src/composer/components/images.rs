@@ -153,16 +153,16 @@ pub(super) fn confirm_large_transfer(
         };
         let on_cancel = release.clone();
         alert
-            .title(crate::tr!("attach.tunnel_title"))
-            .description(crate::tr!(
+            .title(tr!("attach.tunnel_title"))
+            .description(tr!(
                 "attach.tunnel_body",
                 name = name,
                 size = format_size(size)
             ))
             .button_props(
                 DialogButtons::default()
-                    .ok_text(crate::tr!("attach.tunnel_confirm"))
-                    .cancel_text(crate::tr!("mobile.cancel"))
+                    .ok_text(tr!("attach.tunnel_confirm"))
+                    .cancel_text(tr!("mobile.cancel"))
                     .show_cancel(true),
             )
             .on_ok(move |_, window, cx| {
@@ -281,7 +281,7 @@ impl Composer {
                             composer.pending_image_loads.saturating_sub(1);
                         cx.notify();
                         window.notify_error(
-                            crate::tr!(
+                            tr!(
                                 "attach.relay_rejected",
                                 name = result_name,
                                 size = format_size(size as u64),
@@ -349,13 +349,13 @@ impl Composer {
         let message = match error {
             AddImageError::Attachment(err) => attach_error_message(&err),
             AddImageError::Read { name, error } => {
-                crate::tr_s!("attach.read_failed", name = name, error = error)
+                tr_s!("attach.read_failed", name = name, error = error)
             }
             AddImageError::Decode { name, error } => {
-                crate::tr_s!("attach.decode_failed", name = name, error = error)
+                tr_s!("attach.decode_failed", name = name, error = error)
             }
             AddImageError::Persist(err) => {
-                crate::tr_s!("errors.persist_event", error = err)
+                tr_s!("errors.persist_event", error = err)
             }
         };
         window.notify_error(message, cx);
@@ -416,7 +416,7 @@ impl Composer {
                     }
                 }
                 Err(error) => window.notify_error(
-                    crate::tr!(
+                    tr!(
                         "attach.pick_failed",
                         error = crate::i18n::device_failure(&error)
                     ),
@@ -580,7 +580,7 @@ impl Composer {
                             .chip()
                             .icon(IconName::Image)
                             .loading(true)
-                            .aria_label(crate::tr!("composer.loading"))
+                            .aria_label(tr!("composer.loading"))
                             .into_any_element(),
                         };
                         div()
@@ -634,7 +634,7 @@ impl Composer {
             .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
             .overflow_hidden()
             .when_some(image.scaled, |chip, scaled| {
-                chip.tooltip(crate::tr!(
+                chip.tooltip(tr!(
                     "attach.scaled_detail",
                     from = size(scaled.from),
                     to = size(scaled.to)
@@ -652,7 +652,7 @@ impl Composer {
                 div()
                     .clip_min()
                     .text_meta_mono(self.compact, cx)
-                    .child(crate::widgets::fade_text(name)),
+                    .child(fade_text(name)),
             )
             .when_some(image.scaled, |chip, scaled| {
                 chip.child(
@@ -660,10 +660,7 @@ impl Composer {
                         .flex_none()
                         .text_meta_mono(self.compact, cx)
                         .muted_fg(cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "attach.scaled",
-                            size = size(scaled.to)
-                        ))),
+                        .child(fade_text(tr!("attach.scaled", size = size(scaled.to)))),
                 )
             })
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -673,24 +670,21 @@ impl Composer {
                 Button::new(id("thumb-x"))
                     .ghost_xs()
                     .icon(IconName::Close)
-                    .aria_label(crate::tr!("composer.remove_image"))
+                    .aria_label(tr!("composer.remove_image"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.remove_image(index, cx);
                     })),
             )
             .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr_s!("markdown.open_image"),
-                    ComposerMenu::ImageOpen(index),
-                )
-                .separator()
-                .path_items(&menu_path, None)
-                .separator()
-                .menu(
-                    crate::tr_s!("composer.remove_image"),
-                    ComposerMenu::ImageRemove(index),
-                )
+                menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
+                    .separator()
+                    .path_items(&menu_path, None)
+                    .separator()
+                    .menu(
+                        tr_s!("composer.remove_image"),
+                        ComposerMenu::ImageRemove(index),
+                    )
             })
             .into_any_element()
     }

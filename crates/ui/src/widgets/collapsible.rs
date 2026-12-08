@@ -1,9 +1,5 @@
-use gpui::{
-    AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, RenderOnce, StyleRefinement,
-    Styled, Window, div, prelude::FluentBuilder as _,
-};
-
-use crate::icon::{Icon, IconName};
+use crate::ui_prelude::*;
+use gpui::{Div, RenderOnce, StyleRefinement};
 
 #[derive(IntoElement)]
 pub struct Collapsible {

@@ -1,15 +1,8 @@
-use crate::dsl::StyledUiExt as _;
-use gpui::{
-    Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
-    Window, div,
-};
-use gpui_base::{h_flex, v_flex};
+use crate::ui_prelude::*;
+use gpui::{Subscription, Task};
 use tcode_core::permissions::ComputerUsePermissions;
 
-use crate::{
-    store::WorkspaceStore, theme::ActiveTheme as _, typography::TextRole as _,
-    widgets::button::Button,
-};
+use crate::store::WorkspaceStore;
 
 pub(crate) struct HostPermissions {
     store: Entity<WorkspaceStore>,
@@ -101,13 +94,9 @@ impl Render for HostPermissions {
                                     .w_full()
                                     .gap_3()
                                     .items_center()
-                                    .child(
-                                        div()
-                                            .grow_min()
-                                            .child(crate::widgets::fade_text(crate::tr!(name))),
-                                    )
+                                    .child(div().grow_min().child(fade_text(tr!(name))))
                                     .child(crate::material::semantic_chip(
-                                        crate::tr!(label),
+                                        tr!(label),
                                         bg.opacity(0.12),
                                         fg,
                                         cx,
@@ -116,34 +105,34 @@ impl Render for HostPermissions {
                         }
                         if let Some(host) = self.store.read(cx).remote_host_name() {
                             body = body.child(crate::typography::secondary(
-                                crate::tr!("permissions.manage_on_host", host = host),
+                                tr!("permissions.manage_on_host", host = host),
                                 compact,
                                 cx,
                             ));
                         }
                         body = body.child(crate::typography::secondary(
-                            crate::tr!("permissions.restart_on_host"),
+                            tr!("permissions.restart_on_host"),
                             compact,
                             cx,
                         ));
                     }
                     Some(Ok(ComputerUsePermissions::NotRequired)) => {
-                        body = body.child(crate::tr!("permissions.not_required"));
+                        body = body.child(tr!("permissions.not_required"));
                     }
                     Some(Ok(ComputerUsePermissions::Unsupported)) => {
-                        body = body.child(crate::tr!("permissions.host_unsupported"));
+                        body = body.child(tr!("permissions.host_unsupported"));
                     }
                     Some(Err(error)) => {
                         body = body
                             .child(
                                 div()
                                     .text_color(cx.theme().danger_foreground)
-                                    .child(crate::tr!("permissions.check_failed")),
+                                    .child(tr!("permissions.check_failed")),
                             )
                             .child(crate::typography::secondary(error.clone(), compact, cx));
                     }
                     None => {
-                        body = body.child(crate::tr!(if *connected {
+                        body = body.child(tr!(if *connected {
                             "permissions.checking"
                         } else {
                             "permissions.disconnected"
@@ -155,7 +144,7 @@ impl Render for HostPermissions {
         );
         let button = Button::new("host-permissions-recheck")
             .outline_sm()
-            .label(crate::tr!("permissions.recheck"))
+            .label(tr!("permissions.recheck"))
             .disabled(!self.connected || self.request.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
             .w_full();

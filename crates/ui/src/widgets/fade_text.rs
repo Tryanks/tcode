@@ -1,10 +1,9 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ContentMask, Div, Element, Entity, GlobalElementId, HighlightStyle, Hsla,
-    InspectorElementId, LayoutId, Overflow, ParentElement as _, Pixels, ShapedLine, SharedString,
-    Style, Styled as _, TextAlign, TextRun, TextStyle, Window, div, point, px, size,
+    Bounds, ContentMask, Div, Element, GlobalElementId, HighlightStyle, Hsla, InspectorElementId,
+    LayoutId, Overflow, ShapedLine, Style, TextAlign, TextRun, TextStyle, point, size,
 };
 
 const FADE_EMS: f32 = 2.;

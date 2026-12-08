@@ -1,6 +1,5 @@
-use crate::{icon::IconName, theme::ActiveTheme as _, typography::TextRole as _};
-use gpui::{App, HighlightStyle, IntoElement as _, ParentElement as _, Styled as _, div};
-use gpui_base::h_flex;
+use crate::ui_prelude::*;
+use gpui::HighlightStyle;
 use std::sync::Arc;
 
 pub mod algorithm;
@@ -44,9 +43,9 @@ pub(crate) fn view_toggles<A: Copy>(
     show_invisibles: bool,
 ) -> [(A, &'static str, IconName, bool, String); 4] {
     let split_label = if split {
-        crate::tr!("diff.unified_view")
+        tr!("diff.unified_view")
     } else {
-        crate::tr!("diff.split_view")
+        tr!("diff.split_view")
     }
     .into_owned();
     [
@@ -56,21 +55,21 @@ pub(crate) fn view_toggles<A: Copy>(
             ids[1],
             IconName::Menu,
             wrap,
-            crate::tr_s!("diff.toggle_wrap"),
+            tr_s!("diff.toggle_wrap"),
         ),
         (
             actions[2],
             ids[2],
             IconName::Eye,
             ignore_ws,
-            crate::tr_s!("diff.toggle_whitespace"),
+            tr_s!("diff.toggle_whitespace"),
         ),
         (
             actions[3],
             ids[3],
             IconName::CaseSensitive,
             show_invisibles,
-            crate::tr_s!("diff.toggle_invisibles"),
+            tr_s!("diff.toggle_invisibles"),
         ),
     ]
 }
@@ -88,7 +87,7 @@ pub(crate) fn line_stats(
         h_flex().gap_2()
     };
     let removed_el = if pr_style {
-        crate::widgets::fade_text(format!("−{removed}")).into_any_element()
+        fade_text(format!("−{removed}")).into_any_element()
     } else {
         gpui::IntoElement::into_any_element(format!("-{removed}"))
     };

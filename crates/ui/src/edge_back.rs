@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::time::Duration;
 
-use gpui::{App, Pixels, Point, TouchPhase, Window, px};
+use gpui::{Point, TouchPhase};
 use gpui_base::motion::{Spring, spring};
 
 #[derive(Default)]

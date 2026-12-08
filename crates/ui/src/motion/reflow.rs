@@ -1,11 +1,12 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
 
-use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, Pixels, Point, SharedString, Window};
+use gpui::{Bounds, Point};
 
 use super::Instant;
 use super::keyed::FlipBounds;

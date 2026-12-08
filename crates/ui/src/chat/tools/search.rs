@@ -1,19 +1,11 @@
-use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
+use crate::ui_prelude::*;
 use std::path::Path;
 
 use agent::{SearchHit, SearchScope, ToolFamily};
-use gpui::{
-    AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb};
 use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section};
-use crate::icon::IconName;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::menu::ContextMenuExt as _;
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
@@ -72,7 +64,7 @@ impl ToolView for Search<'_> {
             .filter(|_| call.status == agent::ItemStatus::Completed)
             .map(<[SearchHit]>::len)
             .filter(|count| *count > 0)
-            .map(|count| Chip::Count(crate::tr_s!("tools.results", count = count)));
+            .map(|count| Chip::Count(tr_s!("tools.results", count = count)));
         Header::new(icon, verb).argument(argument).chip(count)
     }
 
@@ -93,9 +85,9 @@ impl ToolView for Search<'_> {
             .collect();
         let control = folds.then(|| {
             let label = if open {
-                crate::tr!("tools.show_less")
+                tr!("tools.show_less")
             } else {
-                crate::tr!("tools.more_results", count = hits.len() - limit)
+                tr!("tools.more_results", count = hits.len() - limit)
             }
             .into_owned();
             let on_click = ctx.toggle(call.entry, key.clone());
@@ -103,7 +95,7 @@ impl ToolView for Search<'_> {
             h_flex()
                 .child(div().debug_selector(move || selector.clone()).child(
                     super::super::components::changed_files::quiet_control(
-                        crate::ss!("{key}-more"),
+                        ss!("{key}-more"),
                         label.into(),
                         on_click,
                         ctx.app(),
@@ -122,7 +114,7 @@ impl ToolView for Search<'_> {
             .debug_selector(move || selector.clone())
             .child(
                 v_flex()
-                    .id(crate::ss!("{key}-list"))
+                    .id(ss!("{key}-list"))
                     .full_min()
                     .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
                     .children(rows)
@@ -173,14 +165,14 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
                 .overflow_hidden()
                 .font_family(theme.mono_font_family.clone())
                 .text_color(theme.foreground.opacity(0.85))
-                .child(crate::widgets::fade_text(label)),
+                .child(fade_text(label)),
         )
         .when_some(hit.text.as_deref(), |row, text| {
             row.child(
                 div()
                     .clip_min()
                     .font_family(theme.mono_font_family.clone())
-                    .child(crate::widgets::fade_text(text.trim().to_owned())),
+                    .child(fade_text(text.trim().to_owned())),
             )
         })
         .on_click(move |_, window, cx| crate::host_file::open(host, &open, window, cx))

@@ -1,17 +1,12 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::path::{Path, PathBuf};
 
 use agent::ItemContent;
-use gpui::{
-    AnyElement, App, ImageSource, InteractiveElement as _, IntoElement, ObjectFit,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, img, px,
-};
-use gpui_base::h_flex;
+use gpui::{ImageSource, ObjectFit, Role, StyledImage as _, img};
 use tcode_core::session::{EntryContent, TimelineEntry};
 
 use crate::store::ImageHost;
-use crate::theme::ActiveTheme as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 
 pub(crate) fn image_tiles(
@@ -63,7 +58,7 @@ pub(crate) fn image_tiles(
         .collect();
     tile_row(
         host,
-        crate::ss!(
+        ss!(
             "image-tiles-{}",
             entries.first().map_or("", |entry| entry.id.as_str())
         ),
@@ -96,7 +91,7 @@ impl Tile {
     }
 
     pub(crate) fn key(&self) -> SharedString {
-        crate::ss!("image-read-{}-{}", self.entry_id, self.index)
+        ss!("image-read-{}-{}", self.entry_id, self.index)
     }
 }
 
@@ -177,7 +172,7 @@ pub(crate) fn item_tile(
             .bg(cx.theme().muted)
             .child(crate::motion::Sampled::new({
                 let source = preview();
-                let id = crate::ss!("image-read-{entry_id}-{index}");
+                let id = ss!("image-read-{entry_id}-{index}");
                 let motion = motion.clone();
                 move |window, cx| {
                     let arrived = crate::motion::image_arrival(
@@ -198,7 +193,7 @@ pub(crate) fn item_tile(
                         .into_any_element()
                 }
             })),
-        crate::ss!("image-read-{entry_id}-{index}"),
+        ss!("image-read-{entry_id}-{index}"),
         Role::Button,
         title.clone(),
         cx,

@@ -1,6 +1,7 @@
+use crate::ui_prelude::*;
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Window};
+use gpui::{EventEmitter, Global};
 use tcode_client::host::{ClientHost, ClientPreferences, FileFailure, WorkspacePreference};
 use tcode_core::settings::{Settings, SidebarLayout, ThemeMode};
 
@@ -186,7 +187,7 @@ impl DevicePreferences {
             .map(|installed| installed.0.read(cx));
         this.and_then(|this| this.saved.device_name.clone())
             .or_else(|| Some(this?.client.as_ref()?.device_name()))
-            .unwrap_or_else(|| crate::tr_s!("app.name"))
+            .unwrap_or_else(|| tr_s!("app.name"))
     }
 
     pub(crate) fn device_name_overridden(cx: &App) -> bool {

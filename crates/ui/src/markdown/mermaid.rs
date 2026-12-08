@@ -1,4 +1,5 @@
 use crate::motion::STEP;
+use crate::ui_prelude::*;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -9,13 +10,9 @@ use std::{
 use crate::motion::Instant;
 
 use gpui::{
-    AnyElement, App, AvailableSpace, Bounds, Context, Element, Entity, GlobalElementId,
-    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, RenderImage, Role, SharedString, StatefulInteractiveElement as _,
-    Style, Styled, StyledImage as _, SvgRenderer, Task, Window, div, img,
-    prelude::FluentBuilder as _, px, relative, size,
+    AvailableSpace, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, MouseButton,
+    ObjectFit, RenderImage, Role, Style, StyledImage as _, SvgRenderer, Task, img, relative, size,
 };
-use gpui_base::h_flex;
 use mermaid_rs_renderer::{
     LayoutConfig, Theme, compute_layout, measure_svg_dimensions, parse_mermaid_strict, render_svg,
 };
@@ -26,13 +23,8 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 use crate::{
-    html::raster::{self, Picture},
-    icon::IconName,
-    motion::{CrossFade, GlideState, SizeGlide},
-    recent_cache::RecentCache,
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::copy::{action_button, copy_button},
+    html::raster, html::raster::Picture, motion::CrossFade, motion::GlideState, motion::SizeGlide,
+    recent_cache::RecentCache, widgets::copy::action_button, widgets::copy::copy_button,
 };
 
 pub(super) fn is_mermaid(lang: Option<&str>) -> bool {
@@ -519,7 +511,7 @@ pub(super) fn block(
     let mut layers = Vec::new();
     if shows(Layer::Source) {
         let failure = failed.as_ref().map(|message| {
-            let text = crate::tr_s!("markdown.mermaid_error_detail", message = message);
+            let text = tr_s!("markdown.mermaid_error_detail", message = message);
             let path = path.to_string();
             div()
                 .pt_2()
@@ -571,7 +563,7 @@ pub(super) fn block(
         }
         let diagram = div().w_full().p_3().child(
             CrossFade::sampled(
-                crate::ss!("markdown-mermaid-pictures-{path}"),
+                ss!("markdown-mermaid-pictures-{path}"),
                 place(generation),
                 opacity,
             )
@@ -591,7 +583,7 @@ pub(super) fn block(
         (Layer::Diagram, None) => vec![0., 1.],
     };
     let faces = CrossFade::sampled(
-        crate::ss!("markdown-mermaid-layers-{path}"),
+        ss!("markdown-mermaid-layers-{path}"),
         match layer {
             Layer::Source => 0,
             Layer::Diagram => 1,
@@ -604,27 +596,22 @@ pub(super) fn block(
     let compact = crate::window_seam::window_is_compact(window, cx);
     let hover = view.read(cx).hover.clone();
     let buttons = view.read(cx).motion();
-    let hover_key = crate::ss!("markdown-mermaid-group-{path}");
+    let hover_key = ss!("markdown-mermaid-group-{path}");
     let reveal = hover.reveal(&hover_key, window, cx);
     let drawing = (layer == Layer::Source && shown.is_none() && failed.is_none() && streaming)
         .then(|| {
             let label = div()
                 .px_2()
                 .text_secondary(false, cx)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "markdown.mermaid_drawing"
-                )));
+                .child(fade_text(tr!("markdown.mermaid_drawing")));
             let path = path.to_string();
             label.debug_selector(move || format!("markdown-mermaid-drawing-{path}"))
         });
     let toggle = (shown.is_some() && failed.is_none()).then(|| {
         let (icon, label) = if showing_source {
-            (
-                IconName::Network,
-                crate::tr!("markdown.mermaid_show_diagram"),
-            )
+            (IconName::Network, tr!("markdown.mermaid_show_diagram"))
         } else {
-            (IconName::Code, crate::tr!("markdown.mermaid_show_source"))
+            (IconName::Code, tr!("markdown.mermaid_show_source"))
         };
         let (view, path) = (view.clone(), path.to_string());
         let selector = format!("markdown-mermaid-toggle-{path}");
@@ -662,7 +649,7 @@ pub(super) fn block(
     };
     let pinned = super::math::actions_pinned(view, path, compact, window, cx);
     let actions = h_flex()
-        .id(crate::ss!("markdown-mermaid-actions-{path}"))
+        .id(ss!("markdown-mermaid-actions-{path}"))
         .on_hover(hover.on_hover(hover_key.clone()))
         .absolute()
         .top_1()
@@ -709,13 +696,13 @@ fn picture(
     place: usize,
     cx: &mut App,
 ) -> AnyElement {
-    let label: SharedString = crate::tr!("markdown.mermaid_diagram").into();
+    let label: SharedString = tr!("markdown.mermaid_diagram").into();
     let source = picture.source();
     let viewer = source.clone();
     let viewer_label = label.clone();
     let image = crate::material::accessible_clickable(
         img(source),
-        crate::ss!("markdown-mermaid-picture-{path}-{place}"),
+        ss!("markdown-mermaid-picture-{path}-{place}"),
         Role::Button,
         label,
         cx,

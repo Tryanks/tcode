@@ -3,10 +3,7 @@ use crate::store::{StoreChange, TopicKind, WorkspaceStore};
 use crate::ui_prelude::*;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
-use gpui::{
-    App, AppContext as _, Context, Entity, ParentElement as _, Render, Styled as _, Subscription,
-    Window,
-};
+use gpui::Subscription;
 use tcode_core::provider_status::{AuthStatus, ProviderLogin};
 
 crate::tr_scope!("providers.login.");
@@ -171,7 +168,7 @@ impl Render for ProviderLoginDialog {
         let mut actions = DialogActions::new().child(
             Button::new("provider-login-cancel")
                 .ghost()
-                .label(crate::tr!("settings.cancel"))
+                .label(tr!("settings.cancel"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.cancel(cx);
                     window.close_dialog(cx);
@@ -179,7 +176,7 @@ impl Render for ProviderLoginDialog {
         );
         let body = match self.shown(cx) {
             Shown::Waiting => v_flex().child(crate::typography::secondary(
-                crate::tr!(
+                tr!(
                     "providers.login.waiting",
                     name = self.provider.display_name()
                 ),

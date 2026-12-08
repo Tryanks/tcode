@@ -1,9 +1,10 @@
+use crate::ui_prelude::*;
 mod edit_menu;
 mod handle;
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Bounds, ElementId, IntoElement, Pixels, Point, TouchPhase, Window};
+use gpui::{Bounds, Point, TouchPhase};
 use gpui_base::{SelectionEdge, TouchHandle, TouchSelectionSnapshot};
 
 pub(crate) use edit_menu::{EditMenu, EditMenuItem};

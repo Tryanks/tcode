@@ -1,31 +1,16 @@
 use super::{Platform, Standing, mark, noun};
-use crate::ContextSpawnExt as _;
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use crate::{
-    icon::{Icon, IconName},
-    overlay::{DialogActions, OverlayExt as _},
-    sizing::Sizable as _,
-    store::{StoreChange, TopicKind, WorkspaceStore},
-    theme::ActiveTheme as _,
-    typography::TextRole as _,
-    widgets::{
-        TooltipTrigger as _,
-        button::{Button, ButtonVariants as _},
-        choice::{Choice, ChoiceGroup},
-        input::{Input, InputEvent, InputState},
-    },
+    overlay::DialogActions, store::StoreChange, store::TopicKind, store::WorkspaceStore,
+    widgets::choice::Choice, widgets::choice::ChoiceGroup, widgets::input::Input,
+    widgets::input::InputEvent, widgets::input::InputState,
 };
-use gpui::{
-    AnyElement, App, AppContext as _, Axis, Context, DismissEvent, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{Radio, RadioGroup, h_flex, v_flex};
+use gpui::{Axis, DismissEvent, EventEmitter, Subscription};
+use gpui_base::{Radio, RadioGroup};
 use tcode_core::settings::{CredentialSource, HostAccount, TokenCheck};
 use tcode_protocol::CommandResponse;
 
+crate::tr_scope!("source_control.");
 #[derive(Clone, Debug)]
 enum Answer {
     Checked(TokenCheck),
@@ -60,9 +45,7 @@ impl HostEditor {
         cx: &mut Context<Self>,
     ) -> Self {
         let token = cx.new(|cx| InputState::new(window, cx).masked(true));
-        let email = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!("source_control.bitbucket_email"))
-        });
+        let email = cx.new(|cx| InputState::new(window, cx).placeholder(t!("bitbucket_email")));
         let typed = |editor: &mut Self,
                      _: &Entity<InputState>,
                      event: &InputEvent,
@@ -244,19 +227,16 @@ fn confirm_disconnect(
             })
             .collect();
         let description = if fallback.is_empty() {
-            crate::tr_s!("source_control.disconnect_desc")
+            ts!("disconnect_desc")
         } else {
-            crate::tr_s!(
-                "source_control.disconnect_desc_fallback",
-                order = fallback.join(" → ")
-            )
+            ts!("disconnect_desc_fallback", order = fallback.join(" → "))
         };
         window.confirm_dialog(
             cx,
             crate::overlay::ConfirmSpec::new(
-                crate::tr!("source_control.disconnect_title", host = &host),
+                t!("disconnect_title", host = &host),
                 description,
-                crate::tr!("source_control.disconnect_confirm"),
+                t!("disconnect_confirm"),
                 move |_, cx| {
                     store.update(cx, |store, _| {
                         store.set_host_token(host.clone(), None, None)
@@ -302,7 +282,7 @@ impl HostEditor {
                 v_flex()
                     .min_w_0()
                     .child(if self.connect {
-                        crate::tr_s!("source_control.connect_title", host = &self.host)
+                        ts!("connect_title", host = &self.host)
                     } else {
                         self.host.clone()
                     })
@@ -331,7 +311,7 @@ impl HostEditor {
             actions = actions.child(
                 Button::new_dbg("source-control-done")
                     .primary_sm()
-                    .label(crate::tr!("source_control.done"))
+                    .label(t!("done"))
                     .on_click(move |_, window, cx| {
                         done.update(cx, |editor, cx| editor.finish(window, cx))
                     }),
@@ -343,7 +323,7 @@ impl HostEditor {
             .child(
                 Button::new_dbg("source-control-cancel")
                     .outline_sm()
-                    .label(crate::tr!("settings.cancel"))
+                    .label(tr!("settings.cancel"))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
             .child(
@@ -362,11 +342,9 @@ impl HostEditor {
             .loading(self.verifying)
             .disabled(self.typed(platform, cx).is_none())
             .label(if self.verifying {
-                crate::tr!("source_control.verifying")
-            } else if self.connect {
-                crate::tr!("source_control.verify_connect")
+                t!("verifying")
             } else {
-                crate::tr!("source_control.verify_save")
+                t_if!(self.connect, "verify_connect", "verify_save")
             })
     }
 
@@ -395,32 +373,26 @@ impl HostEditor {
             let disconnect = editor.clone();
             let shown = platform.clone();
             actions.push(
-                action(
-                    "source-control-disconnect",
-                    crate::tr!("source_control.disconnect").into(),
-                )
-                .on_click(move |_, window, cx| {
-                    let (store, host) = {
-                        let editor = disconnect.read(cx);
-                        (editor.store.clone(), editor.host.clone())
-                    };
-                    confirm_disconnect(store, host, &shown, window, cx)
-                })
-                .into_any_element(),
+                action("source-control-disconnect", t!("disconnect").into())
+                    .on_click(move |_, window, cx| {
+                        let (store, host) = {
+                            let editor = disconnect.read(cx);
+                            (editor.store.clone(), editor.host.clone())
+                        };
+                        confirm_disconnect(store, host, &shown, window, cx)
+                    })
+                    .into_any_element(),
             );
         }
         if platform.added {
             let remove = editor.clone();
             let shown = platform.clone();
             actions.push(
-                action(
-                    "source-control-remove",
-                    crate::tr!("source_control.remove_host").into(),
-                )
-                .on_click(move |_, window, cx| {
-                    remove.update(cx, |editor, cx| editor.confirm_remove(&shown, window, cx))
-                })
-                .into_any_element(),
+                action("source-control-remove", t!("remove_host").into())
+                    .on_click(move |_, window, cx| {
+                        remove.update(cx, |editor, cx| editor.confirm_remove(&shown, window, cx))
+                    })
+                    .into_any_element(),
             );
         }
         actions
@@ -432,18 +404,14 @@ impl HostEditor {
         let (text, tone, anyway, key) = match self.answer.as_ref()? {
             Answer::Checked(TokenCheck::Accepted { .. }) => return None,
             Answer::Checked(TokenCheck::Rejected { status }) => (
-                crate::tr!(
-                    "source_control.check_rejected",
-                    host = host,
-                    status = status
-                ),
+                t!("check_rejected", host = host, status = status),
                 theme.danger,
                 false,
                 "rejected",
             ),
             Answer::Checked(TokenCheck::MissingScopes { scopes }) => (
-                crate::tr!(
-                    "source_control.check_missing_scopes",
+                t!(
+                    "check_missing_scopes",
                     host = host,
                     scopes = scopes.join(", ")
                 ),
@@ -452,7 +420,7 @@ impl HostEditor {
                 "missing-scopes",
             ),
             Answer::Checked(TokenCheck::Unreachable { status: None }) => (
-                crate::tr!("source_control.check_unreachable", host = host),
+                t!("check_unreachable", host = host),
                 theme.warning,
                 true,
                 "unreachable",
@@ -460,18 +428,14 @@ impl HostEditor {
             Answer::Checked(TokenCheck::Unreachable {
                 status: Some(status),
             }) => (
-                crate::tr!(
-                    "source_control.check_unexpected",
-                    host = host,
-                    status = status
-                ),
+                t!("check_unexpected", host = host, status = status),
                 theme.warning,
                 true,
                 "unreachable",
             ),
             Answer::Checked(TokenCheck::Unreadable { status, error }) => (
-                crate::tr!(
-                    "source_control.check_unreadable",
+                t!(
+                    "check_unreadable",
                     host = host,
                     status = status,
                     error = error
@@ -481,13 +445,13 @@ impl HostEditor {
                 "unreadable",
             ),
             Answer::Checked(TokenCheck::Unconfirmed) => (
-                crate::tr!("source_control.check_unconfirmed", host = host),
+                t!("check_unconfirmed", host = host),
                 theme.warning,
                 true,
                 "unconfirmed",
             ),
             Answer::Failed(reason) => (
-                crate::tr!("source_control.check_failed", reason = reason),
+                t!("check_failed", reason = reason),
                 theme.danger,
                 false,
                 "failed",
@@ -515,7 +479,7 @@ impl HostEditor {
                                 Button::new_dbg("source-control-save-anyway")
                                     .text()
                                     .xsmall()
-                                    .label(crate::tr!("source_control.save_anyway"))
+                                    .label(t!("save_anyway"))
                                     .text_color(cx.theme().link)
                                     .on_click(cx.listener(|editor, _, window, cx| {
                                         editor.save_anyway(window, cx)
@@ -546,16 +510,12 @@ impl HostEditor {
                         Some(account) => {
                             super::connected_as(&account.login, account.name.as_deref(), cx)
                         }
-                        None => div()
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "source_control.connected"
-                            )))
-                            .into_any_element(),
+                        None => div().child(fade_text(t!("connected"))).into_any_element(),
                     }),
             )
             .child(crate::typography::secondary(
-                crate::tr!(
-                    "source_control.connected_body",
+                t!(
+                    "connected_body",
                     host = &self.host,
                     pr = noun(platform.kind)
                 ),
@@ -629,7 +589,7 @@ impl HostEditor {
         let mut help = v_flex().w_full().gap_1p5().items_start();
         if platform.kind.takes_email() {
             let method = |id: &str, label: SharedString, chosen: bool, cx: &mut Context<Self>| {
-                Choice::new(crate::ss!("source-control-method-{id}"), label)
+                Choice::new(ss!("source-control-method-{id}"), label)
                     .selected(with_email == chosen)
                     .on_select({
                         let editor = cx.entity().downgrade();
@@ -642,18 +602,8 @@ impl HostEditor {
                         }
                     })
             };
-            let api = method(
-                "api",
-                crate::tr_s!("source_control.bitbucket_api_token").into(),
-                true,
-                cx,
-            );
-            let access = method(
-                "access",
-                crate::tr_s!("source_control.bitbucket_access_token").into(),
-                false,
-                cx,
-            );
+            let api = method("api", ts!("bitbucket_api_token").into(), true, cx);
+            let access = method("access", ts!("bitbucket_access_token").into(), false, cx);
             help = help.child(
                 ChoiceGroup::new("source-control-method")
                     .compact(compact)
@@ -661,14 +611,14 @@ impl HostEditor {
             );
             let (description, label, link) = if with_email {
                 (
-                    crate::tr!("source_control.bitbucket_api_desc"),
-                    crate::tr!("source_control.bitbucket_api_link"),
+                    t!("bitbucket_api_desc"),
+                    t!("bitbucket_api_link"),
                     status.as_ref().and_then(|status| status.token_url.clone()),
                 )
             } else {
                 (
-                    crate::tr!("source_control.bitbucket_access_desc"),
-                    crate::tr!("source_control.bitbucket_access_link"),
+                    t!("bitbucket_access_desc"),
+                    t!("bitbucket_access_link"),
                     status
                         .as_ref()
                         .and_then(|status| status.access_token_url.clone()),
@@ -700,9 +650,7 @@ impl HostEditor {
                     .gap_1()
                     .items_center()
                     .text_secondary(compact, cx)
-                    .child(crate::widgets::fade_text(crate::tr!(
-                        "source_control.scopes_needed"
-                    )))
+                    .child(fade_text(t!("scopes_needed")))
                     .children(scopes.into_iter().map(|scope| {
                         crate::material::chip(scope, cx)
                             .font_family(cx.theme().mono_font_family.clone())
@@ -712,7 +660,7 @@ impl HostEditor {
         .when_some(status.and_then(|status| status.token_url), |help, url| {
             help.child(crate::settings_rows::external_link(
                 "source-control-token-link",
-                crate::tr_s!("source_control.open_token_page", host = &self.host).into(),
+                ts!("open_token_page", host = &self.host).into(),
                 url,
             ))
         })
@@ -721,30 +669,22 @@ impl HostEditor {
 
     fn token_fields(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact;
-        let placeholder = if self.connect {
-            crate::tr!("source_control.token_placeholder")
-        } else {
-            crate::tr!("source_control.token_placeholder_new")
-        };
+        let placeholder = t_if!(self.connect, "token_placeholder", "token_placeholder_new");
         v_flex()
             .w_full()
             .gap_1p5()
             .when(self.with_email(platform), |fields| {
-                fields.child(Input::new(&self.email).aria_label(crate::tr!(
-                    "source_control.bitbucket_email_label",
-                    host = &self.host
-                )))
+                fields.child(
+                    Input::new(&self.email)
+                        .aria_label(t!("bitbucket_email_label", host = &self.host)),
+                )
             })
             .child(
                 Input::new(&self.token)
                     .placeholder(placeholder)
-                    .aria_label(crate::tr!("source_control.token_label", host = &self.host)),
+                    .aria_label(t!("token_label", host = &self.host)),
             )
-            .child(crate::typography::secondary(
-                crate::tr!("source_control.token_kept"),
-                compact,
-                cx,
-            ))
+            .child(crate::typography::secondary(t!("token_kept"), compact, cx))
             .children(self.answer(cx))
             .into_any_element()
     }
@@ -791,23 +731,13 @@ impl HostEditor {
             .gap(theme_gap)
             .child(Self::step(
                 1,
-                crate::tr_s!("source_control.connect_step_token", host = &self.host),
+                ts!("connect_step_token", host = &self.host),
                 help,
                 cx,
             ))
-            .child(Self::step(
-                2,
-                crate::tr_s!("source_control.token_field"),
-                fields,
-                cx,
-            ))
+            .child(Self::step(2, ts!("token_field"), fields, cx))
             .children(platform.sign_in().map(|(tool, command)| {
-                self.command_card(
-                    crate::tr_s!("source_control.cli_alternative", tool = &tool),
-                    command,
-                    false,
-                    cx,
-                )
+                self.command_card(ts!("cli_alternative", tool = &tool), command, false, cx)
             }))
     }
 
@@ -817,12 +747,7 @@ impl HostEditor {
             .gap_3()
             .items_center()
             .text_secondary(compact, cx)
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(px(56.))
-                    .child(crate::widgets::fade_text(label)),
-            )
+            .child(div().flex_none().min_w(px(56.)).child(fade_text(label)))
             .child(div().grow_min().fg(cx).child(value))
     }
 
@@ -852,12 +777,10 @@ impl HostEditor {
                                     div()
                                         .text_color(theme.danger)
                                         .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(crate::widgets::fade_text(crate::tr!(
-                                            "source_control.rejected"
-                                        ))),
+                                        .child(fade_text(t!("rejected"))),
                                 )
-                                .child(div().text_color(theme.foreground).child(crate::tr!(
-                                    "source_control.problem_rejected",
+                                .child(div().text_color(theme.foreground).child(t!(
+                                    "problem_rejected",
                                     host = &self.host,
                                     ago = ago,
                                     status = status,
@@ -869,11 +792,7 @@ impl HostEditor {
             }
             Standing::NotSignedIn { .. } => platform.sign_in().map(|(tool, command)| {
                 self.command_card(
-                    crate::tr_s!(
-                        "source_control.notice_not_signed_in",
-                        tool = &tool,
-                        host = &self.host
-                    ),
+                    ts!("notice_not_signed_in", tool = &tool, host = &self.host),
                     command,
                     true,
                     cx,
@@ -901,14 +820,9 @@ impl HostEditor {
             .login
             .clone()
             .filter(|_| chosen.is_none())
-            .map(|login| {
-                crate::tr_s!(
-                    "source_control.active_account_now",
-                    login = format!("@{login}")
-                )
-            });
+            .map(|login| ts!("active_account_now", login = format!("@{login}")));
         let options: Vec<(Option<String>, String, Option<String>)> =
-            std::iter::once((None, crate::tr_s!("source_control.active_account"), active))
+            std::iter::once((None, ts!("active_account"), active))
                 .chain(
                     status
                         .accounts
@@ -918,74 +832,65 @@ impl HostEditor {
                 .collect();
         let count = options.len();
         let theme = cx.theme().clone();
-        let rows =
-            options
-                .into_iter()
-                .enumerate()
-                .map(|(index, (account, label, detail))| {
-                    let checked = account == chosen;
-                    let store = self.store.clone();
-                    let host = self.host.clone();
-                    let kind = platform.kind;
-                    let indicator = div()
-                        .flex_none()
-                        .size(px(16.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if checked { theme.primary } else { theme.border })
-                        .center()
-                        .when(checked, |ring| {
-                            ring.child(div().size(px(8.)).rounded_full().bg(theme.primary))
-                        });
-                    let id = crate::ss!(
-                        "source-control-account-{}",
-                        account.as_deref().unwrap_or("active")
-                    );
-                    let selector = id.to_string();
-                    Radio::new(id)
-                        .debug_selector(move || selector)
-                        .checked(checked)
-                        .set_position(index + 1, count)
-                        .accessibility_label(label.clone())
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .w_full()
-                        .px(px(crate::material::CARD_INSET))
-                        .py_2()
-                        .cursor_pointer()
-                        .text_body(compact, cx)
-                        .on_change(move |_, _, _, cx| {
-                            store.update(cx, |store, _| {
-                                store.patch_source_control_host(
-                                    host.clone(),
-                                    kind,
-                                    None,
-                                    Some(account.clone()),
-                                )
-                            })
+        let rows = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, (account, label, detail))| {
+                let checked = account == chosen;
+                let store = self.store.clone();
+                let host = self.host.clone();
+                let kind = platform.kind;
+                let indicator = div()
+                    .flex_none()
+                    .size(px(16.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if checked { theme.primary } else { theme.border })
+                    .center()
+                    .when(checked, |ring| {
+                        ring.child(div().size(px(8.)).rounded_full().bg(theme.primary))
+                    });
+                let id = ss!(
+                    "source-control-account-{}",
+                    account.as_deref().unwrap_or("active")
+                );
+                let selector = id.to_string();
+                Radio::new(id)
+                    .debug_selector(move || selector)
+                    .checked(checked)
+                    .set_position(index + 1, count)
+                    .accessibility_label(label.clone())
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .w_full()
+                    .px(px(crate::material::CARD_INSET))
+                    .py_2()
+                    .cursor_pointer()
+                    .text_body(compact, cx)
+                    .on_change(move |_, _, _, cx| {
+                        store.update(cx, |store, _| {
+                            store.patch_source_control_host(
+                                host.clone(),
+                                kind,
+                                None,
+                                Some(account.clone()),
+                            )
                         })
-                        .child(indicator)
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .child(crate::widgets::fade_text(label))
-                                .children(detail.map(|detail| {
-                                    crate::typography::secondary(detail, compact, cx)
-                                })),
-                        )
-                        .into_any_element()
-                })
-                .collect::<Vec<_>>();
+                    })
+                    .child(indicator)
+                    .child(v_flex().min_w_0().child(fade_text(label)).children(
+                        detail.map(|detail| crate::typography::secondary(detail, compact, cx)),
+                    ))
+                    .into_any_element()
+            })
+            .collect::<Vec<_>>();
         Some(
             v_flex()
                 .w_full()
                 .gap_1p5()
                 .child(crate::typography::caption(
-                    crate::widgets::fade_text(crate::tr!(
-                        "source_control.cli_accounts",
-                        tool = tool
-                    )),
+                    fade_text(t!("cli_accounts", tool = tool)),
                     cx,
                 ))
                 .child(
@@ -993,7 +898,7 @@ impl HostEditor {
                         vec![
                             RadioGroup::new("source-control-accounts")
                                 .axis(Axis::Vertical)
-                                .aria_label(crate::tr!("source_control.cli_accounts", tool = tool))
+                                .aria_label(t!("cli_accounts", tool = tool))
                                 .children(rows)
                                 .into_any_element(),
                         ],
@@ -1016,7 +921,7 @@ impl HostEditor {
         let order = super::order(platform.status.as_ref());
         let source = platform.source().cloned();
         let mut fields = v_flex().w_full().gap_1().child(Self::field(
-            crate::tr_s!("source_control.field_status"),
+            ts!("field_status"),
             h_flex()
                 .gap_1p5()
                 .items_center()
@@ -1026,12 +931,12 @@ impl HostEditor {
             cx,
         ));
         if let Some(source) = &source {
-            let tooltip = crate::tr_s!("source_control.order", order = order);
+            let tooltip = ts!("order", order = order);
             fields = fields.child(Self::field(
-                crate::tr_s!("source_control.field_source"),
+                ts!("field_source"),
                 div()
                     .id("source-control-source")
-                    .child(crate::widgets::fade_text(super::source_label(source)))
+                    .child(fade_text(super::source_label(source)))
                     .with_text_tooltip(tooltip),
                 compact,
                 cx,
@@ -1043,8 +948,8 @@ impl HostEditor {
             .and_then(|status| status.login.clone())
         {
             fields = fields.child(Self::field(
-                crate::tr_s!("source_control.field_account"),
-                crate::widgets::fade_text(format!("@{login}")),
+                ts!("field_account"),
+                fade_text(format!("@{login}")),
                 compact,
                 cx,
             ));
@@ -1057,7 +962,7 @@ impl HostEditor {
         body = body.children(self.accounts(platform, cx));
         if let Some(CredentialSource::Env { name }) = &source {
             body = body.child(crate::typography::secondary(
-                crate::tr!("source_control.env_note", name = name),
+                t!("env_note", name = name),
                 compact,
                 cx,
             ));
@@ -1068,7 +973,7 @@ impl HostEditor {
             .is_some_and(|status| status.env_overrides_account)
         {
             body = body.child(crate::typography::secondary(
-                crate::tr!("source_control.env_override"),
+                t!("env_override"),
                 compact,
                 cx,
             ));
@@ -1080,10 +985,7 @@ impl HostEditor {
                 v_flex()
                     .w_full()
                     .gap_1p5()
-                    .child(crate::typography::caption(
-                        crate::widgets::fade_text(crate::tr!("source_control.new_token")),
-                        cx,
-                    ))
+                    .child(crate::typography::caption(fade_text(t!("new_token")), cx))
                     .child(fields)
                     .child(help),
             );
@@ -1096,7 +998,7 @@ impl HostEditor {
                         Button::new_dbg("source-control-use-token")
                             .text()
                             .xsmall()
-                            .label(crate::tr!("source_control.use_token_instead"))
+                            .label(t!("use_token_instead"))
                             .text_color(cx.theme().link)
                             .on_click(cx.listener(|editor, _, window, cx| {
                                 editor.replacing = true;
@@ -1104,16 +1006,12 @@ impl HostEditor {
                                 cx.notify();
                             })),
                     )
-                    .child(crate::typography::secondary(
-                        crate::tr!("source_control.saved_first"),
-                        compact,
-                        cx,
-                    )),
+                    .child(crate::typography::secondary(t!("saved_first"), compact, cx)),
             );
         }
         if let Some(CredentialSource::Cli { tool }) = &source {
             body = body.child(crate::typography::secondary(
-                crate::tr!("source_control.cli_logout_note", tool = tool),
+                t!("cli_logout_note", tool = tool),
                 compact,
                 cx,
             ));
@@ -1123,7 +1021,7 @@ impl HostEditor {
         let kind = platform.kind;
         let switch = crate::settings_rows::ToggleRow::new(
             "source-control-enabled",
-            crate::tr_s!("source_control.use_title"),
+            ts!("use_title"),
             platform.choice.enabled,
             compact,
             move |enabled, _, cx| {
@@ -1133,20 +1031,12 @@ impl HostEditor {
             },
         )
         .description(if platform.added {
-            crate::tr_s!(
-                "source_control.use_desc",
-                host = &self.host,
-                pr = noun(kind)
-            )
+            ts!("use_desc", host = &self.host, pr = noun(kind))
         } else {
             format!(
                 "{} {}",
-                crate::tr!(
-                    "source_control.use_desc",
-                    host = &self.host,
-                    pr = noun(kind)
-                ),
-                crate::tr!("source_control.not_removable", host = &self.host)
+                t!("use_desc", host = &self.host, pr = noun(kind)),
+                t!("not_removable", host = &self.host)
             )
         });
         body.child(crate::material::group(cx).shadow_none().child(switch))

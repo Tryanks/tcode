@@ -1,4 +1,4 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::{cell::RefCell, sync::Arc};
 
 use super::{
@@ -7,19 +7,8 @@ use super::{
     selection::RunOrigin,
     state::{MarkdownState, PendingContextTarget},
 };
-use crate::{
-    icon::IconName,
-    recent_cache::RecentCache,
-    scroll::ScrollableElement as _,
-    theme::ActiveTheme as _,
-    widgets::copy::{action_button, copy_button},
-};
-use gpui::{
-    AnyElement, App, Entity, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
-};
-use gpui_base::h_flex;
+use crate::{recent_cache::RecentCache, widgets::copy::action_button, widgets::copy::copy_button};
+use gpui::MouseButton;
 use latex_rust::{MathBox, MathFont, MathStyle, layout, parse};
 
 type Formula = Result<Arc<MathBox>, SharedString>;
@@ -98,15 +87,15 @@ pub(super) fn block(
     let latex = source.strip_suffix('\n').unwrap_or(source).to_string();
     let hover = view.read(cx).hover.clone();
     let buttons = view.read(cx).motion();
-    let hover_key = crate::ss!("math-block-{path}");
+    let hover_key = ss!("math-block-{path}");
     let reveal = hover.reveal(&hover_key, window, cx);
 
     let toggle = tree.is_some().then(|| {
         let (view, path) = (view.clone(), path.to_string());
         let (icon, label) = if show_source {
-            (IconName::Sigma, crate::tr!("markdown.math_show_rendered"))
+            (IconName::Sigma, tr!("markdown.math_show_rendered"))
         } else {
-            (IconName::Code, crate::tr!("markdown.math_show_source"))
+            (IconName::Code, tr!("markdown.math_show_source"))
         };
         let selector = format!("markdown-math-toggle-{path}");
         let button = action_button(format!("math-toggle-{path}"), icon, label.into_owned(), cx)
@@ -144,7 +133,7 @@ pub(super) fn block(
         .reflow(format!("{path}/actions"), u64::from(compact))
         .at_end();
     let actions = h_flex()
-        .id(crate::ss!("math-actions-{path}"))
+        .id(ss!("math-actions-{path}"))
         .on_hover(hover.on_hover(hover_key.clone()))
         .when(!beside, |actions| actions.absolute().top_1().right_1())
         .when(beside, |actions| actions.flex_none().mt_1())
@@ -154,7 +143,7 @@ pub(super) fn block(
         .bg(cx.theme().tokens.colors.muted)
         .when_some(error, |actions, error| {
             actions.pl_2().child(crate::typography::secondary(
-                crate::tr!("markdown.math_error", error = error),
+                tr!("markdown.math_error", error = error),
                 false,
                 cx,
             ))

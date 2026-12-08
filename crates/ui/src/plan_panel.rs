@@ -1,18 +1,10 @@
-use crate::dsl::StyledUiExt as _;
-use crate::icon::{Icon, IconName};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
+use crate::ui_prelude::*;
 use crate::widgets::spinner::Spinner;
 use agent::{PlanStep, PlanStepStatus};
-use gpui::{
-    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{InteractiveElementExt as _, h_flex, v_flex};
+use gpui::ScrollHandle;
+use gpui_base::InteractiveElementExt as _;
 
 use crate::material;
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 
 pub struct PlanPanel {
@@ -42,8 +34,8 @@ impl PlanPanel {
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         material::empty_state(
             Icon::new(IconName::ListOrdered),
-            crate::tr!("tasks.empty_title"),
-            crate::tr!("tasks.empty_desc"),
+            tr!("tasks.empty_title"),
+            tr!("tasks.empty_desc"),
             cx,
         )
         .into_any_element()
@@ -92,9 +84,12 @@ impl Render for PlanPanel {
                                 v_flex()
                                     .w_full()
                                     .gap_1()
-                                    .child(div().pt_1().text_caption(cx).child(
-                                        crate::widgets::fade_text(crate::tr!("tasks.steps")),
-                                    ))
+                                    .child(
+                                        div()
+                                            .pt_1()
+                                            .text_caption(cx)
+                                            .child(fade_text(tr!("tasks.steps"))),
+                                    )
                                     .child(material::rail_detail(
                                         render_steps(
                                             "plan-steps",
@@ -174,7 +169,7 @@ pub(crate) fn render_steps(
     let mut seen = std::collections::HashMap::<&str, usize>::new();
     let keyed = steps.iter().map(|step| {
         let repeat = seen.entry(step.step.as_str()).or_default();
-        let key = crate::ss!("{repeat}:{}", step.step);
+        let key = ss!("{repeat}:{}", step.step);
         *repeat += 1;
         (key, step.clone())
     });
@@ -190,8 +185,8 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let foreground = cx.theme().foreground;
     let primary = cx.theme().primary;
     let status = step.status;
-    let marker_id = crate::ss!("plan-step-marker-{key}");
-    let text_id = crate::ss!("plan-step-text-{key}");
+    let marker_id = ss!("plan-step-marker-{key}");
+    let text_id = ss!("plan-step-text-{key}");
     let marker = crate::motion::Sampled::new(move |window, cx| {
         crate::motion::cross_fade_part(marker_id, status, window, cx, move |status, _, _| {
             match status {
@@ -224,7 +219,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
 
     let key = key.clone();
     h_flex()
-        .id(crate::ss!("plan-step-{key}"))
+        .id(ss!("plan-step-{key}"))
         .debug_selector(move || format!("plan-step-{key}"))
         .w_full()
         .py_1()
@@ -250,7 +245,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     let (muted, foreground, primary) = (theme.muted_foreground, theme.foreground, theme.primary);
     let status = step.status;
     let completed = status == PlanStepStatus::Completed;
-    let text_id = crate::ss!("plan-step-text-{key}");
+    let text_id = ss!("plan-step-text-{key}");
     let label = step.step.clone();
     let text = crate::motion::Sampled::new(move |window, cx| {
         let color = crate::motion::step(
@@ -270,7 +265,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
             .child(label)
             .into_any_element()
     });
-    let spinner_id = crate::ss!("plan-step-spinner-{key}");
+    let spinner_id = ss!("plan-step-spinner-{key}");
     let line_height = if compact {
         cx.theme().tokens.typography.md.line_height
     } else {
@@ -293,7 +288,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
 
     let key = key.clone();
     h_flex()
-        .id(crate::ss!("plan-step-{key}"))
+        .id(ss!("plan-step-{key}"))
         .debug_selector(move || format!("plan-step-{key}"))
         .w_full()
         .py_1()

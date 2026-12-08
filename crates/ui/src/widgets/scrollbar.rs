@@ -12,6 +12,7 @@
 //! [`Owned`] when it has one ([`Scrollbar::motion`]). It also samples the
 //! executor's clock, as every other motion does, where gpui-base's reads the
 //! wall clock. Back to gpui-base's once it keys that state by an owner.
+use crate::ui_prelude::*;
 
 use std::cell::Cell;
 use std::panic::Location;
@@ -21,16 +22,16 @@ use std::time::Duration;
 use crate::motion::Instant;
 
 use gpui::{
-    Anchor, App, Bounds, ContentMask, CursorStyle, Element, ElementId, EntityId, GlobalElementId,
-    Hitbox, HitboxBehavior, Hsla, InspectorElementId, IsZero as _, LayoutId, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Position, ScrollEvent, Size, Style,
-    TouchDragEvent, TouchPhase, Window, fill, point, px, relative, size,
+    Anchor, Bounds, ContentMask, CursorStyle, Element, EntityId, GlobalElementId, Hitbox,
+    HitboxBehavior, Hsla, InspectorElementId, IsZero as _, LayoutId, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Point, Position, ScrollEvent, Size, Style, TouchDragEvent,
+    TouchPhase, fill, point, relative, size,
 };
 use gpui_base::animation::{ease_in_cubic, ease_out_cubic};
 use gpui_base::{ScrollbarEntrance, ScrollbarHandle, ScrollbarMode};
 
 use crate::motion::owned::Owned;
-use crate::theme::{ActiveTheme as _, Theme};
+use crate::theme::Theme;
 
 pub(crate) const TRACK: Pixels = px(16.);
 const MIN_THUMB: Pixels = px(48.);

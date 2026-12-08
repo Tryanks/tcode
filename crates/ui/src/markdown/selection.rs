@@ -1,12 +1,11 @@
+use crate::ui_prelude::*;
 use std::{cell::RefCell, ops::RangeInclusive, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, BorderStyle, Bounds, ClipboardItem, Context, Edges, Entity,
-    EntityId, FocusHandle, Half as _, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
-    LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent,
-    SharedString, Styled as _, TextLayout, TouchPhase, WeakEntity, Window, canvas, div, point, px,
-    quad,
+    BorderStyle, Bounds, ClipboardItem, Edges, EntityId, FocusHandle, Half as _, Hitbox,
+    HitboxBehavior, LongPressEvent, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, TextLayout,
+    TouchPhase, WeakEntity, canvas, point, quad,
 };
 use gpui_base::{GlobalState, SelectionEdge};
 
@@ -14,7 +13,6 @@ use super::{
     nodes::{BlockNode, TextPosition},
     state::MarkdownState,
 };
-use crate::theme::ActiveTheme as _;
 use crate::touch_selection::{EditMenuItem, TouchSelectionLayout, TouchSelectionOverlay};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -774,7 +772,7 @@ impl RenderOnce for SelectionArea {
                 });
             })
             .items([
-                EditMenuItem::new("copy", crate::tr_s!("edit_menu.copy"), move |_, cx| {
+                EditMenuItem::new("copy", tr_s!("edit_menu.copy"), move |_, cx| {
                     let text = copy.read(cx).selected_text(cx);
                     if !text.is_empty() {
                         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -784,18 +782,14 @@ impl RenderOnce for SelectionArea {
                         cx.notify();
                     });
                 }),
-                EditMenuItem::new(
-                    "select-all",
-                    crate::tr_s!("edit_menu.select_all"),
-                    move |_, cx| {
-                        select_all.update(cx, |document, cx| {
-                            if let Some(entry) = document.span().map(|(start, _)| start.entry) {
-                                document.select_entry(entry, cx);
-                                document.keep_touch();
-                            }
-                        });
-                    },
-                ),
+                EditMenuItem::new("select-all", tr_s!("edit_menu.select_all"), move |_, cx| {
+                    select_all.update(cx, |document, cx| {
+                        if let Some(entry) = document.span().map(|(start, _)| start.entry) {
+                            document.select_entry(entry, cx);
+                            document.keep_touch();
+                        }
+                    });
+                }),
             ])
             .into_elements(window, cx)
         };

@@ -1,14 +1,8 @@
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 
 use agent::{Goal, GoalStatus};
-use gpui::{
-    AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Window, div,
-};
-use gpui_base::v_flex;
 
 use super::RailView;
-use crate::typography::TextRole as _;
 
 fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
     rail.workspace_store
@@ -62,10 +56,7 @@ pub(super) fn body(
                     .pt_1()
                     .line_clamp(3)
                     .text_secondary(false, cx)
-                    .child(crate::tr!(
-                        "composer.goal_last_check",
-                        reason = reason.as_str()
-                    )),
+                    .child(tr!("composer.goal_last_check", reason = reason.as_str())),
             )
         });
     let objective = rail.motion.cross_fade_part(

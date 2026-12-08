@@ -1,13 +1,8 @@
-use crate::dsl::DbgExt as _;
+use crate::ui_prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{
-    AnyElement, App, AppContext as _, Axis, Bounds, Context, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render,
-    StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, actions, div,
-    prelude::FluentBuilder as _, px,
-};
+use gpui::{Axis, Bounds, FocusHandle, WeakEntity, actions};
 use gpui_base::{ElementExt as _, ResizableState, h_resizable, resizable_panel};
 use tcode_core::ui::RightTab;
 

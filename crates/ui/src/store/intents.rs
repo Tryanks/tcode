@@ -1,8 +1,8 @@
-use crate::ContextSpawnExt as _;
+use crate::ui_prelude::*;
 use std::path::PathBuf;
 
 use agent::{ApprovalDecision, PluginAction, ProviderKind, RewindMode};
-use gpui::{App, Context, Task};
+use gpui::Task;
 use tcode_client::ConnectionState;
 use tcode_core::{
     acp::AcpAgentPatch,

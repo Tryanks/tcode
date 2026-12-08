@@ -1,7 +1,4 @@
-use crate::ContextSpawnExt as _;
-use crate::dsl::DbgExt as _;
-use crate::dsl::ParentUiExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 mod components;
 
 pub(crate) use components::force_terminate::{UNANSWERED, confirm_force_terminate};
@@ -30,29 +27,20 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::overlay::{ConfirmSpec, DialogButtons, OverlayExt as _};
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::overlay::{ConfirmSpec, DialogButtons};
 use crate::widgets::input::{
     BrowserPaste, Input, InputEvent, InputState, Paste, Textarea, TextareaState,
 };
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use crate::widgets::spinner::Spinner;
 use crate::widgets::whole::whole;
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
 use agent::{
     ApprovalDecision, ApprovalKind, ApprovalOptionKind, ApprovalRequest, ModelSpec,
     OptionDescriptor, ProviderCommandKind, ProviderKind, TokenUsage, UserInputQuestion,
 };
 use gpui::{
-    Anchor, AnyElement, App, AppContext as _, ClipboardEntry, Context, Entity, EventEmitter,
-    ExternalPaths, Focusable as _, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Render, Role, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window,
-    div, img, prelude::FluentBuilder as _, px, rgb,
+    Anchor, ClipboardEntry, EventEmitter, ExternalPaths, Focusable as _, Hsla, Role, Subscription,
+    Task, img, rgb,
 };
 use gpui_base::PopoverState;
 use gpui_base::input::{MoveDown, MoveUp};
@@ -71,8 +59,7 @@ crate::actions!(tcode_composer =>
         FileRemove(usize),
     }
 );
-use crate::scroll::ScrollableElement as _;
-use gpui_base::{ElementExt as _, h_flex, v_flex};
+use gpui_base::ElementExt as _;
 
 use crate::attachments::attach_error_message;
 use crate::composer_trigger::{
@@ -131,9 +118,9 @@ struct DraftTextSync {
 
 fn draft_placeholder(compact: bool) -> Cow<'static, str> {
     if compact {
-        crate::tr!("mobile.message")
+        tr!("mobile.message")
     } else {
-        crate::tr!("composer.placeholder")
+        tr!("composer.placeholder")
     }
 }
 
@@ -875,11 +862,11 @@ impl Composer {
             return;
         }
         if !composer_state.has_active_session {
-            window.notify_info(crate::tr!("composer.no_session"), cx);
+            window.notify_info(tr!("composer.no_session"), cx);
             return;
         }
         if self.files_unsettled() {
-            window.notify_info(crate::tr!("attach.wait_for_files"), cx);
+            window.notify_info(tr!("attach.wait_for_files"), cx);
             return;
         }
         if terminal_contexts.is_empty()
@@ -889,11 +876,11 @@ impl Composer {
                 Ok(later) => later,
                 Err(error) => {
                     let text = match error {
-                        LaterError::SkippedTime { hour, minute } => crate::tr!(
+                        LaterError::SkippedTime { hour, minute } => tr!(
                             "composer.later_skipped_time",
                             time = format!("{hour}:{minute:02}")
                         ),
-                        _ => crate::tr!("composer.later_usage"),
+                        _ => tr!("composer.later_usage"),
                     };
                     window.notify_error(text, cx);
                     return;
@@ -929,7 +916,7 @@ impl Composer {
             if let SlashIntent::Goal(GoalIntent::Edit) = command {
                 match current_goal {
                     Some(goal) => self.edit_goal(&goal.objective, window, cx),
-                    None => window.notify_info(crate::tr!("composer.goal_usage"), cx),
+                    None => window.notify_info(tr!("composer.goal_usage"), cx),
                 }
                 return;
             }
@@ -1001,9 +988,9 @@ impl Composer {
             window.confirm_dialog(
                 cx,
                 ConfirmSpec::new(
-                    crate::tr!("composer.relay_title"),
-                    crate::tr!("composer.relay_description", from = from, to = to),
-                    crate::tr!("composer.relay_confirm"),
+                    tr!("composer.relay_title"),
+                    tr!("composer.relay_description", from = from, to = to),
+                    tr!("composer.relay_confirm"),
                     move |window, cx| {
                         composer.update(cx, |composer, cx| {
                             composer.finish_submit(
@@ -1019,7 +1006,7 @@ impl Composer {
                         true
                     },
                 )
-                .cancel_text(crate::tr!("composer.relay_cancel")),
+                .cancel_text(tr!("composer.relay_cancel")),
             );
             return;
         }
@@ -1106,11 +1093,9 @@ impl Composer {
                             .child(Spinner::new().color(cx.theme().primary))
                             .into_any_element();
                     }
-                    CompactAction::Stop => (crate::tr!("composer.stop"), "stop-turn"),
-                    CompactAction::Arrow if turn_running => {
-                        (crate::tr!("mobile.queue"), "steer-turn")
-                    }
-                    CompactAction::Arrow => (crate::tr!("composer.send"), "send-message"),
+                    CompactAction::Stop => (tr!("composer.stop"), "stop-turn"),
+                    CompactAction::Arrow if turn_running => (tr!("mobile.queue"), "steer-turn"),
+                    CompactAction::Arrow => (tr!("composer.send"), "send-message"),
                 };
                 let stop = *mode == CompactAction::Stop;
                 Button::new(id)
@@ -1176,7 +1161,7 @@ impl Composer {
                     |armed, _, _| {
                         div()
                             .whitespace_nowrap()
-                            .child(crate::widgets::fade_text(crate::tr!(if *armed {
+                            .child(fade_text(tr!(if *armed {
                                 "mobile.steer"
                             } else {
                                 "mobile.queue"
@@ -1211,7 +1196,7 @@ impl Composer {
             .with_size(size)
             .w(size)
             .rounded(size / 2.)
-            .aria_label(crate::tr!("composer.stop"))
+            .aria_label(tr!("composer.stop"))
             .disabled(!self.interactive(cx) || self.composer_state(cx).stopping)
             .child(div().size(px(11.)).rounded(px(2.)).bg(cx.theme().danger))
             .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)))
@@ -1276,10 +1261,9 @@ impl Composer {
                 Ok(bytes) => {
                     self.add_image_bytes(name, attachment.media_type, bytes, window, cx);
                 }
-                Err(error) => window.notify_error(
-                    crate::tr!("attach.read_failed", name = name, error = error),
-                    cx,
-                ),
+                Err(error) => {
+                    window.notify_error(tr!("attach.read_failed", name = name, error = error), cx)
+                }
             }
         }
         self.recompute_trigger(cx);
@@ -1325,7 +1309,7 @@ impl Composer {
                 .with_size(px(SEND_SIZE))
                 .rounded(px(SEND_SIZE / 2.))
                 .icon(IconName::ArrowUp)
-                .aria_label(crate::tr!(aria))
+                .aria_label(tr!(aria))
                 .when_some(tip, |button, tip| button.tooltip(tip))
                 .disabled(!has_text)
                 .loading(awaiting)
@@ -1354,7 +1338,7 @@ impl Composer {
                     DesktopAction::Steer => arrow(
                         "steer-turn",
                         "composer.steer_tooltip",
-                        Some(crate::tr_s!(
+                        Some(tr_s!(
                             "composer.queue_hint",
                             shortcut = format_secondary_shortcut("enter", cx)
                         )),
@@ -1363,9 +1347,7 @@ impl Composer {
                     DesktopAction::Preparing => div()
                         .whitespace_nowrap()
                         .text_secondary(false, cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "composer.preparing_worktree"
-                        )))
+                        .child(fade_text(tr!("composer.preparing_worktree")))
                         .into_any_element(),
                     DesktopAction::Send => arrow("send-message", "composer.send", None),
                 };
@@ -1520,9 +1502,9 @@ impl Composer {
                 });
             }))
             .context_menu(move |menu, _, _| {
-                menu.menu(crate::tr_s!("chat.copy_text"), CopyText(text.clone()))
+                menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
                     .separator()
-                    .menu(crate::tr_s!("composer.remove_context"), remove_menu.clone())
+                    .menu(tr_s!("composer.remove_context"), remove_menu.clone())
             })
             .into_any_element()
     }
@@ -1610,7 +1592,7 @@ impl Composer {
         let control_row = self.render_control_row(subagent || view_only, turn_running, window, cx);
 
         let desired_placeholder = if view_only {
-            crate::tr!(
+            tr!(
                 "machines.access.composer",
                 machine = self.workspace_store.read(cx).host_title()
             )
@@ -1621,11 +1603,11 @@ impl Composer {
                 cx,
             )
             .name;
-            crate::tr!("machines.move.composer", machine = machine)
+            tr!("machines.move.composer", machine = machine)
         } else if !self.interactive(cx) {
-            crate::tr!("mobile.offline_message")
+            tr!("mobile.offline_message")
         } else if composer_state.pending_plan.is_some() {
-            crate::tr!("composer.plan_feedback_placeholder")
+            tr!("composer.plan_feedback_placeholder")
         } else {
             draft_placeholder(self.compact)
         };

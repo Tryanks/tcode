@@ -1,15 +1,9 @@
-use crate::dsl::DbgExt as _;
-use crate::dsl::StyledUiExt as _;
+use crate::ui_prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{BackgroundKind, ItemContent, ItemStatus};
-use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
-};
-use gpui_base::{h_flex, v_flex};
+use gpui::Role;
 use tcode_core::session::{EntryContent, Timeline};
 use tcode_protocol::BackgroundTaskStatus;
 
@@ -18,10 +12,7 @@ use super::stack::{Fit, Fitted};
 use crate::chat::background::{Background, Place, Standing};
 use crate::chat::model::{one_line, one_line_with_break_markers};
 use crate::chat::tools::shell;
-use crate::icon::IconName;
 use crate::material::CARD_INSET;
-use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
 use crate::widgets::tooltip::TooltipTrigger as _;
 
@@ -161,21 +152,18 @@ pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
     let mut parts = Vec::new();
     match (commands.running, commands.total) {
         (0, 0) => {}
-        (0, 1) => parts.push(crate::tr_s!("rail.commands_one")),
-        (0, total) => parts.push(crate::tr_s!("rail.commands", count = total)),
-        (running, _) => parts.push(crate::tr_s!("rail.commands_running", count = running)),
+        (0, 1) => parts.push(tr_s!("rail.commands_one")),
+        (0, total) => parts.push(tr_s!("rail.commands", count = total)),
+        (running, _) => parts.push(tr_s!("rail.commands_running", count = running)),
     }
     if commands.background > 0 {
-        parts.push(crate::tr_s!(
+        parts.push(tr_s!(
             "rail.commands_background",
             count = commands.background
         ));
     }
     if commands.failed > 0 {
-        parts.push(crate::tr_s!(
-            "rail.commands_failed",
-            count = commands.failed
-        ));
+        parts.push(tr_s!("rail.commands_failed", count = commands.failed));
     }
     (!parts.is_empty()).then(|| parts.join(" · ").into())
 }
@@ -280,10 +268,7 @@ pub(super) fn body(
                             .px_1()
                             .pt_1()
                             .text_secondary(false, cx)
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "rail.commands_more",
-                                count = count
-                            ))),
+                            .child(fade_text(tr!("rail.commands_more", count = count))),
                     ),
             )
         });
@@ -334,7 +319,7 @@ fn row(
         }
         Mark::Running => line.started_ms.map(|since| {
             crate::widgets::clock::Clock::since(
-                crate::ss!("rail-command-elapsed-{key}"),
+                ss!("rail-command-elapsed-{key}"),
                 store.read(cx).host_moment_here(since),
                 |elapsed| crate::chat::model::format_elapsed_seconds(elapsed).into(),
             )
@@ -343,35 +328,25 @@ fn row(
         Mark::Failed(Some(code)) => Some(
             div()
                 .text_color(danger)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.exit_code",
-                    code = code
-                )))
+                .child(fade_text(tr!("tools.exit_code", code = code)))
                 .into_any_element(),
         ),
         Mark::Passed(Some(code)) => Some(
             div()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.exit_code",
-                    code = code
-                )))
+                .child(fade_text(tr!("tools.exit_code", code = code)))
                 .into_any_element(),
         ),
         Mark::Interrupted => Some(
             div()
                 .text_color(warning)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.status.interrupted"
-                )))
+                .child(fade_text(tr!("tools.status.interrupted")))
                 .into_any_element(),
         ),
         Mark::Declined => Some(
             div()
                 .text_color(muted)
-                .child(crate::widgets::fade_text(crate::tr!(
-                    "tools.status.declined"
-                )))
+                .child(fade_text(tr!("tools.status.declined")))
                 .into_any_element(),
         ),
         Mark::Passed(None) | Mark::Failed(None) => None,
@@ -380,11 +355,7 @@ fn row(
     let wash =
         crate::chat::background::wash(&format!("rail-command-{key}"), highlighted, window, cx);
     let label = if line.mark == Mark::Background {
-        format!(
-            "{} · {}",
-            line.command,
-            crate::tr!("tools.status.background")
-        )
+        format!("{} · {}", line.command, tr!("tools.status.background"))
     } else {
         line.command.clone()
     };
@@ -392,7 +363,7 @@ fn row(
     let selector = key.clone();
     crate::material::accessible_clickable(
         h_flex(),
-        crate::ss!("rail-command-{key}"),
+        ss!("rail-command-{key}"),
         Role::Button,
         label,
         cx,
@@ -419,7 +390,7 @@ fn row(
                 }
             })
             .when(ended, |command| command.text_color(muted))
-            .child(crate::widgets::fade_text(line.command.clone())),
+            .child(fade_text(line.command.clone())),
     )
     .child(
         h_flex()
@@ -458,7 +429,7 @@ fn mark(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let id = crate::ss!("rail-command-mark-{key}");
+    let id = ss!("rail-command-mark-{key}");
     let glyph = match mark {
         Mark::Running => Glyph::Spinner,
         Mark::Background if !ended => Glyph::Breathing,
@@ -470,10 +441,10 @@ fn mark(
             Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
             Glyph::Breathing => {
                 return div()
-                    .id(crate::ss!("{id}-background"))
+                    .id(ss!("{id}-background"))
                     .flex_none()
                     .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
-                    .with_text_tooltip(crate::tr!("tools.status.background"))
+                    .with_text_tooltip(tr!("tools.status.background"))
                     .into_any_element();
             }
             Glyph::Settled => {}
@@ -485,7 +456,7 @@ fn mark(
             Mark::Declined => (IconName::Ban, theme.muted_foreground),
             Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
         };
-        crate::motion::status_icon(crate::ss!("{id}-icon"), icon, color, window, cx)
+        crate::motion::status_icon(ss!("{id}-icon"), icon, color, window, cx)
     })
 }
 

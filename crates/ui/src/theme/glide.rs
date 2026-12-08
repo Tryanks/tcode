@@ -1,8 +1,9 @@
+use crate::ui_prelude::*;
 use std::time::Duration;
 
 use crate::motion::Instant;
 
-use gpui::{App, Global, Hsla, Rgba, Window};
+use gpui::{Global, Hsla, Rgba};
 use gpui_base::motion::{Easing, Timing};
 
 use super::{ActiveTheme as _, Theme, ThemeMode};
