@@ -793,19 +793,13 @@ impl RestCore {
             body.truncate(limit);
         }
         if status == 429 {
-            let named = retry_after
-                .as_deref()
-                .and_then(parse_retry_after)
-                .or_else(|| {
-                    reset
-                        .and_then(|value| value.trim().parse().ok())
-                        .map(|at| UNIX_EPOCH + Duration::from_secs(at))
-                });
-            let retry_at =
-                self.rate_limits
-                    .lock()
-                    .unwrap()
-                    .refused(authority, fingerprint, lease, named);
+            let retry_at = self.rate_limits.lock().unwrap().refused_from_headers(
+                authority,
+                fingerprint,
+                lease,
+                retry_after.as_deref(),
+                reset.as_deref(),
+            );
             return Err(error(
                 ForgeErrorKind::RateLimited { retry_at },
                 format!("{} request failed (rate limited)", self.label),
@@ -1117,15 +1111,6 @@ pub(crate) fn build_host_status(
         token_scopes,
         login,
     }
-}
-
-fn parse_retry_after(value: &str) -> Option<SystemTime> {
-    let value = value.trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(SystemTime::now() + Duration::from_secs(seconds));
-    }
-    let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    Some(UNIX_EPOCH + Duration::from_secs(u64::try_from(at.timestamp()).ok()?))
 }
 
 pub(crate) fn reject_cursor(cursor: Option<String>) -> Result<(), ForgeError> {

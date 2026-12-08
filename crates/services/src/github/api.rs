@@ -1,9 +1,6 @@
-use super::{
-    Credential, CredentialError, Credentials,
-    graphql::Document,
-    normalize_host,
-    quota::{Ledger, number},
-};
+use super::{Credential, CredentialError, Credentials, graphql::Document, normalize_host};
+use crate::forge::rate_limit::{RateLimits, header_u64};
+use agent::JsonValueExt as _;
 use std::{
     collections::BTreeMap,
     io::Read as _,
@@ -147,7 +144,7 @@ pub struct GitHubApi {
     credentials: Arc<Credentials>,
     pub(super) agent: ureq::Agent,
     pub(super) gate: Gate,
-    ledger: Mutex<Ledger>,
+    ledger: Mutex<RateLimits>,
 }
 
 impl GitHubApi {
@@ -156,7 +153,7 @@ impl GitHubApi {
             credentials,
             agent: crate::forge::http::agent(),
             gate: Gate::default(),
-            ledger: Mutex::new(Ledger::default()),
+            ledger: Mutex::default(),
         })
     }
 
@@ -282,12 +279,17 @@ impl GitHubApi {
             .as_ref()
             .map_or("anonymous", |credential| &credential.fingerprint);
         let _permit = self.gate.acquire();
-        let lease = self.ledger.lock().unwrap().admit(
-            &host,
-            scope,
-            if graphql.is_some() { "graphql" } else { "core" },
-            options.interactive,
-        )?;
+        let lease = self
+            .ledger
+            .lock()
+            .unwrap()
+            .admit_resource(
+                &host,
+                scope,
+                if graphql.is_some() { "graphql" } else { "core" },
+                options.interactive,
+            )
+            .map_err(|retry_at| GitHubError::Paused { retry_at })?;
         let host = host.as_str();
         let public = host == "github.com";
         let residency = host.ends_with(".ghe.com");
@@ -343,9 +345,9 @@ impl GitHubApi {
             input.path.split('?').next().unwrap_or("/"),
             options.operation,
             status,
-            number(&headers, "x-ratelimit-limit"),
-            number(&headers, "x-ratelimit-remaining"),
-            number(&headers, "x-ratelimit-reset"),
+            header_u64(&headers, "x-ratelimit-limit"),
+            header_u64(&headers, "x-ratelimit-remaining"),
+            header_u64(&headers, "x-ratelimit-reset"),
             graphql.map(super::digest).unwrap_or_default()
         );
         let mut body = Vec::new();
@@ -365,48 +367,43 @@ impl GitHubApi {
         let unparsed = parsed.is_none();
         let parsed = parsed.unwrap_or_default();
         let errors = graphql
-            .and_then(|_| parsed.get("errors").and_then(|errors| errors.as_array()))
+            .and_then(|_| parsed.array_at("errors"))
             .filter(|errors| !errors.is_empty());
         let types: Vec<_> = errors
             .into_iter()
             .flatten()
-            .filter_map(|error| error.get("type").and_then(|kind| kind.as_str()))
+            .filter_map(|error| error.str_at("type"))
             .collect();
         let messages: Vec<String> = errors
             .into_iter()
             .flatten()
-            .filter_map(|error| {
-                error
-                    .get("message")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned)
-            })
+            .filter_map(|error| error.str_owned("message"))
             .collect();
+        let exhausted = headers
+            .get("x-ratelimit-remaining")
+            .is_some_and(|value| value == "0");
         let limited = status == 429
             || types.contains(&"RATE_LIMITED")
-            || (errors.is_some()
-                && headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0"))
+            || (errors.is_some() && exhausted)
             || messages.iter().any(|message| {
                 let message = message.to_ascii_lowercase();
                 message.contains("rate limit exceeded")
                     || message.contains("rate limit already exceeded")
             })
             || (status == 403
-                && (headers
-                    .get("x-ratelimit-remaining")
-                    .is_some_and(|value| value == "0")
+                && (exhausted
                     || headers.contains_key("retry-after")
                     || String::from_utf8_lossy(&body)
                         .to_ascii_lowercase()
                         .contains("rate limit")));
         if limited {
-            let retry_at = self
-                .ledger
-                .lock()
-                .unwrap()
-                .refused(host, scope, lease, &headers);
+            let retry_at = self.ledger.lock().unwrap().refused_from_headers(
+                host,
+                scope,
+                lease,
+                headers.get("retry-after").map(String::as_str),
+                headers.get("x-ratelimit-reset").map(String::as_str),
+            );
             return Err(GitHubError::RateLimited { status, retry_at });
         }
         if status == 401 {
@@ -416,14 +413,13 @@ impl GitHubApi {
             self.credentials.invalidate(host);
             return Err(GitHubError::Unauthorized);
         }
-        let partial = partial && parsed.get("data").is_some_and(|data| data.is_object());
+        let partial = partial && parsed["data"].is_object();
         if status == 404
-            || !partial
-                && errors.is_some_and(|errors| {
-                    errors.iter().all(|error| {
-                        error.get("type").and_then(|value| value.as_str()) == Some("NOT_FOUND")
-                    })
-                })
+            || (!partial
+                && errors.is_some()
+                && !types.is_empty()
+                && types.iter().all(|kind| *kind == "NOT_FOUND")
+                && types.len() == errors.map_or(0, Vec::len))
         {
             return Err(GitHubError::NotFound);
         }
@@ -451,32 +447,21 @@ impl GitHubApi {
                 truncated,
             });
         }
-        let mut messages = parsed
-            .get("message")
-            .and_then(|value| value.as_str())
-            .map(|message| vec![message.to_owned()])
-            .unwrap_or_default();
-        for error in parsed
-            .get("errors")
-            .and_then(|errors| errors.as_array())
-            .into_iter()
-            .flatten()
-        {
-            if let Some(message) = error
-                .as_str()
-                .or_else(|| error.get("message").and_then(|value| value.as_str()))
-            {
-                messages.push(message.to_owned());
-            } else if let (Some(field), Some(code)) = (
-                error.get("field").and_then(|value| value.as_str()),
-                error.get("code").and_then(|value| value.as_str()),
-            ) {
-                messages.push(format!("{field} {code}"));
+        let messages = if unparsed {
+            crate::forge::unparsed(&body)
+        } else {
+            let mut out: Vec<String> = parsed.str_owned("message").into_iter().collect();
+            for error in parsed.arr_slice("errors") {
+                if let Some(msg) = error.as_str().or_else(|| error.str_at("message")) {
+                    out.push(msg.to_owned());
+                } else if let (Some(field), Some(code)) =
+                    (error.str_at("field"), error.str_at("code"))
+                {
+                    out.push(format!("{field} {code}"));
+                }
             }
-        }
-        if unparsed {
-            messages = crate::forge::unparsed(&body);
-        }
+            out
+        };
         Err(GitHubError::Response { status, messages })
     }
 }

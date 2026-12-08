@@ -123,6 +123,50 @@ pub(crate) enum MediaError {
     Redirect,
 }
 
+pub(crate) fn media_type(value: &str) -> Option<String> {
+    let value = value.split(';').next()?.trim().to_ascii_lowercase();
+    let (kind, subtype) = value.split_once('/')?;
+    (matches!(kind, "image" | "video" | "audio")
+        && !subtype.is_empty()
+        && subtype
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^.+-_".contains(&byte)))
+    .then_some(value)
+}
+
+pub(crate) fn type_from_name(url: &url::Url) -> Option<&'static str> {
+    let name = url.path_segments()?.next_back()?.to_ascii_lowercase();
+    Some(match name.rsplit_once('.')?.1 {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "tif" | "tiff" => "image/tiff",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        _ => return None,
+    })
+}
+
+pub(crate) fn check_image_bounds(mime: &str, bytes: &[u8]) -> Result<(), MediaError> {
+    if mime != "image/svg+xml" {
+        image::ImageReader::new(std::io::Cursor::new(bytes))
+            .with_guessed_format()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok())
+            .ok_or(MediaError::UnsupportedMedia)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn fetch_media<'a>(
     agent: &ureq::Agent,
     url: &url::Url,
@@ -131,7 +175,6 @@ pub(crate) fn fetch_media<'a>(
     authorize: impl Fn(&url::Url) -> Option<&'a str>,
     validator: Option<&str>,
 ) -> Result<PullRequestMedia, MediaError> {
-    use crate::github::media;
     let started = Instant::now();
     let mut target = url.clone();
     let mut response = None;
@@ -185,9 +228,9 @@ pub(crate) fn fetch_media<'a>(
         return Ok(PullRequestMedia::NotModified { expires_at });
     }
     let mime = text(&response, "content-type")
-        .and_then(media::media_type)
-        .or_else(|| media::type_from_name(&target).map(str::to_owned))
-        .or_else(|| media::type_from_name(url).map(str::to_owned))
+        .and_then(media_type)
+        .or_else(|| type_from_name(&target).map(str::to_owned))
+        .or_else(|| type_from_name(url).map(str::to_owned))
         .ok_or(MediaError::UnsupportedMedia)?;
     if !mime.starts_with("image/") {
         return Ok(PullRequestMedia::External { mime });
@@ -219,7 +262,7 @@ pub(crate) fn fetch_media<'a>(
     if bytes.len() > limit {
         return Err(MediaError::TooLarge);
     }
-    media::bounded(&mime, &bytes).map_err(|_| MediaError::UnsupportedMedia)?;
+    check_image_bounds(&mime, &bytes)?;
     Ok(PullRequestMedia::Image {
         bytes,
         mime,

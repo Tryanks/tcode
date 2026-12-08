@@ -3,7 +3,7 @@ pub(crate) mod anchors;
 pub(crate) mod checkout;
 pub use checkout::Checkout;
 pub(crate) mod http;
-mod rate_limit;
+pub(crate) mod rate_limit;
 pub(crate) mod rest;
 mod viewed;
 

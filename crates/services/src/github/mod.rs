@@ -9,7 +9,6 @@ pub mod pull_request_actions;
 pub mod pull_request_reads;
 pub mod pull_request_watch;
 pub mod pull_requests;
-mod quota;
 mod read_cache;
 pub mod repository;
 pub mod stack_actions;

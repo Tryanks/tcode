@@ -1,5 +1,9 @@
 use super::normalize_host;
-use crate::settings::SettingsStore;
+use crate::{
+    forge::rest::{build_host_status, find_program, nonempty, parse_cli_json},
+    settings::SettingsStore,
+};
+use agent::JsonValueExt as _;
 use std::{
     collections::{BTreeMap, HashMap},
     path::PathBuf,
@@ -263,15 +267,11 @@ impl Credentials {
     }
 
     fn gh_program(&self) -> Result<PathBuf, CredentialError> {
-        if let Some(path) = self.environment.get("PATH") {
-            for dir in std::env::split_paths(path) {
-                let program = dir.join(if cfg!(windows) { "gh.exe" } else { "gh" });
-                if program.is_file() {
-                    return Ok(program);
-                }
-            }
-        }
-        Err(CredentialError::CliMissing)
+        find_program(
+            &self.environment,
+            &[if cfg!(windows) { "gh.exe" } else { "gh" }],
+        )
+        .ok_or(CredentialError::CliMissing)
     }
 
     fn gh_token(&self, host: &str, account: Option<&str>) -> Result<String, CredentialError> {
@@ -316,17 +316,10 @@ impl Credentials {
             .run_gh(&["auth", "status", "--json", "hosts"])
             .map_err(CredentialError::from)
             .and_then(|text| {
-                serde_json::from_str::<serde_json::Value>(&text).map_err(|error| {
-                    CredentialError::CliFailed(format!(
-                        "gh auth status answered with what is not its JSON: {error}"
-                    ))
-                })
+                parse_cli_json::<serde_json::Value>("gh", "auth status", &text)
+                    .map_err(|e| CredentialError::CliFailed(e.description))
             });
-        let tools_missing = if gh == Err(CredentialError::CliMissing) {
-            vec!["gh".to_owned()]
-        } else {
-            Vec::new()
-        };
+        let cli_missing = gh == Err(CredentialError::CliMissing);
         let listing = match &gh {
             Err(CredentialError::CliFailed(said)) => Some(HostProblem::CliFailed {
                 tool: "gh".into(),
@@ -339,7 +332,7 @@ impl Credentials {
         let mut hosts: BTreeMap<String, bool> =
             configured.keys().map(|host| (host.clone(), true)).collect();
         hosts.insert("github.com".into(), false);
-        if let Some(logins) = accounts.get("hosts").and_then(|hosts| hosts.as_object()) {
+        if let Some(logins) = accounts["hosts"].as_object() {
             let signed_in: Vec<_> = logins
                 .keys()
                 .filter_map(|host| normalize_host(host).ok())
@@ -360,19 +353,11 @@ impl Credentials {
                     .store
                     .token(HostKind::Github, &host)
                     .is_ok_and(|token| token.and_then(nonempty).is_some());
-                let logins = accounts
-                    .get("hosts")
-                    .and_then(|hosts| hosts.get(&host))
-                    .and_then(|logins| logins.as_array());
-                let accounts: Vec<String> = logins
+                let logins = accounts["hosts"][&host].as_array();
+                let login_names: Vec<String> = logins
                     .into_iter()
                     .flatten()
-                    .filter_map(|login| {
-                        login
-                            .get("login")
-                            .and_then(|value| value.as_str())
-                            .map(str::to_owned)
-                    })
+                    .filter_map(|login| login.str_owned("login"))
                     .collect();
                 let read = self.get(&host);
                 let failed = match &read {
@@ -383,29 +368,28 @@ impl Credentials {
                     _ => listing.clone(),
                 };
                 let credential = read.ok();
-                let (assessed, login) = credential
+                let (assessed, assessed_login) = credential
                     .as_ref()
-                    .map(|credential| {
+                    .map(|c| {
                         crate::forge::account::assessed(
                             &self.store,
                             HostKind::Github,
                             &host,
-                            &credential.source,
-                            &credential.verification,
+                            &c.source,
+                            &c.verification,
                         )
                     })
                     .unwrap_or_default();
-                let source = credential.map(|credential| credential.source);
+                let source = credential.map(|c| c.source);
                 let login = match &source {
                     Some(CredentialSource::Cli { .. }) => choice.account.clone().or_else(|| {
-                        logins.into_iter().flatten().find_map(|login| {
-                            (login.get("active").and_then(|active| active.as_bool())
-                                == Some(true))
-                            .then(|| login.get("login")?.as_str().map(str::to_owned))
+                        logins
+                            .into_iter()
                             .flatten()
-                        })
+                            .find(|login| login.flag("active"))
+                            .and_then(|login| login.str_owned("login"))
                     }),
-                    _ => login,
+                    _ => assessed_login,
                 };
                 let env_overrides_account = matches!(source, Some(CredentialSource::Env { .. }))
                     && choice.account.is_some();
@@ -417,45 +401,34 @@ impl Credentials {
                         .map(|name| CredentialSource::Env { name: name.into() }),
                 );
                 order.push(CredentialSource::Cli { tool: "gh".into() });
-                let problem = match &source {
-                    _ if !choice.enabled => None,
-                    None if failed.is_some() => failed,
-                    None if tools_missing.is_empty() => Some(HostProblem::NotSignedIn {
-                        tool: "gh".into(),
-                        command: Some(format!("gh auth login --hostname {host}")),
-                    }),
-                    None => Some(HostProblem::NoCredential {
-                        tools_missing: tools_missing.clone(),
-                    }),
-                    Some(_) => assessed,
-                };
-                (
-                    host.clone(),
-                    HostStatus {
-                        kind: HostKind::Github,
-                        added,
-                        token_set,
-                        source,
-                        accounts,
-                        env_overrides_account,
-                        order,
-                        problem,
-                        token_url: Some(format!(
-                            "https://{host}/settings/tokens/new?scopes=repo,read:org&description=Tcode"
-                        )),
-                        access_token_url: None,
-                        token_scopes: vec!["repo".into(), "read:org".into()],
-                        login,
-                    },
-                )
+                let mut status = build_host_status(
+                    HostKind::Github,
+                    added,
+                    choice.enabled,
+                    token_set,
+                    source,
+                    failed,
+                    Some((
+                        "gh",
+                        (!cli_missing).then(|| format!("gh auth login --hostname {host}")),
+                    )),
+                    assessed,
+                    login,
+                    "",
+                    None,
+                    Some(format!(
+                        "https://{host}/settings/tokens/new?scopes=repo,read:org&description=Tcode"
+                    )),
+                    None,
+                    vec!["repo".into(), "read:org".into()],
+                );
+                status.accounts = login_names;
+                status.env_overrides_account = env_overrides_account;
+                status.order = order;
+                (host, status)
             })
             .collect()
     }
-}
-
-fn nonempty(value: String) -> Option<String> {
-    let value = value.trim();
-    (!value.is_empty()).then(|| value.to_owned())
 }
 
 #[cfg(test)]
