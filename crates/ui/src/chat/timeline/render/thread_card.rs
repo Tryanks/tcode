@@ -444,7 +444,7 @@ impl TimelineView {
                     .clip_min()
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.danger)
-                    .debug_selector(move || format!("thread-card-failure-{id}"))
+                    .dbg(format!("thread-card-failure-{id}"))
                     .child(fade_text(line)),
             )
         });
@@ -455,7 +455,7 @@ impl TimelineView {
                     .min_w_0()
                     .line_clamp(2)
                     .text_color(theme.muted_foreground)
-                    .debug_selector(move || format!("thread-card-message-{id}"))
+                    .dbg(format!("thread-card-message-{id}"))
                     .child(message),
             )
         });
@@ -465,7 +465,7 @@ impl TimelineView {
                 div()
                     .min_w_0()
                     .text_color(theme.muted_foreground)
-                    .debug_selector(move || format!("thread-card-notes-{id}"))
+                    .dbg(format!("thread-card-notes-{id}"))
                     .children(card.notes.iter().map(|note| div().child(note.clone()))),
             )
         });

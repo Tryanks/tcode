@@ -127,7 +127,7 @@ impl RenderOnce for EditMenu {
                     .rounded_corners(corners)
                     .tab_stop(false)
                     .focusable(false)
-                    .debug_selector(move || format!("edit-menu-{selector}"))
+                    .dbg(format!("edit-menu-{selector}"))
                     .on_click(move |_: &ClickEvent, window, cx| on_click(window, cx));
                 let button = if native_paste {
                     button.aria_label(item.label.clone()).child(

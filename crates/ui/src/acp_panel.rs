@@ -174,12 +174,7 @@ impl AcpPanel {
                 })
                 .collect(),
         );
-        let row_key = |id: &str| {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            id.hash(&mut hasher);
-            hasher.finish()
-        };
+        let row_key = crate::hash_key::<str>;
         let keys: Rc<[u64]> = market.iter().map(|agent| row_key(&agent.id)).collect();
         if !market.iter().map(|agent| &agent.id).eq(&self.market_ids) {
             if !self.market_ids.is_empty() {

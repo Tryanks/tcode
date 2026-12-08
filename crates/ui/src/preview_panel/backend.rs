@@ -638,7 +638,7 @@ impl PreviewPanel {
             let banner = div()
                 .px(cx.theme().tokens.spacing.sm)
                 .py(cx.theme().tokens.spacing.xs)
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(cx.theme().danger)
                 .child(tr!(
                     "preview.load_error",

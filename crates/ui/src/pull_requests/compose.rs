@@ -480,7 +480,7 @@ impl PullRequestView {
             },
         );
         input.update(cx, |input, cx| input.focus(window, cx));
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.editors.insert(
                 slot,
                 Editor {
@@ -493,8 +493,7 @@ impl PullRequestView {
                     _subscription: subscription,
                 },
             );
-        }
-        cx.notify();
+        });
     }
 
     pub(super) fn close_editor(&mut self, slot: &Slot, cx: &mut Context<Self>) {
@@ -747,7 +746,7 @@ impl PullRequestView {
                 v_flex()
                     .w_full()
                     .gap_2()
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .font_family(cx.theme().font_family.clone())
                     .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
                         if cancellable && !changed {

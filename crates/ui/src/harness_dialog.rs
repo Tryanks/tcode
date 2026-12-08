@@ -982,7 +982,7 @@ impl HarnessDialog {
         let selector = format!("harness-field-{field:?}");
         let control = div()
             .w_full()
-            .debug_selector(move || selector.clone())
+            .dbg(selector)
             .child(
                 Input::new(&input).when_some(placeholder, |input, placeholder| {
                     input.placeholder(placeholder)

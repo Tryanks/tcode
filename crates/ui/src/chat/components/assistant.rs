@@ -171,7 +171,7 @@ impl EndingActions {
             .touch_in_row(self.compact)
             .track_focus(&focus)
             .motion(motion)
-            .debug_selector(move || selector);
+            .dbg(selector);
         let fork = fork_action(
             &self.id,
             self.fork.clone(),
@@ -226,7 +226,7 @@ fn fork_action(
             .disabled(blocked)
             .touch_in_row(compact)
             .motion(motion)
-            .debug_selector(move || selector)
+            .dbg(selector)
             .on_click(move |_, window, cx| on_fork(turn, window, cx));
             let button = match &focus {
                 Some(focus) => button.track_focus(focus),
@@ -301,7 +301,7 @@ pub(crate) fn assistant(
                 .w_full()
                 .text_token(&crate::typography::chat_prose(cx))
                 .child(content), if summarized => div()
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .muted_fg(cx)
                     .child(tr!("chat.message_summarized")));
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {

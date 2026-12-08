@@ -180,9 +180,7 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
         let mode = panel.selected;
         Some(
             kids!(
-                h_flex()
-                    .gap_1()
-                    .debug_selector(move || format!("rewind-option-{mode:?}")),
+                h_flex().gap_1().dbg(format!("rewind-option-{mode:?}")),
                 crate::typography::caption(fade_text(t!("restore")), cx),
                 crate::typography::secondary(fade_text(mode_label(mode)), compact, cx,)
             )
@@ -265,7 +263,7 @@ fn choice_row(
                 select(mode, window, cx);
             }
         })
-        .debug_selector(move || format!("rewind-option-{mode:?}"))
+        .dbg(format!("rewind-option-{mode:?}"))
         .w_full()
         .cursor_pointer()
         .rounded(crate::material::radius_button(cx))
@@ -282,10 +280,7 @@ fn choice_row(
 fn line_counts(insertions: Option<u64>, deletions: Option<u64>, cx: &App) -> Option<AnyElement> {
     (insertions.is_some() || deletions.is_some()).then(|| {
         kids!(
-            h_flex()
-                .gap_1()
-                .flex_none()
-                .text_token(&cx.theme().tokens.typography.xs),
+            h_flex().gap_1().flex_none().text_xs_tok(cx),
             ..insertions.map(|count| {
                 div()
                     .text_color(cx.theme().success)
@@ -507,7 +502,7 @@ pub(crate) fn rewound_divider(
                 .motion(&motion)
                 .ghost_sm()
                 .aria_expanded(expanded)
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .icon(
                     crate::widgets::Chevron::owned_icon(
                         &motion,
@@ -530,7 +525,7 @@ pub(crate) fn rewound_divider(
                 .into_any_element()
         } else {
             div()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(tint)
                 .child(label.clone())
                 .into_any_element()
@@ -580,7 +575,7 @@ pub(crate) fn rewound_divider(
                 })
                 .into_any_element(),
             DividerUndo::InProgress => div()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .muted_fg(cx)
                 .child(fade_text(t!("undoing")))
                 .into_any_element(),
@@ -598,20 +593,13 @@ pub(crate) fn rewound_divider(
                 .gap_1p5(),
             div()
                 .flex_none()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(tint)
                 .child(Icon::new(IconName::Undo2)),
             label_element
         )
         .when_some(undo, |row, undo| {
-            kids!(
-                row,
-                div()
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .muted_fg(cx)
-                    .child("·"),
-                undo
-            )
+            kids!(row, div().text_xs_tok(cx).muted_fg(cx).child("·"), undo)
         });
         let body = motion.fold_if(
             format!("rewound-fold-{key}"),
@@ -633,7 +621,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
         if *work > 0 {
             rows.push(
                 div()
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .text_color(muted)
                     .child(if *work == 1 {
                         tr_s!("chat.work_log_tool_one")
@@ -648,10 +636,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
     let said = |who: String, text: &str| {
         kids!(
             v_flex().w_full().gap_0p5(),
-            div()
-                .text_token(&cx.theme().tokens.typography.xs)
-                .text_color(muted)
-                .child(who),
+            div().text_xs_tok(cx).text_color(muted).child(who),
             div().w_full().text_body(false, cx).child(text.to_owned())
         )
         .into_any_element()

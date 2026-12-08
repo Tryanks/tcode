@@ -215,7 +215,7 @@ impl TerminalKeyBar {
             .focusable(false)
             .label(label)
             .aria_label(accessibility_label)
-            .debug_selector(move || id.into())
+            .dbg(id)
     }
 }
 

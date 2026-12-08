@@ -480,10 +480,7 @@ impl<T: Clone> LeftRows<T> {
 }
 
 pub(crate) fn row_key(name: impl std::hash::Hash) -> u64 {
-    use std::hash::Hasher as _;
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    name.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&name)
 }
 
 struct RowsMotion {

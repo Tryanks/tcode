@@ -101,7 +101,7 @@ impl AddHost {
         let selector = id.to_string();
         kids!(
             Radio::new(id)
-                .debug_selector(move || selector)
+                .dbg(selector)
                 .checked(checked)
                 .set_position(index + 1, HostKind::ALL.len())
                 .accessibility_label(kind.terms().name)

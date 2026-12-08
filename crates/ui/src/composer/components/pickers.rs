@@ -4,6 +4,57 @@ use gpui_base::slider::{SliderEvent, SliderState};
 
 crate::tr_scope!("composer.");
 #[derive(Clone)]
+struct PickerCtx {
+    store: Entity<WorkspaceStore>,
+    session: Option<String>,
+    popover: Option<Entity<PopoverState>>,
+    compact: bool,
+}
+
+impl PickerCtx {
+    fn with_popover(&self, popover: Entity<PopoverState>) -> Self {
+        Self {
+            popover: Some(popover),
+            ..self.clone()
+        }
+    }
+
+    fn store<'a>(&self, cx: &'a App) -> &'a WorkspaceStore {
+        self.store.read(cx)
+    }
+
+    fn composer_state(&self, cx: &App) -> crate::store::ComposerState {
+        self.store(cx)
+            .composer_state_for(self.session.as_deref(), cx)
+    }
+
+    fn set(&self, option_id: &str, value: serde_json::Value, cx: &mut App) {
+        let session = self.session.clone().unwrap_or_default();
+        let id = option_id.to_owned();
+        self.store.update(cx, |store, _| {
+            store.set_active_option_for(session, id, Some(value))
+        });
+    }
+
+    fn dismiss(&self, window: &mut Window, cx: &mut App) {
+        if let Some(popover) = &self.popover {
+            popover.update(cx, |state, cx| state.dismiss(window, cx));
+        }
+    }
+
+    fn set_dismiss(
+        &self,
+        option_id: &str,
+        value: serde_json::Value,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.set(option_id, value, cx);
+        self.dismiss(window, cx);
+    }
+}
+
+#[derive(Clone)]
 struct ModelRow {
     model: Option<String>,
     name: String,
@@ -65,6 +116,38 @@ impl ModelRow {
 }
 
 impl Composer {
+    fn picker_ctx(&self) -> PickerCtx {
+        PickerCtx {
+            store: self.workspace_store.clone(),
+            session: self.session_id.clone(),
+            popover: None,
+            compact: self.compact,
+        }
+    }
+
+    fn picker_chip(&self, id: &'static str, interactive: bool) -> Button {
+        Button::new(id)
+            .motion(&self.button_motion())
+            .dbg(id)
+            .ghost()
+            .chip()
+            .touch(self.compact)
+            .disabled(!interactive)
+    }
+
+    fn picker_popover(
+        &self,
+        id: impl Into<gpui::ElementId>,
+        title: impl Into<gpui::SharedString>,
+        trigger: crate::widgets::Button,
+        cx: &mut App,
+    ) -> crate::widgets::Popover {
+        crate::material::overlay_popover(id, cx)
+            .anchor(Anchor::BottomLeft)
+            .bottom_sheet_if(self.compact, title)
+            .trigger(trigger)
+    }
+
     pub(in super::super) fn rail_for(
         &self,
         provider: ProviderKind,
@@ -174,8 +257,8 @@ impl Composer {
             .flatten()
             .map(str::to_owned);
 
+        let p = self.picker_ctx();
         let composer = cx.entity();
-        let store_entity = self.workspace_store.clone();
         let model_search = self.model_search.clone();
         let pending_restart = composer_state.model_pending_restart;
         let mark = |model| SelectedModel {
@@ -200,15 +283,10 @@ impl Composer {
         };
         let pending = selected.pending.is_some();
 
-        let trigger = Button::new("model-picker")
-            .motion(&self.button_motion())
-            .dbg("model-picker")
+        let trigger = self
+            .picker_chip("model-picker", self.interactive(cx))
             .full_min()
             .overflow_hidden()
-            .ghost()
-            .chip()
-            .touch(self.compact)
-            .disabled(!self.interactive(cx))
             .child(kids!(
                 h_flex().clip_min().gap_1p5().items_center().text_chip(cx),
                 {
@@ -244,52 +322,39 @@ impl Composer {
                             })
                         }))
                 },
-                folding_suffix("model-chip-pending", pending, px(6.), |cx| {
-                    div()
-                        .flex_none()
-                        .text_secondary(false, cx)
-                        .child(tr!("permission.pending"))
-                        .into_any_element()
-                },),
+                folding_pending("model-chip-pending", pending, false, 6.),
                 crate::muted_icon(IconName::ChevronDown, cx)
             ));
 
         let search_focus = (!crate::window_seam::is_mobile(cx))
             .then(|| self.model_search.read(cx).focus_handle(cx));
-        let picker =
-            crate::material::overlay_popover(("model-picker-popover", self.model_picker_token), cx)
-                .when_some(search_focus, |popover, focus| popover.track_focus(&focus))
-                .anchor(Anchor::BottomLeft)
-                .bottom_sheet_if(self.compact, tr!("mobile.model"))
-                .default_open(self.model_picker_token > 0 && self.interactive(cx))
-                .trigger(trigger)
-                .content(move |_state, _window, cx| {
-                    let rows = rows.clone();
-                    let all_rows = all_rows.clone();
-                    let store_entity = store_entity.clone();
-                    let model_search = model_search.clone();
-                    let composer = composer.clone();
-                    let selected = selected.clone();
-                    let popover = cx.entity();
-                    let rail = rail.clone();
-                    let acp_rail_agents = acp_rail_agents.clone();
-                    render_model_pane(
-                        rows,
-                        all_rows,
-                        &selected,
-                        rail,
-                        collaborations_rail,
-                        &acp_rail_agents,
-                        pending_restart,
-                        loading,
-                        unlisted.clone(),
-                        &store_entity,
-                        &model_search,
-                        &composer,
-                        &popover,
-                        cx,
-                    )
-                });
+        let picker = self
+            .picker_popover(
+                ("model-picker-popover", self.model_picker_token),
+                tr!("mobile.model"),
+                trigger,
+                cx,
+            )
+            .when_some(search_focus, |popover, focus| popover.track_focus(&focus))
+            .default_open(self.model_picker_token > 0 && self.interactive(cx))
+            .content(move |_state, _window, cx| {
+                let p = p.with_popover(cx.entity());
+                render_model_pane(
+                    rows.clone(),
+                    all_rows.clone(),
+                    &selected,
+                    rail.clone(),
+                    collaborations_rail,
+                    &acp_rail_agents,
+                    pending_restart,
+                    loading,
+                    unlisted.clone(),
+                    &model_search,
+                    &composer,
+                    &p,
+                    cx,
+                )
+            });
         Some((display, picker.into_any_element()))
     }
 
@@ -310,13 +375,7 @@ impl Composer {
             let label = gpui::SharedString::from(label);
             return Some((
                 label.clone(),
-                Button::new("traits-chip")
-                    .motion(&self.button_motion())
-                    .dbg("traits-chip")
-                    .ghost()
-                    .chip()
-                    .touch(self.compact)
-                    .disabled(true)
+                self.picker_chip("traits-chip", false)
                     .label(label)
                     .into_any_element(),
             ));
@@ -335,13 +394,8 @@ impl Composer {
         let muted = cx.theme().muted_foreground;
         let pending_restart = composer.options_pending_restart;
 
-        let trigger = Button::new("traits-chip")
-            .motion(&self.button_motion())
-            .dbg("traits-chip")
-            .ghost()
-            .chip()
-            .touch(self.compact)
-            .disabled(!self.interactive(cx))
+        let trigger = self
+            .picker_chip("traits-chip", self.interactive(cx))
             .child(kids!(
                 h_flex()
                     .gap_1p5()
@@ -352,36 +406,18 @@ impl Composer {
                     self.motion.scope(self.motion_key("traits-label")),
                     label.clone(),
                 ),
-                folding_suffix("traits-chip-pending", pending, px(6.), |cx| {
-                    div()
-                        .flex_none()
-                        .text_secondary(false, cx)
-                        .child(tr!("permission.pending"))
-                        .into_any_element()
-                },),
+                folding_pending("traits-chip-pending", pending, false, 6.),
                 Icon::new(IconName::ChevronDown)
             ));
 
-        let store_entity = self.workspace_store.clone();
-        let session_id = self.session_id.clone();
+        let p = self.picker_ctx();
         let composer_entity = cx.entity();
-        let picker = crate::material::overlay_popover("traits-popover", cx)
-            .anchor(Anchor::BottomLeft)
-            .bottom_sheet_if(self.compact, tr!("mobile.model"))
-            .trigger(trigger)
+        let picker = self
+            .picker_popover("traits-popover", tr!("mobile.model"), trigger, cx)
             .content(move |_, window, cx| {
-                let popover = cx.entity();
-                render_traits_pane(
-                    &spec,
-                    &states,
-                    composer_entity.read(cx).compact,
-                    pending_restart,
-                    &store_entity,
-                    session_id.clone(),
-                    &popover,
-                    window,
-                    cx,
-                )
+                let mut p = p.with_popover(cx.entity());
+                p.compact = composer_entity.read(cx).compact;
+                render_traits_pane(&spec, &states, pending_restart, &p, window, cx)
             });
         Some((label, picker.into_any_element()))
     }
@@ -394,7 +430,6 @@ impl Composer {
         let window_editable = !composer.conversation_read_only
             && self.interactive(cx)
             && super::context_window::context_window_descriptor(&composer).is_some();
-        let store_entity = self.workspace_store.clone();
         let pct = usage.and_then(|u| context_meter::used_percentage(&u));
         let overloaded = pct.map(context_meter::is_overloaded).unwrap_or(false);
         let ring_color = if overloaded {
@@ -423,16 +458,12 @@ impl Composer {
                 })
             }));
 
-        let session_id = self.session_id.clone();
-        crate::material::overlay_popover("context-popover", cx)
-            .anchor(Anchor::BottomLeft)
-            .bottom_sheet_if(self.compact, t!("context_window_title"))
-            .trigger(trigger)
+        let p = self.picker_ctx();
+        self.picker_popover("context-popover", t!("context_window_title"), trigger, cx)
             .content(move |_, window, cx| {
                 let compact = crate::window_seam::window_is_compact(window, cx);
-                let edit_window =
-                    window_editable.then(|| (store_entity.clone(), session_id.clone()));
-                let host_now = store_entity.read(cx).host_now_secs(cx);
+                let edit_window = window_editable.then(|| (p.store.clone(), p.session.clone()));
+                let host_now = p.store(cx).host_now_secs(cx);
                 render_context_meter_pane(
                     usage,
                     account_usage.clone(),
@@ -456,12 +487,9 @@ impl Composer {
         let muted = cx.theme().muted_foreground;
         let label = control.shown_label();
         let pending = control.requested.is_some();
-        let trigger = Button::new_dbg("permission-chip")
+        let trigger = self
+            .picker_chip("permission-chip", self.interactive(cx))
             .aria_label(tr!("permission.chip", value = label.clone()))
-            .ghost()
-            .chip()
-            .touch(self.compact)
-            .disabled(!self.interactive(cx))
             .child(kids!(
                 h_flex()
                     .clip_min()
@@ -471,32 +499,14 @@ impl Composer {
                     .text_color(muted),
                 Icon::empty().path("icons/lock.svg"),
                 fade_box(label),
-                folding_suffix("permission-chip-pending", pending, px(6.), |cx| {
-                    div()
-                        .flex_none()
-                        .text_secondary(false, cx)
-                        .child(fade_text(tr!("permission.pending")))
-                        .into_any_element()
-                },),
+                folding_pending("permission-chip-pending", pending, false, 6.),
                 Icon::new(IconName::ChevronDown)
             ));
-        let store_entity = self.workspace_store.clone();
-        let session_id = self.session_id.clone();
-        let compact = self.compact;
+        let p = self.picker_ctx();
         let title = control.label.clone();
-        crate::material::overlay_popover("permission-popover", cx)
-            .anchor(Anchor::BottomLeft)
-            .bottom_sheet_if(self.compact, title)
-            .trigger(trigger)
+        self.picker_popover("permission-popover", title, trigger, cx)
             .content(move |_, _, cx| {
-                render_permission_pane(
-                    &control,
-                    compact,
-                    &store_entity,
-                    session_id.clone(),
-                    &cx.entity(),
-                    cx,
-                )
+                render_permission_pane(&control, &p.with_popover(cx.entity()), cx)
             })
             .into_any_element()
     }
@@ -528,10 +538,7 @@ impl Composer {
         .when(!compact, |button| button.with_size(px(BAR_ICON_SIZE)))
         .dbg("attach-menu");
 
-        crate::material::overlay_popover("attach-popover", cx)
-            .anchor(Anchor::BottomLeft)
-            .bottom_sheet_if(compact, tr!("attach.add"))
-            .trigger(trigger)
+        self.picker_popover("attach-popover", tr!("attach.add"), trigger, cx)
             .content(move |_, _window, cx| {
                 let popover = cx.entity();
                 let row = |id: &'static str,
@@ -609,15 +616,10 @@ impl Composer {
         .disabled(!self.interactive(cx))
         .dbg("overflow-controls");
 
-        let store_entity = self.workspace_store.clone();
-        let session_id = self.session_id.clone();
-        let compact = self.compact;
-        crate::material::overlay_popover("overflow-popover", cx)
-            .anchor(Anchor::BottomLeft)
-            .bottom_sheet_if(self.compact, t!("more_controls"))
-            .trigger(trigger)
+        let p = self.picker_ctx();
+        self.picker_popover("overflow-popover", t!("more_controls"), trigger, cx)
             .content(move |_, window, cx| {
-                render_overflow_pane(compact, &store_entity, session_id.clone(), window, cx)
+                render_overflow_pane(&p.with_popover(cx.entity()), window, cx)
             })
             .into_any_element()
     }
@@ -818,14 +820,12 @@ fn render_model_pane(
     pending_restart: bool,
     loading: bool,
     unlisted: Option<String>,
-    store_entity: &Entity<WorkspaceStore>,
     model_search: &Entity<InputState>,
     composer: &Entity<Composer>,
-    popover: &Entity<PopoverState>,
+    p: &PickerCtx,
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let compact = composer.read(cx).compact;
-    let session_id = composer.read(cx).session_id.clone();
 
     let rail_icon = |id: gpui::SharedString,
                      label: gpui::SharedString,
@@ -867,10 +867,10 @@ fn render_model_pane(
             PickerRail::Collaborations,
         ));
     }
-    let profiles = native_enabled_profiles(store_entity.read(cx));
+    let profiles = native_enabled_profiles(p.store(cx));
     for (id, kind) in profiles {
-        let glyph = profile_glyph(store_entity.read(cx), kind, Some(&id));
-        let label = store_entity.read(cx).provider_profile_display_name(&id);
+        let glyph = profile_glyph(p.store(cx), kind, Some(&id));
+        let label = p.store(cx).provider_profile_display_name(&id);
         rail_col = rail_col.item(rail_icon(
             ss!("rail-profile-{id}"),
             label.into(),
@@ -890,7 +890,7 @@ fn render_model_pane(
     }
     let show_source = rail == PickerRail::Favorites;
     let lists_collaborations = rail == PickerRail::Collaborations;
-    let writes_collaborations = lists_collaborations && store_entity.read(cx).may_operate();
+    let writes_collaborations = lists_collaborations && p.store(cx).may_operate();
     let rail = div()
         .id("model-provider-rail")
         .flex_none()
@@ -912,18 +912,12 @@ fn render_model_pane(
         .flatten();
     let build_list = {
         let selected = selected.clone();
-        let store_entity = store_entity.clone();
-        let session_id = session_id.clone();
-        let popover = popover.clone();
+        let p = p.clone();
         move |rows: Rc<[ModelRow]>, current: Option<usize>| {
             let count = rows.len();
             let keys: Rc<[u64]> = rows.iter().map(model_row_key).collect();
             let leaving = {
-                let all_rows = all_rows.clone();
-                let selected = selected.clone();
-                let store_entity = store_entity.clone();
-                let session_id = session_id.clone();
-                let popover = popover.clone();
+                let (all_rows, selected, p) = (all_rows.clone(), selected.clone(), p.clone());
                 move |key, _: &mut Window, cx: &mut App| {
                     let index = all_rows.iter().position(|row| model_row_key(row) == key)?;
                     Some(render_model_row(
@@ -931,18 +925,12 @@ fn render_model_pane(
                         index,
                         &selected,
                         show_source,
-                        compact,
-                        &store_entity,
-                        session_id.clone(),
-                        &popover,
+                        &p,
                         cx,
                     ))
                 }
             };
-            let selected = selected.clone();
-            let store_entity = store_entity.clone();
-            let session_id = session_id.clone();
-            let popover = popover.clone();
+            let (selected, p) = (selected.clone(), p.clone());
             crate::scroll::VirtualList::measured("model-picker-rows", count, move |index, _, cx| {
                 div()
                     .when(index + 1 < count, |row| row.pb_0p5())
@@ -951,10 +939,7 @@ fn render_model_pane(
                         index,
                         &selected,
                         show_source,
-                        compact,
-                        &store_entity,
-                        session_id.clone(),
-                        &popover,
+                        &p,
                         cx,
                     ))
             })
@@ -1038,7 +1023,7 @@ fn render_model_pane(
                 ),
             )
             .when(writes_collaborations, |header| {
-                let (store, popover) = (store_entity.clone(), popover.clone());
+                let p = p.clone();
                 header.child(
                     Button::new_dbg("collaboration-new")
                         .ghost_xs()
@@ -1046,8 +1031,8 @@ fn render_model_pane(
                         .icon(IconName::Plus)
                         .aria_tooltip(tr!("collaborations.new"))
                         .on_click(move |_, window, cx| {
-                            popover.update(cx, |state, cx| state.dismiss(window, cx));
-                            crate::collaboration_settings::open_plan(&store, None, window, cx);
+                            p.dismiss(window, cx);
+                            crate::collaboration_settings::open_plan(&p.store, None, window, cx);
                         }),
                 )
             }),
@@ -1063,15 +1048,13 @@ fn render_model_pane(
     ));
 
     let key_rows: Vec<ModelRow> = rows.iter().take(9).cloned().collect();
-    let store_key = store_entity.clone();
-    let key_session = session_id.clone();
-    let popover_key = popover.clone();
+    let p_key = p.clone();
 
     let pane = kids!(
         h_flex()
             .key_context("ModelPicker")
-            .when(!composer.read(cx).compact, |pane| pane.w(px(360.)))
-            .when(composer.read(cx).compact, |pane| pane.w_full())
+            .when(!compact, |pane| pane.w(px(360.)))
+            .when(compact, |pane| pane.w_full())
             .h(px(360.))
             .items_stretch()
             .rounded(crate::material::radius_card(cx))
@@ -1085,10 +1068,10 @@ fn render_model_pane(
                     && n <= key_rows.len()
                 {
                     let row = key_rows[n - 1].clone();
-                    store_key.update(cx, |store, _cx| {
-                        row.select(store, key_session.clone().unwrap_or_default())
+                    p_key.store.update(cx, |store, _| {
+                        row.select(store, p_key.session.clone().unwrap_or_default())
                     });
-                    popover_key.update(cx, |st, cx| st.dismiss(window, cx));
+                    p_key.dismiss(window, cx);
                 }
             }),
         rail,
@@ -1098,21 +1081,15 @@ fn render_model_pane(
         return kids!(
             v_flex().w_full().min_h_0(),
             pane,
-            render_compact_model_footer(store_entity, session_id, cx)
+            render_compact_model_footer(p, cx)
         )
         .into_any_element();
     }
     pane.into_any_element()
 }
 
-fn render_compact_model_footer(
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
-    cx: &mut Context<PopoverState>,
-) -> impl IntoElement {
-    let composer_state = store_entity
-        .read(cx)
-        .composer_state_for(session_id.as_deref(), cx);
+fn render_compact_model_footer(p: &PickerCtx, cx: &mut Context<PopoverState>) -> impl IntoElement {
+    let composer_state = p.composer_state(cx);
     let states = OptionStates::of(&composer_state);
     let effort = match effort_descriptor(&composer_state.active_option_descriptors) {
         Some(OptionDescriptor::Select { id, options, .. }) => {
@@ -1148,20 +1125,11 @@ fn render_compact_model_footer(
             .iter()
             .map(|option| {
                 let selected = current.as_deref() == Some(option.value.as_str());
-                let store = store_entity.clone();
-                let session_id = session_id.clone();
-                let value = option.value.clone();
-                let effort_id = effort_id.clone();
+                let (p, value, effort_id) = (p.clone(), option.value.clone(), effort_id.clone());
                 Choice::new(ss!("compact-effort-{}", option.value), option.label.clone())
                     .selected(selected)
                     .on_select(move |_, cx| {
-                        set_option(
-                            &store,
-                            session_id.as_deref(),
-                            &effort_id,
-                            serde_json::Value::String(value.clone()),
-                            cx,
-                        );
+                        p.set(&effort_id, serde_json::Value::String(value.clone()), cx)
                     })
             })
             .collect::<Vec<_>>();
@@ -1181,17 +1149,12 @@ fn render_compact_model_footer(
             .rows
             .iter()
             .map(|row| {
-                let store = store_entity.clone();
-                let session_id = session_id.clone();
-                let id = control.id.clone();
-                let value = row.value.clone();
+                let (p, id, value) = (p.clone(), control.id.clone(), row.value.clone());
                 Choice::new(ss!("compact-permission-{}", row.value), row.label.clone())
                     .selected(shown == Some(&row.value))
                     .recommended(row.recommended)
                     .disabled(row.unavailable.is_some())
-                    .on_select(move |_, cx| {
-                        set_option(&store, session_id.as_deref(), &id, value.clone(), cx);
-                    })
+                    .on_select(move |_, cx| p.set(&id, value.clone(), cx))
             })
             .collect::<Vec<_>>();
         let track = ChoiceGroup::new("compact-permission")
@@ -1226,10 +1189,7 @@ fn render_model_row(
     index: usize,
     selected: &ModelMarks,
     show_source: bool,
-    compact: bool,
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
-    popover: &Entity<PopoverState>,
+    p: &PickerCtx,
     cx: &App,
 ) -> AnyElement {
     let muted = cx.theme().muted_foreground;
@@ -1243,15 +1203,12 @@ fn render_model_row(
     let fav_collaboration = row.collaboration_id().map(str::to_owned);
     let edited = fav_collaboration
         .clone()
-        .filter(|_| store_entity.read(cx).may_operate());
-    let store_edit = store_entity.clone();
-    let popover_edit = popover.clone();
+        .filter(|_| p.store(cx).may_operate());
     let selection = row.clone();
-
-    let store_select = store_entity.clone();
-    let popover_select = popover.clone();
-    let store_fav = store_entity.clone();
-    let popover_fav = popover.clone();
+    let p_select = p.clone();
+    let p_fav = p.clone();
+    let p_edit = p.clone();
+    let compact = p.compact;
 
     let accessible_label = ts!("model_option", model = name.clone());
     kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
@@ -1268,10 +1225,10 @@ fn render_model_row(
         .when(is_current, |row| row.bg(cx.theme().list_active))
         .on_click(move |_, window, cx| {
             let selection = selection.clone();
-            store_select.update(cx, |store, _cx| {
-                selection.select(store, session_id.clone().unwrap_or_default())
+            p_select.store.update(cx, |store, _| {
+                selection.select(store, p_select.session.clone().unwrap_or_default())
             });
-            popover_select.update(cx, |st, cx| st.dismiss(window, cx));
+            p_select.dismiss(window, cx);
         }), v_flex()
                 .grow_min()
                 .child(
@@ -1285,7 +1242,7 @@ fn render_model_row(
                             )),
                 )
                 .when(show_source || row.collaboration.is_some(), |this| {
-                    let store = store_entity.read(cx);
+                    let store = p.store(cx);
                     let glyph = profile_glyph(store, row.provider, row.profile_id.as_deref());
                     let label = match (&row.collaboration, &row.acp_agent_id, &row.profile_id) {
                         (Some((_, summary)), _, _) => gpui::SharedString::from(summary.clone()),
@@ -1314,7 +1271,7 @@ fn render_model_row(
         .when_some(favorite, |this, (is_fav, fav_id)| {
             this.child(
                 Button::new(("model-fav", index))
-                    .debug_selector(move || format!("model-fav-{index}"))
+                    .dbg(format!("model-fav-{index}"))
                     .ghost_xs()
                     .touch(compact)
                     .aria_label(t_if!(is_fav, "remove_favorite", "add_favorite"))
@@ -1339,7 +1296,7 @@ fn render_model_row(
                         let fav_id = fav_id.clone();
                         let fav_profile_id = fav_profile_id.clone();
                         let fav_acp_agent_id = fav_acp_agent_id.clone();
-                        store_fav.update(cx, |store, cx| match &fav_collaboration {
+                        p_fav.store.update(cx, |store, cx| match &fav_collaboration {
                             Some(id) => store.toggle_favorite_collaboration(id),
                             None => store.toggle_favorite_model(
                                 provider,
@@ -1349,31 +1306,33 @@ fn render_model_row(
                                 cx,
                             ),
                         });
-                        popover_fav.update(cx, |_, cx| cx.notify());
+                        if let Some(popover) = &p_fav.popover {
+                            popover.update(cx, |_, cx| cx.notify());
+                        }
                     }),
             )
         })
         .when_some(edited, |this, id| {
             this.child(
                 Button::new(("collaboration-edit", index))
-                    .debug_selector(move || format!("collaboration-edit-{index}"))
+                    .dbg(format!("collaboration-edit-{index}"))
                     .ghost_xs()
                     .touch(compact)
                     .aria_tooltip(tr!("collaborations.dialog.edit"))
                     .icon(Icon::new(IconName::Pencil).text_color(muted))
                     .on_click(move |_, window, cx| {
                         cx.stop_propagation();
-                        let Some(collaboration) = store_edit
-                            .read(cx)
+                        let Some(collaboration) = p_edit
+                            .store(cx)
                             .settings_ref()
                             .collaboration(&id)
                             .cloned()
                         else {
                             return;
                         };
-                        popover_edit.update(cx, |state, cx| state.dismiss(window, cx));
+                        p_edit.dismiss(window, cx);
                         crate::collaboration_settings::open_plan(
-                            &store_edit,
+                            &p_edit.store,
                             Some(collaboration),
                             window,
                             cx,
@@ -1521,13 +1480,11 @@ fn permission_notice(composer: &crate::store::ComposerState, cx: &App) -> AnyEle
 
 fn render_permission_pane(
     control: &PermissionControl,
-    compact: bool,
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
-    popover: &Entity<PopoverState>,
+    p: &PickerCtx,
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let primary = cx.theme().primary;
+    let compact = p.compact;
     let caption = |text: gpui::SharedString| crate::typography::secondary(text, compact, cx);
     let mut list = v_flex()
         .id("permission-menu")
@@ -1540,11 +1497,7 @@ fn render_permission_pane(
         let effective = control.current.as_ref() == Some(&option.value);
         let pending = control.requested.as_ref() == Some(&option.value);
         let disabled = option.unavailable.is_some();
-        let store = store_entity.clone();
-        let session_id = session_id.clone();
-        let popover = popover.clone();
-        let value = option.value.clone();
-        let id = control.id.clone();
+        let (p, value, id) = (p.clone(), option.value.clone(), control.id.clone());
         list = list.child(
             crate::material::menu_item_frame(
                 compact,
@@ -1556,7 +1509,7 @@ fn render_permission_pane(
                 cx,
             )
             .id(("permission-row", index))
-            .debug_selector(move || format!("permission-row-{index}"))
+            .dbg(format!("permission-row-{index}"))
             .role(Role::MenuItem)
             .aria_label(
                 std::iter::once(option.label.as_str())
@@ -1571,10 +1524,8 @@ fn render_permission_pane(
             .items_start()
             .when(disabled, |row| row.opacity(0.55))
             .when(!disabled, |row| {
-                row.cursor_pointer().on_click(move |_, window, cx| {
-                    set_option(&store, session_id.as_deref(), &id, value.clone(), cx);
-                    popover.update(cx, |state, cx| state.dismiss(window, cx));
-                })
+                row.cursor_pointer()
+                    .on_click(move |_, window, cx| p.set_dismiss(&id, value.clone(), window, cx))
             })
             .child(
                 v_flex()
@@ -1589,18 +1540,11 @@ fn render_permission_pane(
                                     fade_text(tr!("permission.recommended")),
                                     compact,
                                     cx,
-                                ), if effective => Icon::new(IconName::Check).text_color(primary), folding_suffix(
+                                ), if effective => Icon::new(IconName::Check).text_color(primary), folding_pending(
                                 ss!("permission-row-pending-{index}"),
                                 pending,
-                                px(6.),
-                                move |cx| {
-                                    crate::typography::secondary(
-                                        fade_text(tr!("permission.pending")),
-                                        compact,
-                                        cx,
-                                    )
-                                    .into_any_element()
-                                },
+                                compact,
+                                6.,
                             )),
                     )
                     .when_some(option.description.clone(), |column, description| {
@@ -1637,14 +1581,11 @@ fn footer_note_bar(content: impl IntoElement, compact: bool, cx: &App) -> gpui::
 }
 
 fn render_effort_slider(
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
+    p: &PickerCtx,
     window: &mut Window,
     cx: &mut Context<PopoverState>,
 ) -> Option<AnyElement> {
-    let composer_state = store_entity
-        .read(cx)
-        .composer_state_for(session_id.as_deref(), cx);
+    let composer_state = p.composer_state(cx);
     let states = OptionStates::of(&composer_state);
     let (effort_id, levels) = match effort_descriptor(&composer_state.active_option_descriptors)? {
         OptionDescriptor::Select { id, options, .. } => (id.clone(), options.clone()),
@@ -1664,8 +1605,7 @@ fn render_effort_slider(
         .collect::<Vec<_>>()
         .join("|");
     let state = window.use_keyed_state(ss!("effort-slider-{key}"), cx, |_, cx| {
-        let store = store_entity.clone();
-        let session_id = session_id.clone();
+        let p = p.clone();
         let values: Vec<String> = levels.iter().map(|level| level.value.clone()).collect();
         let mut applied = current;
         cx.subscribe_self(move |_, event: &SliderEvent, cx| {
@@ -1680,13 +1620,7 @@ fn render_effort_slider(
                 return;
             };
             applied = index;
-            set_option(
-                &store,
-                session_id.as_deref(),
-                &effort_id,
-                serde_json::Value::String(value.clone()),
-                cx,
-            );
+            p.set(&effort_id, serde_json::Value::String(value.clone()), cx);
         })
         .detach();
         SliderState::new()
@@ -1730,13 +1664,7 @@ fn render_effort_slider(
                     .text_body(false, cx),
                 div().muted_fg(cx).child(fade_text(t!("effort"))),
                 level_label,
-                folding_suffix("effort-slider-pending", pending, px(4.), |cx| {
-                    div()
-                        .flex_none()
-                        .text_secondary(false, cx)
-                        .child(tr!("permission.pending"))
-                        .into_any_element()
-                },)
+                folding_pending("effort-slider-pending", pending, false, 4.)
             ),
             div()
                 .h(px(32.))
@@ -1764,19 +1692,16 @@ fn render_effort_slider(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn render_traits_pane(
     spec: &ModelSpec,
     states: &OptionStates,
-    compact: bool,
     pending_restart: bool,
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
-    popover: &Entity<PopoverState>,
+    p: &PickerCtx,
     window: &mut Window,
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
     let primary = cx.theme().primary;
+    let compact = p.compact;
     let default_suffix = ts!("option_default");
     let section_note = |id: &str, cx: &mut Context<PopoverState>| {
         states.unconfirmed_note(id).map(|note| {
@@ -1786,15 +1711,6 @@ fn render_traits_pane(
                 .pb_1()
                 .text_secondary(compact, cx)
                 .child(note)
-                .into_any_element()
-        })
-    };
-    let pending_mark = |key: String, pending: bool| {
-        folding_suffix(gpui::SharedString::from(key), pending, px(6.), move |cx| {
-            div()
-                .flex_none()
-                .text_secondary(compact, cx)
-                .child(tr!("permission.pending"))
                 .into_any_element()
         })
     };
@@ -1819,24 +1735,20 @@ fn render_traits_pane(
                      value: serde_json::Value,
                      cx: &mut Context<PopoverState>| {
         let (is_selected, is_pending) = flags;
-        let store = store_entity.clone();
-        let session_id = session_id.clone();
-        let pop = popover.clone();
-        let opt_id = id.to_owned();
+        let (p, opt_id) = (p.clone(), id.to_owned());
         kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
             .id(ss!("trait-opt-{id}-{index}"))
             .flex_none()
             .w_full()
             .items_center()
             .cursor_pointer()
-            .text_body(compact, cx), fade_flex(text), pending_mark(
-                format!("trait-opt-pending-{id}-{index}"),
+            .text_body(compact, cx), fade_flex(text), folding_pending(
+                ss!("trait-opt-pending-{id}-{index}"),
                 is_pending,
+                compact,
+                6.,
             ), if is_selected => Icon::new(IconName::Check).text_color(primary))
-        .on_click(move |_, window, cx| {
-            set_option(&store, session_id.as_deref(), &opt_id, value.clone(), cx);
-            pop.update(cx, |st, cx| st.dismiss(window, cx));
-        })
+        .on_click(move |_, window, cx| p.set_dismiss(&opt_id, value.clone(), window, cx))
     };
     let fast = FastMode::of(spec);
     for descriptor in &spec.options {
@@ -1866,8 +1778,7 @@ fn render_traits_pane(
                 }
                 let options = &options;
                 if *role == agent::OptionRole::Effort
-                    && let Some(slider) =
-                        render_effort_slider(store_entity, session_id.clone(), window, cx)
+                    && let Some(slider) = render_effort_slider(p, window, cx)
                 {
                     pane = pane.child(slider);
                     continue;
@@ -1952,9 +1863,7 @@ fn render_traits_pane(
         render_fast_mode_bolt(
             fast.as_ref(),
             &states.shown_selections(&spec.options),
-            compact,
-            store_entity,
-            session_id,
+            p,
             cx,
         )
     )
@@ -1964,9 +1873,7 @@ fn render_traits_pane(
 fn render_fast_mode_bolt(
     fast: Option<&FastMode>,
     selections: &[agent::OptionSelection],
-    compact: bool,
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
+    p: &PickerCtx,
     cx: &App,
 ) -> AnyElement {
     let theme = cx.theme();
@@ -1983,60 +1890,49 @@ fn render_fast_mode_bolt(
         .right_1()
         .block_mouse_except_scroll();
     let Some(fast) = fast else {
-        let tooltip = t!("fast_mode_unsupported");
         return wrapper
             .child(
-                crate::material::toolbar_icon_button("traits-fast-mode", icon, tooltip, compact)
-                    .disabled(true),
+                crate::material::toolbar_icon_button(
+                    "traits-fast-mode",
+                    icon,
+                    t!("fast_mode_unsupported"),
+                    p.compact,
+                )
+                .disabled(true),
             )
             .into_any_element();
     };
-    let fast = fast.clone();
-    let store = store_entity.clone();
+    let (fast, p) = (fast.clone(), p.clone());
     wrapper
         .child(
             crate::material::toolbar_icon_button(
                 "traits-fast-mode",
                 icon,
                 t!("fast_mode"),
-                compact,
+                p.compact,
             )
             .dbg("traits-fast-mode")
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
-                set_option(
-                    &store,
-                    session_id.as_deref(),
-                    &fast.option_id,
-                    fast.value(fast.next(level)),
-                    cx,
-                );
+                p.set(&fast.option_id, fast.value(fast.next(level)), cx);
             }),
         )
         .into_any_element()
 }
 
 fn render_overflow_pane(
-    compact: bool,
-    store_entity: &Entity<WorkspaceStore>,
-    session_id: Option<String>,
+    p: &PickerCtx,
     window: &mut Window,
     cx: &mut Context<PopoverState>,
 ) -> AnyElement {
-    let composer = store_entity
-        .read(cx)
-        .composer_state_for(session_id.as_deref(), cx);
-    let popover = cx.entity();
+    let composer = p.composer_state(cx);
     let spec = traits_spec(&composer);
     let traits = (!spec.options.is_empty()).then(|| {
         render_traits_pane(
             &spec,
             &OptionStates::of(&composer),
-            compact,
             composer.options_pending_restart,
-            store_entity,
-            session_id.clone(),
-            &popover,
+            p,
             window,
             cx,
         )
@@ -2050,7 +1946,7 @@ fn render_overflow_pane(
                 .pt_3()
                 .text_caption(cx)
                 .child(fade_text(control.label.clone())),
-            render_permission_pane(&control, compact, store_entity, session_id, &popover, cx,)
+            render_permission_pane(&control, p, cx)
         )
         .into_any_element(),
         None => permission_notice(&composer, cx),
@@ -2060,7 +1956,7 @@ fn render_overflow_pane(
         v_flex()
             .dbg("overflow-pane")
             .w_full()
-            .when(!compact, |pane| pane.w(px(280.))),
+            .when(!p.compact, |pane| pane.w(px(280.))),
         ..traits,
         div()
             .w_full()
@@ -2070,6 +1966,21 @@ fn render_overflow_pane(
             .child(permission)
     )
     .into_any_element()
+}
+
+fn meter_bar(height: f32, fraction: f32, fill: Hsla, cx: &App) -> gpui::Div {
+    div()
+        .w_full()
+        .h(px(height))
+        .rounded_full()
+        .bg(cx.theme().muted)
+        .child(
+            div()
+                .h_full()
+                .rounded_full()
+                .bg(fill)
+                .w(gpui::relative(fraction)),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2159,22 +2070,7 @@ fn render_context_meter_pane(
         cx,
     );
     if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), window, cx) {
-        pane = pane.child(
-            shown.fold(
-                div()
-                    .w_full()
-                    .h(px(6.))
-                    .rounded_full()
-                    .bg(cx.theme().muted)
-                    .child(
-                        div()
-                            .h_full()
-                            .rounded_full()
-                            .bg(bar_color)
-                            .w(gpui::relative(fraction)),
-                    ),
-            ),
-        );
+        pane = pane.child(shown.fold(meter_bar(6., fraction, bar_color, cx)));
     }
 
     let freshness = match usage.map(|u| u.freshness) {
@@ -2277,22 +2173,11 @@ fn render_context_meter_pane(
                             .text_color(muted)
                             .child(fade_text(crate::usage::window_label(window_usage))),
                         div()
-                            .font_family(cx.theme().mono_font_family.clone())
+                            .mono(cx)
                             .text_color(muted)
                             .child(crate::usage::percent_label(window_usage.used_percent))
                     ),
-                    div()
-                        .w_full()
-                        .h(px(4.))
-                        .rounded_full()
-                        .bg(cx.theme().muted)
-                        .child(
-                            div()
-                                .h_full()
-                                .rounded_full()
-                                .bg(fill)
-                                .w(gpui::relative(used)),
-                        )
+                    meter_bar(4., used, fill, cx)
                 )
                 .when_some(
                     crate::usage::resets_label(window_usage.resets_at, now),
@@ -2319,18 +2204,19 @@ fn native_enabled_profiles(store: &WorkspaceStore) -> Vec<(String, ProviderKind)
         .collect()
 }
 
-fn set_option(
-    store: &Entity<WorkspaceStore>,
-    session_id: Option<&str>,
-    option_id: &str,
-    value: serde_json::Value,
-    cx: &mut App,
-) {
-    let session = session_id.unwrap_or_default().to_owned();
-    let id = option_id.to_owned();
-    store.update(cx, |store, _| {
-        store.set_active_option_for(session, id, Some(value))
-    });
+fn folding_pending(
+    id: impl Into<gpui::ElementId>,
+    pending: bool,
+    compact: bool,
+    gap: f32,
+) -> crate::motion::Sampled {
+    folding_suffix(id, pending, px(gap), move |cx| {
+        div()
+            .flex_none()
+            .text_secondary(compact, cx)
+            .child(fade_text(tr!("permission.pending")))
+            .into_any_element()
+    })
 }
 
 fn folding_note(
@@ -2342,17 +2228,13 @@ fn folding_note(
 }
 
 fn model_row_key(row: &ModelRow) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (
+    crate::hash_key(&(
         &row.model,
         &row.profile_id,
         &row.acp_agent_id,
         row.provider,
         row.collaboration_id(),
-    )
-        .hash(&mut hasher);
-    hasher.finish()
+    ))
 }
 
 fn folding_suffix(
@@ -2375,12 +2257,7 @@ fn glided_label(
     label: gpui::SharedString,
 ) -> impl IntoElement {
     crate::motion::Sampled::new(move |window, cx| {
-        let key = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            label.hash(&mut hasher);
-            hasher.finish()
-        };
+        let key = crate::hash_key(&label);
         let glide = motion.glide_state("glide");
         let text = motion.cross_fade_part("text", label, window, cx, |label, _, _| {
             fade_text(label.clone()).into_any_element()

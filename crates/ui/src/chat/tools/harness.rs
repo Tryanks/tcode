@@ -86,7 +86,7 @@ impl ToolView for Harness<'_> {
                 let names = tools.iter().enumerate().map(|(index, tool)| {
                     let selector = format!("tool-loaded-{}-{index}", call.id());
                     div()
-                        .debug_selector(move || selector.clone())
+                        .dbg(selector)
                         .font_family(theme.mono_font_family.clone())
                         .text_color(theme.foreground.opacity(0.85))
                         .child(tool.clone())

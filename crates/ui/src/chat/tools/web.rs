@@ -91,7 +91,7 @@ impl ToolView for Search<'_> {
             kids!(
                 h_flex()
                     .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector.clone())
+                    .dbg(selector)
                     .full_min()
                     .gap_2()
                     .px_1()

@@ -430,9 +430,7 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let profile_id = choice.profile_id.clone();
-        let selector = format!("control-agent-add-{profile_id}");
-        let trigger = Button::new(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
+        let trigger = Button::new_dbg(format!("control-agent-add-{profile_id}"))
             .ghost()
             .outline()
             .xsmall()
@@ -791,39 +789,38 @@ impl SettingsPage {
                 .map(|option| option.label.clone())
                 .unwrap_or_default()
         };
-        let page = cx.entity();
-        let thread_row = crate::settings_rows::SelectRow::new(
-            "control-activity-thread",
-            ts!("settings.activity_thread"),
-            selected(&threads),
-            threads,
-            {
-                let page = page.clone();
-                move |thread, _, cx| {
+        let row = |id: &'static str,
+                   title: SharedString,
+                   options: Vec<SelectRowOption<Option<String>>>,
+                   on_select: fn(&mut ControlActivityFilter, Option<String>)| {
+            let page = cx.entity();
+            crate::settings_rows::SelectRow::new(
+                id,
+                title,
+                selected(&options),
+                options,
+                move |val, _, cx| {
                     page.update(cx, |page, cx| {
-                        page.filter_control_activity(|filter| filter.thread_id = thread, cx)
+                        page.filter_control_activity(|f| on_select(f, val), cx)
                     })
-                }
-            },
-        )
-        .render_with(
-            crate::settings_rows::flip_row(&self.motion, "control-activity-thread", compact),
-            cx,
+                },
+            )
+            .render_with(
+                crate::settings_rows::flip_row(&self.motion, id, compact),
+                cx,
+            )
+        };
+        let thread_row = row(
+            "control-activity-thread",
+            ts!("settings.activity_thread").into(),
+            threads,
+            |filter, val| filter.thread_id = val,
         );
-        let kind_row = crate::settings_rows::SelectRow::new(
+        let kind_row = row(
             "control-activity-kind",
-            ts!("settings.activity_kind"),
-            selected(&kinds),
+            ts!("settings.activity_kind").into(),
             kinds,
-            move |action, _, cx| {
-                page.update(cx, |page, cx| {
-                    page.filter_control_activity(|filter| filter.action = action, cx)
-                })
-            },
-        )
-        .render_with(
-            crate::settings_rows::flip_row(&self.motion, "control-activity-kind", compact),
-            cx,
+            |filter, val| filter.action = val,
         );
         Some(
             kids!(

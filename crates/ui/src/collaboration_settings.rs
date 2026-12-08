@@ -194,7 +194,6 @@ impl CollaborationsPanel {
                         .iter()
                         .map(|member| { model_pill(store, &member.model, false, compact, cx) })
                 );
-                let selector = format!("collaboration-row-{}", collaboration.id);
                 let opened = collaboration.clone();
                 kids!(
                     crate::material::accessible_clickable(
@@ -208,7 +207,7 @@ impl CollaborationsPanel {
                         SharedString::from(name.clone()),
                         cx,
                     )
-                    .debug_selector(move || selector.clone())
+                    .dbg(format!("collaboration-row-{}", collaboration.id))
                     .cursor_pointer()
                     .relative(),
                     crate::material::row_hover(px(0.), cx),
@@ -301,7 +300,7 @@ impl CollaborationsPanel {
                         SharedString::from(name.clone()),
                         cx,
                     )
-                    .debug_selector(move || format!("collaboration-guide-{index}"))
+                    .dbg(format!("collaboration-guide-{index}"))
                     .cursor_pointer()
                     .relative()
                     .gap_2(),
@@ -321,7 +320,7 @@ impl CollaborationsPanel {
                     guide_state(guide.as_ref(), now_secs, compact, cx),
                     ..research_button,
                     Button::new(("collaboration-guide-edit", index))
-                        .debug_selector(move || format!("collaboration-guide-edit-{index}"))
+                        .dbg(format!("collaboration-guide-edit-{index}"))
                         .ghost_xs()
                         .icon(IconName::Pencil)
                         .label(t!("guide.edit"))
@@ -775,7 +774,7 @@ impl PlanDialog {
             crate::material::overlay_popover(id.clone(), cx)
                 .trigger(
                     Button::new(ss!("{id}-trigger"))
-                        .debug_selector(move || format!("collaboration-effort-{index}"))
+                        .dbg(format!("collaboration-effort-{index}"))
                         .ghost()
                         .outline()
                         .xsmall()
@@ -972,10 +971,9 @@ impl Render for PlanDialog {
                     let dialog = cx.entity();
                     Rc::new(move |cx: &mut App| dialog.update(cx, |dialog, cx| dialog.save(cx)))
                 };
-                let selector = format!("collaboration-member-{index}");
                 kids!(
                     v_flex()
-                        .debug_selector(move || selector.clone())
+                        .dbg(format!("collaboration-member-{index}"))
                         .w_full()
                         .gap(spacing.sm)
                         .p(px(10.))

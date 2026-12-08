@@ -359,7 +359,7 @@ impl HostEditor {
             .is_some_and(|status| status.token_set);
         let action = |id: &'static str, label: SharedString| {
             Button::new(id)
-                .debug_selector(move || id.into())
+                .dbg(id)
                 .text()
                 .small()
                 .touch(compact)
@@ -461,7 +461,7 @@ impl HostEditor {
                 .w_full()
                 .gap_2()
                 .items_start()
-                .debug_selector(move || selector)
+                .dbg(selector)
                 .text_secondary(compact, cx)
                 .text_color(tone), Icon::new(IconName::TriangleAlert).flex_none().mt(px(2.)), kids!(h_flex()
                         .grow_min()
@@ -627,10 +627,9 @@ impl HostEditor {
                     .items_center()
                     .text_secondary(compact, cx),
                 fade_text(t!("scopes_needed")),
-                ..scopes.into_iter().map(|scope| {
-                    crate::material::chip(scope, cx)
-                        .font_family(cx.theme().mono_font_family.clone())
-                })
+                ..scopes
+                    .into_iter()
+                    .map(|scope| { crate::material::chip(scope, cx).mono(cx) })
             ))
         })
         .when_some(status.and_then(|status| status.token_url), |help, url| {
@@ -812,7 +811,7 @@ impl HostEditor {
                 let selector = id.to_string();
                 kids!(
                     Radio::new(id)
-                        .debug_selector(move || selector)
+                        .dbg(selector)
                         .checked(checked)
                         .set_position(index + 1, count)
                         .accessibility_label(label.clone())

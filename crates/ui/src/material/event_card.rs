@@ -65,7 +65,7 @@ pub(crate) fn header(slim: bool, cx: &App) -> Div {
         .px(px(CARD_INSET))
         .py(px(if slim { 9. } else { 12. }))
         .gap(px(10.))
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .fg(cx)
 }
 
@@ -149,7 +149,7 @@ pub(crate) fn status(
         .flex_none()
         .items_center()
         .gap_xs(cx)
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .text_color(color)
         .children(glyph)
         .child(label.into())

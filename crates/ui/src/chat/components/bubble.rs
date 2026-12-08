@@ -99,7 +99,7 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
         .secondary()
         .small()
         .chip()
-        .debug_selector(move || format!("user-file-{index}"))
+        .dbg(format!("user-file-{index}"))
         .aria_label(name.clone())
         .max_w(px(420.))
         .overflow_hidden()
@@ -148,7 +148,7 @@ pub(crate) fn rewind_button(
     .disabled(menu.blocked.is_some())
     .touch_in_row(compact)
     .motion(motion)
-    .debug_selector(move || format!("rewind-{key}"))
+    .dbg(format!("rewind-{key}"))
 }
 
 pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
@@ -159,8 +159,8 @@ pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
             .gap_1()
             .px_1()
             .items_center()
-            .debug_selector(move || selector)
-            .text_token(&cx.theme().tokens.typography.xs)
+            .dbg(selector)
+            .text_xs_tok(cx)
             .text_color(muted),
         crate::widgets::Spinner::new().xsmall().color(muted),
         fade_text(tr!("rewind.in_progress"))
@@ -220,7 +220,7 @@ pub(crate) fn user_bubble(
         copy_button(&format!("user:{entry_id}"), copied, compact, copy, cx)
             .touch_in_row(compact)
             .motion(&motion)
-            .debug_selector(move || selector)
+            .dbg(selector)
     });
     let rewind_id = ss!("rewind-fold-{entry_id}");
     let actions = crate::motion::Sampled::new({
@@ -320,7 +320,7 @@ pub(crate) fn user_bubble(
     kids!(v_flex()
     .id(hover_key.clone())
     .when(reveals, |column| column.on_hover(hover.on_hover(hover_key)))
-    .debug_selector(move || bubble_selector)
+    .dbg(bubble_selector)
     .w_full()
     .items_end()
     .gap(px(2.))
@@ -341,7 +341,7 @@ pub(crate) fn user_bubble(
         column.child(
             div()
                 .relative()
-                .debug_selector(move || selector)
+                .dbg(selector)
                 .child(chip(label).when_some(taken, |chip, taken| chip.opacity(taken)))
                 .when_some(taken.filter(|taken| *taken < 1.), |frame, taken| {
                     frame.child(

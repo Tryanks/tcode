@@ -638,10 +638,9 @@ impl PullRequestView {
                 fade_text(label)
             )
             .on_click(cx.listener(|this, _, _, cx| {
-                if let Some(page) = this.page_mut() {
+                this.edit_page(cx, |page| {
                     page.files_view.off_diff_open = !page.files_view.off_diff_open;
-                }
-                cx.notify();
+                });
             })),
             crate::widgets::Collapsible::new("pr-off-diff-body", open).content(
                 v_flex()
@@ -715,7 +714,7 @@ impl PullRequestView {
                 .id(ss!("pr-viewed-box-{file}"))
                 .flex_none()
                 .center()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .when(compact, |cell| cell.size(px(material::TOUCH_TARGET)))
                 .on_click(|_, _, cx| cx.stop_propagation())
                 .child(checkbox)
@@ -1012,7 +1011,7 @@ impl PullRequestView {
                 cx,
             )
             .w_full()
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .cursor_pointer(),
             Icon::new(IconName::File).text_color(kind_rail(file.kind, cx).unwrap_or(muted)),
             kids!(
@@ -1253,10 +1252,7 @@ impl PullRequestView {
                             .outline_xs()
                             .label(t!("detail.retry"))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(page) = this.page_mut() {
-                                    page.files_view.page_error = None;
-                                }
-                                cx.notify();
+                                this.edit_page(cx, |page| page.files_view.page_error = None);
                             }))
                     )
                 });

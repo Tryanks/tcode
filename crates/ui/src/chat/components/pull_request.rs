@@ -80,7 +80,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .cursor_pointer()
         .text_color(theme.primary)
         .on_click(move |event, window, cx| on_open(event, window, cx))
-        .debug_selector(move || selector)
+        .dbg(selector)
         .child(ss!("{label} ›"))
     });
     let selector = format!("pull-request-record-{id}");
@@ -93,7 +93,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .text_token(&typography.xs)
         .text_size(px(RECORD_LINE))
         .text_color(theme.muted_foreground)
-        .debug_selector(move || selector)
+        .dbg(selector)
         .child(event)
         .child(title)
         .child(meta)
@@ -215,7 +215,7 @@ pub(crate) fn update_card(
         );
         let selector = key.clone();
         event_card::event_card(tone, cx)
-            .debug_selector(move || selector)
+            .dbg(selector)
             .child(header)
             .children(body)
             .into_any_element()

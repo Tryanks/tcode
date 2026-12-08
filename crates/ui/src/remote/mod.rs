@@ -43,6 +43,8 @@ pub(crate) use spaces::SpacesSection;
 #[cfg(feature = "remote-hosting")]
 pub use traverse::TraversePanel;
 
+crate::tr_scope!("hosts.");
+
 pub use crate::attachment::{AttachmentTarget, ClientAttachment, HostRequest, RequestHost};
 
 crate::actions!(tcode_hosts =>
@@ -401,8 +403,7 @@ fn open_input_dialog(
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(match &body {
                         Some((selector, extra)) => kids!(
-                            v_flex().gap_3().when_some(*selector, |col, s| col
-                                .debug_selector(move || s.into())),
+                            v_flex().gap_3().when_some(*selector, |col, s| col.dbg(s)),
                             Input::new(&input),
                             extra(compact, cx)
                         )
@@ -450,7 +451,7 @@ fn submit_actions(
             ss!("{id}-cancel"),
             tr!("spaces.cancel"),
             Button::new(ss!("{id}-ok"))
-                .debug_selector(move || format!("{id}-ok"))
+                .dbg(format!("{id}-ok"))
                 .primary()
                 .label(confirm)
                 .on_click(move |_, window, cx| {
@@ -604,7 +605,7 @@ impl RemotePanel {
                         if panel.form.fill_invite(&value, window, cx) {
                             panel.submit(window, cx);
                         } else {
-                            panel.form.error = Some(tr_s!("hosts.pair.bad_invite"));
+                            panel.form.error = Some(ts!("pair.bad_invite"));
                         }
                     }
                     Ok(None) => {}
@@ -644,10 +645,7 @@ impl RemotePanel {
             }
             let attachment = cx.global::<ClientAttachment>();
             if let Err(error) = attachment.save_host(host.clone()) {
-                window.notify_error(
-                    tr!("hosts.pair.unsaved", name = host.title(), error = error),
-                    cx,
-                );
+                window.notify_error(t!("pair.unsaved", name = host.title(), error = error), cx);
             }
             let attachment = cx.global::<ClientAttachment>();
             let request = attachment.requester();
@@ -696,7 +694,7 @@ impl RemotePanel {
                             .dbg("hosts-local-failure")
                             .text_secondary(compact, cx)
                             .text_color(cx.theme().danger_foreground)
-                            .child(tr!("hosts.local.unavailable", reason = shown.value.clone())),
+                            .child(t!("local.unavailable", reason = shown.value.clone())),
                     )
                 });
             let current =
@@ -710,7 +708,7 @@ impl RemotePanel {
                         Button::new_dbg("hosts-local-retry")
                             .primary()
                             .compact()
-                            .label(tr!("hosts.local.retry"))
+                            .label(t!("local.retry"))
                             .on_click(|_, window, cx| {
                                 let request = cx.global::<ClientAttachment>().requester();
                                 request(HostRequest::Open(AttachmentTarget::Local), window, cx);
@@ -724,14 +722,9 @@ impl RemotePanel {
                     ))
                 });
             kids!(
-                group_entry(
-                    "hosts-local",
-                    tr!("hosts.this_computer").into(),
-                    compact,
-                    cx,
-                ),
+                group_entry("hosts-local", t!("this_computer").into(), compact, cx,),
                 entry_body(
-                    tr!("hosts.this_computer").into(),
+                    t!("this_computer").into(),
                     failure.into_iter().collect(),
                     cx,
                 ),
@@ -755,11 +748,11 @@ impl RemotePanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let subtitle: SharedString = if group.includes_local {
-            tr_s!("hosts.group_machines_with_local", count = group.total).into()
+            ts!("group_machines_with_local", count = group.total).into()
         } else if group.total == 1 {
-            tr!("hosts.group_machine_one").into()
+            t!("group_machine_one").into()
         } else {
-            tr_s!("hosts.group_machines", count = group.total).into()
+            ts!("group_machines", count = group.total).into()
         };
         let current = crate::motion::shown_if(
             ss!("host-group-current-{}", group.id),
@@ -777,7 +770,7 @@ impl RemotePanel {
                 compact,
                 cx,
             )
-            .debug_selector(move || selector.clone()),
+            .dbg(selector),
             entry_body(group.name, vec![secondary_line(subtitle, compact, cx)], cx,),
             ..current
         )
@@ -836,7 +829,7 @@ impl RemotePanel {
                     Button::new(ss!("repair-{}", host.host_id))
                         .primary()
                         .compact()
-                        .label(tr!("hosts.pair_again"))
+                        .label(t!("pair_again"))
                         .on_click(cx.listener(move |panel, _, _, cx| {
                             panel
                                 .window_state
@@ -860,12 +853,12 @@ impl RemotePanel {
             ));
         }
         if hidden_in_group {
-            lines.push(secondary_line(tr!("hosts.hidden_in_group"), compact, cx));
+            lines.push(secondary_line(t!("hidden_in_group"), compact, cx));
         }
         lines.extend(reason);
         let row = kids!(
             group_entry(ss!("host-{}", host.host_id), name.clone(), compact, cx)
-                .debug_selector(|| format!("host-{}", host.host_id)),
+                .dbg(format!("host-{}", host.host_id)),
             entry_body(name.clone(), lines, cx),
             ..status,
             ..repair
@@ -907,7 +900,7 @@ impl RemotePanel {
             .position(|store| store.read(cx).host_key() == key)
             .filter(|_| self.stores.len() > 1);
         let last = self.stores.len().saturating_sub(1);
-        let label = tr_s!("hosts.actions", name = host.title());
+        let label = ts!("actions", name = host.title());
         div()
             .flex_none()
             .size(px(crate::material::TOUCH_TARGET))
@@ -928,7 +921,7 @@ impl RemotePanel {
                             })
                             .when_some(include_group.clone(), |menu, group_id| {
                                 menu.menu(
-                                    tr_s!("hosts.include_in_group"),
+                                    ts!("include_in_group"),
                                     IncludeHostInGroup {
                                         group_id,
                                         host_id: host_id.clone(),
@@ -937,7 +930,7 @@ impl RemotePanel {
                             })
                             .when(place.is_some_and(|place| place > 0), |menu| {
                                 menu.menu(
-                                    tr_s!("hosts.move_up"),
+                                    ts!("move_up"),
                                     MoveHost {
                                         host_id: host_id.clone(),
                                         earlier: true,
@@ -946,7 +939,7 @@ impl RemotePanel {
                             })
                             .when(place.is_some_and(|place| place < last), |menu| {
                                 menu.menu(
-                                    tr_s!("hosts.move_down"),
+                                    ts!("move_down"),
                                     MoveHost {
                                         host_id: host_id.clone(),
                                         earlier: false,
@@ -954,12 +947,9 @@ impl RemotePanel {
                                 )
                             })
                             .when(current, |menu| {
-                                menu.menu(
-                                    tr_s!("hosts.disconnect"),
-                                    DisconnectHost(host_id.clone()),
-                                )
+                                menu.menu(ts!("disconnect"), DisconnectHost(host_id.clone()))
                             });
-                        menu.menu(tr_s!("hosts.forget"), ForgetHost(host_id.clone()))
+                        menu.menu(ts!("forget"), ForgetHost(host_id.clone()))
                     }),
             )
     }
@@ -1009,11 +999,7 @@ impl RemotePanel {
             this_machine.push(self.invitation_row(compact, window, cx));
         }
         if !this_machine.is_empty() {
-            column = column.child(settings_group(
-                tr!("hosts.this_machine_section"),
-                this_machine,
-                cx,
-            ));
+            column = column.child(settings_group(t!("this_machine_section"), this_machine, cx));
         }
         #[cfg(feature = "remote-hosting")]
         if cx.has_global::<RemoteController>() {
@@ -1096,7 +1082,7 @@ impl RemotePanel {
                 },
             );
             column = column.child(settings_group(
-                tr!("hosts.group_section"),
+                t!("group_section"),
                 vec![header, member_rows.render(v_flex().w_full())],
                 cx,
             ));
@@ -1142,14 +1128,14 @@ impl RemotePanel {
                                 cx,
                             )
                             .dbg("hosts-unreadable"),
-                            None => crate::material::empty_row(tr!("hosts.empty"), cx),
+                            None => crate::material::empty_row(t!("empty"), cx),
                         }
                         .text_secondary(compact, cx)
                         .into_any_element(),
                     }
                 });
             column = column.child(settings_group(
-                tr!("hosts.saved"),
+                t!("saved"),
                 vec![saved.render(v_flex().w_full())],
                 cx,
             ));
@@ -1214,16 +1200,16 @@ impl RemotePanel {
         .then_some(offer == InvitationOffer::PairingOff);
         let note = crate::motion::shown("hosts-invite-note", note, window, cx).map(|shown| {
             let note = if shown.value {
-                tr!("hosts.invite.pairing_off")
+                t!("invite.pairing_off")
             } else {
-                tr!("hosts.invite.disabled")
+                t!("invite.disabled")
             };
             shown.fold(kids!(
                 crate::settings_rows::row_frame(compact, cx),
                 crate::settings_rows::row_labels(note, None, None, compact, cx,),
                 Button::new_dbg("hosts-remote-settings")
                     .ghost_outline_compact()
-                    .label(tr!("hosts.invite.open_settings"))
+                    .label(t!("invite.open_settings"))
                     .on_click(cx.listener(|panel, _, _, cx| {
                         panel.window_state.update(cx, |state, cx| {
                             state.pending_settings_section = Some("remote".into());
@@ -1269,7 +1255,7 @@ impl RemotePanel {
         let scannable = self.client(cx).supports_qr();
         let entry = |id: &'static str, title: SharedString, cx: &mut Context<Self>| {
             kids!(
-                group_entry(id, title.clone(), compact, cx).debug_selector(move || id.into()),
+                group_entry(id, title.clone(), compact, cx).dbg(id),
                 div()
                     .grow_min()
                     .text_body(compact, cx)
@@ -1281,13 +1267,13 @@ impl RemotePanel {
         let mut rows: Vec<AnyElement> = Vec::new();
         if scannable {
             rows.push(
-                entry("hosts-scan", tr!("hosts.pair.scan").into(), cx)
+                entry("hosts-scan", t!("pair.scan").into(), cx)
                     .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
                     .into_any_element(),
             );
         }
         rows.push(
-            entry("hosts-pair", tr!("hosts.pair.paste").into(), cx)
+            entry("hosts-pair", t!("pair.paste").into(), cx)
                 .on_click(cx.listener(|panel, _, _, cx| {
                     panel
                         .window_state
@@ -1298,7 +1284,7 @@ impl RemotePanel {
         let in_row = |line: AnyElement, cx: &App| group_row(cx).child(line);
         rows.extend(self.attempt_status(compact, in_row, window, cx));
         rows.extend(self.address_prompt(true, compact, in_row, window, cx));
-        settings_group(tr!("hosts.pair.title"), rows, cx)
+        settings_group(t!("pair.title"), rows, cx)
             .dbg("hosts-add-machine")
             .into_any_element()
     }
@@ -1321,9 +1307,7 @@ impl RemotePanel {
                             .text_secondary(compact, cx)
                             .dbg("hosts-pairing"),
                         crate::widgets::spinner::Spinner::new(),
-                        div()
-                            .min_w_0()
-                            .child(fade_text(tr!("hosts.pair.connecting")))
+                        div().min_w_0().child(fade_text(t!("pair.connecting")))
                     )
                     .into_any_element(),
                     cx,
@@ -1331,11 +1315,10 @@ impl RemotePanel {
             });
         let error = (!self.form.busy)
             .then(|| {
-                self.form.error.clone().or_else(|| {
-                    self.form
-                        .invalid(cx)
-                        .then(|| tr_s!("hosts.pair.bad_invite"))
-                })
+                self.form
+                    .error
+                    .clone()
+                    .or_else(|| self.form.invalid(cx).then(|| ts!("pair.bad_invite")))
             })
             .flatten();
         let error = crate::motion::shown("hosts-pair-error", error, window, cx).map(|shown| {
@@ -1370,7 +1353,7 @@ impl RemotePanel {
         )?;
         let invalid = self.form.typed_address(cx).is_err();
         let error = if invalid {
-            Some(tr_s!("hosts.pair.bad_address"))
+            Some(ts!("pair.bad_address"))
         } else {
             self.form.address_error(cx).map(str::to_owned)
         };
@@ -1394,20 +1377,20 @@ impl RemotePanel {
                     .dbg("hosts-pair-address"), kids!(v_flex()
                             .w_full()
                             .gap_1p5(), crate::typography::body(
-                                tr!("hosts.pair.address"),
+                                t!("pair.address"),
                                 compact,
                                 cx,
                             ), div()
                                     .text_secondary(compact, cx)
                                     .min_w_0()
-                                    .child(tr!("hosts.pair.address_description")), Input::new(&self.form.address)
-                                    .placeholder(tr!("hosts.pair.address_placeholder"))), ..error, if retry => div().pt_1p5().child(
+                                    .child(t!("pair.address_description")), Input::new(&self.form.address)
+                                    .placeholder(t!("pair.address_placeholder"))), ..error, if retry => div().pt_1p5().child(
                                 Button::new("hosts-pair-retry")
                                     .primary()
                                     .when(compact, |button| button.w_full())
                                     .loading(busy)
                                     .disabled(busy || invalid)
-                                    .label(tr!("hosts.pair.retry"))
+                                    .label(t!("pair.retry"))
                                     .on_click(
                                         cx.listener(|panel, _, window, cx| {
                                             panel.submit(window, cx)
@@ -1433,18 +1416,18 @@ impl RemotePanel {
             .primary()
             .loading(busy)
             .disabled(!ready)
-            .label(tr!("hosts.pair.action"))
+            .label(t!("pair.action"))
             .on_click(cx.listener(|panel, _, window, cx| panel.submit(window, cx)));
         let scan = scannable.then(|| {
             Button::new("hosts-scan")
                 .ghost()
                 .outline()
                 .disabled(busy)
-                .label(tr!("hosts.pair.scan"))
+                .label(t!("pair.scan"))
                 .on_click(cx.listener(|panel, _, _, cx| panel.scan(cx)))
         });
         let field =
-            Input::new(&self.form.invitation).placeholder(tr!("hosts.pair.invitation_placeholder"));
+            Input::new(&self.form.invitation).placeholder(t!("pair.invitation_placeholder"));
         let as_is = |line: AnyElement, _: &App| div().w_full().child(line);
         let reflow = self
             .motion
@@ -1453,8 +1436,8 @@ impl RemotePanel {
             let form = kids!(
                 group_row_stacked(cx),
                 crate::settings_rows::row_labels(
-                    tr!("hosts.pair.invitation"),
-                    Some(tr!("hosts.pair.description").into()),
+                    t!("pair.invitation"),
+                    Some(t!("pair.description").into()),
                     None,
                     false,
                     cx,
@@ -1480,10 +1463,10 @@ impl RemotePanel {
             div()
                 .text_secondary(compact, cx)
                 .min_w_0()
-                .child(tr!("hosts.pair.description")),
+                .child(t!("pair.description")),
             kids!(
                 v_flex().w_full().gap_1p5(),
-                crate::typography::caption(fade_text(tr!("hosts.pair.invitation")), cx,),
+                crate::typography::caption(fade_text(t!("pair.invitation")), cx,),
                 reflow.part("field", field)
             ),
             ..self.attempt_status(compact, as_is, window, cx),
@@ -1665,17 +1648,15 @@ impl RemotePanel {
             return;
         };
         let panel = cx.entity().downgrade();
-        let title = tr_s!("hosts.forget_title", name = name.as_str());
+        let title = ts!("forget_title", name = name.as_str());
         confirm_destructive(
             title,
-            tr_s!("hosts.forget_description"),
-            tr_s!("hosts.forget"),
+            ts!("forget_description"),
+            ts!("forget"),
             move |window, cx| {
                 if let Err(error) = cx.global::<ClientAttachment>().remove_host(&id) {
-                    window.notify_error(
-                        tr!("hosts.forget_failed", name = name.as_str(), error = error),
-                        cx,
-                    );
+                    window
+                        .notify_error(t!("forget_failed", name = name.as_str(), error = error), cx);
                 }
                 let _ = panel.update(cx, |_, cx| cx.notify());
             },
@@ -1759,7 +1740,7 @@ fn failure_label(reason: &tcode_client::ConnectionFailure, pair_again_shown: boo
         AuthenticationRejected => format!(
             "{} · {}",
             tr!("remote.failure.authentication_rejected"),
-            tr!("hosts.pair_again")
+            t!("pair_again")
         )
         .into(),
         ProtocolMismatch => tr!("remote.failure.protocol_mismatch"),

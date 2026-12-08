@@ -211,7 +211,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     kids!(
         h_flex()
             .id(ss!("plan-step-{key}"))
-            .debug_selector(move || format!("plan-step-{key}"))
+            .dbg(format!("plan-step-{key}"))
             .w_full()
             .py_1()
             .gap_2()
@@ -280,7 +280,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     kids!(
         h_flex()
             .id(ss!("plan-step-{key}"))
-            .debug_selector(move || format!("plan-step-{key}"))
+            .dbg(format!("plan-step-{key}"))
             .w_full()
             .py_1()
             .items_start()

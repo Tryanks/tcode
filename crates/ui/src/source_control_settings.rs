@@ -297,7 +297,7 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
             .gap_1p5()
             .items_center()
             .text_secondary(compact, cx)
-            .debug_selector(move || selector),
+            .dbg(selector),
         ..dot(&standing, cx),
         div()
             .flex_none()
@@ -383,7 +383,7 @@ impl SourceControlPanel {
                 if connect { "connect" } else { "manage" }
             );
             let button = Button::new(SharedString::from(id.clone()))
-                .debug_selector(move || id)
+                .dbg(id)
                 .compact()
                 .touch(compact)
                 .label(label.into_owned())

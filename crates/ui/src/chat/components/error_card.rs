@@ -133,8 +133,7 @@ pub(crate) fn error_card(
     );
     let id_selector = id.to_owned();
     kids!(
-        event_card::event_card(CardTone::Danger, cx)
-            .debug_selector(move || format!("error-card-{id_selector}")),
+        event_card::event_card(CardTone::Danger, cx).dbg(format!("error-card-{id_selector}")),
         header,
         event_card::section(cx).child(
             div()

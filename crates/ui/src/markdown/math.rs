@@ -107,7 +107,7 @@ pub(super) fn block(
                     state.set_math_source(&path, !show_source, cx)
                 });
             });
-        button.debug_selector(move || selector)
+        button.dbg(selector)
     });
     let copy = {
         let (view, path, latex) = (view.clone(), path.to_string(), latex.clone());
@@ -198,7 +198,7 @@ pub(super) fn block(
         .child(body);
     let path = path.to_string();
     block
-        .debug_selector(move || format!("markdown-math-{path}"))
+        .dbg(format!("markdown-math-{path}"))
         .into_any_element()
 }
 
@@ -233,7 +233,7 @@ pub(super) fn inline(
         math_layout::render(tree, &math.selection, Some(origin), view, cx)
     } else {
         div()
-            .font_family(cx.theme().mono_font_family.clone())
+            .mono(cx)
             .child(
                 Inline::new(
                     "math-source",

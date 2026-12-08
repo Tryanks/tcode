@@ -928,7 +928,7 @@ impl CommandPalette {
             Row::Caption(label) => {
                 let caption = label.clone();
                 return div()
-                    .debug_selector(move || format!("palette-caption-{caption}"))
+                    .dbg(format!("palette-caption-{caption}"))
                     .px_2()
                     .pt_1()
                     .pb_1()

@@ -219,7 +219,7 @@ fn render_steer_choices(
                     .py(cx.theme().tokens.spacing.xs)
                     .rounded(crate::material::radius_chip(cx))
                     .whitespace_nowrap()
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .text_color(hint_color)
                     .child(fade_text(hint))
             )
@@ -232,7 +232,7 @@ fn render_steer_choices(
                 .child(content)
                 .into_any_element();
             crate::material::accessible_clickable(div(), id, Role::Button, label, cx)
-                .debug_selector(move || id.into())
+                .dbg(id)
                 .relative()
                 .w(gesture.bounds.size.width)
                 .h(gesture.bounds.size.height)

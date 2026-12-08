@@ -307,10 +307,10 @@ fn render_inline_diff_row(
     };
 
     h_flex()
-        .debug_selector(move || format!("file-edit-diff-line-{index}"))
+        .dbg(format!("file-edit-diff-line-{index}"))
         .min_w_full()
-        .font_family(cx.theme().mono_font_family.clone())
-        .text_token(&cx.theme().tokens.typography.xs)
+        .mono(cx)
+        .text_xs_tok(cx)
         .items_start()
         .border_l_2()
         .border_color(accent.unwrap_or(gpui::transparent_black()))
@@ -318,7 +318,7 @@ fn render_inline_diff_row(
         .when(numbered, |line| {
             kids!(
                 line,
-                gutter(row.old).debug_selector(move || format!("file-edit-diff-gutter-{index}")),
+                gutter(row.old).dbg(format!("file-edit-diff-gutter-{index}")),
                 gutter(row.new)
             )
         })

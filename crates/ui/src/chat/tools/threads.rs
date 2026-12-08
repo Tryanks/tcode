@@ -529,7 +529,7 @@ fn thread_link(
     let accent = theme.accent;
     let link = div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .flex_none()
         .max_w(gpui::px(320.))
         .overflow_hidden()

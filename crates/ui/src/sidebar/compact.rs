@@ -265,10 +265,7 @@ impl SessionsSidebar {
                             }
                             folds.resize(rows.len(), 1.);
                             let progress = self.fold_progress(&project_key, !collapsed);
-                            let count = rows.len() - start;
-                            for (index, factor) in folds[start..].iter_mut().enumerate() {
-                                *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                            }
+                            apply_fold_range(&mut folds[start..], |factor| factor, progress);
                         }
                         if has_header {
                             folds.resize(start.max(folds.len()), 1.);
@@ -295,10 +292,7 @@ impl SessionsSidebar {
                     if sectioned {
                         folds.resize(rows.len(), 1.);
                         let progress = self.fold_progress(&host_key, !host_collapsed);
-                        let count = rows.len() - host_start;
-                        for (index, factor) in folds[host_start..].iter_mut().enumerate() {
-                            *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                        }
+                        apply_fold_range(&mut folds[host_start..], |factor| factor, progress);
                     }
                 }
             }

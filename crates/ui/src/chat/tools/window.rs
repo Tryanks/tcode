@@ -284,12 +284,12 @@ pub(in crate::chat) fn tool_window(
         crate::material::rail_detail(
             div()
                 .full_min()
-                .debug_selector(move || format!("tool-detail-{key}"))
+                .dbg(format!("tool-detail-{key}"))
                 .child(body),
             cx,
         )
         .dbg("activity-detail")
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .into_any_element()
     };
     let detail = match detail {
@@ -340,8 +340,8 @@ fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
         .overflow_hidden()
         .text_secondary(false, cx)
         .text_color(cx.theme().danger)
-        .font_family(cx.theme().mono_font_family.clone())
-        .debug_selector(move || format!("tool-error-{key}"))
+        .mono(cx)
+        .dbg(format!("tool-error-{key}"))
         .child(fade_text(error))
 }
 
@@ -430,7 +430,7 @@ fn header_row(
                         .clip_min()
                         .font_medium()
                         .text_color(theme.foreground)
-                        .debug_selector(move || format!("tool-title-{key}"))
+                        .dbg(format!("tool-title-{key}"))
                         .child(fade_text(title)),
                 )
             })
@@ -466,7 +466,7 @@ fn header_row(
                         .text_secondary(false, cx)
                         .when(monospace, |text| text.font_family(mono.clone()))
                         .overflow_hidden()
-                        .debug_selector(move || format!("tool-argument-{key}"))
+                        .dbg(format!("tool-argument-{key}"))
                         .child(fade_text(text).with_highlights(highlights)),
                 )
                 .when_some(detail, |row, detail| {
@@ -492,7 +492,7 @@ fn header_row(
                 div()
                     .flex_none()
                     .text_meta_mono(false, cx)
-                    .debug_selector(move || format!("tool-elapsed-{key}"))
+                    .dbg(format!("tool-elapsed-{key}"))
                     .child(fade_text(super::super::model::format_elapsed(elapsed))),
             )
         },
@@ -539,7 +539,7 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
     };
     div()
         .flex_none()
-        .debug_selector(move || format!("tool-chip-{key}"))
+        .dbg(format!("tool-chip-{key}"))
         .child(content)
         .into_any_element()
 }

@@ -309,7 +309,7 @@ impl Layer {
                 deferred(
                     div()
                         .id(id)
-                        .debug_selector(move || format!("drag-ghost-{key}"))
+                        .dbg(format!("drag-ghost-{key}"))
                         .absolute()
                         .left(at.x)
                         .top(at.y - LIFT / 2. * lift.value)

@@ -126,7 +126,7 @@ pub(in crate::chat) fn section_of(
                 .full_min()
                 .gap_1p5()
                 .pl(px(node.depth as f32 * 12.))
-                .debug_selector(move || selector.clone())
+                .dbg(selector)
                 .when_some(node.mark, |row, mark| {
                     row.child(
                         div()

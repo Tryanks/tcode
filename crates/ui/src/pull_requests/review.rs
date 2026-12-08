@@ -28,7 +28,7 @@ pub(super) struct ReviewSheet {
     stale: Option<String>,
 }
 
-fn lines_label(start: u32, end: u32, side: ReviewSide) -> String {
+pub(super) fn lines_label(start: u32, end: u32, side: ReviewSide) -> String {
     let lines = if start == end {
         t!("conversation.line", line = end)
     } else {
@@ -557,17 +557,13 @@ impl PullRequestView {
                 )))
         })
         .spacer()
-        .when(!compact && !kept.leaving(), |bar| {
-            bar.child(
-                Button::new("pr-review-discard")
-                    .ghost_xs()
-                    .label(t!("review.discard"))
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm_discard(window, cx))),
-            )
+        .child_if(!compact && !kept.leaving(), || {
+            Button::new("pr-review-discard")
+                .ghost_xs()
+                .label(t!("review.discard"))
+                .on_click(cx.listener(|this, _, window, cx| this.confirm_discard(window, cx)))
         })
-        .when(!kept.leaving(), |bar| {
-            bar.child(self.review_popover(Some(finish), cx))
-        });
+        .child_if(!kept.leaving(), || self.review_popover(Some(finish), cx));
         Some(kept.fold(bar))
     }
 
@@ -712,11 +708,10 @@ impl PullRequestView {
         let verdict = self.verdict();
         let summary = self.summary_text(cx);
         let held = self.draft(cx).map(|draft| draft.body).unwrap_or_default();
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.review.save = None;
             writes.busy.insert("review".into());
-        }
-        cx.notify();
+        });
         let send = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             if let Some(writes) = this.writes_mut() {
                 writes.busy.remove("review");
@@ -728,24 +723,19 @@ impl PullRequestView {
                 window,
                 cx,
                 |this, result, _, cx| {
-                    match result {
+                    this.edit_page(cx, |page| match result {
                         PullRequestActionResult::Applied => {
-                            if let Some(writes) = this.writes_mut() {
-                                writes.sheet = None;
-                                writes.review = ReviewSheet::default();
-                            }
+                            page.writes.sheet = None;
+                            page.writes.review = ReviewSheet::default();
                         }
                         PullRequestActionResult::Rejected(PullRequestRejection::StaleHead {
                             head,
                         }) => {
-                            if let Some(page) = this.page_mut() {
-                                page.writes.review.stale = Some(head.clone());
-                                page.files.expires_at = 0;
-                            }
+                            page.writes.review.stale = Some(head.clone());
+                            page.files.expires_at = 0;
                         }
                         _ => {}
-                    }
-                    cx.notify();
+                    });
                 },
             );
         };
@@ -776,12 +766,11 @@ impl PullRequestView {
             window,
             cx,
             |this, _, _, cx| {
-                if let Some(page) = this.page_mut() {
+                this.edit_page(cx, |page| {
                     page.writes.busy.remove("move");
                     page.writes.review.stale = None;
                     page.files.expires_at = 0;
-                }
-                cx.notify();
+                });
             },
         );
     }
@@ -961,9 +950,7 @@ impl PullRequestView {
                     fade_text(t!("review.sheet_title", number = number.clone())),
                     cx,
                 ), ..stale_notice, ..uncertain_notice)
-            .when(comments > 0, |sheet| {
-                sheet.child(
-                    kids!(h_flex()
+            .child_if(comments > 0, || kids!(h_flex()
                         .gap_2()
                         .items_center()
                         .text_secondary(compact, cx), fade_text(if comments == 1 {
@@ -982,9 +969,7 @@ impl PullRequestView {
                                         }
                                         cx.notify();
                                     })
-                                })),
-                )
-            }), ..summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))), ChoiceGroup::new("pr-verdict")
+                                })),), ..summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))), ChoiceGroup::new("pr-verdict")
                     .compact(compact)
                     .choices(segments), crate::typography::secondary(
                 tr!(caption, host_name = host_name.clone(), pr = noun.pr.clone()),
@@ -1000,17 +985,13 @@ impl PullRequestView {
                         }), h_flex()
                     .gap_2()
                     .items_center()
-                    .when(compact && draft.is_some(), |footer| {
-                        footer.child(
-                            Button::new("pr-review-sheet-discard")
+                    .child_if(compact && draft.is_some(), || Button::new("pr-review-sheet-discard")
                                 .ghost_xs()
                                 .label(t!("review.discard"))
                                 .on_click(move |_, window, cx| {
                                     discard_view
                                         .update(cx, |view, cx| view.confirm_discard(window, cx))
-                                }),
-                        )
-                    })
+                                }),)
                     .spacer()
                     .child(
                         Button::new("pr-review-submit")
@@ -1043,9 +1024,7 @@ impl PullRequestView {
                     .ghost_xs()
                     .label(t!("review.finish"))
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(page) = this.page_mut() {
-                            page.tab = Some(super::detail::Tab::Files);
-                        }
+                        this.edit_page(cx, |page| page.tab = Some(super::detail::Tab::Files));
                         this.open_review(window, cx);
                     }))
             )
@@ -1066,7 +1045,7 @@ pub(super) fn off_diff_row_fields<E: gpui::ParentElement>(
             .flex_none()
             .max_w(px(220.))
             .overflow_hidden()
-            .font_family(cx.theme().mono_font_family.clone())
+            .mono(cx)
             .child(fade_text(path_line)),
         div().grow_clip().muted_fg(cx).child(fade_text(excerpt))
     )

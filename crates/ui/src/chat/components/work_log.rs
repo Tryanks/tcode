@@ -62,7 +62,7 @@ pub(crate) fn work_log(
             capsule_label.clone(),
             cx,
         )
-        .debug_selector(move || key)
+        .dbg(key)
         .aria_expanded(expanded)
         .self_start()
         .h(px(bar_height(Bar::Section, false)))
@@ -124,7 +124,7 @@ fn settled_state(
                 let selector = running_selector.clone();
                 return div()
                     .flex_none()
-                    .debug_selector(move || selector.to_string())
+                    .dbg(selector)
                     .child(Spinner::new().color(primary))
                     .into_any_element();
             }

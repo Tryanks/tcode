@@ -133,7 +133,7 @@ pub(crate) fn visualization(
             let selector = format!("visualize-page-{id}");
             div()
                 .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector)
+                .dbg(selector)
                 .full_min()
                 .child(view)
                 .context_menu(move |menu, _, _| {

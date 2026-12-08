@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::list;
 use gpui_base::{Avatar, AvatarFallback, AvatarImage, StyledExt as _};
-use tcode_core::{pull_request::PullRequestState, session::ReviewSide};
+use tcode_core::pull_request::PullRequestState;
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult, PullRequestCapabilities, PullRequestComment,
     PullRequestReaction, PullRequestReactionContent, PullRequestRead, PullRequestReadResponse,
@@ -127,7 +127,7 @@ fn reaction_chip(id: SharedString, label: String, own: bool, cx: &App) -> Button
         .rounded(material::radius_chip(cx))
         .selected(own)
         .aria_label(label)
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
 }
 
 impl super::detail::ConversationView {
@@ -1118,23 +1118,10 @@ impl PullRequestView {
             .page()
             .is_some_and(|page| page.conversation_view.expanded.contains(&thread.id));
         let collapsed = thread.resolved && !expanded;
-        let lines = thread.anchor.as_ref().map(|anchor| {
-            let lines = if anchor.start_line == anchor.end_line {
-                t!("conversation.line", line = anchor.end_line)
-            } else {
-                t!(
-                    "conversation.lines",
-                    start = anchor.start_line,
-                    end = anchor.end_line
-                )
-            }
-            .into_owned();
-            if anchor.side == ReviewSide::Old {
-                format!("{lines} {}", t!("conversation.base_side"))
-            } else {
-                lines
-            }
-        });
+        let lines = thread
+            .anchor
+            .as_ref()
+            .map(|a| super::review::lines_label(a.start_line, a.end_line, a.side));
         let rail = if thread.resolved || thread.outdated {
             muted
         } else {
@@ -1149,65 +1136,62 @@ impl PullRequestView {
             let id = ss!("pr-thread-{}-{inline}-{label}", thread.id);
             crate::motion::sampled_fade_if(id, shown, |_, _| chip)
         };
-        let head =
-            kids!(
-                material::card_header_row(cx)
-                    .text_secondary(compact, cx)
-                    .font_family(cx.theme().font_family.clone())
-                    .when(!inline, |head| {
-                        kids!(
-                            head,
-                            Icon::new(IconName::File),
-                            div()
-                                .clip_min()
-                                .text_meta_mono(compact, cx)
-                                .fg(cx)
-                                .child(fade_text(match thread.anchor.as_ref() {
-                                    Some(anchor) if anchor.start_line != anchor.end_line => {
-                                        format!(
-                                            "{}:{}–{}",
-                                            thread.path, anchor.start_line, anchor.end_line
-                                        )
-                                    }
-                                    Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
-                                    None => thread.path.clone(),
-                                }))
-                        )
-                    })
-                    .when(inline, |head| {
-                        head.children(lines.clone().map(crate::widgets::fade_text))
-                    }),
-                chip("pull_requests.conversation.outdated", thread.outdated, cx,),
-                chip("pull_requests.conversation.resolved", thread.resolved, cx,),
-                fade_text(tr!(
-                    if count == 1 {
-                        "pull_requests.conversation.comment_count_one"
-                    } else {
-                        "pull_requests.conversation.comment_count"
-                    },
-                    count = count
-                ))
+        let head = kids!(
+            material::card_header_row(cx)
+                .text_secondary(compact, cx)
+                .font_family(cx.theme().font_family.clone())
+                .when(!inline, |head| {
+                    kids!(
+                        head,
+                        Icon::new(IconName::File),
+                        div()
+                            .clip_min()
+                            .text_meta_mono(compact, cx)
+                            .fg(cx)
+                            .child(fade_text(match thread.anchor.as_ref() {
+                                Some(anchor) if anchor.start_line != anchor.end_line => {
+                                    format!(
+                                        "{}:{}–{}",
+                                        thread.path, anchor.start_line, anchor.end_line
+                                    )
+                                }
+                                Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
+                                None => thread.path.clone(),
+                            }))
+                    )
+                })
+                .when(inline, |head| {
+                    head.children(lines.clone().map(crate::widgets::fade_text))
+                }),
+            chip("pull_requests.conversation.outdated", thread.outdated, cx,),
+            chip("pull_requests.conversation.resolved", thread.resolved, cx,),
+            fade_text(tr!(
+                if count == 1 {
+                    "pull_requests.conversation.comment_count_one"
+                } else {
+                    "pull_requests.conversation.comment_count"
+                },
+                count = count
+            ))
+        )
+        .spacer()
+        .when(inline, |head| {
+            let id = id.clone();
+            head.child(
+                Button::new(ss!("pr-thread-show-{}", thread.id))
+                    .ghost_xs()
+                    .label(t!("files.show_in_conversation"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.show_thread(&id, cx))),
             )
-            .spacer()
-            .when(inline, |head| {
-                let id = id.clone();
-                head.child(
-                    Button::new(ss!("pr-thread-show-{}", thread.id))
-                        .ghost_xs()
-                        .label(t!("files.show_in_conversation"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.show_thread(&id, cx))),
+        })
+        .child_if(!inline && current, || {
+            Button::new(ss!("pr-thread-files-{}", thread.id))
+                .ghost_xs()
+                .label(t!("conversation.view_in_files"))
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.show_in_files(&thread_for_files, cx)),
                 )
-            })
-            .when(!inline && current, |head| {
-                head.child(
-                    Button::new(ss!("pr-thread-files-{}", thread.id))
-                        .ghost_xs()
-                        .label(t!("conversation.view_in_files"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.show_in_files(&thread_for_files, cx)
-                        })),
-                )
-            });
+        });
         let head_id = ss!("pr-thread-head-{}-{inline}", thread.id);
         let head = if thread.resolved {
             let id = id.clone();

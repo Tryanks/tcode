@@ -472,7 +472,7 @@ impl PreviewPanel {
                     },
                     false,
                 )
-                .debug_selector(|| "preview-expand".into())
+                .dbg("preview-expand")
                 .on_click(cx.listener(|this, _, _, cx| {
                     let session_id = this.session_id.clone();
                     this.store.update(cx, |store, cx| {

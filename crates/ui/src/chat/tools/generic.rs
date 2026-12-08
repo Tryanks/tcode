@@ -94,7 +94,7 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
 fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> AnyElement {
     h_flex()
         .w_full()
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .min_w_0()
         .gap_2()
         .items_start()
@@ -121,9 +121,7 @@ fn value_element(
             .full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
-            .when(mono, |el| {
-                el.font_family(cx.theme().mono_font_family.clone())
-            })
+            .when(mono, |el| el.mono(cx))
             .whitespace_normal()
             .child(text)
             .into_any_element()

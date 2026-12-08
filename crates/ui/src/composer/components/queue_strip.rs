@@ -229,7 +229,7 @@ impl Composer {
                 .w_full()
                 .px_2()
                 .pb_1()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .muted_fg(cx)
                 .child(tr!("rewind.queue_held"))
         });
@@ -297,7 +297,7 @@ impl Composer {
             });
             let row = h_flex()
                 .id(("queued-row", id as usize))
-                .debug_selector(move || format!("queued-row-{id}"))
+                .dbg(format!("queued-row-{id}"))
                 .flex_none()
                 .w_full()
                 .gap_1()
@@ -324,7 +324,7 @@ impl Composer {
                     Some(
                         div()
                             .id(("queue-grip", id as usize))
-                            .debug_selector(move || format!("queue-grip-{id}"))
+                            .dbg(format!("queue-grip-{id}"))
                             .role(Role::Button)
                             .aria_label(tr!("composer.reorder_queued"))
                             .flex_none()
@@ -352,12 +352,12 @@ impl Composer {
                             .child(countdown),
                     )
                 }), if message.space_held => div()
-                            .debug_selector(move || format!("queued-held-{id}"))
+                            .dbg(format!("queued-held-{id}"))
                             .flex_none()
                             .text_secondary(self.compact, cx)
                             .child(fade_text(tr!("space_policy.queued_held"))), Button::new(("queue-steer", id as usize))
                         .motion(&self.button_motion())
-                        .debug_selector(move || format!("queue-steer-{id}"))
+                        .dbg(format!("queue-steer-{id}"))
                         .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::ArrowUp)
@@ -373,7 +373,7 @@ impl Composer {
                             });
                         })), Button::new(("queue-drop", id as usize))
                         .motion(&self.button_motion())
-                        .debug_selector(move || format!("queue-drop-{id}"))
+                        .dbg(format!("queue-drop-{id}"))
                         .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::Undo)

@@ -2,7 +2,6 @@ use crate::ui_prelude::*;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -151,10 +150,7 @@ pub(crate) struct PreparedSvg {
 
 impl PreparedSvg {
     pub(crate) fn content(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        "svg".hash(&mut hasher);
-        self.xml.hash(&mut hasher);
-        hasher.finish()
+        crate::hash_key(&("svg", &self.xml))
     }
 }
 
@@ -441,10 +437,7 @@ pub(crate) fn prepare_svg(
 }
 
 pub(crate) fn data_image_content(src: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    "data-img".hash(&mut hasher);
-    src.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&("data-img", src))
 }
 
 pub(crate) fn draw_data_image(data_uri: &str, renderer: &SvgRenderer) -> Drawn {

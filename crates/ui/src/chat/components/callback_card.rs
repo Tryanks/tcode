@@ -590,7 +590,7 @@ fn open_child_link(
             .on_click(move |event, window, cx| on_open(event, window, cx))
     })
     .flex_none()
-    .text_token(&cx.theme().tokens.typography.xs)
+    .text_xs_tok(cx)
     .text_color(primary)
     .debug_selector({
         let selector = format!("callback-card-open-{key}");

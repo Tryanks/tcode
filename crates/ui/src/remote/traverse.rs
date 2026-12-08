@@ -590,7 +590,7 @@ fn status_detail(
     let column = crate::material::card(cx)
         .w_full()
         .gap_0()
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .child(with_error(
             line(
                 ts!("status.manifest"),

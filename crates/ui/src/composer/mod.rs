@@ -20,6 +20,7 @@ pub(crate) use components::user_input::{
 #[cfg(feature = "voice")]
 use components::voice::Voice;
 use model::*;
+crate::tr_scope!("composer.");
 
 use crate::motion::Instant;
 use std::borrow::Cow;
@@ -120,7 +121,7 @@ fn draft_placeholder(compact: bool) -> Cow<'static, str> {
     if compact {
         tr!("mobile.message")
     } else {
-        tr!("composer.placeholder")
+        t!("placeholder")
     }
 }
 
@@ -862,7 +863,7 @@ impl Composer {
             return;
         }
         if !composer_state.has_active_session {
-            window.notify_info(tr!("composer.no_session"), cx);
+            window.notify_info(t!("no_session"), cx);
             return;
         }
         if self.files_unsettled() {
@@ -876,11 +877,10 @@ impl Composer {
                 Ok(later) => later,
                 Err(error) => {
                     let text = match error {
-                        LaterError::SkippedTime { hour, minute } => tr!(
-                            "composer.later_skipped_time",
-                            time = format!("{hour}:{minute:02}")
-                        ),
-                        _ => tr!("composer.later_usage"),
+                        LaterError::SkippedTime { hour, minute } => {
+                            t!("later_skipped_time", time = format!("{hour}:{minute:02}"))
+                        }
+                        _ => t!("later_usage"),
                     };
                     window.notify_error(text, cx);
                     return;
@@ -916,7 +916,7 @@ impl Composer {
             if let SlashIntent::Goal(GoalIntent::Edit) = command {
                 match current_goal {
                     Some(goal) => self.edit_goal(&goal.objective, window, cx),
-                    None => window.notify_info(tr!("composer.goal_usage"), cx),
+                    None => window.notify_info(t!("goal_usage"), cx),
                 }
                 return;
             }
@@ -988,9 +988,9 @@ impl Composer {
             window.confirm_dialog(
                 cx,
                 ConfirmSpec::new(
-                    tr!("composer.relay_title"),
-                    tr!("composer.relay_description", from = from, to = to),
-                    tr!("composer.relay_confirm"),
+                    t!("relay_title"),
+                    t!("relay_description", from = from, to = to),
+                    t!("relay_confirm"),
                     move |window, cx| {
                         composer.update(cx, |composer, cx| {
                             composer.finish_submit(
@@ -1006,7 +1006,7 @@ impl Composer {
                         true
                     },
                 )
-                .cancel_text(tr!("composer.relay_cancel")),
+                .cancel_text(t!("relay_cancel")),
             );
             return;
         }
@@ -1093,14 +1093,14 @@ impl Composer {
                             .child(Spinner::new().color(cx.theme().primary))
                             .into_any_element();
                     }
-                    CompactAction::Stop => (tr!("composer.stop"), "stop-turn"),
+                    CompactAction::Stop => (t!("stop"), "stop-turn"),
                     CompactAction::Arrow if turn_running => (tr!("mobile.queue"), "steer-turn"),
-                    CompactAction::Arrow => (tr!("composer.send"), "send-message"),
+                    CompactAction::Arrow => (t!("send"), "send-message"),
                 };
                 let stop = *mode == CompactAction::Stop;
                 Button::new(id)
                     .motion(&buttons)
-                    .debug_selector(move || id.into())
+                    .dbg(id)
                     .with_size(touch)
                     .rounded(touch / 2.)
                     .aria_label(label)
@@ -1188,7 +1188,7 @@ impl Composer {
             .with_size(size)
             .w(size)
             .rounded(size / 2.)
-            .aria_label(tr!("composer.stop"))
+            .aria_label(t!("stop"))
             .disabled(!self.interactive(cx) || self.composer_state(cx).stopping)
             .child(div().size(px(11.)).rounded(px(2.)).bg(cx.theme().danger))
             .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)))
@@ -1296,7 +1296,7 @@ impl Composer {
             let composer = composer.clone();
             Button::new(id)
                 .motion(&buttons)
-                .debug_selector(move || id.into())
+                .dbg(id)
                 .primary()
                 .with_size(px(SEND_SIZE))
                 .rounded(px(SEND_SIZE / 2.))
@@ -1330,8 +1330,8 @@ impl Composer {
                     DesktopAction::Steer => arrow(
                         "steer-turn",
                         "composer.steer_tooltip",
-                        Some(tr_s!(
-                            "composer.queue_hint",
+                        Some(ts!(
+                            "queue_hint",
                             shortcut = format_secondary_shortcut("enter", cx)
                         )),
                     ),
@@ -1339,7 +1339,7 @@ impl Composer {
                     DesktopAction::Preparing => div()
                         .whitespace_nowrap()
                         .text_secondary(false, cx)
-                        .child(fade_text(tr!("composer.preparing_worktree")))
+                        .child(fade_text(t!("preparing_worktree")))
                         .into_any_element(),
                     DesktopAction::Send => arrow("send-message", "composer.send", None),
                 };
@@ -1496,7 +1496,7 @@ impl Composer {
             .context_menu(move |menu, _, _| {
                 menu.menu(tr_s!("chat.copy_text"), CopyText(text.clone()))
                     .separator()
-                    .menu(tr_s!("composer.remove_context"), remove_menu.clone())
+                    .menu(ts!("remove_context"), remove_menu.clone())
             })
             .into_any_element()
     }
@@ -1599,7 +1599,7 @@ impl Composer {
         } else if !self.interactive(cx) {
             tr!("mobile.offline_message")
         } else if composer_state.pending_plan.is_some() {
-            tr!("composer.plan_feedback_placeholder")
+            t!("plan_feedback_placeholder")
         } else {
             draft_placeholder(self.compact)
         };
@@ -2196,12 +2196,7 @@ struct ComposerField {
 
 impl Render for ComposerField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let draft_key = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            self.input.read(cx).value().hash(&mut hasher);
-            hasher.finish()
-        };
+        let draft_key = crate::hash_key(&self.input.read(cx).value());
         crate::motion::SizeGlide::new(
             &self.glide,
             Textarea::new(&self.input)

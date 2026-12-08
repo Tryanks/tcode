@@ -204,7 +204,7 @@ pub fn badge(links: &[ThreadPullRequestLink], quiet: bool, cx: &App) -> Option<A
                     .flex_none()
                     .items_center()
                     .gap_xxs(cx)
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
                         "tnum".into(),
                         1,
@@ -231,7 +231,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                     .flex_none()
                     .items_center()
                     .gap_xxs(cx)
-                    .text_token(&cx.theme().tokens.typography.xs),
+                    .text_xs_tok(cx),
                 Icon::new(IconName::GitPullRequest),
                 t!("linked_count", count = visible)
             )
@@ -276,7 +276,7 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
                             .items_center()
                             .gap(inner)
                             .text_color(color)
-                            .debug_selector(move || format!("pull-request-number-{number}")),
+                            .dbg(format!("pull-request-number-{number}")),
                         Icon::new(glyph.clone()),
                         format!("#{number}")
                     )
@@ -342,7 +342,7 @@ pub fn sidebar_badge(
                     .id("pr-mini-list")
                     .w(px(320.))
                     .gap(spacing.xxs)
-                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_xs_tok(cx)
                     .child(crate::typography::caption(fade_text(t!("title")), cx));
                 let ordered: Vec<_> = pull_request::groups(&hover_links)
                     .into_iter()
@@ -1043,9 +1043,7 @@ impl PullRequestsPanel {
             |(title, mono), _, cx| {
                 div()
                     .clip_min()
-                    .when(*mono, |title| {
-                        title.font_family(cx.theme().mono_font_family.clone())
-                    })
+                    .when(*mono, |title| title.mono(cx))
                     .child(fade_text(title.clone()))
                     .into_any_element()
             },
@@ -1479,15 +1477,13 @@ pub(crate) fn agent_sees_body(
     let tool = |(name, description): &(String, String)| {
         kids!(
             v_flex().gap_0p5(),
-            div()
-                .font_family(cx.theme().mono_font_family.clone())
-                .child(name.clone()),
+            div().mono(cx).child(name.clone()),
             div().text_color(muted).child(description.clone())
         )
     };
     let mut body = v_flex()
         .gap_sm(cx)
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .child(caption(ts!("agent_tools")));
     let listed: usize = tools.servers.iter().map(|server| server.tools).sum();
     if listed == tools.tools.len() {
@@ -1809,7 +1805,7 @@ impl PullRequestsPanel {
                     } => kids!(crate::material::card(cx)
                         .flex_row()
                         .items_center()
-                        .text_token(&cx.theme().tokens.typography.xs), div().flex_1().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
+                        .text_xs_tok(cx), div().flex_1().child(text.clone()), if *credential => Button::new(ss!("pr-settings-{host}"))
                                     .ghost_xs()
                                     .label(t!("open_settings"))
                                     .on_click(|_, window, cx| {
@@ -2156,7 +2152,7 @@ impl Render for LinkDialog {
             Input::new(&self.input).disabled(self.pending),
             div()
                 .min_h(cx.theme().tokens.typography.xs.line_height)
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(cx.theme().danger)
                 .when_some(error, |slot, error| {
                     slot.child(error.fade(error.value.clone()))

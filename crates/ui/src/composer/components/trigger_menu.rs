@@ -408,10 +408,7 @@ impl Composer {
 }
 
 fn menu_row_key(row: &MenuRow) -> u64 {
-    use std::hash::{Hash as _, Hasher as _};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (&row.primary, &row.secondary, row.group).hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&(&row.primary, &row.secondary, row.group))
 }
 
 fn render_menu_row(
@@ -440,7 +437,7 @@ fn render_menu_row(
         cx,
     )
     .id(("menu-row", index))
-    .debug_selector(move || format!("menu-row-{index}"))
+    .dbg(format!("menu-row-{index}"))
     .role(Role::ListBoxOption)
     .aria_label(accessible_label)
     .aria_selected(is_active)

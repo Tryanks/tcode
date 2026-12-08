@@ -170,7 +170,7 @@ fn row(
         format!("{number} {title} · {detail}"),
         cx,
     )
-    .debug_selector(move || format!("rail-pr-{selector}"))
+    .dbg(format!("rail-pr-{selector}"))
     .relative()
     .full_min()
     .px_1()

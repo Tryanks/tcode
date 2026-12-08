@@ -568,7 +568,7 @@ impl PluginsSettingsPanel {
                                 let id = account.id.clone();
                                 let panel = panel.clone();
                                 let selector = format!("plugin-marketplace-account-{id}");
-                                div().debug_selector(move || selector.clone()).child(
+                                div().dbg(selector).child(
                                     Checkbox::new(ss!("plugin-marketplace-account-{id}"))
                                         .label(account.name.clone())
                                         .checked(chosen.contains(&id))

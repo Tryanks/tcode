@@ -2,7 +2,7 @@ use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::{
     collections::{HashMap, HashSet},
-    hash::{DefaultHasher, Hash, Hasher},
+    hash::Hash,
 };
 
 use gpui::ListState;
@@ -10,9 +10,7 @@ use gpui::ListState;
 use crate::motion::list_rows::{Around, ListRows};
 
 pub(super) fn row_key(name: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    name.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&name)
 }
 
 pub(super) struct RowPresence<V> {

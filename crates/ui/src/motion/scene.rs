@@ -2,7 +2,7 @@ use crate::motion::STEP;
 use crate::ui_prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    hash::{DefaultHasher, Hash, Hasher as _},
+    hash::Hash,
     rc::Rc,
 };
 
@@ -120,11 +120,9 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
                 .into_iter()
                 .zip(scenes)
                 .map(|((key, opacity), content)| {
-                    let mut hasher = DefaultHasher::new();
-                    key.hash(&mut hasher);
                     let leaving = key != self.current;
                     div()
-                        .id((id.clone(), format!("scene-layer-{}", hasher.finish())))
+                        .id((id.clone(), format!("scene-layer-{}", crate::hash_key(&key))))
                         .fill_abs()
                         .opacity(opacity)
                         .child(content)

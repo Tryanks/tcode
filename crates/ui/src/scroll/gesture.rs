@@ -25,7 +25,6 @@ use crate::ui_prelude::*;
 
 use crate::motion::Instant;
 
-use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use gpui::{
@@ -41,9 +40,7 @@ pub(crate) struct AreaKey(u64);
 
 impl AreaKey {
     pub(crate) fn of_element(id: &GlobalElementId) -> Self {
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        id.hash(&mut hasher);
-        Self(hasher.finish())
+        Self(crate::hash_key(id))
     }
 }
 

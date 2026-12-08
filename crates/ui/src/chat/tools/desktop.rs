@@ -439,7 +439,7 @@ impl Desktop<'_> {
             let target = action.target(output);
             v_flex()
                 .full_min()
-                .debug_selector(move || selector.clone())
+                .dbg(selector)
                 .child(
                     kids!(h_flex()
                         .full_min()

@@ -93,7 +93,7 @@ impl ToolView for Search<'_> {
             let on_click = ctx.toggle(call.entry, key.clone());
             let selector = format!("{key}-more");
             h_flex()
-                .child(div().debug_selector(move || selector.clone()).child(
+                .child(div().dbg(selector).child(
                     super::super::components::changed_files::quiet_control(
                         ss!("{key}-more"),
                         label.into(),
@@ -111,7 +111,7 @@ impl ToolView for Search<'_> {
         v_flex()
             .full_min()
             .gap_1()
-            .debug_selector(move || selector.clone())
+            .dbg(selector)
             .child(
                 v_flex()
                     .id(ss!("{key}-list"))
@@ -150,7 +150,7 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
     let accent = theme.accent;
     h_flex()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .full_min()
         .gap_2()
         .px_1()

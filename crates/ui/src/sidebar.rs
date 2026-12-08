@@ -355,6 +355,14 @@ fn nested_fold(outer: f32, inner: f32) -> f32 {
     }
 }
 
+fn apply_fold_range<T>(items: &mut [T], mut weight: impl FnMut(&mut T) -> &mut f32, progress: f32) {
+    let count = items.len();
+    for (index, item) in items.iter_mut().enumerate() {
+        let factor = weight(item);
+        *factor = nested_fold(fold_factor(progress, index, count), *factor);
+    }
+}
+
 fn sidebar_label(text: impl Into<SharedString>) -> gpui::Div {
     fade_flex(text)
 }

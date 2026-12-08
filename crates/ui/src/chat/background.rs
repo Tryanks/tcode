@@ -361,7 +361,7 @@ pub(in crate::chat) fn controls(
                 (place.store.clone(), place.session_id.clone(), id.clone());
             let selector = format!("background-stop-{id}");
             let button = Button::new(ss!("{key}-stop"))
-                .debug_selector(move || selector.clone())
+                .dbg(selector)
                 .ghost_xs()
                 .touch(place.touch)
                 .tooltip(tr!("background.stop_task"));
@@ -477,7 +477,7 @@ fn row(
     let selector = id.clone();
     kids!(
         crate::material::accessible_clickable(v_flex(), ss!("{key}-row"), Role::Button, name, cx)
-            .debug_selector(move || format!("background-row-{selector}"))
+            .dbg(format!("background-row-{selector}"))
             .relative()
             .full_min()
             .px_1()

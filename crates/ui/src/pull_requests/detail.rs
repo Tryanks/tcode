@@ -731,9 +731,7 @@ impl PullRequestView {
                 cx.notify();
             }
             Err(error) => {
-                if let Some(page) = this.page_mut() {
-                    page.refreshing = false;
-                }
+                this.edit_page(cx, |page| page.refreshing = false);
                 let failed = match this.loaded_at() {
                     Some(loaded) => {
                         t!(
@@ -753,13 +751,12 @@ impl PullRequestView {
     }
 
     pub(super) fn retry(&mut self, cx: &mut Context<Self>) {
-        if let Some(page) = self.page_mut() {
+        self.edit_page(cx, |page| {
             page.files.error = None;
             page.conversation.error = None;
             page.viewed.error = None;
             page.action_state.error = None;
-        }
-        cx.notify();
+        });
     }
 
     fn change_link(&mut self, action: &ChangeLink, window: &mut Window, cx: &mut Context<Self>) {
@@ -814,7 +811,7 @@ impl PullRequestView {
                 .text_secondary(compact, cx),
             div()
                 .id("pr-detail-number")
-                .font_family(cx.theme().mono_font_family.clone())
+                .mono(cx)
                 .child(format!("#{}", key.number))
                 .with_tooltip({
                     let label =
@@ -846,7 +843,7 @@ impl PullRequestView {
                         .min_w_0()
                         .max_w(px(320.))
                         .overflow_hidden()
-                        .font_family(cx.theme().mono_font_family.clone())
+                        .mono(cx)
                         .child(fade_text(format!("{base} ← {head}")))
                         .with_text_tooltip(t!(
                             "detail.merging_into",
@@ -1164,9 +1161,7 @@ impl PullRequestView {
                 .grow_min()
                 .text_title(cx)
                 .line_clamp(2)
-                .when(!known, |title| {
-                    title.font_family(cx.theme().mono_font_family.clone())
-                })
+                .when(!known, |title| title.mono(cx))
                 .child(title.clone())
         };
         if let Some((input, _)) = editing.filter(|_| !compact) {
@@ -1178,9 +1173,7 @@ impl PullRequestView {
                     .grow_min()
                     .gap_2()
                     .items_center()
-                    .when(editor < 1., |row| {
-                        row.child(plain(cx).fill_abs().opacity(1. - editor))
-                    })
+                    .child_if(editor < 1., || plain(cx).fill_abs().opacity(1. - editor))
                     .on_action(cx.listener(|this, _: &gpui_base::actions::Cancel, _, cx| {
                         this.cancel_title(cx)
                     }),),
@@ -1215,9 +1208,7 @@ impl PullRequestView {
                 cx,
                 |(title, known), _, cx| {
                     div()
-                        .when(!*known, |title| {
-                            title.font_family(cx.theme().mono_font_family.clone())
-                        })
+                        .when(!*known, |title| title.mono(cx))
                         .child(title.clone())
                         .into_any_element()
                 },
@@ -1329,26 +1320,24 @@ impl PullRequestView {
             input.select_all(window, cx);
         });
         let compact = self.compact(cx);
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.title = Some((input, subscription));
             if compact {
                 writes.sheet = Some(super::compose::Sheet::Title);
             }
-        }
-        cx.notify();
+        });
     }
 
     fn cancel_title(&mut self, cx: &mut Context<Self>) {
         if self.busy("title") {
             return;
         }
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.title = None;
             if writes.sheet == Some(super::compose::Sheet::Title) {
                 writes.sheet = None;
             }
-        }
-        cx.notify();
+        });
     }
 
     fn save_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1739,13 +1728,10 @@ impl PullRequestView {
             div()
                 .px(inset)
                 .child(kept.fold(kids!(
-                        material::card(cx)
-                            .flex_row()
-                            .items_center()
-                            .text_token(&cx.theme().tokens.typography.xs),
-                        div().grow_min().child(text),
-                        ..action
-                    )))
+                    material::card(cx).flex_row().items_center().text_xs_tok(cx),
+                    div().grow_min().child(text),
+                    ..action
+                )))
                 .into_any_element()
         };
         let credential = errors

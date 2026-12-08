@@ -584,7 +584,7 @@ impl RailView {
         let summary = card.summary(self, cx);
         let header = kids!(
             crate::material::card_header_row(cx)
-                .debug_selector(move || format!("rail-card-{key}"))
+                .dbg(format!("rail-card-{key}"))
                 .relative()
                 .opacity(presence),
             Icon::new(card.icon()).small().muted_fg(cx),
@@ -637,7 +637,7 @@ impl RailView {
                 .p_0()
                 .size_full()
                 .opacity(presence)
-                .debug_selector(move || format!("rail-card-frame-{key}"))
+                .dbg(format!("rail-card-frame-{key}"))
                 .block_mouse_except_scroll()
                 .into_any_element(),
             header,

@@ -368,7 +368,7 @@ fn row(
         label,
         cx,
     )
-    .debug_selector(move || format!("rail-command-{selector}"))
+    .dbg(format!("rail-command-{selector}"))
     .relative()
     .full_min()
     .px_1()

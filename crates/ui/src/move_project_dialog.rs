@@ -550,11 +550,7 @@ fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
 }
 
 fn counted(key: &str, count: u32) -> std::borrow::Cow<'static, str> {
-    if count == 1 {
-        tr!(&format!("{key}_one"))
-    } else {
-        tr!(key, count = count)
-    }
+    crate::i18n::counted(&format!("{key}_one"), key, count as usize).into()
 }
 
 fn refusal_sentence(error: &ProtocolError, machine: &str) -> String {

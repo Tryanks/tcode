@@ -204,7 +204,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         let on_click = ctx.toggle(call.entry, key.clone());
         let selector = format!("{key}-more");
         h_flex()
-            .child(div().debug_selector(move || selector.clone()).child(
+            .child(div().dbg(selector).child(
                 super::super::components::changed_files::quiet_control(
                     ss!("{key}-more"),
                     label.into(),
@@ -216,10 +216,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     });
     let selector = key.clone();
     kids!(
-        v_flex()
-            .full_min()
-            .gap_1()
-            .debug_selector(move || selector.clone()),
+        v_flex().full_min().gap_1().dbg(selector),
         block,
         ..beyond,
         ..control,

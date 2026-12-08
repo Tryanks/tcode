@@ -295,17 +295,11 @@ impl SessionsSidebar {
                     }
                 }
                 let progress = self.fold_progress(&project_key, !collapsed);
-                let count = rows.len() - start;
-                for (index, (_, factor)) in rows[start..].iter_mut().enumerate() {
-                    *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                }
+                apply_fold_range(&mut rows[start..], |row| &mut row.1, progress);
             }
             if sectioned {
                 let progress = self.fold_progress(&host_key, !host_collapsed);
-                let count = rows.len() - host_start;
-                for (index, (_, factor)) in rows[host_start..].iter_mut().enumerate() {
-                    *factor = nested_fold(fold_factor(progress, index, count), *factor);
-                }
+                apply_fold_range(&mut rows[host_start..], |row| &mut row.1, progress);
             }
         }
         rows

@@ -121,7 +121,7 @@ impl RenderOnce for Kbd {
             .min_w_5()
             .text_center()
             .rounded(crate::material::radius_chip(cx))
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .line_height(relative(1.))
             .whitespace_normal()
             .flex_shrink_0()

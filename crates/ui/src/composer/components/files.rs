@@ -599,7 +599,7 @@ impl Composer {
             .secondary()
             .small()
             .chip()
-            .debug_selector(move || format!("attached-file-{index}"))
+            .dbg(format!("attached-file-{index}"))
             .aria_label(file.name.clone())
             .max_w(px(420.))
             .overflow_hidden()
@@ -640,7 +640,7 @@ impl Composer {
             chip = chip.child(
                 Button::new(id("file-retry"))
                     .ghost_xs()
-                    .debug_selector(move || format!("attached-file-retry-{index}"))
+                    .dbg(format!("attached-file-retry-{index}"))
                     .icon(IconName::Redo)
                     .aria_label(tr!("attach.retry"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -653,7 +653,7 @@ impl Composer {
         chip.child(
             Button::new(id("file-x"))
                 .ghost_xs()
-                .debug_selector(move || format!("attached-file-remove-{index}"))
+                .dbg(format!("attached-file-remove-{index}"))
                 .icon(IconName::Close)
                 .aria_label(remove.clone())
                 .on_click(cx.listener(move |this, _, _, cx| {

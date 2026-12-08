@@ -90,7 +90,7 @@ pub(crate) fn plan_block(
         kids!(
             h_flex()
                 .id(toggle_id)
-                .debug_selector(move || toggle_selector)
+                .dbg(toggle_selector)
                 .grow_min()
                 .items_center()
                 .gap(px(10.))
@@ -123,7 +123,7 @@ pub(crate) fn plan_block(
                 })
                 .on_click(move |_, window, cx| on_choose(&option_id, window, cx));
             let selector = format!("plan-option-{}", option.id);
-            choices = choices.child(div().debug_selector(move || selector).child(button));
+            choices = choices.child(div().dbg(selector).child(button));
         }
         kids!(
             event_card::footer(cx).dbg("plan-decision").flex_wrap(),

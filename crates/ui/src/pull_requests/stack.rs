@@ -18,7 +18,7 @@ use tcode_protocol::{
 use super::{
     appearance,
     compose::rejection_reason,
-    lifecycle::{Lifecycle, Target},
+    lifecycle::{Lifecycle, Target, dialog_footer, load_failed_block},
     row_state,
 };
 use crate::{
@@ -26,16 +26,7 @@ use crate::{
     widgets::spinner::Spinner,
 };
 
-macro_rules! stack_tr {
-    ($key:expr, $($name:ident = $value:expr),+ $(,)?) => {
-        crate::translate_with_args(
-            format!("pull_requests.stack.{}", $key),
-            &[$(stringify!($name)),+],
-            &[$(format!("{}", $value)),+],
-        )
-        .into_owned()
-    };
-}
+crate::tr_scope!("pull_requests.stack.");
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Avail {
@@ -79,9 +70,9 @@ impl StackOffer {
 
     fn running(&self) -> Option<String> {
         Some(match &self.operation.as_ref()?.kind {
-            StackOperationKind::Merging { .. } => tr("disabled_merging"),
-            StackOperationKind::MergeUnconfirmed { checked: false, .. } => tr("waiting_state"),
-            StackOperationKind::Rebasing { .. } => tr("disabled_rebasing"),
+            StackOperationKind::Merging { .. } => ts!("disabled_merging"),
+            StackOperationKind::MergeUnconfirmed { checked: false, .. } => ts!("waiting_state"),
+            StackOperationKind::Rebasing { .. } => ts!("disabled_rebasing"),
             StackOperationKind::MergeUnconfirmed { .. }
             | StackOperationKind::RebaseEnded { .. } => {
                 return None;
@@ -102,13 +93,13 @@ impl StackOffer {
             return Avail::Disabled(reason);
         }
         if !self.linked {
-            return Avail::Disabled(stack_tr!("disabled_not_linked", number = number));
+            return Avail::Disabled(ts!("disabled_not_linked", number = number));
         }
         if action.is_some_and(|action| action.merge_methods.is_empty()) {
-            return Avail::Disabled(tr("no_methods"));
+            return Avail::Disabled(ts!("no_methods"));
         }
         if selected.draft == Some(true) {
-            return Avail::Disabled(stack_tr!("summary_selected_draft", number = number));
+            return Avail::Disabled(ts!("summary_selected_draft", number = number));
         }
         match map.blockers().first() {
             Some((blocker, kind)) => Avail::Disabled(blocked(*blocker, *kind)),
@@ -131,20 +122,17 @@ impl StackOffer {
             return Avail::Disabled(reason);
         }
         if action.is_some_and(|action| action.queued) {
-            return Avail::Disabled(tr("disabled_queued"));
+            return Avail::Disabled(ts!("disabled_queued"));
         }
         if !self.linked {
-            return Avail::Disabled(stack_tr!("disabled_not_linked", number = self.key.number));
+            return Avail::Disabled(ts!("disabled_not_linked", number = self.key.number));
         }
         match map
             .rows
             .iter()
             .find(|row| row.layer.state == PullRequestState::Closed)
         {
-            Some(row) => Avail::Disabled(stack_tr!(
-                "rebase_blocked_closed",
-                number = row.layer.number
-            )),
+            Some(row) => Avail::Disabled(ts!("rebase_blocked_closed", number = row.layer.number)),
             None => Avail::Enabled,
         }
     }
@@ -156,30 +144,23 @@ impl StackOffer {
     }
 }
 
-fn tr(key: &str) -> String {
-    crate::translate(format!("pull_requests.stack.{key}")).into_owned()
-}
-
 fn blocked(blocker: u64, kind: StackBlocker) -> String {
-    stack_tr!(
-        match kind {
-            StackBlocker::Draft => "blocked_signal_draft",
-            StackBlocker::Closed => "blocked_signal_closed",
-        },
-        blocker = blocker
-    )
+    match kind {
+        StackBlocker::Draft => ts!("blocked_signal_draft", blocker = blocker),
+        StackBlocker::Closed => ts!("blocked_signal_closed", blocker = blocker),
+    }
 }
 
 pub(super) fn list(numbers: &[u64]) -> String {
     match numbers.len() {
         0 => String::new(),
         1 => format!("#{}", numbers[0]),
-        2 => stack_tr!("list_two", a = numbers[0], b = numbers[1]),
-        3 => stack_tr!("list_three", a = numbers[0], b = numbers[1], c = numbers[2]),
+        2 => ts!("list_two", a = numbers[0], b = numbers[1]),
+        3 => ts!("list_three", a = numbers[0], b = numbers[1], c = numbers[2]),
         count if numbers.windows(2).all(|pair| pair[1] == pair[0] + 1) => {
-            stack_tr!("list_range", first = numbers[0], last = numbers[count - 1])
+            ts!("list_range", first = numbers[0], last = numbers[count - 1])
         }
-        count => stack_tr!("list_count", count = count),
+        count => ts!("list_count", count = count),
     }
 }
 
@@ -207,26 +188,26 @@ fn summary(map: &StackMap<'_>) -> String {
     let selected = map.selected();
     let number = selected.layer.number.to_string();
     match selected.layer.state {
-        PullRequestState::Merged => return stack_tr!("summary_merged", number = number),
-        PullRequestState::Closed => return stack_tr!("summary_closed", number = number),
+        PullRequestState::Merged => return ts!("summary_merged", number = number),
+        PullRequestState::Closed => return ts!("summary_closed", number = number),
         PullRequestState::Open => {}
     }
     if selected.draft == Some(true) {
-        return stack_tr!("summary_selected_draft", number = number);
+        return ts!("summary_selected_draft", number = number);
     }
     let blockers = map.blockers();
     if let Some((blocker, kind)) = blockers.first() {
-        let mut text = stack_tr!(
-            match kind {
-                StackBlocker::Draft => "summary_blocked_draft",
-                StackBlocker::Closed => "summary_blocked_closed",
-            },
-            number = number,
-            blocker = blocker
-        );
+        let mut text = match kind {
+            StackBlocker::Draft => {
+                ts!("summary_blocked_draft", number = number, blocker = blocker)
+            }
+            StackBlocker::Closed => {
+                ts!("summary_blocked_closed", number = number, blocker = blocker)
+            }
+        };
         if blockers.len() > 1 {
             text.push(' ');
-            text.push_str(&stack_tr!(
+            text.push_str(&ts!(
                 "summary_more",
                 count = (blockers.len() - 1).to_string()
             ));
@@ -235,9 +216,9 @@ fn summary(map: &StackMap<'_>) -> String {
     }
     let scope = map.scope();
     if scope.len() <= 1 {
-        return stack_tr!("summary_bottom", number = number);
+        return ts!("summary_bottom", number = number);
     }
-    stack_tr!(
+    ts!(
         "summary_scope",
         number = number,
         count = scope.len(),
@@ -250,9 +231,9 @@ pub(super) fn merge_tooltip(offer: &StackOffer) -> String {
     let scope = map.scope();
     let number = offer.key.number.to_string();
     if scope.len() <= 1 {
-        return stack_tr!("merge_tooltip_one", number = number, base = map.stack.base);
+        return ts!("merge_tooltip_one", number = number, base = map.stack.base);
     }
-    stack_tr!(
+    ts!(
         "merge_tooltip",
         first = scope[0],
         number = number,
@@ -262,15 +243,15 @@ pub(super) fn merge_tooltip(offer: &StackOffer) -> String {
 }
 
 pub(super) fn merge_count_label(offer: &StackOffer) -> String {
-    stack_tr!("merge_count", count = offer.map().scope().len().max(1))
+    ts!("merge_count", count = offer.map().scope().len().max(1))
 }
 
 pub(super) fn rebase_menu_label() -> String {
-    tr("rebase_menu")
+    ts!("rebase_menu")
 }
 
 pub(super) fn rebase_tooltip(offer: &StackOffer) -> String {
-    stack_tr!(
+    ts!(
         "rebase_tooltip",
         stack = offer.map().stack.number,
         base = offer.base()
@@ -278,11 +259,11 @@ pub(super) fn rebase_tooltip(offer: &StackOffer) -> String {
 }
 
 pub(super) fn merge_primary_label() -> String {
-    tr("merge")
+    ts!("merge")
 }
 
 pub(super) fn merge_primary_accessible(number: u64) -> String {
-    stack_tr!("merge_label", number = number)
+    ts!("merge_label", number = number)
 }
 
 pub(super) fn operation_chip(
@@ -380,12 +361,12 @@ pub(super) fn operation_chip(
         Button::new(ss!("pr-stack-operation-trigger-{}", operation.stack))
             .text()
             .rounded(material::radius_chip(cx))
-            .aria_label(format!("{label}, {}", stack_tr!("operation_id", id = id)))
+            .aria_label(format!("{label}, {}", ts!("operation_id", id = id)))
             .tooltip(tooltip.clone())
             .child(chip()),
     );
     let popover = if compact {
-        popover.bottom_sheet(tr("popover_title"))
+        popover.bottom_sheet(ts!("popover_title"))
     } else {
         popover
     };
@@ -398,7 +379,7 @@ pub(super) fn operation_chip(
                     .when(!compact, |content| content.w(px(340.)))
                     .p_3()
                     .gap_2()
-                    .text_token(&cx.theme().tokens.typography.xs),
+                    .text_xs_tok(cx),
                 div().child(tooltip.clone()),
                 v_flex()
                     .gap_0p5()
@@ -415,12 +396,12 @@ pub(super) fn operation_chip(
                         .grow_clip()
                         .font_family(mono.clone())
                         .text_color(muted)
-                        .child(fade_text(stack_tr!("operation_id", id = id))),
+                        .child(fade_text(ts!("operation_id", id = id))),
                     Button::new("pr-stack-copy-id")
                         .ghost_xs()
                         .compact()
                         .icon(IconName::Copy)
-                        .tooltip(tr("copy_id"))
+                        .tooltip(ts!("copy_id"))
                         .on_click({
                             let id = id.clone();
                             move |_, _, cx| {
@@ -443,23 +424,23 @@ pub(super) fn chip_words(
         StackOperationKind::Merging {
             layers, adopted, ..
         } => {
-            let mut tooltip = stack_tr!("chip_merging_tooltip", list = list(layers), ago = ago);
+            let mut tooltip = ts!("chip_merging_tooltip", list = list(layers), ago = ago);
             if *adopted {
                 tooltip.push(' ');
-                tooltip.push_str(&tr("chip_adopted_tooltip"));
+                tooltip.push_str(&ts!("chip_adopted_tooltip"));
             }
             (
                 IconName::Hourglass,
                 cx.theme().warning,
-                tr("chip_merging"),
+                ts!("chip_merging"),
                 tooltip,
             )
         }
         StackOperationKind::MergeUnconfirmed { .. } => (
             IconName::CircleQuestionMark,
             cx.theme().warning,
-            tr("chip_unconfirmed"),
-            tr("chip_unconfirmed_tooltip"),
+            ts!("chip_unconfirmed"),
+            ts!("chip_unconfirmed_tooltip"),
         ),
         StackOperationKind::Rebasing { layers } => {
             let done = layers
@@ -471,7 +452,7 @@ pub(super) fn chip_words(
                     )
                 })
                 .count();
-            let label = stack_tr!("chip_rebasing", done = done, count = layers.len());
+            let label = ts!("chip_rebasing", done = done, count = layers.len());
             (IconName::RefreshCw, cx.theme().info, label.clone(), label)
         }
         StackOperationKind::RebaseEnded { layers } => {
@@ -482,12 +463,12 @@ pub(super) fn chip_words(
                 Some(failed) => (
                     IconName::CircleX,
                     cx.theme().danger,
-                    stack_tr!("result_rebase_stopped", number = failed.number),
+                    ts!("result_rebase_stopped", number = failed.number),
                 ),
                 None => (
                     IconName::CircleCheck,
                     cx.theme().success,
-                    stack_tr!("result_rebased", stack = operation.stack),
+                    ts!("result_rebased", stack = operation.stack),
                 ),
             };
             (icon, color, label.clone(), label)
@@ -508,7 +489,7 @@ pub(super) fn map_selector(
     let count = map.rows.len();
     let stack_number = map.stack.number;
     let muted = cx.theme().muted_foreground;
-    let mut accessible = stack_tr!(
+    let mut accessible = ts!(
         "trigger_label",
         stack = stack_number,
         index = index,
@@ -532,7 +513,7 @@ pub(super) fn map_selector(
             StackOperationKind::RebaseEnded { .. } => None,
         });
     if let Some((_, _, suffix)) = status {
-        accessible.push_str(&tr(suffix));
+        accessible.push_str(&crate::translate(format!("pull_requests.stack.{suffix}")));
     }
     let trigger = Button::new("pr-layer-select")
         .ghost_outline_compact()
@@ -606,7 +587,7 @@ fn map_content(
             .items_center()
             .text_secondary(compact, cx),
         Icon::new(IconName::Layers),
-        fade_flex(stack_tr!(
+        fade_flex(ts!(
             "head",
             stack = map.stack.number,
             count = map.rows.len(),
@@ -616,8 +597,8 @@ fn map_content(
             .ghost_xs()
             .compact()
             .icon(IconName::CircleQuestionMark)
-            .aria_label(tr("about"))
-            .tooltip(tr("about"))
+            .aria_label(ts!("about"))
+            .tooltip(ts!("about"))
             .on_click(move |_, _, cx| {
                 crate::device::DevicePreferences::set_stack_note_collapsed(!collapsed, cx)
             })
@@ -629,11 +610,11 @@ fn map_content(
             .gap_1()
             .items_start()
             .text_secondary(compact, cx),
-        tr("note"),
+        ts!("note"),
         Button::new("pr-stack-docs")
             .ghost_xs()
             .icon(IconName::ExternalLink)
-            .label(tr("docs_link"))
+            .label(ts!("docs_link"))
             .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL))
     ));
     let operation = crate::motion::shown("pr-map-operation", offer.operation.clone(), window, cx)
@@ -666,7 +647,7 @@ fn map_content(
         let (trailing, role_label): (AnyElement, String) = match row.role {
             StackLayerRole::Selected => (
                 Icon::new(IconName::Check).into_any_element(),
-                tr("role_label_selected"),
+                ts!("role_label_selected"),
             ),
             StackLayerRole::Above => (
                 div()
@@ -676,22 +657,19 @@ fn map_content(
                         row.draft == Some(true),
                     )))
                     .into_any_element(),
-                tr("role_label_above"),
+                ts!("role_label_above"),
             ),
             StackLayerRole::InScope => (
                 div()
                     .text_color(muted)
-                    .child(fade_text(stack_tr!(
-                        "role_in_scope",
-                        number = selected_number
-                    )))
+                    .child(fade_text(ts!("role_in_scope", number = selected_number)))
                     .into_any_element(),
-                stack_tr!("role_label_in_scope", number = selected_number),
+                ts!("role_label_in_scope", number = selected_number),
             ),
             StackLayerRole::Blocks(kind) => {
                 let (color, label) = match kind {
-                    StackBlocker::Draft => (theme.warning, tr("blocks_draft")),
-                    StackBlocker::Closed => (theme.danger, tr("blocks_closed")),
+                    StackBlocker::Draft => (theme.warning, ts!("blocks_draft")),
+                    StackBlocker::Closed => (theme.danger, ts!("blocks_closed")),
                 };
                 (
                     kids!(
@@ -700,15 +678,15 @@ fn map_content(
                         fade_text(label)
                     )
                     .into_any_element(),
-                    stack_tr!("role_label_blocks", number = selected_number),
+                    ts!("role_label_blocks", number = selected_number),
                 )
             }
             StackLayerRole::BelowMerged => (
                 div()
                     .text_color(muted)
-                    .child(fade_text(tr("role_merged")))
+                    .child(fade_text(ts!("role_merged")))
                     .into_any_element(),
-                tr("role_label_merged"),
+                ts!("role_label_merged"),
             ),
         };
         let condition = match row.condition {
@@ -719,7 +697,7 @@ fn map_content(
         let name = title
             .clone()
             .unwrap_or_else(|| row.layer.head_branch.clone());
-        let mut label = stack_tr!(
+        let mut label = ts!(
             "row_label",
             number = number,
             title = name,
@@ -790,7 +768,7 @@ fn map_content(
     let summary = kids!(
         v_flex().px_2().py_1().gap_0p5(),
         crate::typography::body(summary(&map), compact, cx),
-        crate::typography::secondary(tr("summary_source"), compact, cx,)
+        crate::typography::secondary(ts!("summary_source"), compact, cx,)
     );
     let read_only = target.is_none();
     let action_button = |id: &'static str,
@@ -921,12 +899,12 @@ pub(super) fn caption(
         ),
         kids!(
             h_flex().flex_wrap().gap_1().items_center(),
-            tr("note_short"),
+            ts!("note_short"),
             Button::new(ss!("pr-stack-docs-{}", stack.id))
                 .ghost_xs()
                 .compact()
                 .icon(IconName::ExternalLink)
-                .label(tr("about"))
+                .label(ts!("about"))
                 .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL))
         )
     )
@@ -979,42 +957,41 @@ pub(super) fn answer_toast(
     };
     let not = |title: String, body: String| Notification::error(body).title(title);
     let note = match result {
-        PullRequestActionResult::Applied if answer.late => Notification::success(stack_tr!(
+        PullRequestActionResult::Applied if answer.late => Notification::success(ts!(
             "result_finished_late_body",
             list = list(answer.layers),
             base = answer.base
         ))
-        .title(tr("result_finished_late")),
-        PullRequestActionResult::Applied => Notification::success(stack_tr!(
+        .title(ts!("result_finished_late")),
+        PullRequestActionResult::Applied => Notification::success(ts!(
             "result_merged_body",
             list = list(answer.layers),
             base = answer.base
         ))
         .title(if count == 1 {
-            stack_tr!("result_merged_one", number = number)
+            ts!("result_merged_one", number = number)
         } else {
-            stack_tr!("result_merged", count = count, number = number)
+            ts!("result_merged", count = count, number = number)
         }),
-        PullRequestActionResult::Queued { .. } => Notification::info(tr("result_queued_body"))
-            .title(stack_tr!("result_queued", number = number)),
-        PullRequestActionResult::Pending { adopted: false, .. } => Notification::info(stack_tr!(
-            "result_submitted_body",
-            list = list(answer.layers)
-        ))
-        .title(tr("result_submitted")),
+        PullRequestActionResult::Queued { .. } => Notification::info(ts!("result_queued_body"))
+            .title(ts!("result_queued", number = number)),
+        PullRequestActionResult::Pending { adopted: false, .. } => {
+            Notification::info(ts!("result_submitted_body", list = list(answer.layers)))
+                .title(ts!("result_submitted"))
+        }
         PullRequestActionResult::Pending { adopted: true, .. } => {
-            Notification::info(tr("result_adopted_body")).title(tr("result_adopted"))
+            Notification::info(ts!("result_adopted_body")).title(ts!("result_adopted"))
         }
         PullRequestActionResult::MergeUnconfirmed { .. } => {
-            open(Notification::warning(tr("result_deadline_body")).title(tr("result_deadline")))
+            open(Notification::warning(ts!("result_deadline_body")).title(ts!("result_deadline")))
         }
         PullRequestActionResult::RebaseStarted => return None,
-        PullRequestActionResult::Rebased { pushed, current } => Notification::success(stack_tr!(
+        PullRequestActionResult::Rebased { pushed, current } => Notification::success(ts!(
             "result_rebased_body",
             pushed = pushed.len(),
             current = current.len()
         ))
-        .title(stack_tr!("result_rebased", stack = answer.stack.2)),
+        .title(ts!("result_rebased", stack = answer.stack.2)),
         PullRequestActionResult::RebaseStopped {
             pushed,
             failed,
@@ -1024,20 +1001,20 @@ pub(super) fn answer_toast(
             let stayed = if pushed.is_empty() {
                 String::new()
             } else {
-                stack_tr!("result_pushed_stay", list = list(pushed))
+                ts!("result_pushed_stay", list = list(pushed))
             };
             let failed_number = failed.to_string();
             match reason {
                 StackRebaseFailure::PushUnconfirmed => open(
-                    Notification::warning(stack_tr!(
+                    Notification::warning(ts!(
                         "result_push_uncertain_body",
                         pushed = stayed,
                         branch = branch_of(answer, *failed)
                     ))
-                    .title(stack_tr!("result_push_uncertain", number = failed_number)),
+                    .title(ts!("result_push_uncertain", number = failed_number)),
                 ),
                 StackRebaseFailure::Stopped => Notification::info(
-                    stack_tr!(
+                    ts!(
                         "result_rebase_user_stopped_body",
                         pushed = stayed,
                         number = failed_number
@@ -1045,25 +1022,25 @@ pub(super) fn answer_toast(
                     .trim()
                     .to_owned(),
                 )
-                .title(stack_tr!("result_rebase_stopped", number = failed_number)),
+                .title(ts!("result_rebase_stopped", number = failed_number)),
                 _ => {
                     let body = match reason {
-                        StackRebaseFailure::Conflict => stack_tr!(
+                        StackRebaseFailure::Conflict => ts!(
                             "result_rebase_conflict_body",
                             pushed = stayed,
                             number = failed_number,
                             untouched = if untouched.is_empty() {
                                 String::new()
                             } else {
-                                stack_tr!("result_untouched", list = list(untouched))
+                                ts!("result_untouched", list = list(untouched))
                             }
                         ),
-                        StackRebaseFailure::LeaseRefused => stack_tr!(
+                        StackRebaseFailure::LeaseRefused => ts!(
                             "result_rebase_lease_body",
                             branch = branch_of(answer, *failed),
                             pushed = stayed
                         ),
-                        StackRebaseFailure::Git { step, message } => stack_tr!(
+                        StackRebaseFailure::Git { step, message } => ts!(
                             "result_rebase_git_body",
                             step = git_step(*step),
                             message = message,
@@ -1075,7 +1052,7 @@ pub(super) fn answer_toast(
                     };
                     open(
                         Notification::error(body.trim().to_owned())
-                            .title(stack_tr!("result_rebase_stopped", number = failed_number)),
+                            .title(ts!("result_rebase_stopped", number = failed_number)),
                     )
                 }
             }
@@ -1084,11 +1061,11 @@ pub(super) fn answer_toast(
             if answer.rebase && *rejection != PullRequestRejection::OperationRunning =>
         {
             not(
-                stack_tr!(
+                ts!(
                     "result_not_rebased",
                     reason = rejection_reason(rejection, host_name)
                 ),
-                tr("nothing_changed"),
+                ts!("nothing_changed"),
             )
         }
         PullRequestActionResult::Rejected(rejection) => {
@@ -1099,66 +1076,70 @@ pub(super) fn answer_toast(
                     expected,
                     actual,
                 } => titled(
-                    stack_tr!("result_layer_changed", number = number),
-                    stack_tr!(
+                    ts!("result_layer_changed", number = number),
+                    ts!(
                         "result_layer_changed_body",
                         expected = short(expected),
                         actual = short(actual)
                     ),
                 ),
-                PullRequestRejection::StackChanged => {
-                    titled(tr("result_stack_changed"), tr("result_stack_changed_body"))
-                }
+                PullRequestRejection::StackChanged => titled(
+                    ts!("result_stack_changed"),
+                    ts!("result_stack_changed_body"),
+                ),
                 PullRequestRejection::LayerNotOpen { number, state } => titled(
-                    stack_tr!(
+                    ts!(
                         "result_not_open",
                         number = number,
                         state = state_lower(*state, false)
                     ),
-                    tr("result_not_open_body"),
+                    ts!("result_not_open_body"),
                 ),
                 PullRequestRejection::LayerDraft { number } => titled(
-                    stack_tr!(
+                    ts!(
                         "result_not_open",
                         number = number,
                         state = state_lower(PullRequestState::Open, true)
                     ),
-                    tr("result_not_open_body"),
+                    ts!("result_not_open_body"),
                 ),
                 PullRequestRejection::OperationRunning => {
-                    Notification::info(tr("waiting_state")).title(tr("result_running"))
+                    Notification::info(ts!("waiting_state")).title(ts!("result_running"))
                 }
                 PullRequestRejection::MergeRunning => {
-                    open(not(tr("result_409_no_id"), tr("result_409_no_id_body")))
+                    open(not(ts!("result_409_no_id"), ts!("result_409_no_id_body")))
                 }
                 PullRequestRejection::NoPushAccess { numbers } => not(
-                    stack_tr!(
+                    ts!(
                         "result_not_rebased",
-                        reason = stack_tr!("result_no_push", list = list(numbers))
+                        reason = ts!("result_no_push", list = list(numbers))
                     ),
-                    tr("nothing_changed"),
+                    ts!("nothing_changed"),
                 ),
                 PullRequestRejection::NoGitIdentity => not(
-                    stack_tr!("result_not_rebased", reason = tr("result_no_identity")),
-                    tr("nothing_changed"),
+                    ts!("result_not_rebased", reason = ts!("result_no_identity")),
+                    ts!("nothing_changed"),
                 ),
                 PullRequestRejection::NotLinked => {
-                    titled(tr("result_refused"), tr("result_not_linked"))
+                    titled(ts!("result_refused"), ts!("result_not_linked"))
                 }
                 PullRequestRejection::Refused { messages } if !answer.rebase => {
                     let body = if messages.is_empty() {
-                        tr("result_refused_body")
+                        ts!("result_refused_body")
                     } else {
                         messages.join(" ")
                     };
-                    not(tr("result_refused"), body)
+                    not(ts!("result_refused"), body)
                 }
-                rejection => titled(tr("result_refused"), rejection_reason(rejection, host_name)),
+                rejection => titled(
+                    ts!("result_refused"),
+                    rejection_reason(rejection, host_name),
+                ),
             }
         }
         PullRequestActionResult::Uncertain => open(
             Notification::warning(super::compose::uncertain_body(host_name))
-                .title(stack_tr!("result_uncertain", number = number)),
+                .title(ts!("result_uncertain", number = number)),
         ),
         _ => return None,
     };
@@ -1196,13 +1177,13 @@ fn branches(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> Vec<(u64, 
 }
 
 fn git_step(step: StackRebaseGitStep) -> String {
-    tr(match step {
-        StackRebaseGitStep::Preparing => "git_preparing",
-        StackRebaseGitStep::Fetching => "git_fetching",
-        StackRebaseGitStep::ForkPoint => "git_fork_point",
-        StackRebaseGitStep::CheckingOut => "git_checking_out",
-        StackRebaseGitStep::Rebasing => "git_rebasing",
-        StackRebaseGitStep::Pushing => "git_pushing",
+    tr_s!(match step {
+        StackRebaseGitStep::Preparing => "pull_requests.stack.git_preparing",
+        StackRebaseGitStep::Fetching => "pull_requests.stack.git_fetching",
+        StackRebaseGitStep::ForkPoint => "pull_requests.stack.git_fork_point",
+        StackRebaseGitStep::CheckingOut => "pull_requests.stack.git_checking_out",
+        StackRebaseGitStep::Rebasing => "pull_requests.stack.git_rebasing",
+        StackRebaseGitStep::Pushing => "pull_requests.stack.git_pushing",
     })
 }
 
@@ -1261,18 +1242,18 @@ fn notice_text(result: &PullRequestActionResult, machine: &str) -> Option<String
     };
     Some(match rejection {
         PullRequestRejection::LayerChanged { number, actual, .. } => {
-            stack_tr!("changed_head", number = number, new = short(actual))
+            ts!("changed_head", number = number, new = short(actual))
         }
-        PullRequestRejection::StackChanged => tr("changed_layers"),
+        PullRequestRejection::StackChanged => ts!("changed_layers"),
         PullRequestRejection::LayerNotOpen { number, .. }
         | PullRequestRejection::LayerDraft { number } => {
-            stack_tr!("changed_state", number = number)
+            ts!("changed_state", number = number)
         }
         PullRequestRejection::NoPushAccess { numbers } => {
-            stack_tr!("rebase_blocked_access", layers = list(numbers))
+            ts!("rebase_blocked_access", layers = list(numbers))
         }
         PullRequestRejection::NoGitIdentity => {
-            stack_tr!("rebase_blocked_identity", machine = machine)
+            ts!("rebase_blocked_identity", machine = machine)
         }
         _ => return None,
     })
@@ -1283,7 +1264,7 @@ fn machine_label(store: &WorkspaceStore) -> String {
         .remote_host_name()
         .map(str::to_owned)
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| tr("this_machine"))
+        .unwrap_or_else(|| ts!("this_machine"))
 }
 
 fn fact(label: String, value: impl IntoElement, cx: &App) -> AnyElement {
@@ -1338,11 +1319,11 @@ fn changed_warning_banner(
     let theme = cx.theme();
     Some(shown.fold(kids!(
             warning_wash(cx),
-            line(IconName::TriangleAlert, theme.warning, tr("changed")),
+            line(IconName::TriangleAlert, theme.warning, ts!("changed")),
             div().child(shown.value.clone()),
             Button::new(ids.1)
                 .outline_xs()
-                .label(tr("review_again"))
+                .label(ts!("review_again"))
                 .on_click(on_again)
         )))
 }
@@ -1359,16 +1340,14 @@ fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
 type MergeNote = (IconName, Hsla, String);
 
 fn notes(cx: &App) -> gpui::Div {
-    v_flex()
-        .gap_1()
-        .text_token(&cx.theme().tokens.typography.xs)
+    v_flex().gap_1().text_xs_tok(cx)
 }
 
 fn warning_wash(cx: &App) -> gpui::Div {
     material::notice(cx.theme().warning, cx)
         .flex_col()
         .items_start()
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
 }
 
 fn layer_row(
@@ -1430,198 +1409,325 @@ fn scope_box(rows: Vec<AnyElement>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-struct MergeStackDialog {
+enum StackKind {
+    Merge {
+        method: Option<PullRequestMergeMethod>,
+        project: Option<(String, String)>,
+        project_default: Option<PullRequestMergeMethod>,
+        make_default: bool,
+    },
+    Rebase {
+        started: bool,
+        last: Option<StackOperationKind>,
+    },
+}
+
+struct StackDialog {
     target: Target,
     state: Option<Result<PullRequestStackActionState, String>>,
-    method: Option<PullRequestMergeMethod>,
-    project: Option<(String, String)>,
-    project_default: Option<PullRequestMergeMethod>,
-    make_default: bool,
     sending: bool,
     notice: Option<String>,
     _observe: gpui::Subscription,
+    kind: StackKind,
 }
 
-impl MergeStackDialog {
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.state = None;
-        self.notice = None;
-        self.target.clone().read_state(
-            PullRequestRead::StackState { rebase: false },
-            PullRequestReadResponse::stack_state,
-            cx,
-            |this, result, _| {
-                if let Ok(state) = &result {
-                    this.method = super::lifecycle::merge_method(
-                        &state.merge_methods,
-                        this.target.offer.method,
-                        this.project_default,
-                    );
-                }
-                this.state = Some(result);
-            },
-        );
-    }
-
-    fn scope(
+impl StackDialog {
+    fn layers_of(
         state: &PullRequestStackActionState,
-        number: u64,
+        target: Option<u64>,
     ) -> Vec<&tcode_protocol::PullRequestStackLayerState> {
-        let Some(target) = state.layers.iter().position(|layer| layer.number == number) else {
-            return Vec::new();
+        let end = match target {
+            Some(number) => match state.layers.iter().position(|l| l.number == number) {
+                Some(idx) => idx + 1,
+                None => return Vec::new(),
+            },
+            None => state.layers.len(),
         };
-        state.layers[..=target]
+        state.layers[..end]
             .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
+            .filter(|l| l.state != PullRequestState::Merged)
             .collect()
     }
 
-    fn blockers(&self, state: &PullRequestStackActionState) -> Vec<String> {
-        let number = self.target.offer.key.number;
-        let scope = Self::scope(state, number);
+    fn blockers(&self, state: &PullRequestStackActionState, machine: &str) -> Vec<String> {
         let mut blockers = Vec::new();
-        if scope.is_empty() {
-            blockers.push(tr("changed_layers"));
-        }
-        for layer in &scope {
-            if layer.state != PullRequestState::Open || layer.draft {
-                blockers.push(stack_tr!(
-                    "note_blocked",
-                    number = layer.number,
-                    state = state_lower(layer.state, layer.draft)
-                ));
-            } else if layer.head.is_none() {
-                blockers.push(stack_tr!("no_head", number = layer.number));
+        let target = match &self.kind {
+            StackKind::Merge { .. } => Some(self.target.offer.key.number),
+            StackKind::Rebase { .. } => None,
+        };
+        let layers = Self::layers_of(state, target);
+        match &self.kind {
+            StackKind::Merge { .. } => {
+                if layers.is_empty() {
+                    blockers.push(ts!("changed_layers"));
+                }
+                for l in &layers {
+                    if l.state != PullRequestState::Open || l.draft {
+                        blockers.push(ts!(
+                            "note_blocked",
+                            number = l.number,
+                            state = state_lower(l.state, l.draft)
+                        ));
+                    } else if l.head.is_none() {
+                        blockers.push(ts!("no_head", number = l.number));
+                    }
+                }
+                if state.merge_methods.is_empty() {
+                    blockers.push(ts!("no_methods"));
+                }
+                if !state.can_merge {
+                    blockers.push(ts!("no_merge_right"));
+                }
             }
-        }
-        if state.merge_methods.is_empty() {
-            blockers.push(tr("no_methods"));
-        }
-        if !state.can_merge {
-            blockers.push(tr("no_merge_right"));
+            StackKind::Rebase { .. } => {
+                if layers.is_empty() {
+                    blockers.push(ts!("rebase_nothing"));
+                }
+                let denied: Vec<_> = layers
+                    .iter()
+                    .filter(|l| l.push == Some(PullRequestStackPushAccess::Denied))
+                    .map(|l| l.number)
+                    .collect();
+                if !denied.is_empty() {
+                    blockers.push(ts!("rebase_blocked_access", layers = list(&denied)));
+                }
+                for l in &layers {
+                    if l.state == PullRequestState::Closed {
+                        blockers.push(ts!("rebase_blocked_closed", number = l.number));
+                    } else if l.head.is_none() {
+                        blockers.push(ts!("no_head", number = l.number));
+                    }
+                }
+                if state.git_identity == Some(false) {
+                    blockers.push(ts!("rebase_blocked_identity", machine = machine));
+                }
+            }
         }
         blockers
     }
 
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.state = None;
+        self.notice = None;
+        let rebase = matches!(self.kind, StackKind::Rebase { .. });
+        self.target.clone().read_state(
+            PullRequestRead::StackState { rebase },
+            PullRequestReadResponse::stack_state,
+            cx,
+            |d, result, _| {
+                if let (
+                    Ok(state),
+                    StackKind::Merge {
+                        method,
+                        project_default,
+                        ..
+                    },
+                ) = (&result, &mut d.kind)
+                {
+                    *method = super::lifecycle::merge_method(
+                        &state.merge_methods,
+                        d.target.offer.method,
+                        *project_default,
+                    );
+                }
+                d.state = Some(result);
+            },
+        );
+    }
+
     fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(Ok(state)), Some(method)) = (&self.state, self.method) else {
+        let Some(Ok(state)) = &self.state else {
             return;
         };
-        if self.sending || !self.blockers(state).is_empty() || self.notice.is_some() {
+        let machine = machine_label(self.target.store.read(cx));
+        if self.sending || !self.blockers(state, &machine).is_empty() || self.notice.is_some() {
             return;
         }
-        let number = self.target.offer.key.number;
-        let scope = Self::scope(state, number);
-        let heads: Vec<_> = scope
+        let target_num =
+            matches!(self.kind, StackKind::Merge { .. }).then_some(self.target.offer.key.number);
+        let heads: Vec<_> = Self::layers_of(state, target_num)
             .iter()
-            .filter_map(|layer| {
+            .filter_map(|l| {
                 Some(PullRequestStackHead {
-                    number: layer.number,
-                    head: layer.head.clone()?,
+                    number: l.number,
+                    head: l.head.clone()?,
                 })
             })
             .collect();
-        let layers: Vec<_> = scope.iter().map(|layer| layer.number).collect();
-        super::lifecycle::maybe_patch_default_method(
-            &self.target.store,
-            self.make_default,
-            self.project.as_ref(),
-            method,
-            cx,
-        );
+        let layers: Vec<_> = heads.iter().map(|h| h.number).collect();
+        let (stack, base) = (state.stack, state.base.clone());
+        let rebase = matches!(self.kind, StackKind::Rebase { .. });
+        let action = match &self.kind {
+            StackKind::Merge {
+                method: Some(method),
+                project,
+                make_default,
+                ..
+            } => {
+                super::lifecycle::maybe_patch_default_method(
+                    &self.target.store,
+                    *make_default,
+                    project.as_ref(),
+                    *method,
+                    cx,
+                );
+                tcode_protocol::PullRequestAction::MergeStack {
+                    stack,
+                    heads,
+                    method: *method,
+                }
+            }
+            StackKind::Merge { method: None, .. } => return,
+            StackKind::Rebase { .. } => {
+                tcode_protocol::PullRequestAction::RebaseStack { stack, heads }
+            }
+        };
         self.sending = true;
         cx.notify();
-        let stack = state.stack;
-        let base = state.base.clone();
-        let task = self.target.command(
-            tcode_protocol::PullRequestAction::MergeStack {
-                stack,
-                heads,
-                method,
-            },
-            cx,
-        );
         let target = self.target.clone();
-        cx.spawn_in_then(window, task, move |this, result, window, cx| {
-            this.sending = false;
-            if let Some(notice) =
-                finish_stack_answer(&target, (stack, &layers, &base, false), &result, window, cx)
-            {
-                this.notice = Some(notice);
-            }
+        let task = target.command(action, cx);
+        cx.spawn_in_then(window, task, move |d, result, window, cx| {
+            d.sending = false;
+            d.notice = if rebase && result == PullRequestActionResult::RebaseStarted {
+                if let StackKind::Rebase { started, .. } = &mut d.kind {
+                    *started = true;
+                }
+                None
+            } else {
+                finish_stack_answer(
+                    &target,
+                    (stack, &layers, &base, rebase),
+                    &result,
+                    window,
+                    cx,
+                )
+            };
             (target.done)(&result, window, cx);
             cx.notify();
         });
     }
 }
 
-impl Render for MergeStackDialog {
+impl Render for StackDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let phase = super::lifecycle::read_phase(&self.state);
-        let read =
-            crate::motion::appear(ss!("pr-stack-merge-phase-{phase}"), true, window, cx).progress;
+        if let StackKind::Rebase {
+            started: true,
+            last,
+        } = &mut self.kind
+        {
+            let shown =
+                crate::motion::appear("pr-stack-rebase-view-true", true, window, cx).progress;
+            return crate::motion::glide_keyed(
+                "pr-stack-rebase-height",
+                3,
+                div()
+                    .opacity(shown)
+                    .child(progress_view(&self.target, last, window, cx)),
+                window,
+                cx,
+            );
+        }
         let target = &self.target;
         let key = &target.offer.key;
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
-        let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
-        let stored = target
-            .offer
-            .stack
-            .as_ref()
-            .map(|offer| offer.map().stack.clone());
+        let phase = super::lifecycle::read_phase(self.state.as_ref());
+        let state = self.state.as_ref().and_then(|s| s.as_ref().ok());
+        let stored = target.offer.stack.as_ref().map(|o| o.map().stack.clone());
         let base = state
-            .map(|state| state.base.clone())
-            .or_else(|| stored.as_ref().map(|stack| stack.base.clone()))
+            .map(|s| s.base.clone())
+            .or_else(|| stored.as_ref().map(|s| s.base.clone()))
             .unwrap_or_default();
         let stack_number = state
-            .map(|state| state.stack)
-            .or_else(|| stored.as_ref().map(|stack| stack.number))
+            .map(|s| s.stack)
+            .or_else(|| stored.as_ref().map(|s| s.number))
             .unwrap_or_default();
-        let facts = kids!(
-            v_flex().gap_1p5(),
-            super::lifecycle::repo_fact_row(&key.repository, None, cx),
-            fact(
-                tr("fact_stack"),
-                stack_tr!("fact_stack_value", stack = stack_number, base = base),
-                cx,
-            )
-        );
-        let method_section = super::lifecycle::merge_method_section(
-            "pr-stack-merge-default",
-            state.map(|state| state.merge_methods.as_slice()),
-            self.method,
-            self.project_default,
-            self.project.as_ref(),
-            self.make_default,
-            self.sending,
-            None,
-            |method| div().opacity(read).child(method).into_any_element(),
-            |dialog: &mut Self, method| dialog.method = Some(method),
-            |dialog: &mut Self, checked| dialog.make_default = checked,
-            window,
-            cx,
-        );
-        let outer = kids!(v_flex().gap_3(), facts, method_section);
+        let machine = machine_label(target.store.read(cx));
+        let rebase = matches!(self.kind, StackKind::Rebase { .. });
+        let prefix = if rebase {
+            "pr-stack-rebase-"
+        } else {
+            "pr-stack-merge-"
+        };
+        let read = crate::motion::appear(ss!("{prefix}phase-{phase}"), true, window, cx).progress;
+        let mut outer = v_flex().gap_3();
+        outer = match &self.kind {
+            StackKind::Merge {
+                method,
+                project_default,
+                project,
+                make_default,
+            } => kids!(
+                outer,
+                kids!(
+                    v_flex().gap_1p5(),
+                    super::lifecycle::repo_fact_row(&key.repository, None, cx),
+                    fact(
+                        ts!("fact_stack"),
+                        ts!("fact_stack_value", stack = stack_number, base = base),
+                        cx,
+                    )
+                ),
+                super::lifecycle::merge_method_section(
+                    "pr-stack-merge-default",
+                    state.map(|s| s.merge_methods.as_slice()),
+                    *method,
+                    *project_default,
+                    project.as_ref(),
+                    *make_default,
+                    self.sending,
+                    None,
+                    |m| div().opacity(read).child(m).into_any_element(),
+                    |d: &mut Self, m| if let StackKind::Merge { method, .. } = &mut d.kind {
+                        *method = Some(m);
+                    },
+                    |d: &mut Self, checked| {
+                        if let StackKind::Merge { make_default, .. } = &mut d.kind {
+                            *make_default = checked;
+                        }
+                    },
+                    window,
+                    cx,
+                )
+            ),
+            StackKind::Rebase { .. } => outer.child(kids!(
+                v_flex().gap_1p5(),
+                super::lifecycle::repo_fact_row(&key.repository, None, cx),
+                fact(ts!("fact_onto"), div().mono(cx).child(base), cx),
+                fact(
+                    ts!("fact_runs_on"),
+                    ts!("runs_on_value", machine = machine),
+                    cx
+                )
+            )),
+        };
         let mut body = v_flex().gap_3().opacity(read);
         let mut ready = false;
+        let mut count = 0;
         match &self.state {
             None => {
-                if let Some(offer) = &target.offer.stack {
+                if rebase {
+                    count = target
+                        .offer
+                        .stack
+                        .as_ref()
+                        .map_or(0, |o| o.map().unmerged().len());
+                    body = body.child(h_flex().justify_center().child(Spinner::new()));
+                } else if let Some(offer) = &target.offer.stack {
                     let map = offer.map();
                     let rows: Vec<_> = map.rows[..=map.selected]
                         .iter()
-                        .filter(|row| row.layer.state != PullRequestState::Merged)
+                        .filter(|r| r.layer.state != PullRequestState::Merged)
                         .enumerate()
                         .map(|(index, row)| {
                             kids!(
                                 material::group_row(cx),
                                 step_number(index, cx),
-                                crate::typography::code(format!("#{}", row.layer.number), cx,),
+                                crate::typography::code(format!("#{}", row.layer.number), cx),
                                 div().grow_clip().text_body(false, cx).child(fade_text(
                                     row.link
-                                        .and_then(|link| link.snapshot.as_ref())
-                                        .map(|snapshot| snapshot.title.clone())
+                                        .and_then(|l| l.snapshot.as_ref())
+                                        .map(|s| s.title.clone())
                                         .unwrap_or_else(|| row.layer.head_branch.clone()),
                                 )),
                                 Spinner::new()
@@ -1633,8 +1739,12 @@ impl Render for MergeStackDialog {
                 }
             }
             Some(Err(reason)) => {
-                body = body.child(super::lifecycle::load_failed_block(
-                    "pr-stack-merge-retry",
+                body = body.child(load_failed_block(
+                    if rebase {
+                        "pr-stack-rebase-retry"
+                    } else {
+                        "pr-stack-merge-retry"
+                    },
                     key.number,
                     reason,
                     false,
@@ -1643,227 +1753,317 @@ impl Render for MergeStackDialog {
                 ));
             }
             Some(Ok(state)) => {
-                let scope = Self::scope(state, key.number);
-                let numbers: Vec<_> = scope.iter().map(|layer| layer.number).collect();
-                let selected_index = state
-                    .layers
-                    .iter()
-                    .position(|layer| layer.number == key.number)
-                    .unwrap_or_default();
-                let merged_below: Vec<_> = state.layers[..selected_index.min(state.layers.len())]
-                    .iter()
-                    .filter(|layer| layer.state == PullRequestState::Merged)
-                    .map(|layer| layer.number)
-                    .collect();
-                let rows: Vec<_> = scope
-                    .iter()
-                    .enumerate()
-                    .map(|(index, layer)| {
-                        let tag = if layer.state != PullRequestState::Open || layer.draft {
-                            let color = if layer.draft {
-                                theme.warning
+                let target_num = (!rebase).then_some(key.number);
+                let scope = Self::layers_of(state, target_num);
+                count = scope.len();
+                let blockers = self.blockers(state, &machine);
+                let tag_badge = |icon: IconName, color: Hsla, text: String| {
+                    kids!(
+                        h_flex().gap_1().text_color(color),
+                        Icon::new(icon),
+                        fade_text(text)
+                    )
+                    .into_any_element()
+                };
+                if let StackKind::Merge { method, .. } = &self.kind {
+                    let selected_index = state
+                        .layers
+                        .iter()
+                        .position(|l| l.number == key.number)
+                        .unwrap_or_default();
+                    let merged_below: Vec<_> = state.layers
+                        [..selected_index.min(state.layers.len())]
+                        .iter()
+                        .filter(|l| l.state == PullRequestState::Merged)
+                        .map(|l| l.number)
+                        .collect();
+                    let rows: Vec<_> = scope
+                        .iter()
+                        .enumerate()
+                        .map(|(index, layer)| {
+                            let tag = if layer.state != PullRequestState::Open || layer.draft {
+                                tag_badge(
+                                    IconName::Lock,
+                                    if layer.draft {
+                                        theme.warning
+                                    } else {
+                                        theme.danger
+                                    },
+                                    t_if!(layer.draft, "blocks_draft", "blocks_closed")
+                                        .into_owned(),
+                                )
                             } else {
-                                theme.danger
+                                div()
+                                    .text_color(muted)
+                                    .child(fade_text(ts!("tag_ready")))
+                                    .into_any_element()
                             };
-                            kids!(
-                                h_flex().gap_1().text_color(color),
-                                Icon::new(IconName::Lock),
-                                fade_text(tr(if layer.draft {
-                                    "blocks_draft"
-                                } else {
-                                    "blocks_closed"
-                                }))
-                            )
-                            .into_any_element()
-                        } else {
-                            div()
-                                .text_color(muted)
-                                .child(fade_text(tr("tag_ready")))
-                                .into_any_element()
-                        };
-                        layer_row(Some(index), layer, tag, false, false, cx)
-                    })
-                    .collect();
-                body = body.child(kids!(
-                    v_flex().gap_1(),
-                    crate::typography::caption(
-                        fade_text(stack_tr!("scope_label", count = scope.len())),
-                        cx,
-                    ),
-                    ..merged_below.iter().map(|number| {
-                        crate::typography::secondary(
-                            stack_tr!("already_merged", number = number),
-                            false,
-                            cx,
-                        )
-                    }),
-                    scope_box(rows, cx)
-                ));
-                let above: Vec<_> = state.layers[(selected_index + 1).min(state.layers.len())..]
-                    .iter()
-                    .filter(|layer| layer.state == PullRequestState::Open)
-                    .collect();
-                if !above.is_empty() {
+                            layer_row(Some(index), layer, tag, false, false, cx)
+                        })
+                        .collect();
                     body = body.child(kids!(
                         v_flex().gap_1(),
                         crate::typography::caption(
-                            fade_text(stack_tr!("above_label", count = above.len())),
-                            cx,
+                            fade_text(ts!("scope_label", count = count)),
+                            cx
                         ),
-                        ..above.iter().map(|layer| {
-                            layer_row(
-                                None,
-                                layer,
-                                div()
-                                    .child(fade_text(stack_tr!("above_tag", base = state.base)))
-                                    .into_any_element(),
-                                false,
-                                true,
-                                cx,
-                            )
-                        })
+                        ..merged_below.iter().map(|n| crate::typography::secondary(
+                            ts!("already_merged", number = n),
+                            false,
+                            cx
+                        )),
+                        scope_box(rows, cx)
                     ));
-                }
-                let mut notes: Vec<(SharedString, MergeNote)> = vec![(
-                    "merge".into(),
-                    (
-                        IconName::GitMerge,
-                        theme.info,
-                        stack_tr!("note_merge", count = scope.len(), base = state.base),
-                    ),
-                )];
-                if state.merge_queue {
-                    notes.push((
-                        "queue".into(),
-                        (IconName::ListOrdered, theme.info, tr("note_queue")),
-                    ));
-                }
-                let blockers = self.blockers(state);
-                for blocker in &blockers {
-                    notes.push((
-                        ss!("blocker-{blocker}"),
-                        (IconName::Lock, theme.danger, blocker.clone()),
-                    ));
-                }
-                let links = target.store.read(cx).pull_requests(&target.session);
-                let snapshot = |number: u64| {
-                    links
+                    let above: Vec<_> = state.layers
+                        [(selected_index + 1).min(state.layers.len())..]
                         .iter()
-                        .find(|link| {
-                            link.visible()
-                                && link.key.host == key.host
-                                && link.key.repository == key.repository
-                                && link.key.number == number
-                        })
-                        .and_then(|link| link.snapshot.clone())
-                };
-                let failing: Vec<_> = numbers
-                    .iter()
-                    .filter(|number| {
-                        snapshot(**number).is_some_and(|snapshot| {
-                            snapshot.checks_state == Some(core_pr::ChecksState::Failing)
-                        })
-                    })
-                    .collect();
-                for number in failing {
-                    notes.push((
-                        ss!("checks-{number}"),
+                        .filter(|l| l.state == PullRequestState::Open)
+                        .collect();
+                    if !above.is_empty() {
+                        body = body.child(kids!(
+                            v_flex().gap_1(),
+                            crate::typography::caption(
+                                fade_text(ts!("above_label", count = above.len())),
+                                cx
+                            ),
+                            ..above.iter().map(|layer| {
+                                layer_row(
+                                    None,
+                                    layer,
+                                    div()
+                                        .child(fade_text(ts!("above_tag", base = state.base)))
+                                        .into_any_element(),
+                                    false,
+                                    true,
+                                    cx,
+                                )
+                            })
+                        ));
+                    }
+                    let mut notes: Vec<(SharedString, MergeNote)> = vec![(
+                        "merge".into(),
                         (
-                            IconName::CircleX,
-                            theme.danger,
-                            stack_tr!("note_checks", number = number),
+                            IconName::GitMerge,
+                            theme.info,
+                            ts!("note_merge", count = count, base = state.base),
                         ),
-                    ));
-                }
-                for number in &numbers {
-                    if snapshot(*number).is_some_and(|snapshot| {
-                        snapshot.review_decision == Some(core_pr::ReviewDecision::ChangesRequested)
-                    }) {
+                    )];
+                    if state.merge_queue {
                         notes.push((
-                            ss!("changes-{number}"),
+                            "queue".into(),
+                            (IconName::ListOrdered, theme.info, ts!("note_queue")),
+                        ));
+                    }
+                    for b in &blockers {
+                        notes.push((
+                            ss!("blocker-{b}"),
+                            (IconName::Lock, theme.danger, b.clone()),
+                        ));
+                    }
+                    let links = target.store.read(cx).pull_requests(&target.session);
+                    for l in &scope {
+                        if let Some(snap) = links
+                            .iter()
+                            .find(|x| {
+                                x.visible()
+                                    && x.key.host == key.host
+                                    && x.key.repository == key.repository
+                                    && x.key.number == l.number
+                            })
+                            .and_then(|x| x.snapshot.as_ref())
+                        {
+                            if snap.checks_state == Some(core_pr::ChecksState::Failing) {
+                                notes.push((
+                                    ss!("checks-{}", l.number),
+                                    (
+                                        IconName::CircleX,
+                                        theme.danger,
+                                        ts!("note_checks", number = l.number),
+                                    ),
+                                ));
+                            }
+                            if snap.review_decision
+                                == Some(core_pr::ReviewDecision::ChangesRequested)
+                            {
+                                notes.push((
+                                    ss!("changes-{}", l.number),
+                                    (
+                                        IconName::MessageSquareWarning,
+                                        theme.danger,
+                                        ts!("note_changes", number = l.number),
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    if let Some(PullRequestStackOperation {
+                        started_at,
+                        kind: StackOperationKind::MergeUnconfirmed { .. },
+                        ..
+                    }) = target
+                        .offer
+                        .stack
+                        .as_ref()
+                        .and_then(|o| o.operation.as_ref())
+                    {
+                        notes.push((
+                            "unconfirmed".into(),
                             (
-                                IconName::MessageSquareWarning,
-                                theme.danger,
-                                stack_tr!("note_changes", number = number),
+                                IconName::CircleQuestionMark,
+                                theme.warning,
+                                ts!(
+                                    "previous_unconfirmed",
+                                    ago = super::detail::ago(
+                                        *started_at,
+                                        target.store.read(cx).host_now_secs(cx)
+                                    )
+                                ),
                             ),
                         ));
                     }
-                }
-                if let Some(PullRequestStackOperation {
-                    started_at,
-                    kind: StackOperationKind::MergeUnconfirmed { .. },
-                    ..
-                }) = target
-                    .offer
-                    .stack
-                    .as_ref()
-                    .and_then(|offer| offer.operation.as_ref())
-                {
-                    notes.push((
-                        "unconfirmed".into(),
-                        (
-                            IconName::CircleQuestionMark,
-                            theme.warning,
-                            stack_tr!(
-                                "previous_unconfirmed",
-                                ago = super::detail::ago(
-                                    *started_at,
-                                    self.target.store.read(cx).host_now_secs(cx),
-                                )
-                            ),
+                    let notes = crate::motion::keyed(
+                        "pr-stack-merge-notes",
+                        notes,
+                        window,
+                        cx,
+                        |_, (icon, color, text), _, _| {
+                            div()
+                                .pt_1()
+                                .child(line(icon.clone(), *color, text.clone()))
+                                .into_any_element()
+                        },
+                    );
+                    body = body.child(notes.render(self::notes(cx).gap_0().mt(gpui::rems(-0.25))));
+                    ready = blockers.is_empty() && self.notice.is_none() && method.is_some();
+                } else {
+                    let rows: Vec<_> = scope
+                        .iter()
+                        .enumerate()
+                        .map(|(index, layer)| {
+                            let tag = match layer.push {
+                                Some(PullRequestStackPushAccess::Write) => {
+                                    tag_badge(IconName::Check, muted, ts!("access_write"))
+                                }
+                                Some(PullRequestStackPushAccess::MaintainerCanModify) => {
+                                    tag_badge(IconName::Check, muted, ts!("access_maintainer"))
+                                }
+                                _ => tag_badge(IconName::Lock, theme.danger, ts!("access_denied")),
+                            };
+                            layer_row(Some(index), layer, tag, true, false, cx)
+                        })
+                        .collect();
+                    let merged: Vec<_> = state
+                        .layers
+                        .iter()
+                        .filter(|l| l.state == PullRequestState::Merged)
+                        .map(|l| l.number)
+                        .collect();
+                    body = kids!(
+                        body,
+                        kids!(
+                            v_flex().gap_1(),
+                            crate::typography::caption(fade_text(ts!("rebase_layers_label", count = count)), cx),
+                            ..merged.iter().map(|n| crate::typography::secondary(ts!("merged_skipped", number = n), false, cx)),
+                            scope_box(rows, cx)
                         ),
-                    ));
+                        kids!(
+                            notes(cx),
+                            line(IconName::RefreshCw, muted, ts!("rebase_step_own")),
+                            line(IconName::Upload, muted, ts!("rebase_step_lease")),
+                            line(IconName::CircleDashed, muted, ts!("rebase_step_checks")),
+                            line(IconName::GitBranch, muted, ts!("rebase_step_local"))
+                        ),
+                        crate::typography::secondary(ts!("rebase_no_promise", machine = machine), false, cx),
+                        if !blockers.is_empty() => notes(cx).children(blockers.iter().map(|b| line(IconName::Lock, theme.danger, b.clone())))
+                    );
+                    ready = blockers.is_empty() && self.notice.is_none();
                 }
-                let notes = crate::motion::keyed(
-                    "pr-stack-merge-notes",
-                    notes,
-                    window,
-                    cx,
-                    |_, (icon, color, text), _, _| {
-                        div()
-                            .pt_1()
-                            .child(line(icon.clone(), *color, text.clone()))
-                            .into_any_element()
-                    },
-                );
-                body = body.child(notes.render(self::notes(cx).gap_0().mt(gpui::rems(-0.25))));
-                let changed = self.notice.clone();
                 if let Some(banner) = changed_warning_banner(
-                    ("pr-stack-merge-changed", "pr-stack-review-again"),
-                    changed.clone(),
+                    if rebase {
+                        ("pr-stack-rebase-changed", "pr-stack-rebase-review-again")
+                    } else {
+                        ("pr-stack-merge-changed", "pr-stack-review-again")
+                    },
+                    self.notice.clone(),
                     cx.listener(|this, _, _, cx| this.load(cx)),
                     window,
                     cx,
                 ) {
                     body = body.child(banner);
                 }
-                ready = blockers.is_empty() && changed.is_none() && self.method.is_some();
             }
         }
-        let count = state
-            .map(|state| Self::scope(state, key.number).len())
-            .unwrap_or_default();
-        let confirm_label = if self.sending {
-            tr("submitting")
-        } else if count <= 1 {
-            stack_tr!("merge_confirm_one", number = key.number)
-        } else {
-            stack_tr!("merge_confirm", count = count)
+        let label = match (&self.kind, self.sending) {
+            (StackKind::Merge { .. }, true) => ts!("submitting"),
+            (StackKind::Merge { .. }, false) if count <= 1 => {
+                ts!("merge_confirm_one", number = key.number)
+            }
+            (StackKind::Merge { .. }, false) => ts!("merge_confirm", count = count),
+            (StackKind::Rebase { .. }, true) => ts!("starting"),
+            (StackKind::Rebase { .. }, false) if count == 1 => ts!("rebase_confirm_one"),
+            (StackKind::Rebase { .. }, false) => ts!("rebase_confirm", count = count),
         };
         let content = kids!(
             outer,
             body,
-            super::lifecycle::dialog_footer(
-                "pr-stack-merge-cancel",
+            dialog_footer(
+                if rebase {
+                    "pr-stack-rebase-cancel"
+                } else {
+                    "pr-stack-merge-cancel"
+                },
                 self.sending,
-                Button::new("pr-stack-merge-confirm")
-                    .disabled(!ready || self.sending)
-                    .label(confirm_label)
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+                Button::new(if rebase {
+                    "pr-stack-rebase-confirm"
+                } else {
+                    "pr-stack-merge-confirm"
+                })
+                .when(rebase, |b| b.icon(IconName::RefreshCw))
+                .disabled(!ready || self.sending)
+                .label(label)
+                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
             )
         );
-        crate::motion::glide_keyed("pr-stack-merge-height", phase, content, window, cx)
+        if rebase {
+            let shown =
+                crate::motion::appear("pr-stack-rebase-view-false", true, window, cx).progress;
+            crate::motion::glide_keyed(
+                "pr-stack-rebase-height",
+                phase,
+                div().opacity(shown).child(content),
+                window,
+                cx,
+            )
+        } else {
+            crate::motion::glide_keyed("pr-stack-merge-height", phase, content, window, cx)
+        }
     }
+}
+
+fn open_stack_dialog(
+    target: Target,
+    kind: StackKind,
+    load: bool,
+    title: impl Fn(&StackDialog) -> String + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let store = target.store.clone();
+    let dialog = cx.new(|cx| {
+        let mut d = StackDialog {
+            target,
+            state: None,
+            sending: false,
+            notice: None,
+            _observe: cx.observe(&store, |_, _, cx| cx.notify()),
+            kind,
+        };
+        if load {
+            d.load(cx);
+        }
+        d
+    });
+    super::lifecycle::open_locked_dialog(dialog, |d| d.sending, title, window, cx);
 }
 
 pub(super) fn open_merge_dialog(target: Target, window: &mut Window, cx: &mut App) {
@@ -1872,332 +2072,27 @@ pub(super) fn open_merge_dialog(target: Target, window: &mut Window, cx: &mut Ap
         .offer
         .stack
         .as_ref()
-        .map(|offer| offer.map().scope().len())
+        .map(|o| o.map().scope().len())
         .unwrap_or(1);
     let number = target.offer.key.number.to_string();
     let title = if scope <= 1 {
-        stack_tr!("merge_title_one", number = number)
+        ts!("merge_title_one", number = number)
     } else {
-        stack_tr!("merge_title", number = number)
+        ts!("merge_title", number = number)
     };
-    let store = target.store.clone();
-    let dialog = cx.new(|cx| {
-        let mut dialog = MergeStackDialog {
-            target,
-            state: None,
+    open_stack_dialog(
+        target,
+        StackKind::Merge {
             method: None,
             project,
             project_default,
             make_default: false,
-            sending: false,
-            notice: None,
-            _observe: cx.observe(&store, |_, _, cx| cx.notify()),
-        };
-        dialog.load(cx);
-        dialog
-    });
-    super::lifecycle::open_locked_dialog(
-        dialog,
-        |dialog| dialog.sending,
+        },
+        true,
         move |_| title.clone(),
         window,
         cx,
     );
-}
-
-struct RebaseStackDialog {
-    target: Target,
-    state: Option<Result<PullRequestStackActionState, String>>,
-    sending: bool,
-    started: bool,
-    notice: Option<String>,
-    last: Option<StackOperationKind>,
-    _observe: gpui::Subscription,
-}
-
-impl RebaseStackDialog {
-    fn load(&mut self, cx: &mut Context<Self>) {
-        self.state = None;
-        self.notice = None;
-        self.target.clone().read_state(
-            PullRequestRead::StackState { rebase: true },
-            PullRequestReadResponse::stack_state,
-            cx,
-            |this, result, _| {
-                this.state = Some(result);
-            },
-        );
-    }
-
-    fn unmerged(
-        state: &PullRequestStackActionState,
-    ) -> Vec<&tcode_protocol::PullRequestStackLayerState> {
-        state
-            .layers
-            .iter()
-            .filter(|layer| layer.state != PullRequestState::Merged)
-            .collect()
-    }
-
-    fn blockers(&self, state: &PullRequestStackActionState, machine: &str) -> Vec<String> {
-        let layers = Self::unmerged(state);
-        let mut blockers = Vec::new();
-        if layers.is_empty() {
-            blockers.push(tr("rebase_nothing"));
-        }
-        let denied: Vec<_> = layers
-            .iter()
-            .filter(|layer| layer.push == Some(PullRequestStackPushAccess::Denied))
-            .map(|layer| layer.number)
-            .collect();
-        if !denied.is_empty() {
-            blockers.push(stack_tr!("rebase_blocked_access", layers = list(&denied)));
-        }
-        for layer in &layers {
-            if layer.state == PullRequestState::Closed {
-                blockers.push(stack_tr!("rebase_blocked_closed", number = layer.number));
-            } else if layer.head.is_none() {
-                blockers.push(stack_tr!("no_head", number = layer.number));
-            }
-        }
-        if state.git_identity == Some(false) {
-            blockers.push(stack_tr!("rebase_blocked_identity", machine = machine));
-        }
-        blockers
-    }
-
-    fn confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Ok(state)) = &self.state else { return };
-        let machine = machine_label(self.target.store.read(cx));
-        if self.sending || !self.blockers(state, &machine).is_empty() || self.notice.is_some() {
-            return;
-        }
-        let heads: Vec<_> = Self::unmerged(state)
-            .iter()
-            .filter_map(|layer| {
-                Some(PullRequestStackHead {
-                    number: layer.number,
-                    head: layer.head.clone()?,
-                })
-            })
-            .collect();
-        let layers: Vec<_> = heads.iter().map(|head| head.number).collect();
-        let stack = state.stack;
-        let base = state.base.clone();
-        self.sending = true;
-        cx.notify();
-        let task = self.target.command(
-            tcode_protocol::PullRequestAction::RebaseStack { stack, heads },
-            cx,
-        );
-        let target = self.target.clone();
-        cx.spawn_in_then(window, task, move |this, result, window, cx| {
-            this.sending = false;
-            if result == PullRequestActionResult::RebaseStarted {
-                this.started = true;
-            } else if let Some(notice) =
-                finish_stack_answer(&target, (stack, &layers, &base, true), &result, window, cx)
-            {
-                this.notice = Some(notice);
-            }
-            (target.done)(&result, window, cx);
-            cx.notify();
-        });
-    }
-
-    fn confirm_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let phase = super::lifecycle::read_phase(&self.state);
-        let read =
-            crate::motion::appear(ss!("pr-stack-rebase-phase-{phase}"), true, window, cx).progress;
-        let target = &self.target;
-        let theme = cx.theme().clone();
-        let muted = theme.muted_foreground;
-        let machine = machine_label(target.store.read(cx));
-        let base = target
-            .offer
-            .stack
-            .as_ref()
-            .map(StackOffer::base)
-            .unwrap_or_default();
-        let outer = v_flex().gap_3().child(kids!(
-            v_flex().gap_1p5(),
-            super::lifecycle::repo_fact_row(&target.offer.key.repository, None, cx,),
-            fact(
-                tr("fact_onto"),
-                div().font_family(theme.mono_font_family.clone()).child(
-                    self.state
-                        .as_ref()
-                        .and_then(|state| state.as_ref().ok())
-                        .map(|state| state.base.clone())
-                        .unwrap_or(base),
-                ),
-                cx,
-            ),
-            fact(
-                tr("fact_runs_on"),
-                stack_tr!("runs_on_value", machine = machine),
-                cx,
-            )
-        ));
-        let mut body = v_flex().gap_3().opacity(read);
-        let mut ready = false;
-        let mut count = 0;
-        match &self.state {
-            None => body = body.child(h_flex().justify_center().child(Spinner::new())),
-            Some(Err(reason)) => {
-                body = body.child(super::lifecycle::load_failed_block(
-                    "pr-stack-rebase-retry",
-                    target.offer.key.number,
-                    reason,
-                    false,
-                    cx.listener(|this, _, _, cx| this.load(cx)),
-                    cx,
-                ));
-            }
-            Some(Ok(state)) => {
-                let layers = Self::unmerged(state);
-                count = layers.len();
-                let rows: Vec<_> = layers
-                    .iter()
-                    .enumerate()
-                    .map(|(index, layer)| {
-                        let tag = match layer.push {
-                            Some(PullRequestStackPushAccess::Write) => kids!(
-                                h_flex().gap_1().text_color(muted),
-                                Icon::new(IconName::Check),
-                                fade_text(tr("access_write"))
-                            ),
-                            Some(PullRequestStackPushAccess::MaintainerCanModify) => kids!(
-                                h_flex().gap_1().text_color(muted),
-                                Icon::new(IconName::Check),
-                                fade_text(tr("access_maintainer"))
-                            ),
-                            _ => kids!(
-                                h_flex().gap_1().text_color(theme.danger),
-                                Icon::new(IconName::Lock),
-                                fade_text(tr("access_denied"))
-                            ),
-                        };
-                        layer_row(Some(index), layer, tag.into_any_element(), true, false, cx)
-                    })
-                    .collect();
-                let merged: Vec<_> = state
-                    .layers
-                    .iter()
-                    .filter(|layer| layer.state == PullRequestState::Merged)
-                    .map(|layer| layer.number)
-                    .collect();
-                body = body.child(kids!(
-                    v_flex().gap_1(),
-                    crate::typography::caption(
-                        fade_text(stack_tr!("rebase_layers_label", count = count)),
-                        cx,
-                    ),
-                    ..merged.iter().map(|number| {
-                        crate::typography::secondary(
-                            stack_tr!("merged_skipped", number = number),
-                            false,
-                            cx,
-                        )
-                    }),
-                    scope_box(rows, cx)
-                ));
-                body = kids!(
-                    body,
-                    kids!(
-                        notes(cx),
-                        line(IconName::RefreshCw, muted, tr("rebase_step_own")),
-                        line(IconName::Upload, muted, tr("rebase_step_lease")),
-                        line(IconName::CircleDashed, muted, tr("rebase_step_checks"),),
-                        line(IconName::GitBranch, muted, tr("rebase_step_local"))
-                    ),
-                    crate::typography::secondary(
-                        stack_tr!("rebase_no_promise", machine = machine),
-                        false,
-                        cx,
-                    )
-                );
-                let blockers = self.blockers(state, &machine);
-                if !blockers.is_empty() {
-                    body =
-                        body.child(
-                            notes(cx).children(blockers.iter().map(|blocker| {
-                                line(IconName::Lock, theme.danger, blocker.clone())
-                            })),
-                        );
-                }
-                let changed = self.notice.clone();
-                if let Some(banner) = changed_warning_banner(
-                    ("pr-stack-rebase-changed", "pr-stack-rebase-review-again"),
-                    changed.clone(),
-                    cx.listener(|this, _, _, cx| this.load(cx)),
-                    window,
-                    cx,
-                ) {
-                    body = body.child(banner);
-                }
-                ready = blockers.is_empty() && changed.is_none();
-            }
-        }
-        if self.state.is_none() {
-            count = target
-                .offer
-                .stack
-                .as_ref()
-                .map_or(0, |offer| offer.map().unmerged().len());
-        }
-        let label = if self.sending {
-            tr("starting")
-        } else if count == 1 {
-            tr("rebase_confirm_one")
-        } else {
-            stack_tr!("rebase_confirm", count = count)
-        };
-        kids!(
-            outer,
-            body,
-            super::lifecycle::dialog_footer(
-                "pr-stack-rebase-cancel",
-                self.sending,
-                Button::new("pr-stack-rebase-confirm")
-                    .icon(IconName::RefreshCw)
-                    .disabled(!ready || self.sending)
-                    .label(label)
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-            )
-        )
-        .into_any_element()
-    }
-}
-
-impl Render for RebaseStackDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let shown = crate::motion::appear(
-            ss!("pr-stack-rebase-view-{}", self.started),
-            true,
-            window,
-            cx,
-        )
-        .progress;
-        let view = if self.started {
-            progress_view(&self.target, &mut self.last, window, cx)
-        } else {
-            self.confirm_view(window, cx)
-        };
-        let shows = match (self.started, &self.state) {
-            (true, _) => 3,
-            (false, None) => 0,
-            (false, Some(Ok(_))) => 1,
-            (false, Some(Err(_))) => 2,
-        };
-        crate::motion::glide_keyed(
-            "pr-stack-rebase-height",
-            shows,
-            div().opacity(shown).child(view),
-            window,
-            cx,
-        )
-    }
 }
 
 fn step_parts(
@@ -2213,27 +2108,27 @@ fn step_parts(
             Icon::new(IconName::CircleDashed)
                 .text_color(muted)
                 .into_any_element(),
-            tr("step_waiting"),
+            ts!("step_waiting"),
         ),
         StackRebaseStep::Rebasing => (
             Spinner::new().into_any_element(),
             match below {
-                Some(below) => stack_tr!("step_rebasing", number = below),
-                None => stack_tr!("step_rebasing_base", base = base),
+                Some(below) => ts!("step_rebasing", number = below),
+                None => ts!("step_rebasing_base", base = base),
             },
         ),
-        StackRebaseStep::Pushing => (Spinner::new().into_any_element(), tr("step_pushing")),
+        StackRebaseStep::Pushing => (Spinner::new().into_any_element(), ts!("step_pushing")),
         StackRebaseStep::Pushed { from, to } => (
             Icon::new(IconName::CircleCheck)
                 .text_color(theme.success)
                 .into_any_element(),
-            stack_tr!("step_pushed", from = short(from), to = short(to)),
+            ts!("step_pushed", from = short(from), to = short(to)),
         ),
         StackRebaseStep::AlreadyCurrent => (
             Icon::new(IconName::Check)
                 .text_color(muted)
                 .into_any_element(),
-            tr("step_current"),
+            ts!("step_current"),
         ),
         StackRebaseStep::Failed { reason } => (
             Icon::new(match reason {
@@ -2248,12 +2143,12 @@ fn step_parts(
             })
             .into_any_element(),
             match reason {
-                StackRebaseFailure::Conflict => tr("step_conflict"),
-                StackRebaseFailure::LeaseRefused => tr("step_lease"),
-                StackRebaseFailure::PushUnconfirmed => tr("step_unknown"),
-                StackRebaseFailure::Stopped => tr("step_stopped"),
+                StackRebaseFailure::Conflict => ts!("step_conflict"),
+                StackRebaseFailure::LeaseRefused => ts!("step_lease"),
+                StackRebaseFailure::PushUnconfirmed => ts!("step_unknown"),
+                StackRebaseFailure::Stopped => ts!("step_stopped"),
                 StackRebaseFailure::Git { step, .. } => {
-                    stack_tr!("step_git", step = git_step(*step))
+                    ts!("step_git", step = git_step(*step))
                 }
             },
         ),
@@ -2261,7 +2156,7 @@ fn step_parts(
             Icon::new(IconName::Minus)
                 .text_color(muted)
                 .into_any_element(),
-            tr("step_not_started"),
+            ts!("step_not_started"),
         ),
     }
 }
@@ -2349,7 +2244,7 @@ fn progress_view(
     let mut body = v_flex().gap_2().child(scope_box(rows, cx));
     if let Some(started) = started_at {
         body = body.child(crate::typography::secondary(
-            stack_tr!(
+            ts!(
                 "progress_started",
                 ago = super::detail::ago(started, target.store.read(cx).host_now_secs(cx)),
                 machine = machine
@@ -2375,9 +2270,9 @@ fn progress_view(
         let mut rest = vec![failed];
         rest.extend(numbers(|step| matches!(step, StackRebaseStep::NotStarted)));
         let state = if pushed.is_empty() {
-            stack_tr!("recovery_none", rest = list(&rest))
+            ts!("recovery_none", rest = list(&rest))
         } else {
-            stack_tr!("recovery_state", pushed = list(&pushed), rest = list(&rest))
+            ts!("recovery_state", pushed = list(&pushed), rest = list(&rest))
         };
         let layer = last.iter().position(|layer| layer.number == failed);
         let branch = layer
@@ -2388,17 +2283,17 @@ fn progress_view(
             .map(|index| last[index].branch.clone())
             .unwrap_or_else(|| base.clone());
         let advice = match reason {
-            StackRebaseFailure::Conflict => stack_tr!(
+            StackRebaseFailure::Conflict => ts!(
                 "recovery_conflict",
                 number = failed,
                 branch = branch,
                 below = below
             ),
             StackRebaseFailure::LeaseRefused | StackRebaseFailure::PushUnconfirmed => {
-                stack_tr!("recovery_lease", branch = branch)
+                ts!("recovery_lease", branch = branch)
             }
-            StackRebaseFailure::Git { .. } => tr("recovery_git"),
-            StackRebaseFailure::Stopped => tr("recovery_stopped"),
+            StackRebaseFailure::Git { .. } => ts!("recovery_git"),
+            StackRebaseFailure::Stopped => ts!("recovery_stopped"),
         };
         let can_ask = !target
             .store
@@ -2406,10 +2301,8 @@ fn progress_view(
             .session_status_for(Some(&target.session), cx)
             .is_none_or(|status| status.conversation_read_only);
         let ask = matches!(reason, StackRebaseFailure::Conflict).then(|| {
-            let store = target.store.clone();
-            let window_state = target.window_state.clone();
-            let session = target.session.clone();
-            let text = stack_tr!(
+            let ask_target = target.clone();
+            let text = ts!(
                 "ask_rebase_conflict",
                 number = failed,
                 branch = branch,
@@ -2424,15 +2317,8 @@ fn progress_view(
                     "pull_requests.actions.thread_unavailable"
                 }))
                 .on_click(move |_, window, cx| {
-                    store.update(cx, |store, cx| {
-                        store.append_to_composer(session.clone(), text.clone(), cx)
-                    });
+                    ask_target.ask_with(text.clone(), cx);
                     window.close_dialog(cx);
-                    if window_state.read(cx).destination()
-                        == crate::window_state::Destination::PullRequest
-                    {
-                        window_state.update(cx, |state, cx| state.back(cx));
-                    }
                 })
         });
         let url = super::page_url(
@@ -2450,7 +2336,7 @@ fn progress_view(
                     Button::new("pr-stack-open-failed")
                         .ghost_xs()
                         .icon(IconName::ExternalLink)
-                        .label(stack_tr!("open_layer", number = failed))
+                        .label(ts!("open_layer", number = failed))
                         .on_click(move |_, _, cx| cx.open_url(&url))
                 })
             )
@@ -2463,7 +2349,7 @@ fn progress_view(
         let key = target.offer.key.clone();
         Button::new("pr-stack-progress-stop")
             .ghost_sm()
-            .label(tr("stop_rebase"))
+            .label(ts!("stop_rebase"))
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
                     store
@@ -2484,73 +2370,42 @@ fn progress_view(
         ..stop,
         Button::new("pr-stack-progress-close")
             .outline_sm()
-            .label(tr(if ended { "done" } else { "hide" }))
+            .label(t_if!(ended, "done", "hide"))
             .on_click(|_, window, cx| window.close_dialog(cx))
     ))
     .into_any_element()
 }
 
-pub(super) fn open_rebase_dialog(target: Target, window: &mut Window, cx: &mut App) {
+fn open_rebase_modal(target: Target, started: bool, window: &mut Window, cx: &mut App) {
     let stack = target
         .offer
         .stack
         .as_ref()
-        .map(|offer| offer.map().stack.number)
+        .map(|o| o.map().stack.number)
         .unwrap_or_default();
-    let store = target.store.clone();
-    let dialog = cx.new(|cx| {
-        let mut dialog = RebaseStackDialog {
-            target,
-            state: None,
-            sending: false,
-            started: false,
-            notice: None,
+    open_stack_dialog(
+        target,
+        StackKind::Rebase {
+            started,
             last: None,
-            _observe: cx.observe(&store, |_, _, cx| cx.notify()),
-        };
-        dialog.load(cx);
-        dialog
-    });
-    super::lifecycle::open_locked_dialog(
-        dialog,
-        |dialog| dialog.sending,
-        move |dialog| {
-            stack_tr!(
-                if dialog.started {
-                    "progress_title"
-                } else {
-                    "rebase_title"
-                },
-                stack = stack
-            )
+        },
+        !started,
+        move |d| {
+            if matches!(d.kind, StackKind::Rebase { started: true, .. }) {
+                ts!("progress_title", stack = stack)
+            } else {
+                ts!("rebase_title", stack = stack)
+            }
         },
         window,
         cx,
     );
 }
 
+pub(super) fn open_rebase_dialog(target: Target, window: &mut Window, cx: &mut App) {
+    open_rebase_modal(target, false, window, cx);
+}
+
 fn open_progress(target: Target, window: &mut Window, cx: &mut App) {
-    let stack = target
-        .offer
-        .stack
-        .as_ref()
-        .map(|offer| offer.map().stack.number)
-        .unwrap_or_default();
-    let store = target.store.clone();
-    let dialog = cx.new(|cx| RebaseStackDialog {
-        target,
-        state: None,
-        sending: false,
-        started: true,
-        notice: None,
-        last: None,
-        _observe: cx.observe(&store, |_, _, cx| cx.notify()),
-    });
-    super::lifecycle::open_locked_dialog(
-        dialog,
-        |_| false,
-        move |_| stack_tr!("progress_title", stack = stack),
-        window,
-        cx,
-    );
+    open_rebase_modal(target, true, window, cx);
 }

@@ -380,12 +380,8 @@ fn option_list(
             ))
             .into_any_element();
     }
-    let key = |option: &ModelOption| {
-        use std::hash::{Hash as _, Hasher as _};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        (option.provider, &option.id, &option.profile_id).hash(&mut hasher);
-        hasher.finish()
-    };
+    let key =
+        |option: &ModelOption| crate::hash_key(&(option.provider, &option.id, &option.profile_id));
     let keys: Rc<[u64]> = available.iter().map(key).collect();
     let row = {
         let (selected, picker, popover) = (selected.clone(), picker.clone(), popover.clone());
@@ -451,7 +447,7 @@ fn option_row(
         option.name.clone(),
         cx,
     )
-    .debug_selector(|| format!("settings-model-option-{index}"))
+    .dbg(format!("settings-model-option-{index}"))
     .aria_selected(is_selected)
     .flex_none()
     .w_full()

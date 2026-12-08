@@ -3,6 +3,8 @@ use crate::material::event_card::{self, CardTone};
 use gpui_base::StyledExt as _;
 use tcode_core::session::PendingUserInput;
 
+crate::tr_scope!("userinput.");
+
 impl Composer {
     pub(in super::super) fn pending_user_input(&self, cx: &App) -> Option<PendingUserInput> {
         self.composer_state(cx).pending_user_input.clone()
@@ -75,8 +77,8 @@ impl Composer {
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Info)
-                    .label(tr!("userinput.async_header"))
-                    .tooltip(tr!("userinput.answer"))
+                    .label(t!("async_header"))
+                    .tooltip(t!("answer"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.ui_dismissed_request_id = None;
                         this.ui_expanded = true;
@@ -120,9 +122,9 @@ impl Composer {
                 Icon::new(IconName::ChevronUp).rotate(gpui::radians(turn * std::f32::consts::PI))
             })
             .tooltip(if expanded {
-                tr!("userinput.collapse")
+                t!("collapse")
             } else {
-                tr!("userinput.answer")
+                t!("answer")
             })
             .on_click(cx.listener(|this, _, _, cx| {
                 cx.stop_propagation();
@@ -132,7 +134,7 @@ impl Composer {
         let title = if !question.header.trim().is_empty() {
             question.header.clone()
         } else {
-            tr_s!("userinput.async_header")
+            ts!("async_header")
         };
         let mut strip = kids!(crate::material::accessible_clickable(
             event_card::header(true, cx),
@@ -150,7 +152,7 @@ impl Composer {
                 .child(fade_text(title)), if question.optional => div()
                     .flex_none()
                     .text_secondary(self.compact, cx)
-                    .child(tr!("userinput.optional")), {
+                    .child(t!("optional")), {
             let preview = self.motion.transition(
                 self.motion_key(format_args!("ui-preview-{request_id}")),
                 if expanded { 0f32 } else { 1. },
@@ -178,7 +180,7 @@ impl Composer {
                     .touch(self.compact)
                     .icon(IconName::ChevronLeft)
                     .disabled(index == 0)
-                    .tooltip(tr!("userinput.previous"))
+                    .tooltip(t!("previous"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.ui_expanded = true;
@@ -187,8 +189,8 @@ impl Composer {
                 div()
                     .flex_none()
                     .text_secondary(self.compact, cx)
-                    .child(fade_text(tr!(
-                        "userinput.question_count",
+                    .child(fade_text(t!(
+                        "question_count",
                         index = index + 1,
                         total = total
                     ))),
@@ -199,7 +201,7 @@ impl Composer {
                     .touch(self.compact)
                     .icon(IconName::ChevronRight)
                     .disabled(index + 1 >= total)
-                    .tooltip(tr!("userinput.next_question"))
+                    .tooltip(t!("next_question"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.ui_expanded = true;
@@ -217,7 +219,7 @@ impl Composer {
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Close)
-                    .tooltip(tr!("userinput.dismiss"))
+                    .tooltip(t!("dismiss"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.ui_dismissed_request_id = Some(request_dismiss.clone());
@@ -268,9 +270,9 @@ impl Composer {
                             .chip()
                             .touch(self.compact)
                             .label(if shown.value {
-                                tr!("userinput.done")
+                                t!("done")
                             } else {
-                                tr!("userinput.next_question")
+                                t!("next_question")
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let text =
@@ -286,12 +288,7 @@ impl Composer {
         let custom_input = self.user_input_custom.clone();
         let custom_has_text = !custom_input.read(cx).value().trim().is_empty();
         let skips = question.optional && !custom_has_text;
-        let answer_key = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            custom_input.read(cx).value().hash(&mut hasher);
-            hasher.finish()
-        };
+        let answer_key = crate::hash_key(&custom_input.read(cx).value());
         let answer_focused = custom_input.read(cx).focus_handle(cx).is_focused(window);
         let answer_height = self.user_input_custom_height.clone();
         let send = Button::new("ui-custom-submit")
@@ -308,7 +305,7 @@ impl Composer {
             crate::motion::SizeGlide::new(
                 &self.user_input_custom_glide,
                 Textarea::new(&self.user_input_custom)
-                    .placeholder(tr!("userinput.custom_placeholder"))
+                    .placeholder(t!("custom_placeholder"))
                     .appearance(false),
             )
             .on_change(answer_key),
@@ -325,9 +322,9 @@ impl Composer {
         });
 
         let hint = if multi {
-            Some(tr!("userinput.multi_hint"))
+            Some(t!("multi_hint"))
         } else if !blocking {
-            Some(tr!("userinput.async_hint"))
+            Some(t!("async_hint"))
         } else {
             None
         };
@@ -433,7 +430,7 @@ impl Composer {
                     option,
                     cx,
                 )
-                .debug_selector(move || format!("ui-opt-{opt_index}"))
+                .dbg(format!("ui-opt-{opt_index}"))
                 .when(!view_only, |row| row.cursor_pointer())
                 .bg(cx.theme().list_active.opacity(chosen))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -649,9 +646,9 @@ impl Composer {
 
 pub(crate) fn question_send_tooltip(skips: bool) -> Cow<'static, str> {
     if skips {
-        tr!("userinput.skip")
+        t!("skip")
     } else {
-        tr!("userinput.submit_custom")
+        t!("submit_custom")
     }
 }
 

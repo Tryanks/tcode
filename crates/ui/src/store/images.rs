@@ -8,7 +8,6 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     future::Future,
-    hash::{Hash as _, Hasher as _},
     path::PathBuf,
     pin::Pin,
     rc::{Rc, Weak},
@@ -313,9 +312,7 @@ fn answer(source: &Source, window: &mut Window, cx: &mut App) -> Option<Answer> 
     }
     let answer = entry.answer.clone();
     let hold = entry.hold.clone();
-    let mut key = std::hash::DefaultHasher::new();
-    source.hash(&mut key);
-    let key = ElementId::NamedInteger("image-claim".into(), key.finish());
+    let key = ElementId::NamedInteger("image-claim".into(), crate::hash_key(source));
     window.with_global_id(key, |key, window| {
         window.with_element_state(key, |claim: Option<Claim>, _| {
             let claim = claim.filter(|claim| Rc::ptr_eq(&claim.0, &hold));

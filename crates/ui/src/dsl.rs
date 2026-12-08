@@ -6,6 +6,7 @@ use gpui::{
 use crate::{
     icon::{Icon, IconName},
     theme::ActiveTheme as _,
+    typography::TextRole as _,
 };
 
 pub(crate) trait DbgExt: InteractiveElement + Sized {
@@ -85,6 +86,14 @@ pub(crate) trait StyledUiExt: Styled + Sized {
 
     fn muted_fg(self, cx: &App) -> Self {
         self.text_color(cx.theme().muted_foreground)
+    }
+
+    fn mono(self, cx: &App) -> Self {
+        self.font_family(cx.theme().mono_font_family.clone())
+    }
+
+    fn text_xs_tok(self, cx: &App) -> Self {
+        self.text_token(&cx.theme().tokens.typography.xs)
     }
 }
 
@@ -188,11 +197,18 @@ macro_rules! update_win_cb {
 }
 pub(crate) use update_win_cb;
 
+pub(crate) fn hash_key<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
+    use std::hash::Hasher as _;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[allow(unused_imports)]
 pub(crate) mod ui_prelude {
     pub(crate) use crate::dsl::{
         DbgExt as _, ParentUiExt as _, StyledUiExt as _, empty, fade_body, fade_caption, fade_mono,
-        fade_secondary, kids, muted_icon, on_actions, update_cb, update_win_cb,
+        fade_secondary, hash_key, kids, muted_icon, on_actions, update_cb, update_win_cb,
     };
     pub(crate) use crate::icon::{Icon, IconName};
     pub(crate) use crate::overlay::OverlayExt as _;

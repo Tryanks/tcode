@@ -484,19 +484,13 @@ pub(in crate::chat) fn bounded_text(
         el.full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
-            .when(mono, |el| {
-                el.font_family(cx.theme().mono_font_family.clone())
-            })
+            .when(mono, |el| el.mono(cx))
             .whitespace_normal()
     };
     let selector = key.clone();
     let tagged = move |el: AnyElement| {
         let selector = selector.clone();
-        div()
-            .full_min()
-            .debug_selector(move || selector.clone())
-            .child(el)
-            .into_any_element()
+        div().full_min().dbg(selector).child(el).into_any_element()
     };
     if let Shown::Whole(text) = &*shown {
         return tagged(
@@ -509,14 +503,16 @@ pub(in crate::chat) fn bounded_text(
         let on_click = ctx.toggle(entry, key.clone());
         let selector = format!("{key}-more");
         h_flex()
-            .child(div().debug_selector(move || selector.clone()).child(
-                super::components::changed_files::quiet_control(
-                    ss!("{key}-more"),
-                    label.into(),
-                    on_click,
-                    ctx.app(),
-                ),
-            ))
+            .child(
+                div()
+                    .dbg(selector)
+                    .child(super::components::changed_files::quiet_control(
+                        ss!("{key}-more"),
+                        label.into(),
+                        on_click,
+                        ctx.app(),
+                    )),
+            )
             .into_any_element()
     };
     if let Shown::Open(shown) = &*shown {
@@ -724,14 +720,14 @@ fn elided_control(
                     };
                     let load = |on_load: Option<ClickHandler>, cx: &App| {
                         let selector = control_id.to_string();
-                        div().debug_selector(move || selector.clone()).child(
-                            super::components::changed_files::quiet_control(
+                        div()
+                            .dbg(selector)
+                            .child(super::components::changed_files::quiet_control(
                                 control_id.clone(),
                                 tr!("chat.load_full_output").into(),
                                 on_load.unwrap_or_else(|| Box::new(|_, _, _| {})),
                                 cx,
-                            ),
-                        )
+                            ))
                     };
                     let (text, offer) = match state {
                         Elision::Preview(size) => (
@@ -849,7 +845,7 @@ fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>
     let theme = cx.theme();
     div()
         .id(SharedString::from(key.clone()))
-        .debug_selector(move || key.clone())
+        .dbg(key)
         .full_min()
         .max_h(px(OPEN_MAX_HEIGHT))
         .overflow_y_scroll()

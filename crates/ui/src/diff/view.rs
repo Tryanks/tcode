@@ -1543,7 +1543,7 @@ impl DiffPanel {
                         .min_w_full()
                         .relative()
                         .font_family(cx.theme().font_family.clone())
-                        .text_token(&cx.theme().tokens.typography.xs),
+                        .text_xs_tok(cx),
                     div()
                         .absolute()
                         .left(px(0.))

@@ -650,13 +650,9 @@ pub(crate) fn shared_badge(project_id: &str, names: &[String], cx: &App) -> impl
     let selector = format!("project-shared-{project_id}");
     div()
         .id(SharedString::from(selector.clone()))
-        .debug_selector(move || selector.clone())
+        .dbg(selector)
         .flex_none()
-        .child(
-            Icon::empty()
-                .path("icons/users.svg")
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(Icon::empty().path("icons/users.svg").muted_fg(cx))
         .with_text_tooltip(tooltip)
 }
 
@@ -893,7 +889,7 @@ fn link_block(
             .gap_3(), crate::typography::secondary(description, compact, cx), if has_actions => actions);
         shown.fold(
             super::qr::beside_qr(id("qr-code"), reflow, text, &link, compact, window, cx)
-                .debug_selector(|| "space-link".into()),
+                .dbg("space-link"),
         )
     });
     kids!(v_flex().w_full(), ..reason, ..qr).into_any_element()
@@ -901,20 +897,13 @@ fn link_block(
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 fn summary(space: &SpaceInfo) -> String {
-    let counted = |one: &str, many: &str, count: usize| {
-        if count == 1 {
-            tr_s!(one)
-        } else {
-            tr_s!(many, count = count)
-        }
-    };
     let mut parts = vec![
-        counted(
+        crate::i18n::counted(
             "spaces.summary.project_one",
             "spaces.summary.projects",
             space.project_ids.len(),
         ),
-        counted(
+        crate::i18n::counted(
             "spaces.summary.member_one",
             "spaces.summary.members",
             space.members.len(),
@@ -948,6 +937,27 @@ mod section {
     use crate::scroll::ScrollableElement as _;
     use crate::settings_rows::{ToggleRow, row_frame, settings_group};
     use crate::widgets::checkbox::Checkbox;
+
+    fn toggle_item(list: &mut Vec<String>, id: &str, chosen: bool) {
+        if chosen {
+            list.retain(|item| item != id);
+        } else {
+            list.push(id.to_owned());
+        }
+    }
+
+    fn checked_menu<A: gpui::Action + Clone>(
+        btn: Button,
+        items: Vec<(String, bool, A)>,
+    ) -> crate::widgets::menu::DropdownMenuPopover<Button> {
+        use crate::widgets::menu::DropdownMenu as _;
+        btn.dropdown_menu(move |mut menu, _, _| {
+            for (label, checked, action) in &items {
+                menu = menu.menu_with_check(label.clone(), *checked, action.clone());
+            }
+            menu
+        })
+    }
     use crate::widgets::menu::DropdownMenu as _;
     use gpui::StatefulInteractiveElement as _;
 
@@ -1071,7 +1081,7 @@ mod section {
                     crate::typography::secondary(summary(space), compact, cx)
                 ),
                 ..status,
-                Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground)
+                Icon::new(IconName::ChevronRight).muted_fg(cx)
             )
             .into_any_element()
         }
@@ -1091,7 +1101,7 @@ mod section {
                     ],
                     cx,
                 )
-                .debug_selector(|| "spaces-section".into())
+                .dbg("spaces-section")
                 .into_any_element();
             };
             #[derive(Clone)]
@@ -1136,7 +1146,7 @@ mod section {
                     },
                 );
             kids!(
-                v_flex().w_full().debug_selector(|| "spaces-section".into()),
+                v_flex().w_full().dbg("spaces-section"),
                 group_caption(t!("section"), cx),
                 crate::material::group(cx).child(rows),
                 super::super::footnote_with_docs(t!("intro"), "shared-spaces", compact, cx,)
@@ -1300,11 +1310,7 @@ mod section {
                                             ModelGrant::Every => Vec::new(),
                                             ModelGrant::Only(models) => models.clone(),
                                         };
-                                        if chosen {
-                                            models.retain(|model| model != id);
-                                        } else {
-                                            models.push(id.clone());
-                                        }
+                                        toggle_item(&mut models, id, chosen);
                                         items.push((
                                             name.clone(),
                                             chosen,
@@ -1326,11 +1332,7 @@ mod section {
                                         .map(|(id, name)| {
                                             let chosen = grant.acp_agents.contains(id);
                                             let mut acp_agents = grant.acp_agents.clone();
-                                            if chosen {
-                                                acp_agents.retain(|agent| agent != id);
-                                            } else {
-                                                acp_agents.push(id.clone());
-                                            }
+                                            toggle_item(&mut acp_agents, id, chosen);
                                             (
                                                 name.clone(),
                                                 chosen,
@@ -1343,20 +1345,13 @@ mod section {
                                         .collect();
                                     (label, items)
                                 };
-                            Button::new(ss!("space-models-{space_id}-{}", choice.profile_id))
-                                .ghost_xs()
-                                .label(label)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    for (label, checked, action) in &items {
-                                        menu = menu.menu_with_check(
-                                            label.clone(),
-                                            *checked,
-                                            action.clone(),
-                                        );
-                                    }
-                                    menu
-                                })
-                                .into_any_element()
+                            checked_menu(
+                                Button::new(ss!("space-models-{space_id}-{}", choice.profile_id))
+                                    .ghost_xs()
+                                    .label(label),
+                                items,
+                            )
+                            .into_any_element()
                         });
                         let (on, off) = (set(on), set(off));
                         agent_rows.push(
@@ -1388,14 +1383,6 @@ mod section {
             let approval_key = |a: SpaceApproval, suffix: &str| {
                 let name = approvals.iter().find(|(v, _)| *v == a).unwrap().1;
                 format!("space_policy.approval.{name}{suffix}")
-            };
-            let checked_menu = |btn: Button, items: Vec<(String, bool, SetSpacePolicy)>| {
-                btn.dropdown_menu(move |mut menu, _, _| {
-                    for (label, checked, action) in &items {
-                        menu = menu.menu_with_check(label.clone(), *checked, action.clone());
-                    }
-                    menu
-                })
             };
             let items = approvals
                 .into_iter()
@@ -1633,35 +1620,28 @@ mod section {
                     }
                 },
             );
-            let options: Vec<(String, String, bool)> = projects
+            let options: Vec<(String, bool, ToggleShare)> = projects
                 .unwrap_or_default()
                 .iter()
                 .map(|project| {
                     (
-                        project.id.clone(),
                         project.name.clone(),
                         space.project_ids.contains(&project.id),
+                        ToggleShare {
+                            space_id: space_id.clone(),
+                            project_id: project.id.clone(),
+                        },
                     )
                 })
                 .collect();
-            let add = Button::new(ss!("space-add-project-{space_id}"))
-                .ghost_outline_compact()
-                .icon(IconName::Plus)
-                .label(t!("projects.add"))
-                .disabled(options.is_empty())
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (project_id, name, shared) in &options {
-                        menu = menu.menu_with_check(
-                            name.clone(),
-                            *shared,
-                            ToggleShare {
-                                space_id: space_id.clone(),
-                                project_id: project_id.clone(),
-                            },
-                        );
-                    }
-                    menu
-                });
+            let add = checked_menu(
+                Button::new(ss!("space-add-project-{space_id}"))
+                    .ghost_outline_compact()
+                    .icon(IconName::Plus)
+                    .label(t!("projects.add"))
+                    .disabled(options.is_empty()),
+                options,
+            );
             kids!(
                 crate::material::section(Some(t!("projects.title").into()), cx),
                 shared.render(v_flex().w_full().mb(gpui::rems(-0.5))),
@@ -1769,10 +1749,7 @@ mod section {
                             .child(path),
                         ..move_to,
                         Button::new(ss!("member-remove-{}", member.id))
-                            .debug_selector({
-                                let id = member.id.clone();
-                                move || format!("member-remove-{id}")
-                            })
+                            .dbg(format!("member-remove-{}", member.id))
                             .ghost_compact()
                             .danger()
                             .label(t!("members.remove"))
@@ -1836,7 +1813,7 @@ mod section {
                 v_flex()
                     .w_full()
                     .gap(crate::material::section_gap(cx))
-                    .debug_selector(|| "space-detail".into()),
+                    .dbg("space-detail"),
                 self.link_section(&space, refusing.as_deref(), compact, window, cx),
                 self.projects_section(&space, projects.as_deref(), &machine, compact, window, cx,),
                 self.members_section(&space, &others, compact, window, cx),
@@ -1987,9 +1964,7 @@ mod section {
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(kids!(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "spaces-remove-member".into()),
+                        v_flex().gap_3().dbg("spaces-remove-member"),
                         crate::typography::secondary(description.clone(), compact, cx,),
                         Checkbox::new("spaces-remove-regenerate")
                             .label(t!("members.regenerate"))
@@ -2006,8 +1981,7 @@ mod section {
                 .footer(DialogActions::cancel_primary(
                     "spaces-remove-cancel",
                     t!("cancel"),
-                    Button::new("spaces-remove-ok")
-                        .debug_selector(|| "spaces-remove-ok".into())
+                    Button::new_dbg("spaces-remove-ok")
                         .danger()
                         .label(t!("members.remove"))
                         .on_click(move |_, window, cx| {
@@ -2142,10 +2116,7 @@ mod machines {
             )
             .render(h_flex().flex_none().items_center());
             let line = kids!(
-                crate::material::group_row(cx).debug_selector({
-                    let id = id.clone();
-                    move || format!("machine-space-{id}")
-                }),
+                crate::material::group_row(cx).dbg(format!("machine-space-{id}")),
                 kids!(
                     v_flex()
                         .flex_1()
@@ -2188,7 +2159,7 @@ mod machines {
         }
         Some(
             crate::settings_rows::settings_group(t!("machines.section"), rows, cx)
-                .debug_selector(|| "hosts-spaces".into())
+                .dbg("hosts-spaces")
                 .into_any_element(),
         )
     }

@@ -173,12 +173,7 @@ impl CommitDialog {
 
 impl Render for CommitDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let message_key = {
-            use std::hash::{Hash as _, Hasher as _};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            self.message.read(cx).value().hash(&mut hasher);
-            hasher.finish()
-        };
+        let message_key = crate::hash_key(&self.message.read(cx).value());
         let muted = cx.theme().muted_foreground;
 
         let branch_label = self
@@ -193,10 +188,7 @@ impl Render for CommitDialog {
                 .text_secondary(false, cx),
             Icon::empty().path("icons/git-branch.svg"),
             fade_text(tr!("git.commit.branch")),
-            div()
-                .font_family(cx.theme().mono_font_family.clone())
-                .fg(cx)
-                .child(fade_text(branch_label))
+            div().mono(cx).fg(cx).child(fade_text(branch_label))
         );
 
         let mut body = v_flex().w_full().gap_3().child(branch_row);

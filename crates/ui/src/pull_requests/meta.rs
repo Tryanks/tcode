@@ -134,7 +134,7 @@ impl MetaChip {
                     .border_1()
                     .border_color(cx.theme().border)
                     .bg(cx.theme().secondary)
-                    .text_token(&cx.theme().tokens.typography.xs),
+                    .text_xs_tok(cx),
                 dot(*color),
                 fade_text(name.clone())
             )
@@ -218,13 +218,12 @@ impl PullRequestView {
     }
 
     fn close_picker(&mut self, cx: &mut Context<Self>) {
-        if let Some(writes) = self.writes_mut()
-            && writes.picker.as_ref().is_none_or(|picker| !picker.applying)
-        {
-            writes.picker = None;
-            writes.sheet = None;
-        }
-        cx.notify();
+        self.edit_writes(cx, |writes| {
+            if writes.picker.as_ref().is_none_or(|picker| !picker.applying) {
+                writes.picker = None;
+                writes.sheet = None;
+            }
+        });
     }
 
     fn toggle_staged(&mut self, key: String, applied: bool, cx: &mut Context<Self>) {
@@ -401,7 +400,7 @@ impl PullRequestView {
                     });
                 parts.render(
                     h_flex()
-                        .debug_selector(|| selector.into())
+                        .dbg(selector)
                         .ml(gpui::rems(-0.5))
                         .gap_y_2()
                         .items_center()

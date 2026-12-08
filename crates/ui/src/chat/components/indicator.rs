@@ -243,7 +243,7 @@ pub(crate) fn turn_working_indicator(
                 row.label.clone(),
                 cx,
             )
-            .debug_selector(move || format!("working-activity-{selector}"))
+            .dbg(format!("working-activity-{selector}"))
             .relative()
             .self_start()
             .max_w_full()
@@ -332,7 +332,7 @@ fn turn_time_footer(
                     .flex_shrink(SHRINK_STEP.powi(index as i32))
                     .relative()
                     .top(drop)
-                    .debug_selector(move || selector.into())
+                    .dbg(selector)
                     .child(fade_text(line).with_highlights(highlights))
                     .when_some(clause.tooltip, |text, tooltip| {
                         text.with_text_tooltip(tooltip)

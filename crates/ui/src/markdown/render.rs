@@ -341,7 +341,7 @@ fn render_root_item(
         .w_full()
         .when(width > px(0.), |block| block.w(width))
         .child(content)
-        .debug_selector(move || format!("markdown-block-{ix}"))
+        .dbg(format!("markdown-block-{ix}"))
         .into_any_element()
 }
 
@@ -1254,7 +1254,7 @@ fn render_code_lines(
                 Inline::new(ix, view.clone(), line_state, Vec::new(), runs, Vec::new())
                     .origin(Some(RunOrigin::new(path.clone()).line(ix as u32))),
             )
-            .debug_selector(move || format!("markdown-code-line-{ix}"));
+            .dbg(format!("markdown-code-line-{ix}"));
         rendered_lines.push(line);
     }
     let lines = v_flex()
@@ -1369,7 +1369,7 @@ fn code_lines(
         Some(measurement) => div()
             .w_full()
             .whitespace_nowrap()
-            .font_family(cx.theme().mono_font_family.clone())
+            .mono(cx)
             .text_size(cx.theme().tokens.typography.mono_md.size)
             .child(CodeSliceMeasure {
                 measurement: measurement.clone(),
@@ -1446,7 +1446,7 @@ fn render_code_block(
             .bg(cx.theme().tokens.colors.muted)
             .child(button);
         let path = options.path.clone();
-        corner.debug_selector(move || format!("markdown-code-copy-{path}"))
+        corner.dbg(format!("markdown-code-copy-{path}"))
     });
     let content = div()
         .id(span_id(&options.path, &span))

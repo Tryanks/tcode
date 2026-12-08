@@ -74,7 +74,7 @@ impl ToolView for Ask<'_> {
             kids!(v_flex()
                 .full_min()
                 .gap_1()
-                .debug_selector(move || selector.clone()), div()
+                .dbg(selector), div()
                         .font_medium()
                         .text_color(theme.foreground)
                         .whitespace_normal()

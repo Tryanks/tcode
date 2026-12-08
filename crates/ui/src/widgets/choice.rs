@@ -93,7 +93,7 @@ impl RenderOnce for ChoiceGroup {
             .children(radios)
             .relative();
         segmented_track(id.clone(), segment_list(group), compact, cx)
-            .debug_selector(|| id.to_string())
+            .dbg(id.to_string())
             .refine_style(&style)
     }
 }
@@ -146,7 +146,7 @@ fn render_choice(
     let selector = id.to_string();
     let key = item_key(&id);
     let radio = Radio::new(id)
-        .debug_selector(move || selector)
+        .dbg(selector)
         .checked(selected)
         .disabled(disabled)
         .set_position(ix + 1, count)

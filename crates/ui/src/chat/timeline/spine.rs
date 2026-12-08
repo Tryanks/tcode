@@ -377,7 +377,7 @@ impl Render for SpineView {
             let selector = format!("chat-spine-mark-{}", row.turn);
             marks.push(
                 div()
-                    .debug_selector(move || selector.clone())
+                    .dbg(selector)
                     .absolute()
                     .left_0()
                     .top(px(column_top + index as f32 * PITCH))

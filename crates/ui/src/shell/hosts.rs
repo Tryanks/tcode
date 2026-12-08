@@ -167,23 +167,26 @@ impl AppShell {
         self.schedule_navigation_save(cx);
     }
 
-    pub(super) fn active_scope(&self, cx: &App) -> tcode_client::host::WorkspaceScope {
-        let local = self.setup.local.is_some();
+    fn with_device<R>(&self, cx: &App, f: impl FnOnce(&crate::workspace::Device<'_>) -> R) -> R {
         let client = &self.client;
         let saved = client.load_hosts().unwrap_or_default();
         let preference = DevicePreferences::workspace(cx);
         let last_host_id = client.last_host_id();
         let local_machine_id = client.local_machine_id().ok().flatten();
         let local_group = client.local_machine_group().ok().flatten();
-        crate::workspace::active_scope(&crate::workspace::Device {
+        f(&crate::workspace::Device {
             saved: &saved,
             preference: preference.as_ref(),
             last_host_id: last_host_id.as_deref(),
-            local,
+            local: self.setup.local.is_some(),
             local_machine_id: local_machine_id.as_deref(),
             local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
             fixed_machine: client.fixed_machine(),
         })
+    }
+
+    pub(super) fn active_scope(&self, cx: &App) -> tcode_client::host::WorkspaceScope {
+        self.with_device(cx, crate::workspace::active_scope)
     }
 
     pub(super) fn active_group_name(&self, cx: &App) -> Option<String> {
@@ -196,22 +199,7 @@ impl AppShell {
     }
 
     pub(super) fn members(&self, cx: &App) -> Vec<AttachmentTarget> {
-        let local = self.setup.local.is_some();
-        let client = &self.client;
-        let saved = client.load_hosts().unwrap_or_default();
-        let preference = DevicePreferences::workspace(cx);
-        let last_host_id = client.last_host_id();
-        let local_machine_id = client.local_machine_id().ok().flatten();
-        let local_group = client.local_machine_group().ok().flatten();
-        crate::workspace::members(&crate::workspace::Device {
-            saved: &saved,
-            preference: preference.as_ref(),
-            last_host_id: last_host_id.as_deref(),
-            local,
-            local_machine_id: local_machine_id.as_deref(),
-            local_group_id: local_group.as_ref().map(|(id, _)| id.as_str()),
-            fixed_machine: client.fixed_machine(),
-        })
+        self.with_device(cx, crate::workspace::members)
     }
 
     pub(super) fn arrange_workspace(

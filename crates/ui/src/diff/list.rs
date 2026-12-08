@@ -573,8 +573,8 @@ fn render_layout<H: DiffListHost>(
         div()
             .id(id)
             .text_size(cx.theme().tokens.typography.mono_md.size)
-            .font_family(cx.theme().mono_font_family.clone())
-            .debug_selector(move || id.into())
+            .mono(cx)
+            .dbg(id)
             .key_context("TcodeDiff")
             .when(!leaving, |list| list.track_focus(&diff.focus))
             .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
@@ -1050,10 +1050,7 @@ fn row_keys(
 }
 
 fn row_key(name: impl std::hash::Hash) -> u64 {
-    use std::hash::Hasher as _;
-    let mut hasher = std::hash::DefaultHasher::new();
-    name.hash(&mut hasher);
-    hasher.finish()
+    crate::hash_key(&name)
 }
 
 pub(crate) fn kind_rail(kind: FileChangeKind, cx: &App) -> Option<Hsla> {
@@ -1218,7 +1215,7 @@ pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) ->
     kids!(
         material::notice(cx.theme().warning, cx)
             .items_start()
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .text_color(cx.theme().warning_foreground)
             .font_family(cx.theme().font_family.clone()),
         div().flex_none().child(Icon::new(IconName::TriangleAlert)),
@@ -1298,7 +1295,10 @@ fn render_code_row<H: DiffListHost>(
             ReviewSide::New => "new",
         };
         div()
-            .debug_selector(move || format!("diff-line-{side_name}-{path}-{}", line.unwrap_or(0)))
+            .dbg(format!(
+                "diff-line-{side_name}-{path}-{}",
+                line.unwrap_or(0)
+            ))
             .flex_none()
             .w(px(if split { 42. } else { 44. }))
             .px_1()

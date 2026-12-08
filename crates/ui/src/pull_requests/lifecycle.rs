@@ -670,6 +670,10 @@ impl Target {
                 )
             }
         };
+        self.ask_with(text, cx);
+    }
+
+    pub(super) fn ask_with(&self, text: String, cx: &mut App) {
         let session = self.session.clone();
         self.store
             .update(cx, |store, cx| store.append_to_composer(session, text, cx));
@@ -1129,7 +1133,7 @@ pub(super) fn merge_method_control(
     }
 }
 
-pub(super) fn read_phase<T>(state: &Option<Result<T, String>>) -> u64 {
+pub(super) fn read_phase<T>(state: Option<&Result<T, String>>) -> u64 {
     match state {
         None => 0,
         Some(Ok(_)) => 1,
@@ -1158,9 +1162,7 @@ pub(super) fn maybe_patch_default_method(
 pub(super) fn repo_fact_row(repo: &str, compact: Option<bool>, cx: &App) -> AnyElement {
     fact_row(
         ts!("merge.repository"),
-        div()
-            .font_family(cx.theme().mono_font_family.clone())
-            .child(repo.to_owned()),
+        div().mono(cx).child(repo.to_owned()),
         compact,
         cx,
     )
@@ -1313,10 +1315,7 @@ impl Render for MergeDialog {
                     cx,
                     |head, _, cx| {
                         match head {
-                            Some(head) => div()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .child(short(head))
-                                .into_any_element(),
+                            Some(head) => div().mono(cx).child(short(head)).into_any_element(),
                             None => Spinner::new().into_any_element(),
                         }
                     },
@@ -1494,7 +1493,7 @@ impl Render for MergeDialog {
             },
         );
         let ready = state.is_some() && self.method.is_some();
-        let read = read_phase(&self.state);
+        let read = read_phase(self.state.as_ref());
         let content = kids!(v_flex()
         .gap_3(), facts, method_section, ..credits, if !notes.is_empty() => v_flex().gap_1().children(notes), ..failure, dialog_footer(
             "pr-merge-cancel",

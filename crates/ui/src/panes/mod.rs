@@ -447,7 +447,7 @@ impl ThreadPanel {
                     .position(at.origin)
                     .child(
                         div()
-                            .debug_selector(move || format!("flying-chat-{session}"))
+                            .dbg(format!("flying-chat-{session}"))
                             .w(at.size.width)
                             .h(at.size.height)
                             .overflow_hidden()

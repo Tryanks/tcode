@@ -294,7 +294,7 @@ impl FlipRow {
         let state = self.field.clone();
         let id = self.id.clone();
         let drawn = div()
-            .debug_selector(move || format!("{id}-field"))
+            .dbg(format!("{id}-field"))
             .when(width != target && target > Pixels::ZERO, |drawn| {
                 drawn.flex_none().w(width)
             })
@@ -393,7 +393,7 @@ impl RenderOnce for ToggleRow {
                 title.clone(),
                 cx,
             )
-            .debug_selector(move || selector.to_string())
+            .dbg(selector)
             .track_focus(&focus)
             .aria_toggled(if checked {
                 Toggled::True
@@ -432,18 +432,15 @@ impl RenderOnce for ToggleRow {
 }
 
 pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
-    Button::new(id)
-        .debug_selector(move || id.to_string())
-        .ghost_outline_compact()
-        .child(kids!(
-            h_flex()
-                .w(px(160.))
-                .items_center()
-                .justify_between()
-                .gap_2(),
-            fade_flex(label.into()),
-            crate::muted_icon(IconName::ChevronDown, cx)
-        ))
+    Button::new(id).dbg(id).ghost_outline_compact().child(kids!(
+        h_flex()
+            .w(px(160.))
+            .items_center()
+            .justify_between()
+            .gap_2(),
+        fade_flex(label.into()),
+        crate::muted_icon(IconName::ChevronDown, cx)
+    ))
 }
 
 const SELECT_MENU_MAX_HEIGHT: f32 = 360.;
@@ -563,7 +560,7 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                         label.clone(),
                         cx,
                     )
-                    .debug_selector(move || selector.to_string())
+                    .dbg(selector)
                     .aria_selected(option.selected)
                     .w_full()
                     .text_body(compact, cx)

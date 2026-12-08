@@ -32,7 +32,7 @@ fn divider_in(
     let selector = id.to_string();
     h_flex()
         .id(id)
-        .debug_selector(move || selector)
+        .dbg(selector)
         .w_full()
         .items_center()
         .justify_center()
@@ -42,7 +42,7 @@ fn divider_in(
                 .flex_shrink_1()
                 .items_center()
                 .gap_1p5()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(tint)
                 .when_some(icon.clone(), |row, icon| {
                     row.child(Icon::new(icon).flex_none())

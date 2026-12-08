@@ -260,21 +260,19 @@ impl GroupSection {
         let risk = kids!(
             notice(cx.theme().warning, cx)
                 .text_body(compact, cx)
-                .debug_selector(|| "group-risk".into()),
+                .dbg("group-risk"),
             Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning_foreground),
             div().flex_1().min_w_0().child(t!("risk"))
         )
         .into_any_element();
         let actions = kids!(
             group_row(cx).flex_wrap().gap_2(),
-            Button::new("group-create")
-                .debug_selector(|| "group-create".into())
+            Button::new_dbg("group-create")
                 .ghost_outline_compact()
                 .icon(IconName::Plus)
                 .label(t!("create.action"))
                 .on_click(cx.listener(|section, _, window, cx| section.create(window, cx))),
-            Button::new("group-join")
-                .debug_selector(|| "group-join".into())
+            Button::new_dbg("group-join")
                 .ghost_outline_compact()
                 .label(t!("join.action"))
                 .on_click(cx.listener(|section, _, window, cx| section.join(window, cx)))
@@ -320,7 +318,7 @@ impl GroupSection {
                 };
                 let id = machine.id.clone();
                 kids!(group_row(cx)
-                    .debug_selector(move || format!("group-machine-{id}")), kids!(v_flex()
+                    .dbg(format!("group-machine-{id}")), kids!(v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(cx.theme().tokens.spacing.xxs), div()
@@ -435,7 +433,7 @@ impl GroupSection {
             t!("summary.machines", count = group.machines.len())
         };
         let name = kids!(
-            row_frame(compact, cx).debug_selector(|| "group-detail".into()),
+            row_frame(compact, cx).dbg("group-detail"),
             div()
                 .flex_1()
                 .min_w_0()
@@ -465,7 +463,7 @@ impl GroupSection {
             t!("leave"),
             cx,
         )
-        .debug_selector(|| "group-leave".into())
+        .dbg("group-leave")
         .cursor_pointer()
         .bg(fill)
         .on_hover(on_hover)
@@ -538,7 +536,7 @@ impl gpui::Render for GroupSection {
                     )
                 });
         kids!(
-            v_flex().w_full().debug_selector(|| "group-section".into()),
+            v_flex().w_full().dbg("group-section"),
             ..off,
             ..detail,
             ..intro
@@ -564,7 +562,7 @@ fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElem
             .flex_col()
             .items_start()
             .text_body(compact, cx)
-            .debug_selector(|| "group-brought".into()),
+            .dbg("group-brought"),
         div()
             .text_caption(cx)
             .text_color(cx.theme().warning_foreground)
@@ -659,9 +657,7 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(kids!(
-                        v_flex()
-                            .gap_3()
-                            .debug_selector(|| "group-join-dialog".into()),
+                        v_flex().gap_3().dbg("group-join-dialog"),
                         crate::typography::secondary(t!("join.description"), compact, cx,),
                         Input::new(&link_field),
                         crate::typography::caption(fade_text(t!("join.address")), cx,),
@@ -739,7 +735,7 @@ pub(crate) fn confirm_group_removal(
 pub(crate) fn invitation_note(group: &str, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .text_secondary(compact, cx)
-        .debug_selector(|| "group-invitation-note".into())
+        .dbg("group-invitation-note")
         .child(t!("invitation_note", name = group.to_owned()))
 }
 

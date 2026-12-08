@@ -517,7 +517,7 @@ pub(super) fn block(
                 .pt_2()
                 .text_secondary(false, cx)
                 .child(text)
-                .debug_selector(move || format!("markdown-mermaid-error-{path}"))
+                .dbg(format!("markdown-mermaid-error-{path}"))
         });
         let code = div()
             .w_full()
@@ -572,7 +572,7 @@ pub(super) fn block(
         );
         let diagram = {
             let path = path.to_string();
-            diagram.debug_selector(move || format!("markdown-mermaid-{path}"))
+            diagram.dbg(format!("markdown-mermaid-{path}"))
         };
         layers.push((1, diagram.into_any_element()));
     }
@@ -605,7 +605,7 @@ pub(super) fn block(
                 .text_secondary(false, cx)
                 .child(fade_text(tr!("markdown.mermaid_drawing")));
             let path = path.to_string();
-            label.debug_selector(move || format!("markdown-mermaid-drawing-{path}"))
+            label.dbg(format!("markdown-mermaid-drawing-{path}"))
         });
     let toggle = (shown.is_some() && failed.is_none()).then(|| {
         let (icon, label) = if showing_source {
@@ -629,7 +629,7 @@ pub(super) fn block(
                 state.set_diagram_source(&path, !showing_source, cx)
             });
         });
-        button.debug_selector(move || selector)
+        button.dbg(selector)
     });
     let copy = {
         let (view, path, code) = (view.clone(), path.to_string(), whole_code.clone());

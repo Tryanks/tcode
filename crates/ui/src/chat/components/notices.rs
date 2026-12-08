@@ -10,10 +10,6 @@ use super::changed_files::ClickHandler;
 
 const BODY_MAX_HEIGHT: f32 = 320.;
 
-fn selector(selector: String) -> impl Fn() -> String {
-    move || selector.clone()
-}
-
 pub(crate) struct Capsule {
     pub(crate) glyph: Option<Icon>,
     pub(crate) label: String,
@@ -61,7 +57,7 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
                 name,
                 cx,
             )
-            .debug_selector(selector(id.to_string()))
+            .dbg(id.to_string())
             .cursor_pointer()
             .hover(move |pill| pill.bg(tint.opacity(if warning { 0.22 } else { 0.11 })))
             .on_click(move |event, window, cx| on_press(event, window, cx))
@@ -85,8 +81,7 @@ pub(crate) fn capsule_row(
     let to_id = ss!("{id}-to");
     kids!(
         h_flex()
-            .id(id.clone())
-            .debug_selector(move || id.to_string())
+            .id_dbg(id.clone())
             .w_full()
             .flex_wrap()
             .items_center()
@@ -116,10 +111,10 @@ pub(crate) fn capsule_note(
 ) -> Stateful<Div> {
     h_flex()
         .id(id.clone())
-        .debug_selector(move || id.to_string())
+        .dbg(id)
         .w_full()
         .justify_center()
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .text_color(tint)
         .child(div().min_w_0().text_center().child(text))
 }
@@ -137,7 +132,7 @@ fn thread_link(
         title.clone(),
         cx,
     )
-    .debug_selector(selector(id))
+    .dbg(id)
     .min_w_0()
     .flex_shrink_1()
     .overflow_hidden()
@@ -236,7 +231,6 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         }
     };
     let steering = steering.map(|steering| {
-        let selector = format!("incoming-steering-{id}");
         crate::material::semantic_chip(
             match steering {
                 SteeringStatus::Pending => tr!("chat.steering"),
@@ -246,7 +240,7 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
             theme.muted_foreground,
             cx,
         )
-        .debug_selector(move || selector)
+        .dbg(format!("incoming-steering-{id}"))
     });
     let content = markdown.map_or_else(
         || div().child(text.to_owned()).into_any_element(),
@@ -259,10 +253,9 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
                 .into_any_element()
         },
     );
-    let selector = format!("incoming-{id}");
     kids!(
         v_flex()
-            .debug_selector(move || selector)
+            .dbg(format!("incoming-{id}"))
             .w_full()
             .items_start()
             .gap(px(2.)),
@@ -362,12 +355,12 @@ pub(crate) fn relay_handoff(
                 .aria_label(label.clone())
                 .aria_expanded(expanded)
                 .on_click(on_toggle)
-                .debug_selector(move || selector)
+                .dbg(selector)
                 .child(kids!(
                     h_flex()
                         .items_center()
                         .gap_0p5()
-                        .text_token(&cx.theme().tokens.typography.xs)
+                        .text_xs_tok(cx)
                         .text_color(primary),
                     label,
                     crate::widgets::Chevron::owned_icon(
@@ -462,7 +455,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
             };
             kids!(h_flex()
                 .id(ss!("message-tag-{entry_id}-{index}"))
-                .debug_selector(selector(format!("message-tag-{name}-{entry_id}")))
+                .dbg(format!("message-tag-{name}-{entry_id}"))
                 .flex_none()
                 .gap_1()
                 .items_center()
@@ -470,7 +463,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                 .py(px(1.))
                 .rounded(crate::material::radius_chip(cx))
                 .bg(fill)
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .text_color(tint), label, if warning => Icon::new(IconName::Info).xsmall().text_color(tint))
                 .with_text_tooltip(tooltip)
         }))
@@ -480,13 +473,12 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
 pub(crate) fn rewind_failure(key: &str, label: String, cx: &App) -> AnyElement {
     let tooltip = label.clone();
     h_flex()
-        .id(ss!("rewind-failure-{key}"))
-        .debug_selector(selector(format!("rewind-failure-{key}")))
+        .id_dbg(ss!("rewind-failure-{key}"))
         .min_w_0()
         .flex_shrink_1()
         .px_1()
         .items_center()
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .text_color(cx.theme().warning)
         .child(fade_text(label))
         .with_text_tooltip(tooltip)
@@ -580,15 +572,14 @@ pub(crate) fn said_line(
         });
         kids!(
             v_flex()
-                .id(SharedString::from(key.clone()))
-                .debug_selector(selector(key.clone()))
+                .id_dbg(SharedString::from(key.clone()))
                 .w_full()
                 .gap_1(),
             h_flex()
                 .w_full()
                 .justify_center()
                 .px_4()
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .muted_fg(cx)
                 .child(line),
             ..body
@@ -601,12 +592,11 @@ pub(crate) fn said_line(
 pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
     kids!(
         h_flex()
-            .id(SharedString::from(id.clone()))
-            .debug_selector(selector(id))
+            .id_dbg(SharedString::from(id))
             .w_full()
             .gap_1p5()
             .items_start()
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .text_color(cx.theme().warning),
         alert_mark(cx),
         div().min_w_0().flex_1().child(label)
@@ -654,13 +644,13 @@ pub(crate) fn expandable_alert(
                 label.clone(),
                 cx,
             )
-            .debug_selector(selector(format!("{key}-toggle")))
+            .dbg(format!("{key}-toggle"))
             .aria_expanded(expanded)
             .full_min()
             .gap_1p5()
             .items_center()
             .cursor_pointer()
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .text_color(warning)
             .px(px(11.))
             .py(px(7.))
@@ -679,8 +669,7 @@ pub(crate) fn expandable_alert(
         );
         let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
             div()
-                .id(ss!("{key}-body"))
-                .debug_selector(selector(format!("{key}-body")))
+                .id_dbg(ss!("{key}-body"))
                 .w_full()
                 .max_h(px(BODY_MAX_HEIGHT))
                 .overflow_y_scroll_area()
@@ -689,7 +678,7 @@ pub(crate) fn expandable_alert(
                         .w_full()
                         .gap_1()
                         .pl(px(31.))
-                        .text_token(&cx.theme().tokens.typography.xs)
+                        .text_xs_tok(cx)
                         .muted_fg(cx)
                         .children(texts.iter().map(|text| div().w_full().child(text.clone()))),
                 )
@@ -717,12 +706,11 @@ pub(crate) fn control_actions_line(
     let actor = on_machine(h_flex().min_w_0().gap_1p5().items_center(), link, machine);
     kids!(
         h_flex()
-            .id(ss!("control-actions-{id}"))
-            .debug_selector(selector(format!("control-actions-{id}")))
+            .id_dbg(ss!("control-actions-{id}"))
             .full_min()
             .gap_1p5()
             .items_center()
-            .text_token(&cx.theme().tokens.typography.xs)
+            .text_xs_tok(cx)
             .muted_fg(cx),
         actor,
         div()
@@ -769,8 +757,7 @@ pub(crate) fn withheld_placeholder(
     };
     kids!(
         h_flex()
-            .id(ss!("withheld-{id}"))
-            .debug_selector(selector(format!("withheld-{id}")))
+            .id_dbg(ss!("withheld-{id}"))
             .w_full()
             .gap(px(10.))
             .items_center()
@@ -785,14 +772,13 @@ pub(crate) fn withheld_placeholder(
         div().min_w_0().flex_1().child(label.into_owned()),
         ..control.map(|(action, on_click)| {
             let action = SharedString::from(action.into_owned());
-            Button::new(SharedString::from(control_id.clone()))
+            Button::new_dbg(SharedString::from(control_id))
                 .ghost()
                 .outline()
                 .xsmall()
                 .flex_none()
                 .aria_label(action.clone())
-                .debug_selector(selector(control_id))
-                .text_token(&cx.theme().tokens.typography.xs)
+                .text_xs_tok(cx)
                 .on_click(on_click)
                 .child(action)
         })

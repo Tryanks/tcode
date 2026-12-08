@@ -129,7 +129,7 @@ impl MathCtx<'_> {
                     .line_height(px(height))
                     .text_color(color)
                     .child(glyph)
-                    .debug_selector(move || format!("math-glyph-{ix}"));
+                    .dbg(format!("math-glyph-{ix}"));
                 self.elements.push(element.into_any_element());
                 self.glyphs.push(state);
             }

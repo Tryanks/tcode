@@ -72,12 +72,12 @@ pub(crate) fn changed_files(
             cx,
         )
         .motion(motion)
-        .debug_selector(move || format!("view-diff-{index}"))
+        .dbg(format!("view-diff-{index}"))
         .tooltip(tr!("chat.view_diff_tooltip"))
     );
 
     let content = event_card::event_card(CardTone::Neutral, cx)
-        .debug_selector(move || format!("changed-files-card-{index}"))
+        .dbg(format!("changed-files-card-{index}"))
         .child(header);
 
     let visible = if show_all {
@@ -212,7 +212,7 @@ pub(crate) fn changed_file_rows(
         .into();
         quiet_control(("changed-files-more", index), label, toggle_more, cx)
             .motion(motion)
-            .font_family(cx.theme().mono_font_family.clone())
+            .mono(cx)
     });
     let cwd = cwd.to_path_buf();
     let motion = motion.clone();
@@ -260,7 +260,7 @@ fn rail_row(
             format!("{}: {}", tr!("chat.view_diff"), row.display),
             cx,
         )
-        .debug_selector(move || format!("changed-file-row-{selector}"))
+        .dbg(format!("changed-file-row-{selector}"))
         .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
         .relative()
         .full_min()
@@ -343,8 +343,8 @@ fn chip_element(
                 .outline()
                 .chip()
                 .aria_label(format!("{}: {display}", tr!("chat.view_diff")))
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_token(&cx.theme().tokens.typography.xs),
+                .mono(cx)
+                .text_xs_tok(cx),
             fade_text(name.clone()),
             ..counts.map(|(added, _)| {
                 div()
@@ -377,7 +377,7 @@ fn chip_element(
         Chip::More(label) => {
             quiet_control(("changed-files-more", index), label.clone(), on_click, cx)
                 .motion(motion)
-                .font_family(cx.theme().mono_font_family.clone())
+                .mono(cx)
                 .into_any_element()
         }
     }
@@ -392,7 +392,7 @@ pub(crate) fn quiet_control(
     Button::new(id)
         .ghost_sm()
         .aria_label(label.clone())
-        .text_token(&cx.theme().tokens.typography.xs)
+        .text_xs_tok(cx)
         .on_click(on_click)
         .child(div().muted_fg(cx).child(fade_text(label)))
 }

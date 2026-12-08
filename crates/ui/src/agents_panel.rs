@@ -652,7 +652,7 @@ pub(crate) fn activity_line(
         );
         shown.fold(
             div()
-                .debug_selector(move || id)
+                .dbg(id)
                 .w_full()
                 .pt_0p5()
                 .text_secondary(false, cx)
@@ -1452,7 +1452,7 @@ impl Entries {
         let note = row.note.clone().map(|note| {
             let key = row.key.clone();
             div()
-                .debug_selector(move || format!("agent-note-{key}"))
+                .dbg(format!("agent-note-{key}"))
                 .w_full()
                 .pt_0p5()
                 .text_secondary(false, cx)

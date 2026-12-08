@@ -989,9 +989,7 @@ impl SettingsPage {
                 body,
                 cx,
             )
-            .when_some(selector, |layout, s| {
-                layout.debug_selector(move || s.to_string())
-            });
+            .when_some(selector, |layout, s| layout.dbg(s));
         row.render(layout)
     }
 
