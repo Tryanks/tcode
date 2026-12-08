@@ -262,21 +262,15 @@ pub(in crate::chat) fn tool_window(
             label,
             cx,
         )
-        .debug_selector({
-            let key = key.clone();
-            move || format!("activity-row-{key}")
-        })
+        .debug_selector(clone_move!(key => move || format!("activity-row-{key}")))
         .aria_expanded(open)
         .rounded(radius)
         .cursor_pointer()
         .on_click(on_toggle)
         .into_any_element()
     } else {
-        row.debug_selector({
-            let key = key.clone();
-            move || format!("activity-row-{key}")
-        })
-        .into_any_element()
+        row.debug_selector(clone_move!(key => move || format!("activity-row-{key}")))
+            .into_any_element()
     };
 
     let body = |body: AnyElement| {
@@ -500,12 +494,10 @@ fn header_row(
     .when(!actions.is_empty(), |row| {
         kids!(row, div().grow_min(), ..actions)
     })
-    .when(folds, |row| {
-        row.child(
-            crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
-                .owned(motion)
-                .text_color(muted),
-        )
+    .child_if(folds, || {
+        crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
+            .owned(motion)
+            .text_color(muted)
     })
 }
 

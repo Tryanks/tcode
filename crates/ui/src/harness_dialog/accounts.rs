@@ -1,5 +1,4 @@
 use super::*;
-
 impl HarnessDialog {
     pub(super) fn render_overview(
         &mut self,
@@ -46,9 +45,9 @@ impl HarnessDialog {
             let name = harness_name(self.store.read(cx), &self.harness);
             column = column.child(self.danger_row(
                 "harness-remove-agent",
-                tr_s!("providers.harness.remove_title", name = name),
-                tr_s!("providers.harness.remove_body"),
-                tr_s!("providers.harness.remove"),
+                ts!("remove_title", name = name),
+                ts!("remove_body"),
+                ts!("remove"),
                 cx.listener(move |this, _, window, cx| {
                     this.confirm_remove_agent(id.clone(), window, cx)
                 }),
@@ -80,7 +79,7 @@ impl HarnessDialog {
                     Button::new_dbg("harness-add-account")
                         .ghost_xs()
                         .icon(IconName::Plus)
-                        .label(tr!("providers.harness.add_account"))
+                        .label(t!("add_account"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(Page::AddAccount, window, cx)
                         })),
@@ -91,7 +90,7 @@ impl HarnessDialog {
                     Button::new_dbg("harness-add-endpoint")
                         .ghost_xs()
                         .icon(IconName::Plus)
-                        .label(tr!("providers.harness.add_endpoint"))
+                        .label(t!("add_endpoint"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(Page::AddEndpoint, window, cx)
                         })),
@@ -109,9 +108,9 @@ impl HarnessDialog {
                     .items_center()
                     .justify_between(), crate::material::group_caption(
                         if endpoints {
-                            tr!("providers.harness.accounts")
+                            t!("accounts")
                         } else {
-                            tr!("providers.harness.accounts_only")
+                            t!("accounts_only")
                         }
                         .into_owned(),
                         cx,
@@ -171,7 +170,7 @@ impl HarnessDialog {
                 .gap_0p5(), kids!(h_flex()
                         .gap_2()
                         .items_center(), crate::typography::body(fade_text(name), false, cx), if is_default => crate::material::chip(
-                                tr_s!("providers.harness.default"),
+                                ts!("default"),
                                 cx,
                             ), if endpoint => endpoint_chip(cx)), if !detail.is_empty() => div()
                             .clip_min()
@@ -277,7 +276,7 @@ impl HarnessDialog {
             let hint = (!manages)
                 .then(|| description.sign_in_command.clone())
                 .flatten()
-                .map(|command| tr_s!("providers.harness.switch_account", command = command));
+                .map(|command| ts!("switch_account", command = command));
             let sign_out_id = id.clone();
             kids!(crate::material::group_row(cx), v_flex()
             .grow_min()
@@ -307,15 +306,11 @@ impl HarnessDialog {
                 }
                 _ => tr_s!("providers.status.checking"),
             };
-            let detail = if manages {
-                tr_s!("providers.harness.sign_in_help")
-            } else {
-                detail
-            };
+            let detail = if manages { ts!("sign_in_help") } else { detail };
             kids!(crate::material::group_row(cx), kids!(v_flex()
                         .grow_min()
                         .gap_0p5(), crate::typography::body(
-                            tr!("providers.harness.signed_out"),
+                            t!("signed_out"),
                             false,
                             cx,
                         ), crate::typography::secondary(detail, false, cx)), if manages => Button::new_dbg("harness-sign-in")
@@ -332,6 +327,6 @@ impl HarnessDialog {
                             })))
                 .into_any_element()
         };
-        Some(self.group(Some(tr_s!("providers.harness.account")), vec![row], cx))
+        Some(self.group(Some(ts!("account")), vec![row], cx))
     }
 }

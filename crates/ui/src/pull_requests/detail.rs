@@ -561,16 +561,13 @@ impl PullRequestView {
         target.offer.busy = self.lifecycle_busy(session, key);
         let view = cx.entity().downgrade();
         let sent = current.clone();
-        target.started = std::rc::Rc::new({
-            let view = view.clone();
-            move |cx| {
-                let _ = view.update(cx, |view, cx| {
-                    let page = view.pages.entry(sent.clone()).or_default();
-                    page.writes.busy.insert(LIFECYCLE.into());
-                    cx.notify();
-                });
-            }
-        });
+        target.started = std::rc::Rc::new(clone_move!(view => move |cx| {
+            let _ = view.update(cx, |view, cx| {
+                let page = view.pages.entry(sent.clone()).or_default();
+                page.writes.busy.insert(LIFECYCLE.into());
+                cx.notify();
+            });
+        }));
         target.done = std::rc::Rc::new(move |result, _, cx| {
             let _ = view.update(cx, |view, cx| {
                 let page = view.pages.entry(current.clone()).or_default();
@@ -683,12 +680,9 @@ impl PullRequestView {
             && self.wake.as_ref().is_none_or(|(wake, _)| *wake != at)
         {
             let delay = std::time::Duration::from_secs(at.saturating_sub(now));
-            let task = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(delay).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.wake = None;
-                    cx.notify();
-                });
+            let task = cx.spawn_after(delay, |this, cx| {
+                this.wake = None;
+                cx.notify();
             });
             self.wake = Some((at, task));
         }
@@ -1263,14 +1257,11 @@ impl PullRequestView {
         crate::widgets::Popover::new("pr-title-sheet")
             .bottom_sheet(t!("compose.edit_title"))
             .open(self.sheet_open(&super::compose::Sheet::Title))
-            .on_open_change({
-                let view = view.clone();
-                move |open, _, cx| {
+            .on_open_change(clone_move!(view => move |open, _, cx| {
                     if !*open {
                         view.update(cx, |view, cx| view.cancel_title(cx));
                     }
-                }
-            })
+                }))
             .content(move |_, _, cx| {
                 let this = view.read(cx);
                 let Some((input, _)) = this.writes().and_then(|writes| writes.title.as_ref())

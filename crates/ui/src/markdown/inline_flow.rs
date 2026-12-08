@@ -172,8 +172,9 @@ pub(super) fn image_with_actions<E: IntoElement>(
         .object_fit(ObjectFit::Contain)
         .with_fallback(crate::image_viewer::unpreviewed(grow_unpreviewed, true, cx))
         .cursor_pointer()
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            context_view.update(cx, |state, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            update_cb!(context_view => |state, cx| {
                 state.set_pending_context(
                     Some(PendingContextTarget::Image {
                         url: context_url.clone(),
@@ -181,8 +182,8 @@ pub(super) fn image_with_actions<E: IntoElement>(
                     }),
                     cx,
                 )
-            });
-        })
+            }),
+        )
         .on_click(move |_, window, cx| {
             cx.stop_propagation();
             if let Some(link) = &link {

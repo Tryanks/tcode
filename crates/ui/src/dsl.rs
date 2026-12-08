@@ -172,11 +172,11 @@ macro_rules! on_actions {
 pub(crate) use on_actions;
 
 macro_rules! update_cb {
-    ($entity:expr => |$this:ident, $cx:ident| $body:expr) => {{
+    ($entity:expr => |$this:pat_param, $cx:pat_param| $body:expr) => {{
         let __entity = $entity.clone();
         move |_, _, cx| __entity.update(cx, |$this, $cx| $body)
     }};
-    ($entity:expr, $($cap:ident),+ $(,)? => |$this:ident, $cx:ident| $body:expr) => {{
+    ($entity:expr, $($cap:ident),+ $(,)? => |$this:pat_param, $cx:pat_param| $body:expr) => {{
         let __entity = $entity.clone();
         $( let $cap = $cap.clone(); )+
         move |_, _, cx| __entity.update(cx, |$this, $cx| $body)
@@ -185,17 +185,27 @@ macro_rules! update_cb {
 pub(crate) use update_cb;
 
 macro_rules! update_win_cb {
-    ($entity:expr => |$this:ident, $win:ident, $cx:ident| $body:expr) => {{
+    ($entity:expr => |$this:pat_param, $win:pat_param, $cx:pat_param| $body:expr) => {{
         let __entity = $entity.clone();
         move |_, $win, cx| __entity.update(cx, |$this, $cx| $body)
     }};
-    ($entity:expr, $($cap:ident),+ $(,)? => |$this:ident, $win:ident, $cx:ident| $body:expr) => {{
+    ($entity:expr, $($cap:ident),+ $(,)? => |$this:pat_param, $win:pat_param, $cx:pat_param| $body:expr) => {{
         let __entity = $entity.clone();
         $( let $cap = $cap.clone(); )+
         move |_, $win, cx| __entity.update(cx, |$this, $cx| $body)
     }};
 }
 pub(crate) use update_win_cb;
+
+macro_rules! clone_move {
+    ($($name:ident $(= $val:expr)?),+ $(,)? => $body:expr) => {{
+        $( let $name = $crate::clone_move!(@get $name $(= $val)?); )+
+        $body
+    }};
+    (@get $name:ident) => { $name.clone() };
+    (@get $name:ident = $val:expr) => { ($val).clone() };
+}
+pub(crate) use clone_move;
 
 pub(crate) fn hash_key<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
     use std::hash::Hasher as _;
@@ -207,8 +217,9 @@ pub(crate) fn hash_key<T: std::hash::Hash + ?Sized>(value: &T) -> u64 {
 #[allow(unused_imports)]
 pub(crate) mod ui_prelude {
     pub(crate) use crate::dsl::{
-        DbgExt as _, ParentUiExt as _, StyledUiExt as _, empty, fade_body, fade_caption, fade_mono,
-        fade_secondary, hash_key, kids, muted_icon, on_actions, update_cb, update_win_cb,
+        DbgExt as _, ParentUiExt as _, StyledUiExt as _, clone_move, empty, fade_body,
+        fade_caption, fade_mono, fade_secondary, hash_key, kids, muted_icon, on_actions, update_cb,
+        update_win_cb,
     };
     pub(crate) use crate::icon::{Icon, IconName};
     pub(crate) use crate::overlay::OverlayExt as _;

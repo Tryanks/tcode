@@ -335,10 +335,7 @@ fn chip_element(
         } => kids!(
             Button::new(ss!("changed-file-chip-{index}-{key}"))
                 .motion(motion)
-                .debug_selector({
-                    let key = key.clone();
-                    move || format!("changed-file-chip-{key}")
-                })
+                .debug_selector(clone_move!(key => move || format!("changed-file-chip-{key}")))
                 .ghost()
                 .outline()
                 .chip()

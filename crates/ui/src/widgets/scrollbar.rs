@@ -635,10 +635,7 @@ impl Element for Scrollbar {
                 );
             });
 
-            window.on_mouse_event({
-                let shared = prepainted.shared.clone();
-                let handle = self.handle.clone();
-                move |event: &ScrollEvent, phase, _, cx| {
+            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &ScrollEvent, phase, _, cx| {
                     if phase.bubble() && area.contains(&event.position) {
                         let now = cx.background_executor().now();
                         let state = shared.get(now);
@@ -650,13 +647,9 @@ impl Element for Scrollbar {
                             cx.notify(view);
                         }
                     }
-                }
-            });
+                }));
 
-            window.on_mouse_event({
-                let shared = prepainted.shared.clone();
-                let handle = self.handle.clone();
-                move |event: &TouchDragEvent, phase, window, cx| {
+            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &TouchDragEvent, phase, window, cx| {
                     if !phase.bubble() {
                         return;
                     }
@@ -690,15 +683,10 @@ impl Element for Scrollbar {
                     } else {
                         cx.notify(view);
                     }
-                }
-            });
+                }));
 
             if visible {
-                window.on_mouse_event({
-                    let bar_hitbox = bar.hitbox.clone();
-                    let shared = prepainted.shared.clone();
-                    let handle = self.handle.clone();
-                    move |event: &MouseDownEvent, phase, window, cx| {
+                window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &MouseDownEvent, phase, window, cx| {
                         if !phase.bubble() || !bar_hitbox.is_hovered(window) {
                             return;
                         }
@@ -721,15 +709,10 @@ impl Element for Scrollbar {
                             ));
                         }
                         cx.notify(view);
-                    }
-                });
+                    }));
             }
 
-            window.on_mouse_event({
-                let bar_hitbox = bar.hitbox.clone();
-                let shared = prepainted.shared.clone();
-                let handle = self.handle.clone();
-                move |event: &MouseMoveEvent, _, window, cx| {
+            window.on_mouse_event(clone_move!(bar_hitbox = bar.hitbox, shared = prepainted.shared, handle = self.handle => move |event: &MouseMoveEvent, _, window, cx| {
                     let now = cx.background_executor().now();
                     let mut state = shared.get(now);
                     let mut notify = false;
@@ -770,13 +753,9 @@ impl Element for Scrollbar {
                     if notify {
                         cx.notify(view);
                     }
-                }
-            });
+                }));
 
-            window.on_mouse_event({
-                let shared = prepainted.shared.clone();
-                let handle = self.handle.clone();
-                move |event: &MouseUpEvent, phase, _, cx| {
+            window.on_mouse_event(clone_move!(shared = prepainted.shared, handle = self.handle => move |event: &MouseUpEvent, phase, _, cx| {
                     let now = cx.background_executor().now();
                     let state = shared.get(now);
                     if phase.bubble() && state.dragging {
@@ -789,8 +768,7 @@ impl Element for Scrollbar {
                         shared.update(now, |state| state.end_drag(now));
                         cx.notify(view);
                     }
-                }
-            });
+                }));
         });
     }
 }

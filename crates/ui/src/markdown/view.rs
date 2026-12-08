@@ -16,6 +16,7 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 
+crate::tr_scope!("markdown.");
 crate::actions!(tcode_markdown =>
     struct OpenImage { url: String, title: String }
     struct ShowMathSource { path: String, source: bool }
@@ -130,37 +131,26 @@ impl Element for MarkdownView {
             .track_focus(&focus_handle)
             .w_full()
             .relative()
-            .on_action({
-                let state = state.clone();
-                move |_: &SelectAll, _, cx| {
-                    if !select_whole(&state, cx) {
-                        cx.propagate();
-                    }
+            .on_action(clone_move!(state => move |_: &SelectAll, _, cx| {
+                if !select_whole(&state, cx) {
+                    cx.propagate();
                 }
-            })
-            .on_action({
-                let state = state.clone();
-                move |action: &OpenImage, window, cx| {
-                    let source = state
-                        .read(cx)
-                        .opened_image_source(&action.url.clone().into());
-                    crate::image_viewer::open(source, action.title.clone(), window, cx);
-                }
-            })
-            .on_action({
-                let state = state.clone();
-                move |action: &ShowMathSource, _, cx| {
-                    state.update(cx, |state, cx| {
-                        state.set_math_source(&action.path, action.source, cx)
-                    });
-                }
-            })
+            }))
+            .on_action(clone_move!(state => move |action: &OpenImage, window, cx| {
+                let source = state
+                    .read(cx)
+                    .opened_image_source(&action.url.clone().into());
+                crate::image_viewer::open(source, action.title.clone(), window, cx);
+            }))
+            .on_action(clone_move!(state => move |action: &ShowMathSource, _, cx| {
+                state.update(cx, |state, cx| {
+                    state.set_math_source(&action.path, action.source, cx)
+                });
+            }))
             .child(state.clone())
             .refine_style(&self.style)
-            .context_menu({
-                let state = state.clone();
-                let extension = self.menu_extension.clone();
-                move |menu, window, cx| {
+            .context_menu(
+                clone_move!(state, extension = self.menu_extension => move |menu, window, cx| {
                     let (selected, pending, base_dir) = {
                         let markdown = state.read(cx);
                         (
@@ -184,13 +174,13 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::Link(pending)) => match pending.target {
                             LinkTarget::Web(url) => menu
                                 .separator()
-                                .menu(tr_s!("markdown.link_open"), OpenUrl(url.clone()))
+                                .menu(ts!("link_open"), OpenUrl(url.clone()))
                                 .menu(
-                                    tr_s!("markdown.link_copy_address"),
+                                    ts!("link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 )
                                 .menu(
-                                    tr_s!("markdown.link_copy_text"),
+                                    ts!("link_copy_text"),
                                     CopyText(pending.text.to_string()),
                                 )
                                 .when(
@@ -208,29 +198,29 @@ impl Element for MarkdownView {
                                 .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                             LinkTarget::Thread(anchor) => menu
                                 .separator()
-                                .menu(tr_s!("markdown.link_open"), anchor)
+                                .menu(ts!("link_open"), anchor)
                                 .menu(
-                                    tr_s!("markdown.link_copy_address"),
+                                    ts!("link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
-                                .menu(tr_s!("markdown.link_open"), anchor)
+                                .menu(ts!("link_open"), anchor)
                                 .menu(
-                                    tr_s!("markdown.link_copy_address"),
+                                    ts!("link_copy_address"),
                                     CopyText(pending.raw_url.to_string()),
                                 ),
                         },
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
-                            .menu(tr_s!("markdown.code_copy"), CopyText(code)),
+                            .menu(ts!("code_copy"), CopyText(code)),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
                             show_source,
                         }) => menu
                             .separator()
-                            .menu(tr_s!("markdown.math_copy"), CopyText(latex))
+                            .menu(ts!("math_copy"), CopyText(latex))
                             .when_some(show_source, |menu, show_source| {
                                 menu.menu(
                                     tr_s!(if show_source {
@@ -246,7 +236,7 @@ impl Element for MarkdownView {
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
                             let menu = menu.separator().menu(
-                                tr_s!("markdown.open_image"),
+                                ts!("open_image"),
                                 OpenImage {
                                     url: url.to_string(),
                                     title,
@@ -254,7 +244,7 @@ impl Element for MarkdownView {
                             );
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu
-                                    .menu(tr_s!("markdown.image_copy_address"), CopyText(address)),
+                                    .menu(ts!("image_copy_address"), CopyText(address)),
                                 LinkTarget::Local(path) => menu
                                     .separator()
                                     .path_items(&path.to_string_lossy(), base_dir.as_deref()),
@@ -266,8 +256,8 @@ impl Element for MarkdownView {
                         Some(extension) if !compact => extension(menu.separator(), window, cx),
                         _ => menu,
                     }
-                }
-            })
+                }),
+            )
             .touch(compact)
             .into_any_element();
         let mut element = match state.read(cx).own_document() {
@@ -317,30 +307,22 @@ impl Element for MarkdownView {
         cx: &mut App,
     ) {
         let hitbox = &prepaint.hitbox;
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let state = request_layout.0.clone();
-            move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, state = request_layout.0 => move |event: &MouseDownEvent, phase, window, cx| {
                 if phase.capture()
                     && event.button == MouseButton::Right
                     && hitbox.is_hovered(window)
                 {
                     state.update(cx, |state, cx| state.set_pending_context(None, cx));
                 }
-            }
-        });
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let state = request_layout.0.clone();
-            move |event: &LongPressEvent, phase, window, cx| {
+            }));
+        window.on_mouse_event(clone_move!(hitbox, state = request_layout.0 => move |event: &LongPressEvent, phase, window, cx| {
                 if phase.capture()
                     && event.phase == TouchPhase::Started
                     && hitbox.is_hovered(window)
                 {
                     state.update(cx, |state, cx| state.set_pending_context(None, cx));
                 }
-            }
-        });
+            }));
         request_layout.1.paint(window, cx);
     }
 }

@@ -136,10 +136,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
             false,
             cx,
         ), if !input.is_empty() => kids!(v_flex()
-                .debug_selector({
-                    let id = entry.id.clone();
-                    move || format!("tool-shell-input-{id}")
-                }), crate::typography::secondary(
+                .debug_selector(clone_move!(id = entry.id => move || format!("tool-shell-input-{id}"))), crate::typography::secondary(
                     tr!("tools.typed_input"),
                     false,
                     cx,

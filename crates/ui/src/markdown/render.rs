@@ -1139,15 +1139,16 @@ fn render_list_item(
                     h_flex()
                         .full_min()
                         .items_start()
-                        .when(checked.is_none(), |this| {
-                            this.child(div().flex_none().opacity(marker_opacity).child(
-                                list_item_prefix(
+                        .child_if(checked.is_none(), || {
+                            div()
+                                .flex_none()
+                                .opacity(marker_opacity)
+                                .child(list_item_prefix(
                                     item_ix,
                                     options.ordered,
                                     options.list_start,
                                     options.depth,
-                                ),
-                            ))
+                                ))
                         })
                         .when_some(*checked, |this, checked| {
                             this.child(
@@ -1452,16 +1453,17 @@ fn render_code_block(
         .id(span_id(&options.path, &span))
         .when(last && !options.is_last, |block| block.pb(BLOCK_GAP))
         .when(!is_math, |block| {
-            block.on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                context_view.update(cx, |state, cx| {
+            block.on_mouse_down(
+                MouseButton::Right,
+                update_cb!(context_view => |state, cx| {
                     state.set_pending_context(
                         Some(PendingContextTarget::CodeBlock(whole_code.to_string())),
                         cx,
                     )
-                });
-            })
+                }),
+            )
         })
-        .child(
+        .child(kids!(
             div()
                 .px(px(CODE_BLOCK_PADDING))
                 .when(first, |block| {
@@ -1471,10 +1473,10 @@ fn render_code_block(
                     block.pb(px(CODE_BLOCK_PADDING)).rounded_b(radius)
                 })
                 .bg(cx.theme().tokens.colors.muted)
-                .relative()
-                .child(lines)
-                .children(copy),
-        )
+                .relative(),
+            lines,
+            ..copy
+        ))
         .into_any_element();
     if is_math {
         super::math::block(

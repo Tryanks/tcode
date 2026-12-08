@@ -749,15 +749,11 @@ impl DiffPanel {
         let store_close = self.workspace_store.clone();
         let session_expand = self.session_id.clone();
         let session_close = self.session_id.clone();
-        let select_tab = {
-            let store = self.workspace_store.clone();
-            let session_id = self.session_id.clone();
-            move |tab, cx: &mut App| {
-                store.update(cx, |store, cx| {
-                    store.set_right_tab_for(session_id.as_deref(), tab, cx)
-                });
-            }
-        };
+        let select_tab = clone_move!(store = self.workspace_store, session_id = self.session_id => move |tab, cx: &mut App| {
+            store.update(cx, |store, cx| {
+                store.set_right_tab_for(session_id.as_deref(), tab, cx)
+            });
+        });
         let agents = {
             let store = self.workspace_store.read(cx);
             self.session_id.as_deref().and_then(|id| {
@@ -932,19 +928,15 @@ impl DiffPanel {
             )
             .dbg("diff-expand")
             .flex_none()
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| {
-                    store.toggle_diff_expanded_for(session_expand.as_deref(), cx);
-                });
-            }),
+            .on_click(update_cb!(store => |store, cx| {
+                store.toggle_diff_expanded_for(session_expand.as_deref(), cx);
+            })),
             material::toolbar_icon_button("diff-close", IconName::Close, t!("close"), false)
                 .dbg("diff-close")
                 .flex_none()
-                .on_click(move |_, _, cx| {
-                    store_close.update(cx, |store, cx| {
-                        store.close_right_panel_for(session_close.as_deref(), cx);
-                    });
-                }),
+                .on_click(update_cb!(store_close => |store, cx| {
+                    store.close_right_panel_for(session_close.as_deref(), cx);
+                })),
             ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
         )
         .into_any_element()

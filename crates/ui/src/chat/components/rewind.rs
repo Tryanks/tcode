@@ -128,20 +128,16 @@ pub(crate) fn dialog(
     let cancel = Button::new("rewind-cancel")
         .label(t!("cancel"))
         .touch(compact)
-        .on_click({
-            let cancel = actions.cancel.clone();
-            move |_, window, cx| cancel(window, cx)
-        });
+        .on_click(clone_move!(cancel = actions.cancel => move |_, window, cx| cancel(window, cx)));
     let confirm = panel.is_some().then(|| {
         Button::new("rewind-confirm")
             .label(t!("confirm"))
             .touch(compact)
             .when(destructive, |button| button.danger())
             .when(!destructive, |button| button.primary())
-            .on_click({
-                let confirm = actions.confirm.clone();
-                move |_, window, cx| confirm(window, cx)
-            })
+            .on_click(
+                clone_move!(confirm = actions.confirm => move |_, window, cx| confirm(window, cx)),
+            )
     });
     let body = panel.map(|panel| panel_body(panel, &actions, compact, cx));
     let body = Rc::new(std::cell::Cell::new(body));
@@ -251,9 +247,7 @@ fn choice_row(
         .border_1()
         .border_color(ring)
         .center()
-        .when(checked, |indicator| {
-            indicator.child(div().size(px(6.)).rounded_full().bg(ring))
-        });
+        .child_if(checked, || div().size(px(6.)).rounded_full().bg(ring));
     Radio::new(ss!("rewind-option-{mode:?}"))
         .checked(checked)
         .set_position(index + 1, count)
@@ -368,10 +362,7 @@ fn preview_block(
                     } else {
                         ts!("preview.show_files")
                     })
-                    .on_click({
-                        let toggle = actions.toggle_files.clone();
-                        move |_, window, cx| toggle(window, cx)
-                    });
+                    .on_click(clone_move!(toggle = actions.toggle_files => move |_, window, cx| toggle(window, cx)));
                 kids!(
                     h_flex()
                         .w_full()
@@ -514,14 +505,8 @@ pub(crate) fn rewound_divider(
                     .text_color(tint),
                 )
                 .child(div().text_color(tint).child(fade_text(label.clone())))
-                .on_click({
-                    let on_toggle = on_toggle.clone();
-                    move |_, window, cx| on_toggle(window, cx)
-                })
-                .debug_selector({
-                    let selector = format!("rewound-toggle-{key}");
-                    move || selector
-                })
+                .on_click(clone_move!(on_toggle => move |_, window, cx| on_toggle(window, cx)))
+                .dbg(format!("rewound-toggle-{key}"))
                 .into_any_element()
         } else {
             div()
@@ -539,10 +524,7 @@ pub(crate) fn rewound_divider(
                 } else {
                     ts!("undo")
                 })
-                .on_click({
-                    let on_undo = on_undo.clone();
-                    move |_, window, cx| on_undo(window, cx)
-                })
+                .on_click(clone_move!(on_undo => move |_, window, cx| on_undo(window, cx)))
                 .debug_selector({
                     let selector = if branch {
                         format!("rewound-return-{key}")
@@ -565,14 +547,8 @@ pub(crate) fn rewound_divider(
                 .text()
                 .xsmall()
                 .label(t!("open_branch"))
-                .on_click({
-                    let on_open = on_open.clone();
-                    move |_, window, cx| on_open(window, cx)
-                })
-                .debug_selector({
-                    let selector = format!("rewound-open-branch-{key}");
-                    move || selector
-                })
+                .on_click(clone_move!(on_open => move |_, window, cx| on_open(window, cx)))
+                .dbg(format!("rewound-open-branch-{key}"))
                 .into_any_element(),
             DividerUndo::InProgress => div()
                 .text_xs_tok(cx)
@@ -583,10 +559,7 @@ pub(crate) fn rewound_divider(
         let row = kids!(
             h_flex()
                 .id(ss!("rewound-{key}"))
-                .debug_selector({
-                    let selector = format!("rewound-{key}");
-                    move || selector
-                })
+                .dbg(format!("rewound-{key}"))
                 .w_full()
                 .items_center()
                 .justify_center()
@@ -676,10 +649,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
         .child(
             div()
                 .id(ss!("rewound-removed-{key}"))
-                .debug_selector({
-                    let selector = format!("rewound-removed-{key}");
-                    move || selector
-                })
+                .dbg(format!("rewound-removed-{key}"))
                 .w_full()
                 .max_h(px(REMOVED_MAX_HEIGHT))
                 .overflow_y_scroll_area()

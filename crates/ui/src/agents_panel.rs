@@ -1227,14 +1227,11 @@ impl Entries {
                             .label(t!("settle_all"))
                             .touch(compact)
                             .disabled(*disabled)
-                            .on_click({
-                                let store = self.store.clone();
-                                move |_, _, cx| {
-                                    if let Some(id) = parent_id.clone() {
-                                        store.update(cx, |store, _| store.settle_children(id));
-                                    }
+                            .on_click(clone_move!(store = self.store => move |_, _, cx| {
+                                if let Some(id) = parent_id.clone() {
+                                    store.update(cx, |store, _| store.settle_children(id));
                                 }
-                            }),
+                            })),
                     )
                     .into_any_element()
             }
@@ -1281,17 +1278,14 @@ impl Entries {
                             .relative()
                             .child(material::row_hover(material::radius_card(cx), cx))
                     })
-                    .on_click({
-                        let panel = self.panel.clone();
-                        move |_, _, cx| {
-                            panel
-                                .update(cx, |this, cx| {
-                                    this.settled_expanded = !this.settled_expanded;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }
-                    })
+                    .on_click(clone_move!(panel = self.panel => move |_, _, cx| {
+                        panel
+                            .update(cx, |this, cx| {
+                                this.settled_expanded = !this.settled_expanded;
+                                cx.notify();
+                            })
+                            .ok();
+                    }))
                     .child(kids!(
                         h_flex().w_full().gap_1p5().items_center().text_caption(cx),
                         crate::widgets::Chevron::new("agents-settled-chevron", *expanded,),
@@ -1369,30 +1363,28 @@ impl Entries {
                             .child(elapsed),
                     )
                 })
-                .when(inline_actions, |slot| {
-                    slot.child(
-                        h_flex()
-                            .absolute()
-                            .right_0()
-                            .top_0()
-                            .gap_0p5()
-                            .when(!coarse, |cluster| cluster.opacity(reveal))
-                            .children(actions.iter().enumerate().map(
-                                |(index, (icon, label, action))| {
-                                    let action = action.boxed_clone();
-                                    Button::new(ss!("agent-action-{}-{index}", row.key))
-                                        .ghost_xs()
-                                        .icon(Icon::new(icon.clone()).text_color(muted))
-                                        .aria_label(label.clone())
-                                        .tooltip(label.clone())
-                                        .track_focus(&focus[index])
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            window.dispatch_action(action.boxed_clone(), cx);
-                                        })
-                                },
-                            )),
-                    )
+                .child_if(inline_actions, || {
+                    h_flex()
+                        .absolute()
+                        .right_0()
+                        .top_0()
+                        .gap_0p5()
+                        .when(!coarse, |cluster| cluster.opacity(reveal))
+                        .children(actions.iter().enumerate().map(
+                            |(index, (icon, label, action))| {
+                                let action = action.boxed_clone();
+                                Button::new(ss!("agent-action-{}-{index}", row.key))
+                                    .ghost_xs()
+                                    .icon(Icon::new(icon.clone()).text_color(muted))
+                                    .aria_label(label.clone())
+                                    .tooltip(label.clone())
+                                    .track_focus(&focus[index])
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        window.dispatch_action(action.boxed_clone(), cx);
+                                    })
+                            },
+                        ))
                 })
         });
         let badges = crate::motion::keyed_across(
@@ -1405,7 +1397,7 @@ impl Entries {
                     .pl_2()
                     .child(
                         AgentsPanel::badge(SharedString::from(tr_s!(key.as_ref())), *style, cx)
-                            .when(*checked, |badge| badge.child(Icon::new(IconName::Check))),
+                            .child_if(*checked, || Icon::new(IconName::Check)),
                     )
                     .into_any_element()
             },
@@ -1530,10 +1522,7 @@ impl Entries {
         let origin = open.clone().map(panel_origin);
         let row_el = base
             .group(group)
-            .debug_selector({
-                let key = row.key.clone();
-                move || format!("agent-row-{key}")
-            })
+            .debug_selector(clone_move!(key = row.key => move || format!("agent-row-{key}")))
             .when_some(open, |row_el, id| {
                 row_el.cursor_pointer().on_click(move |_, window, cx| {
                     window.dispatch_action(Box::new(AgentOpen(id.clone())), cx);
@@ -1700,12 +1689,9 @@ impl AgentsPanel {
             compact,
         };
         let left = self.left.clone();
-        let draw = {
-            let drawer = drawer.clone();
-            move |index: usize, window: &mut Window, cx: &mut App| {
-                drawer.render_entry(&entries[index], window, cx)
-            }
-        };
+        let draw = clone_move!(drawer => move |index: usize, window: &mut Window, cx: &mut App| {
+            drawer.render_entry(&entries[index], window, cx)
+        });
         let leaving = move |key: u64, window: &mut Window, cx: &mut App| {
             let entry = left.borrow().get(key)?.clone();
             Some(drawer.render_entry(&entry, window, cx))

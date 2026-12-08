@@ -793,29 +793,27 @@ impl RenderOnce for SelectionArea {
             ])
             .into_elements(window, cx)
         };
-        self.base
-            .relative()
-            .on_action({
-                let document = document.clone();
-                move |_: &gpui_base::input::Copy, _, cx| {
+        kids!(
+            self.base.relative().on_action(
+                clone_move!(document => move |_: &gpui_base::input::Copy, _, cx| {
                     let text = document.read(cx).selected_text(cx);
                     if text.is_empty() {
                         cx.propagate();
                         return;
                     }
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-            })
-            .child(listener)
-            .child(self.child)
-            .children(touch)
+                })
+            ),
+            listener,
+            self.child,
+            ..touch
+        )
     }
 }
 
 fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Window) {
-    window.on_mouse_event({
-        let document = document.clone();
-        move |event: &ScrollEvent, phase, _, cx| {
+    window.on_mouse_event(
+        clone_move!(document => move |event: &ScrollEvent, phase, _, cx| {
             if !phase.capture() || !document.read(cx).touch.active {
                 return;
             }
@@ -826,12 +824,10 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                     document.changed(cx);
                 }
             });
-        }
-    });
-    window.on_mouse_event({
-        let document = document.clone();
-        let hitbox = hitbox.clone();
-        move |event: &MouseDownEvent, phase, window, cx| {
+        }),
+    );
+    window.on_mouse_event(
+        clone_move!(document, hitbox => move |event: &MouseDownEvent, phase, window, cx| {
             if !phase.bubble() || event.button != MouseButton::Left || !hitbox.is_hovered(window) {
                 return;
             }
@@ -863,11 +859,10 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
             document.update(cx, |document, cx| {
                 document.press(point, event.modifiers.shift, cx)
             });
-        }
-    });
-    window.on_mouse_event({
-        let document = document.clone();
-        move |event: &MouseMoveEvent, phase, window, cx| {
+        }),
+    );
+    window.on_mouse_event(
+        clone_move!(document => move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.capture() || document.read(cx).gesture.is_none() {
                 return;
             }
@@ -876,11 +871,10 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                 return;
             }
             follow(&document, event.position, window, cx);
-        }
-    });
-    window.on_mouse_event({
-        let document = document.clone();
-        move |event: &MouseUpEvent, phase, window, cx| {
+        }),
+    );
+    window.on_mouse_event(
+        clone_move!(document => move |event: &MouseUpEvent, phase, window, cx| {
             if !phase.capture()
                 || event.button != MouseButton::Left
                 || document.read(cx).gesture.is_none()
@@ -889,11 +883,10 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
             }
             document.update(cx, |document, cx| document.release(cx));
             focus_selection(&document, window, cx);
-        }
-    });
-    window.on_mouse_event({
-        let document = document.clone();
-        move |event: &LongPressEvent, phase, window, cx| {
+        }),
+    );
+    window.on_mouse_event(
+        clone_move!(document => move |event: &LongPressEvent, phase, window, cx| {
             let started = event.phase == TouchPhase::Started;
             if phase.capture() {
                 if started && !hitbox.is_hovered(window) {
@@ -941,8 +934,8 @@ fn listen(document: &Entity<SelectionDocument>, hitbox: Hitbox, window: &mut Win
                     focus_selection(&document, window, cx);
                 }
             }
-        }
-    });
+        }),
+    );
 }
 
 fn focus_selection(document: &Entity<SelectionDocument>, window: &mut Window, cx: &mut App) {

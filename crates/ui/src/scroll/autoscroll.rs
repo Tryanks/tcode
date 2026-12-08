@@ -364,11 +364,11 @@ impl RenderOnce for MiddleAutoscroll {
         )
         .absolute()
         .size(px(0.));
-        div()
-            .absolute()
-            .size(px(0.))
-            .child(listeners)
-            .children(marked.map(|(anchor, room)| marker(anchor, room, cx)))
+        kids!(
+            div().absolute().size(px(0.)),
+            listeners,
+            ..marked.map(|(anchor, room)| marker(anchor, room, cx))
+        )
     }
 }
 
@@ -417,24 +417,24 @@ fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
     .absolute()
     .size_full();
     let dot_at = px((MARKER_SIZE - 2. - MARKER_DOT) / 2.);
-    let badge = div()
-        .dbg("middle-autoscroll-marker")
-        .relative()
-        .size(px(MARKER_SIZE))
-        .rounded_full()
-        .bg(theme.popover)
-        .border_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .absolute()
-                .left(dot_at)
-                .top(dot_at)
-                .size(px(MARKER_DOT))
-                .rounded_full()
-                .bg(ink),
-        )
-        .child(arrows);
+    let badge = kids!(
+        div()
+            .dbg("middle-autoscroll-marker")
+            .relative()
+            .size(px(MARKER_SIZE))
+            .rounded_full()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border),
+        div()
+            .absolute()
+            .left(dot_at)
+            .top(dot_at)
+            .size(px(MARKER_DOT))
+            .rounded_full()
+            .bg(ink),
+        arrows
+    );
     let half = px(MARKER_SIZE / 2.);
     deferred(
         anchored()

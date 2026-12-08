@@ -336,10 +336,7 @@ pub(crate) fn assistant(
                         copy_button(&key, copied, compact, on_copy, cx)
                             .touch_in_row(compact)
                             .motion(&motion)
-                            .debug_selector({
-                                let selector = format!("copy-{key}");
-                                move || selector
-                            }),
+                            .dbg(format!("copy-{key}")),
                         ..fork_action(&fork_id, fork.clone(), None, compact, &motion, window, cx,)
                     );
                     fold.fold(

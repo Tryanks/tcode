@@ -291,17 +291,16 @@ mod imp {
             Err(error) => return ready(Err(format!("cannot buffer the screenshot: {error}"))),
         };
         let (tx, picture) = delivered();
-        let handler = CapturePreviewCompletedHandler::create(Box::new({
-            let stream = stream.clone();
-            move |result: windows_core::Result<()>| {
+        let handler = CapturePreviewCompletedHandler::create(Box::new(
+            clone_move!(stream => move |result: windows_core::Result<()>| {
                 let _ = tx.try_send(
                     result
                         .map_err(|error| format!("WebView2 CapturePreview failed: {error}"))
                         .and_then(|()| read_all(&stream)),
                 );
                 Ok(())
-            }
-        }));
+            }),
+        ));
         if let Err(error) = unsafe {
             webview.CapturePreview(
                 COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,

@@ -108,21 +108,18 @@ impl ToolView for Search<'_> {
             .filter(|output| !output.trim().is_empty())
             .map(|output| super::raw_section(call.entry, output, ctx));
         let selector = key.clone();
-        v_flex()
-            .full_min()
-            .gap_1()
-            .dbg(selector)
-            .child(
-                v_flex()
-                    .id(ss!("{key}-list"))
-                    .full_min()
-                    .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
-                    .children(rows)
-                    .autoscroll_target(),
-            )
-            .children(control)
-            .children(raw)
-            .into_any_element()
+        kids!(
+            v_flex().full_min().gap_1().dbg(selector),
+            v_flex()
+                .id(ss!("{key}-list"))
+                .full_min()
+                .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
+                .children(rows)
+                .autoscroll_target(),
+            ..control,
+            ..raw
+        )
+        .into_any_element()
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {

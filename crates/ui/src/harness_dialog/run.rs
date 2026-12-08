@@ -1,5 +1,4 @@
 use super::*;
-
 impl HarnessDialog {
     pub(super) fn render_run(
         &mut self,
@@ -13,12 +12,9 @@ impl HarnessDialog {
         if let Some(binary) = description.binary_name.clone() {
             rows.push(self.field_row(
                 Field::Binary,
-                tr_s!("providers.harness.binary"),
-                shared.then(|| tr_s!("providers.harness.all_accounts")),
-                Some(tr_s!(
-                    "providers.harness.binary_placeholder",
-                    binary = binary
-                )),
+                ts!("binary"),
+                shared.then(|| ts!("all_accounts")),
+                Some(ts!("binary_placeholder", binary = binary)),
                 window,
                 cx,
             ));
@@ -26,7 +22,7 @@ impl HarnessDialog {
         if !shared && let Some(variable) = description.config_dir_env.clone() {
             rows.push(self.field_row(
                 Field::ConfigDir,
-                tr_s!("providers.harness.config_dir"),
+                ts!("config_dir"),
                 Some(variable),
                 description.default_config_dir.clone(),
                 window,
@@ -37,7 +33,7 @@ impl HarnessDialog {
             rows.push(self.field_row(
                 Field::LaunchArgs,
                 tr_s!("providers.launch_args"),
-                shared.then(|| tr_s!("providers.harness.all_accounts")),
+                shared.then(|| ts!("all_accounts")),
                 None,
                 window,
                 cx,
@@ -89,7 +85,7 @@ impl HarnessDialog {
                     .gap_1(),
                 row_labels(
                     tr_s!("providers.env.title"),
-                    shared.then(|| tr_s!("providers.harness.all_accounts").into()),
+                    shared.then(|| ts!("all_accounts").into()),
                     None,
                     self.compact(),
                     cx,
@@ -102,7 +98,7 @@ impl HarnessDialog {
         v_flex()
             .w_full()
             .dbg("harness-run")
-            .child(self.group(Some(tr_s!("providers.harness.run")), rows, cx))
+            .child(self.group(Some(ts!("run")), rows, cx))
             .into_any_element()
     }
 
@@ -161,7 +157,7 @@ impl HarnessDialog {
         Some(
             crate::settings_rows::SelectRow::new(
                 "harness-permission",
-                tr_s!("providers.harness.default_permission"),
+                ts!("default_permission"),
                 selected,
                 options,
                 move |value, _, cx| {
@@ -175,7 +171,7 @@ impl HarnessDialog {
                 },
             )
             .menu_width(320.)
-            .description(tr_s!("providers.harness.default_permission_help"))
+            .description(ts!("default_permission_help"))
             .reset(reset)
             .render_with(
                 crate::settings_rows::flip_row(&self.motion, "harness-permission", compact),
@@ -187,7 +183,7 @@ impl HarnessDialog {
     pub(super) fn render_native_mcp(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let rows = match self.native_mcp.as_ref()? {
             Ok(servers) if servers.is_empty() => {
-                vec![self.row(tr_s!("providers.harness.native_mcp_empty"), None, None, cx)]
+                vec![self.row(ts!("native_mcp_empty"), None, None, cx)]
             }
             Ok(servers) => servers
                 .iter()
@@ -196,7 +192,7 @@ impl HarnessDialog {
                     let target = if server.enabled {
                         server.target.clone()
                     } else {
-                        tr_s!("providers.harness.native_mcp_off", target = server.target)
+                        ts!("native_mcp_off", target = server.target)
                     };
                     div()
                         .w_full()
@@ -205,20 +201,15 @@ impl HarnessDialog {
                         .into_any_element()
                 })
                 .collect(),
-            Err(error) => vec![self.row(
-                tr_s!("providers.harness.native_mcp_failed"),
-                Some(error.clone()),
-                None,
-                cx,
-            )],
+            Err(error) => vec![self.row(ts!("native_mcp_failed"), Some(error.clone()), None, cx)],
         };
         let name = harness_name(self.store.read(cx), &self.harness);
         Some(
             kids!(
                 v_flex().w_full().dbg("harness-native-mcp"),
-                self.group(Some(tr_s!("providers.harness.native_mcp")), rows, cx),
+                self.group(Some(ts!("native_mcp")), rows, cx),
                 crate::settings_rows::footnote(
-                    tr!("providers.harness.native_mcp_help", name = name),
+                    t!("native_mcp_help", name = name),
                     self.compact(),
                     cx,
                 )
@@ -242,7 +233,7 @@ impl HarnessDialog {
                         crate::material::group_row(cx),
                         "harness-plugins",
                         gpui::Role::Button,
-                        tr_s!("providers.harness.plugins"),
+                        ts!("plugins"),
                         cx,
                     )
                     .dbg("harness-plugins")
@@ -250,8 +241,8 @@ impl HarnessDialog {
                     .relative(),
                     crate::material::row_hover(px(0.), cx),
                     row_labels(
-                        tr_s!("providers.harness.plugins"),
-                        Some(tr_s!("providers.harness.plugins_help").into()),
+                        ts!("plugins"),
+                        Some(ts!("plugins_help").into()),
                         None,
                         self.compact(),
                         cx,
@@ -266,7 +257,7 @@ impl HarnessDialog {
         }
         if !description.mcp_servers {
             rows.push(self.row(
-                tr_s!("providers.harness.mcp"),
+                ts!("mcp"),
                 Some(tr_s!("providers.mcp_unavailable")),
                 None,
                 cx,
@@ -274,14 +265,13 @@ impl HarnessDialog {
         }
         if description.native_computer_use {
             rows.push(self.row(
-                tr_s!("providers.harness.computer_use"),
+                ts!("computer_use"),
                 Some(tr_s!("providers.native_computer_use", name = name)),
                 None,
                 cx,
             ));
         }
-        (!rows.is_empty())
-            .then(|| self.group(Some(tr_s!("providers.harness.integrations")), rows, cx))
+        (!rows.is_empty()).then(|| self.group(Some(ts!("integrations")), rows, cx))
     }
 
     pub(super) fn danger_row(

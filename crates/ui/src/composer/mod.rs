@@ -480,10 +480,8 @@ impl Composer {
             .and_then(|sync| sync.pending_echoes.back())
             .map_or(held.is_empty(), String::is_empty);
         if known_empty == self.input.read(cx).value().trim().is_empty() {
-            self.draft_save = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(DRAFT_SAVE_PAUSE).await;
-                let _ = this.update(cx, |this, cx| this.save_draft_text(cx));
-            }));
+            self.draft_save =
+                Some(cx.spawn_after(DRAFT_SAVE_PAUSE, |this, cx| this.save_draft_text(cx)));
         } else {
             self.save_draft_text(cx);
         }
@@ -1305,12 +1303,10 @@ impl Composer {
                 .when_some(tip, |button, tip| button.tooltip(tip))
                 .disabled(!has_text)
                 .loading(awaiting)
-                .on_click(move |_, window, cx| {
-                    composer.update(cx, |this, cx| {
-                        let input = this.input.clone();
-                        this.submit(&input, false, window, cx);
-                    })
-                })
+                .on_click(update_win_cb!(composer => |this, window, cx| {
+                    let input = this.input.clone();
+                    this.submit(&input, false, window, cx);
+                }))
                 .into_any_element()
         };
         crate::motion::keyed::keyed_owned(
@@ -1616,19 +1612,13 @@ impl Composer {
         });
         let card_bottom = Rc::new(Cell::new(px(0.)));
         let under_card = gpui::canvas(
-            {
-                let card_bottom = card_bottom.clone();
-                move |bounds, _, _| card_bottom.set(bounds.top())
-            },
+            clone_move!(card_bottom => move |bounds, _, _| card_bottom.set(bounds.top())),
             |_, _, _, _| {},
         )
         .w_full()
         .h_0();
         let extent = gpui::canvas(
-            {
-                let below_card = self.below_card.clone();
-                move |bounds, _, _| below_card.set(bounds.bottom() - card_bottom.get())
-            },
+            clone_move!(below_card = self.below_card => move |bounds, _, _| below_card.set(bounds.bottom() - card_bottom.get())),
             |_, _, _, _| {},
         )
         .fill_abs();

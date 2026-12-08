@@ -278,10 +278,7 @@ impl Picker {
                 cx
             )
             .aria_selected(is_selected)
-            .debug_selector({
-                let name = entry.name.clone();
-                move || format!("icon-file-{name}")
-            })
+            .debug_selector(clone_move!(name = entry.name => move || format!("icon-file-{name}")))
             .w(px(TILE_WIDTH))
             .h(px(108.))
             .p_2()

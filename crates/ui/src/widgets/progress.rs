@@ -63,45 +63,43 @@ impl RenderOnce for Progress {
         let value = self.value;
         let shown = crate::motion::step((self.id.clone(), "value"), value, window, cx);
         let reduce_motion = cx.reduce_motion();
-        gpui_base::Progress::new(self.id)
-            .value(value)
-            .indeterminate(self.loading)
-            .w_full()
-            .relative()
-            .h(height)
-            .rounded(height / 2.)
-            .refine_style(&self.style)
-            .child(
-                ProgressTrack::new()
-                    .absolute()
-                    .size_full()
-                    .rounded(height / 2.)
-                    .bg(color.opacity(0.2)),
-            )
-            .child(
-                ProgressIndicator::new()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .h_full()
-                    .rounded(height / 2.)
-                    .bg(color)
-                    .map(|this| {
-                        if self.loading && reduce_motion {
-                            this.left(relative(0.35))
-                                .w(relative(0.3))
-                                .into_any_element()
-                        } else if self.loading {
-                            this.with_animation(
-                                "progress-loading",
-                                Animation::new(Duration::from_secs(1)).repeat(),
-                                |this, delta| this.left(relative(delta * 0.7)).w(relative(0.3)),
-                            )
+        kids!(
+            gpui_base::Progress::new(self.id)
+                .value(value)
+                .indeterminate(self.loading)
+                .w_full()
+                .relative()
+                .h(height)
+                .rounded(height / 2.)
+                .refine_style(&self.style),
+            ProgressTrack::new()
+                .absolute()
+                .size_full()
+                .rounded(height / 2.)
+                .bg(color.opacity(0.2)),
+            ProgressIndicator::new()
+                .absolute()
+                .top_0()
+                .left_0()
+                .h_full()
+                .rounded(height / 2.)
+                .bg(color)
+                .map(|this| {
+                    if self.loading && reduce_motion {
+                        this.left(relative(0.35))
+                            .w(relative(0.3))
                             .into_any_element()
-                        } else {
-                            this.w(relative(shown / 100.)).into_any_element()
-                        }
-                    }),
-            )
+                    } else if self.loading {
+                        this.with_animation(
+                            "progress-loading",
+                            Animation::new(Duration::from_secs(1)).repeat(),
+                            |this, delta| this.left(relative(delta * 0.7)).w(relative(0.3)),
+                        )
+                        .into_any_element()
+                    } else {
+                        this.w(relative(shown / 100.)).into_any_element()
+                    }
+                })
+        )
     }
 }

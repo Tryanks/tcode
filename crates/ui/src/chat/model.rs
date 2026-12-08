@@ -12,6 +12,7 @@ use tcode_core::session::{EntryContent, SteeringStatus, TimelineEntry, TurnMeta,
 use super::components::notices::MessageTag;
 use super::timeline::rows::TimelineRow;
 
+crate::tr_scope!("chat.");
 pub(crate) type RowRenderArgs<'a> = (
     &'a TimelineRow,
     &'a TurnMeta,
@@ -510,51 +511,51 @@ pub(crate) fn work_log_capsule_label(counts: &WorkLogCounts, activity_count: usi
     let mut clauses = Vec::new();
     if counts.tools > 0 {
         clauses.push(if counts.tools == 1 {
-            tr_s!("chat.work_log_tool_one")
+            ts!("work_log_tool_one")
         } else {
-            tr_s!("chat.work_log_tools", count = counts.tools)
+            ts!("work_log_tools", count = counts.tools)
         });
     }
     if counts.computer > 0 {
         clauses.push(if counts.computer == 1 {
-            tr_s!("chat.work_log_computer_one")
+            ts!("work_log_computer_one")
         } else {
-            tr_s!("chat.work_log_computer", count = counts.computer)
+            ts!("work_log_computer", count = counts.computer)
         });
     }
     if counts.files > 0 {
         clauses.push(if counts.files == 1 {
-            tr_s!("chat.work_log_edit_one")
+            ts!("work_log_edit_one")
         } else {
-            tr_s!("chat.work_log_edits", count = counts.files)
+            ts!("work_log_edits", count = counts.files)
         });
     }
     if counts.commands > 0 {
         clauses.push(if counts.commands == 1 {
-            tr_s!("chat.work_log_command_one")
+            ts!("work_log_command_one")
         } else {
-            tr_s!("chat.work_log_commands", count = counts.commands)
+            ts!("work_log_commands", count = counts.commands)
         });
     }
     if counts.reads > 0 {
         clauses.push(if counts.reads == 1 {
-            tr_s!("chat.work_log_read_one")
+            ts!("work_log_read_one")
         } else {
-            tr_s!("chat.work_log_reads", count = counts.reads)
+            ts!("work_log_reads", count = counts.reads)
         });
     }
     if counts.searches > 0 {
         clauses.push(if counts.searches == 1 {
-            tr_s!("chat.work_log_search_one")
+            ts!("work_log_search_one")
         } else {
-            tr_s!("chat.work_log_searches", count = counts.searches)
+            ts!("work_log_searches", count = counts.searches)
         });
     }
     if clauses.is_empty() && activity_count > 0 {
         clauses.push(if activity_count == 1 {
-            tr_s!("chat.work_log_activity_one")
+            ts!("work_log_activity_one")
         } else {
-            tr_s!("chat.work_log_activities", count = activity_count)
+            ts!("work_log_activities", count = activity_count)
         });
     }
     clauses.join(" · ")
@@ -687,8 +688,8 @@ pub(crate) fn format_cost_usd(cost: f64) -> String {
 pub(crate) fn turn_time_breakdown(timing: TurnTiming) -> String {
     let ai = timing.total_ms - timing.tool_ms;
     [
-        tr_s!("chat.turn_ai", duration = format_elapsed(ai)),
-        tr_s!("chat.turn_tools", duration = format_elapsed(timing.tool_ms)),
+        ts!("turn_ai", duration = format_elapsed(ai)),
+        ts!("turn_tools", duration = format_elapsed(timing.tool_ms)),
     ]
     .join(" · ")
 }
@@ -802,7 +803,7 @@ impl ChangeTotals {
     }
 
     pub(crate) fn uncounted_label(&self) -> Option<String> {
-        (self.uncounted > 0).then(|| tr_s!("chat.changed_files_uncounted", count = self.uncounted))
+        (self.uncounted > 0).then(|| ts!("changed_files_uncounted", count = self.uncounted))
     }
 }
 

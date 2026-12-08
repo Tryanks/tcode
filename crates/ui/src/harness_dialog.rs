@@ -19,6 +19,7 @@ use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 use crate::widgets::tabs::{TabBar, TabItem};
 
+crate::tr_scope!("providers.harness.");
 const MODELS_SHOWN: usize = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -846,8 +847,8 @@ impl HarnessDialog {
         let page_title = match &self.page {
             Page::Overview => None,
             Page::Profile(id) => Some(store.provider_profile_short_name(id)),
-            Page::AddAccount => Some(tr_s!("providers.harness.add_account")),
-            Page::AddEndpoint => Some(tr_s!("providers.harness.add_endpoint")),
+            Page::AddAccount => Some(ts!("add_account")),
+            Page::AddEndpoint => Some(ts!("add_endpoint")),
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
@@ -926,7 +927,7 @@ impl HarnessDialog {
                     .ghost_xs()
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
-                    .tooltip(tr!("providers.harness.recheck"))
+                    .tooltip(t!("recheck"))
                     .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
             .into_any_element()
     }
@@ -1049,20 +1050,16 @@ fn delete_confirmation(
     let name = store.provider_profile_display_name(profile_id);
     let default_name = store.provider_profile_display_name(Settings::builtin_profile_id(kind));
     let mut body = if endpoint {
-        tr_s!("providers.harness.delete_endpoint_body")
+        ts!("delete_endpoint_body")
     } else {
-        tr_s!("providers.harness.delete_account_body")
+        ts!("delete_account_body")
     };
     let threads = store.threads_using_profile(profile_id);
     if threads > 0 {
         let moved = if threads == 1 {
-            tr!("providers.harness.delete_threads_one", name = default_name)
+            t!("delete_threads_one", name = default_name)
         } else {
-            tr!(
-                "providers.harness.delete_threads",
-                count = threads,
-                name = default_name
-            )
+            t!("delete_threads", count = threads, name = default_name)
         };
         body = format!("{body} {moved}");
     }
@@ -1092,7 +1089,7 @@ pub(crate) fn set_harness_enabled(
 
 fn endpoint_chip(cx: &App) -> impl IntoElement {
     crate::material::semantic_chip(
-        tr!("providers.harness.endpoint_profile"),
+        t!("endpoint_profile"),
         cx.theme().info.opacity(0.12),
         cx.theme().info_foreground,
         cx,
@@ -1140,7 +1137,7 @@ fn account_summary(snapshot: Option<&ProviderSnapshot>) -> String {
                 .join(" · ")
         }
         Some(auth) if auth.status == AuthStatus::Unauthenticated => {
-            tr_s!("providers.harness.signed_out")
+            ts!("signed_out")
         }
         _ => String::new(),
     }

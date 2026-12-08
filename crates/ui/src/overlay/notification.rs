@@ -220,33 +220,34 @@ impl Render for Notification {
                 })
             });
             let spacing = &cx.theme().tokens.spacing;
-            return crate::material::raised(div())
-                .id_dbg("compact-toast")
-                .role(gpui::Role::Alert)
-                .occlude()
-                .flex()
-                .items_center()
-                .gap(spacing.sm)
-                .min_h(px(crate::material::TOUCH_TARGET))
-                .max_w_full()
-                .py(spacing.md)
-                .px(spacing.lg)
-                .text_body(true, cx)
-                .rounded_full()
-                .bg(cx.theme().popover)
-                .shadow_lg()
-                .fg(cx)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.dismiss(window, cx);
-                    if this.is_error() {
-                        let note = cx.entity();
-                        window.defer(cx, move |window, cx| {
-                            super::open_notification_dialog(note, window, cx);
-                        });
-                    }
-                }))
-                .children(icon)
-                .child({
+            return kids!(
+                crate::material::raised(div())
+                    .id_dbg("compact-toast")
+                    .role(gpui::Role::Alert)
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .gap(spacing.sm)
+                    .min_h(px(crate::material::TOUCH_TARGET))
+                    .max_w_full()
+                    .py(spacing.md)
+                    .px(spacing.lg)
+                    .text_body(true, cx)
+                    .rounded_full()
+                    .bg(cx.theme().popover)
+                    .shadow_lg()
+                    .fg(cx)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.dismiss(window, cx);
+                        if this.is_error() {
+                            let note = cx.entity();
+                            window.defer(cx, move |window, cx| {
+                                super::open_notification_dialog(note, window, cx);
+                            });
+                        }
+                    })),
+                ..icon,
+                {
                     let says = self
                         .compact_message
                         .clone()
@@ -254,20 +255,18 @@ impl Render for Notification {
                         .or_else(|| self.title.clone())
                         .unwrap_or_default();
                     div()
-                        .debug_selector({
-                            let says = says.clone();
-                            move || format!("toast-says-{says}")
-                        })
+                        .debug_selector(clone_move!(says => move || format!("toast-says-{says}")))
                         .min_w_0()
                         .line_clamp(2)
                         .child(says)
-                })
-                .children(action)
-                .children(cover)
-                .opacity(progress)
-                .relative()
-                .top(lift)
-                .into_any_element();
+                },
+                ..action,
+                ..cover
+            )
+            .opacity(progress)
+            .relative()
+            .top(lift)
+            .into_any_element();
         }
         let content = self
             .content
@@ -282,58 +281,56 @@ impl Render for Notification {
             .clone()
             .or_else(|| self.type_.map(|kind| kind.icon(cx)));
         let spacing = &cx.theme().tokens.spacing;
-        crate::material::raised(
-            BaseToast::new("notification")
-                .dbg("wide-toast")
-                .transition_status(self.transition_status),
-        )
-        .flex()
-        .items_start()
-        .gap(spacing.md)
-        .relative()
-        .top(lift)
-        .opacity(progress)
-        .occlude()
-        .w_full()
-        .p(spacing.lg)
-        .text_body(false, cx)
-        .rounded(crate::material::radius_overlay(cx))
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().popover)
-        .shadow_lg()
-        .when_some(icon, |el, icon| el.child(icon))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .grow_min()
-                .gap(spacing.xs)
-                .when_some(self.title.clone(), |el, title| {
-                    el.child(
-                        div()
-                            .debug_selector({
-                                let title = title.clone();
-                                move || format!("toast-says-{title}")
-                            })
-                            .font_semibold()
-                            .child(title),
-                    )
-                })
-                .when_some(self.message.clone(), |el, message| {
-                    el.child(
-                        div()
-                            .debug_selector({
-                                let message = message.clone();
-                                move || format!("toast-says-{message}")
-                            })
-                            .child(message),
-                    )
-                })
-                .when_some(content, |el, content| el.child(content)),
-        )
-        .when_some(action, |el, action| el.child(action))
-        .child(
+        kids!(
+            crate::material::raised(
+                BaseToast::new("notification")
+                    .dbg("wide-toast")
+                    .transition_status(self.transition_status),
+            )
+            .flex()
+            .items_start()
+            .gap(spacing.md)
+            .relative()
+            .top(lift)
+            .opacity(progress)
+            .occlude()
+            .w_full()
+            .p(spacing.lg)
+            .text_body(false, cx)
+            .rounded(crate::material::radius_overlay(cx))
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().popover)
+            .shadow_lg()
+            .when_some(icon, |el, icon| el.child(icon))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .grow_min()
+                    .gap(spacing.xs)
+                    .when_some(self.title.clone(), |el, title| {
+                        el.child(
+                            div()
+                                .debug_selector(
+                                    clone_move!(title => move || format!("toast-says-{title}")),
+                                )
+                                .font_semibold()
+                                .child(title),
+                        )
+                    })
+                    .when_some(self.message.clone(), |el, message| {
+                        el.child(
+                            div()
+                                .debug_selector(
+                                    clone_move!(message => move || format!("toast-says-{message}")),
+                                )
+                                .child(message),
+                        )
+                    })
+                    .when_some(content, |el, content| el.child(content)),
+            )
+            .when_some(action, |el, action| el.child(action)),
             div().absolute().top_1().right_1().child(
                 Button::new("notification-close")
                     .ghost_xs()
@@ -343,8 +340,8 @@ impl Render for Notification {
                         this.dismiss(window, cx);
                     })),
             ),
+            ..cover
         )
-        .children(cover)
         .into_any_element()
     }
 }

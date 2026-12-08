@@ -57,25 +57,21 @@ pub(super) fn body(
         return None;
     }
     Some(
-        v_flex()
-            .full_min()
-            .children(crate::plan_panel::render_explanation(
-                "rail-plan-explanation",
-                explanation,
+        kids!(v_flex()
+        .full_min(), ..crate::plan_panel::render_explanation(
+            "rail-plan-explanation",
+            explanation,
+            false,
+            window,
+            cx,
+        ), if !steps.is_empty() => crate::plan_panel::render_steps(
+                "rail-plan-steps",
+                &steps,
                 false,
+                crate::plan_panel::StepLayout::Dense,
                 window,
                 cx,
             ))
-            .when(!steps.is_empty(), |body| {
-                body.child(crate::plan_panel::render_steps(
-                    "rail-plan-steps",
-                    &steps,
-                    false,
-                    crate::plan_panel::StepLayout::Dense,
-                    window,
-                    cx,
-                ))
-            })
-            .into_any_element(),
+        .into_any_element(),
     )
 }

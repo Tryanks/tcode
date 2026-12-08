@@ -1,5 +1,6 @@
 use super::*;
 
+crate::tr_scope!("providers.plugins.");
 impl PluginsSettingsPanel {
     pub(super) fn project_switches(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
         let RowCtx { columns, row, .. } = rcx;
@@ -26,8 +27,8 @@ impl PluginsSettingsPanel {
                 .find(|(_, cell)| cell.as_ref().is_some_and(|entry| offers(entry, wanted)))
                 .map(|(account, _)| account.id.clone());
             let label = match scope {
-                PluginScope::Local => tr!("providers.plugins.local_only"),
-                _ => tr!("providers.plugins.this_project"),
+                PluginScope::Local => t!("local_only"),
+                _ => t!("this_project"),
             };
             let id = format!(
                 "plugin-project-switch-{}-{}",
@@ -108,30 +109,24 @@ impl PluginsSettingsPanel {
                 Some(installation) => (
                     match &installation.version {
                         Some(version) => {
-                            tr!("providers.plugins.ready_version", version = version)
+                            t!("ready_version", version = version)
                         }
-                        None => tr!("providers.plugins.ready"),
+                        None => t!("ready"),
                     },
                     cx.theme().success,
                     None,
                 ),
                 None if install => (
-                    tr!("providers.plugins.not_installed"),
+                    t!("not_installed"),
                     cx.theme().warning,
-                    Some(tr!(
-                        "providers.plugins.not_installed_here",
-                        harness = kind.display_name()
-                    )),
+                    Some(t!("not_installed_here", harness = kind.display_name())),
                 ),
                 None => (
-                    tr!("providers.plugins.cannot_install"),
+                    t!("cannot_install"),
                     cx.theme().danger,
                     Some(match row.entry.source.marketplace.as_deref() {
-                        Some(marketplace) => tr!(
-                            "providers.plugins.cannot_install_here",
-                            marketplace = marketplace
-                        ),
-                        None => tr!("providers.plugins.not_offered", name = account.name),
+                        Some(marketplace) => t!("cannot_install_here", marketplace = marketplace),
+                        None => t!("not_offered", name = account.name),
                     }),
                 ),
             };
@@ -143,7 +138,7 @@ impl PluginsSettingsPanel {
                     .debug_selector(move || button_id.clone())
                     .ghost_xs()
                     .disabled(account.busy())
-                    .label(tr!("providers.plugins.install_in", name = account.name))
+                    .label(t!("install_in", name = account.name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.run(
                             &account_id,
@@ -251,7 +246,7 @@ impl PluginsSettingsPanel {
                     .ghost_xs()
                     .disabled(busy)
                     .icon(IconName::Ellipsis)
-                    .tooltip(tr!("providers.plugins.more", name = row.entry.name))
+                    .tooltip(t!("more", name = row.entry.name))
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &items {
                             menu = menu.menu(label.clone(), action.clone());
@@ -276,7 +271,7 @@ impl PluginsSettingsPanel {
         let label = project
             .as_ref()
             .map(|project| project.name.clone())
-            .unwrap_or_else(|| tr_s!("providers.plugins.pick_project"));
+            .unwrap_or_else(|| ts!("pick_project"));
         let picker = Button::new_dbg("plugins-project-picker")
             .outline_xs()
             .icon(IconName::Folder)
@@ -296,11 +291,11 @@ impl PluginsSettingsPanel {
         let lead = kids!(
             h_flex().items_center().gap_2(),
             picker,
-            fade_text(tr!("providers.plugins.project_shared"))
+            fade_text(t!("project_shared"))
         )
         .into_any_element();
         let body = match &project {
-            None => note_card(tr_s!("providers.plugins.project_needed"), cx),
+            None => note_card(ts!("project_needed"), cx),
             Some(_) => {
                 let project_rows = {
                     let mut rows_found = rows(columns, true, PluginScope::Project);
@@ -332,14 +327,14 @@ impl PluginsSettingsPanel {
                         cx,
                     )
                 } else if listing {
-                    note_card(tr_s!("providers.plugins.listing"), cx)
+                    note_card(ts!("listing"), cx)
                 } else if columns
                     .iter()
                     .any(|account| account.project.as_ref().is_some_and(stopped))
                 {
-                    note_card(tr_s!("providers.plugins.stopped"), cx)
+                    note_card(ts!("stopped"), cx)
                 } else {
-                    note_card(tr_s!("providers.plugins.no_project_plugins"), cx)
+                    note_card(ts!("no_project_plugins"), cx)
                 }
             }
         };
@@ -347,8 +342,8 @@ impl PluginsSettingsPanel {
             && plugins_of(self.store.read(cx), kind)
                 .scopes
                 .contains(&PluginScope::Local))
-        .then(|| tr_s!("providers.plugins.local_note"));
-        let caption = tr_s!("providers.plugins.project_scope");
+        .then(|| ts!("local_note"));
+        let caption = ts!("project_scope");
         self.section(caption, Some(lead), &[], compact, body, note, cx)
     }
 }

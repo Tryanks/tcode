@@ -137,16 +137,11 @@ impl RenderOnce for Checkbox {
                     .bg(bg)
                     .border_color(border)
                     .opacity(1. - 0.5 * dim)
-                    .when(check > 0., |this| {
-                        this.child(
-                            Icon::new(IconName::Check)
-                                .with_size(Size::Size(indicator_size))
-                                .text_color(cx.theme().primary_foreground.opacity(check))
-                                .transform(Transformation::scale(gpui::size(
-                                    check_scale,
-                                    check_scale,
-                                ))),
-                        )
+                    .child_if(check > 0., || {
+                        Icon::new(IconName::Check)
+                            .with_size(Size::Size(indicator_size))
+                            .text_color(cx.theme().primary_foreground.opacity(check))
+                            .transform(Transformation::scale(gpui::size(check_scale, check_scale)))
                     }),
                 &focus,
                 crate::motion::focus_ring::corners(radius),

@@ -309,12 +309,11 @@ impl PullRequestView {
         page.viewed_batch.insert(path.clone(), viewed);
         page.files_view.collapsed.remove(&path);
         if page.viewed_flush.is_none() {
-            page.viewed_flush = Some(cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(400))
-                    .await;
-                let _ = this.update_in(cx, |this, window, cx| this.flush_viewed(window, cx));
-            }));
+            page.viewed_flush = Some(cx.spawn_in_after(
+                window,
+                std::time::Duration::from_millis(400),
+                |this, window, cx| this.flush_viewed(window, cx),
+            ));
         }
         cx.notify();
     }
@@ -574,13 +573,8 @@ impl PullRequestView {
             excerpt,
             cx,
         )
-        .when(thread.outdated, |row| {
-            row.child(material::semantic_chip(
-                t!("conversation.outdated"),
-                cx.theme().secondary,
-                muted,
-                cx,
-            ))
+        .child_if(thread.outdated, || {
+            material::semantic_chip(t!("conversation.outdated"), cx.theme().secondary, muted, cx)
         })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.show_thread(&id, cx);
@@ -1076,17 +1070,15 @@ impl PullRequestView {
         } else {
             popover
         };
-        popover.content(move |_, window, cx| {
-            view.update(cx, |view, cx| {
-                let input = view.filter_input(window, cx);
-                let filter = input.read(cx).value().to_string();
-                kids!(
-                    v_flex().w(px(360.)).max_h(px(420.)).gap_1(),
-                    Input::new(&input).placeholder(t!("files.filter")),
-                    view.file_list("pr-file-jump-rows", &filter, true, cx)
-                )
-            })
-        })
+        popover.content(update_win_cb!(view => |view, window, cx| {
+            let input = view.filter_input(window, cx);
+            let filter = input.read(cx).value().to_string();
+            kids!(
+                v_flex().w(px(360.)).max_h(px(420.)).gap_1(),
+                Input::new(&input).placeholder(t!("files.filter")),
+                view.file_list("pr-file-jump-rows", &filter, true, cx)
+            )
+        }))
     }
 
     fn file_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1228,20 +1220,16 @@ impl PullRequestView {
             let bar = material::bar("pr-files-footer", material::Bar::Toolbar, compact, cx)
                 .items_center()
                 .text_secondary(compact, cx)
-                .when(failed && failing < 1., |row| {
-                    row.child(
-                        div()
-                            .fill_abs()
-                            .flex()
-                            .items_center()
-                            .px(cx.theme().tokens.spacing.sm)
-                            .opacity(1. - failing)
-                            .child(loading_line()),
-                    )
+                .child_if(failed && failing < 1., || {
+                    div()
+                        .fill_abs()
+                        .flex()
+                        .items_center()
+                        .px(cx.theme().tokens.spacing.sm)
+                        .opacity(1. - failing)
+                        .child(loading_line())
                 })
-                .when(!failed, |row| {
-                    row.child(loading_line().opacity(1. - failing))
-                })
+                .child_if(!failed, || loading_line().opacity(1. - failing))
                 .when(failed, |row| {
                     kids!(
                         row,

@@ -796,19 +796,14 @@ pub(super) fn toggle_section(
     cx: &App,
 ) -> AnyElement {
     let toggle = format!("{key}-toggle");
-    let control = h_flex().child(
-        div()
-            .debug_selector({
-                let toggle = toggle.clone();
-                move || toggle.clone()
-            })
-            .child(super::components::changed_files::quiet_control(
-                SharedString::from(toggle),
-                label.into(),
-                on_click,
-                cx,
-            )),
-    );
+    let control = h_flex().child(div().dbg(toggle.clone()).child(
+        super::components::changed_files::quiet_control(
+            SharedString::from(toggle),
+            label.into(),
+            on_click,
+            cx,
+        ),
+    ));
     kids!(v_flex().full_min().gap_1(), control, ..body).into_any_element()
 }
 

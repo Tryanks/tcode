@@ -124,19 +124,15 @@ impl AcpPanel {
             layers.push((
                 2,
                 Button::new(ss!("acp-install-{}", agent.id))
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .loading(agent.installing)
                     .label(tr!("providers.acp.install"))
-                    .on_click(cx.listener({
+                    .on_click(cx.listener(clone_move!(id => move |this, _, _, cx| {
                         let id = id.clone();
-                        move |this, _, _, cx| {
-                            let id = id.clone();
-                            this.store.update(cx, |store, _cx| {
-                                store.install_acp_agent(id);
-                            });
-                        }
-                    }))
+                        this.store.update(cx, |store, _cx| {
+                            store.install_acp_agent(id);
+                        });
+                    })))
                     .into_any_element(),
             ));
         }

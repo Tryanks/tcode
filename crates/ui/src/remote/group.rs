@@ -262,7 +262,7 @@ impl GroupSection {
                 .text_body(compact, cx)
                 .dbg("group-risk"),
             Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning_foreground),
-            div().flex_1().min_w_0().child(t!("risk"))
+            div().grow_min().child(t!("risk"))
         )
         .into_any_element();
         let actions = kids!(
@@ -319,9 +319,8 @@ impl GroupSection {
                 let id = machine.id.clone();
                 kids!(group_row(cx)
                     .dbg(format!("group-machine-{id}")), kids!(v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(cx.theme().tokens.spacing.xxs), div()
+                            .grow_min()
+                            .gap_xxs(cx), div()
                                     .text_body(compact, cx)
                                     .overflow_hidden()
                                     .child(fade_text(machine.title().to_owned())), if machine.label.is_some() => secondary(
@@ -334,10 +333,7 @@ impl GroupSection {
                                 .flex_none()
                                 .text_secondary(compact, cx)
                                 .child(fade_text(t!("machines.this"))), Button::new(ss!("group-machine-rename-{}", machine.id))
-                            .debug_selector({
-                                let id = machine.id.clone();
-                                move || format!("group-machine-rename-{id}")
-                            })
+                            .debug_selector(clone_move!(id = machine.id => move || format!("group-machine-rename-{id}")))
                             .ghost_compact()
                             .label(tr!("machines.label.rename"))
                             .on_click(cx.listener(move |section, _, window, cx| {
@@ -388,8 +384,7 @@ impl GroupSection {
                 kids!(
                     row_frame(compact, cx),
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_body(compact, cx)
                         .overflow_hidden()
                         .child(fade_text(super::device_label(
@@ -435,8 +430,7 @@ impl GroupSection {
         let name = kids!(
             row_frame(compact, cx).dbg("group-detail"),
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_body(compact, cx)
                 .overflow_hidden()
                 .child(fade_text(group.name.clone())),
@@ -608,44 +602,40 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
     let address =
         cx.new(|cx| InputState::new(window, cx).placeholder(t!("join.address_placeholder")));
     let brought = brought(&spaces, cx);
-    let submit: Submit = Rc::new({
-        let link = link.clone();
-        let address = address.clone();
-        move |window, cx| {
-            let typed = link.read(cx).value().trim().to_owned();
-            if typed.is_empty() {
-                return false;
-            }
-            if !tcode_client::pairing::parse_pair_url(&typed)
-                .is_some_and(|invite| invite.group.is_some())
-            {
-                window.notify_error(t!("join.not_a_group_link"), cx);
-                return false;
-            }
-            let address = address.read(cx).value().trim().to_owned();
-            let action = GroupAction::Join {
-                link: typed,
-                address: (!address.is_empty()).then_some(address),
-            };
-            use crate::WindowSpawnExt as _;
-            let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-            window.spawn_then(
-                cx,
-                task,
-                |result: Result<HostingState, String>, window, cx| {
-                    let notification = match result {
-                        Ok(state) => Notification::info(t!(
-                            "join.joined",
-                            name = state.group.map(|group| group.name).unwrap_or_default()
-                        )),
-                        Err(error) => Notification::error(t!("failed", error = error)),
-                    };
-                    window.push_notification(notification, cx);
-                },
-            );
-            true
+    let submit: Submit = Rc::new(clone_move!(link, address => move |window, cx| {
+        let typed = link.read(cx).value().trim().to_owned();
+        if typed.is_empty() {
+            return false;
         }
-    });
+        if !tcode_client::pairing::parse_pair_url(&typed)
+            .is_some_and(|invite| invite.group.is_some())
+        {
+            window.notify_error(t!("join.not_a_group_link"), cx);
+            return false;
+        }
+        let address = address.read(cx).value().trim().to_owned();
+        let action = GroupAction::Join {
+            link: typed,
+            address: (!address.is_empty()).then_some(address),
+        };
+        use crate::WindowSpawnExt as _;
+        let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
+        window.spawn_then(
+            cx,
+            task,
+            |result: Result<HostingState, String>, window, cx| {
+                let notification = match result {
+                    Ok(state) => Notification::info(t!(
+                        "join.joined",
+                        name = state.group.map(|group| group.name).unwrap_or_default()
+                    )),
+                    Err(error) => Notification::error(t!("failed", error = error)),
+                };
+                window.push_notification(notification, cx);
+            },
+        );
+        true
+    }));
     let (link_field, address_field) = (link.clone(), address.clone());
     window.open_dialog(cx, move |dialog, _, _| {
         let link_field = link_field.clone();

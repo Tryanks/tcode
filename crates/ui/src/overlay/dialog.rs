@@ -487,26 +487,22 @@ impl RenderOnce for Dialog {
             .when_some(content, |el, content| el.child(content))
             .when(!self.children.is_empty(), |el| el.children(self.children))
             .when_some(self.footer, |el, footer| el.child(footer))
-            .when(self.close_button, |el| {
-                el.child(
-                    gpui_base::DialogClose::new()
-                        .absolute()
-                        .top_2()
-                        .right_2()
-                        .child(
-                            Button::new(("dialog-close-button", self.layer))
-                                .ghost_sm()
-                                .icon(IconName::Close),
-                        ),
-                )
+            .child_if(self.close_button, || {
+                gpui_base::DialogClose::new()
+                    .absolute()
+                    .top_2()
+                    .right_2()
+                    .child(
+                        Button::new(("dialog-close-button", self.layer))
+                            .ghost_sm()
+                            .icon(IconName::Close),
+                    )
             });
-        let popup = crate::material::raised(popup).when(exiting, |el| {
-            el.child(
-                div()
-                    .fill_abs()
-                    .occlude()
-                    .on_scroll(|_, _, cx| cx.stop_propagation()),
-            )
+        let popup = crate::material::raised(popup).child_if(exiting, || {
+            div()
+                .fill_abs()
+                .occlude()
+                .on_scroll(|_, _, cx| cx.stop_propagation())
         });
         let popup = match &place {
             Some(place) => place.part("surface", popup),

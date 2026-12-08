@@ -245,7 +245,7 @@ impl MarkdownState {
         self.own_selection_focus_out = Some(window.on_focus_out(
             &self.focus_handle,
             cx,
-            move |_, _, cx| document.update(cx, |document, cx| document.clear(cx)),
+            update_cb!(document => |document, cx| document.clear(cx)),
         ));
     }
 

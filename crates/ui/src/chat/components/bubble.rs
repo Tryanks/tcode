@@ -223,25 +223,22 @@ pub(crate) fn user_bubble(
             .dbg(selector)
     });
     let rewind_id = ss!("rewind-fold-{entry_id}");
-    let actions = crate::motion::Sampled::new({
-        let motion = motion.clone();
-        move |window, cx| {
-            let gap = px(2.);
-            let rewind = motion.shown(rewind_id, offered, window, cx).map(|shown| {
-                let button = match rewind.take() {
-                    Some(button) if !shown.leaving() => button,
-                    _ => rewind_button(&shown.value, compact, &motion, cx).into_any_element(),
-                };
-                shown.fold_across_gap(gap, button)
-            });
-            kids!(
-                h_flex().gap(gap).items_center().justify_end(),
-                ..copy,
-                ..rewind
-            )
-            .into_any_element()
-        }
-    });
+    let actions = crate::motion::Sampled::new(clone_move!(motion => move |window, cx| {
+        let gap = px(2.);
+        let rewind = motion.shown(rewind_id, offered, window, cx).map(|shown| {
+            let button = match rewind.take() {
+                Some(button) if !shown.leaving() => button,
+                _ => rewind_button(&shown.value, compact, &motion, cx).into_any_element(),
+            };
+            shown.fold_across_gap(gap, button)
+        });
+        kids!(
+            h_flex().gap(gap).items_center().justify_end(),
+            ..copy,
+            ..rewind
+        )
+        .into_any_element()
+    }));
 
     let (image_paths, file_paths): (Vec<&String>, Vec<&String>) =
         attachments.iter().partition(|path| is_image_path(path));

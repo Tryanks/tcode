@@ -89,14 +89,13 @@ impl TooltipHost {
             return;
         }
         let epoch = self.next_epoch();
-        self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(show_delay).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        self.show_task = Some(
+            cx.spawn_in_after(window, show_delay, move |this, window, cx| {
                 if this.epoch == epoch {
                     this.show(request, window, cx);
                 }
-            });
-        }));
+            }),
+        );
     }
 
     pub(crate) fn request_hide(
@@ -115,15 +114,12 @@ impl TooltipHost {
         let epoch = self.next_epoch();
         let grace_period = TooltipDefaults::global(cx).grace_period();
         self.had_recent_tooltip = true;
-        self.hide_task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(grace_period).await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                if this.epoch == epoch {
-                    this.leave();
-                    this.had_recent_tooltip = false;
-                    cx.notify();
-                }
-            });
+        self.hide_task = Some(cx.spawn_in_after(window, grace_period, move |this, _, cx| {
+            if this.epoch == epoch {
+                this.leave();
+                this.had_recent_tooltip = false;
+                cx.notify();
+            }
         }));
     }
 
@@ -234,7 +230,9 @@ impl Render for TooltipHost {
             layers.push(Self::layer(shown, progress, window, cx).into_any_element());
         }
         let host = cx.entity();
-        div().children(layers).child(
+        kids!(
+            div(),
+            ..layers,
             gpui::canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
@@ -253,7 +251,7 @@ impl Render for TooltipHost {
                 },
             )
             .absolute()
-            .size(gpui::px(0.)),
+            .size(gpui::px(0.))
         )
     }
 }

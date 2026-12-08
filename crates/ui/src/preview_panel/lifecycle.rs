@@ -1001,13 +1001,13 @@ fn evaluate_in_page(
     });
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     {
-        let result = view.read(cx).raw().evaluate_script_with_callback(script, {
-            let reply = reply.clone();
-            move |raw: String| {
+        let result = view.read(cx).raw().evaluate_script_with_callback(
+            script,
+            clone_move!(reply => move |raw: String| {
                 let value = preview_mcp::page::parse_result(&raw);
                 let _ = reply.try_send(Ok(PreviewResponse::Json(value)));
-            }
-        });
+            }),
+        );
         if result.is_err() {
             let _ = reply.try_send(Err("failed to evaluate script in preview".into()));
         }

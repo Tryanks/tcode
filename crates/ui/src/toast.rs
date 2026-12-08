@@ -61,10 +61,9 @@ pub fn notification(
                         h_flex().gap(spacing.md).text_body(false, cx),
                         Spinner::new(),
                         div()
-                            .debug_selector({
-                                let title = title.clone();
-                                move || format!("toast-says-{title}")
-                            })
+                            .debug_selector(
+                                clone_move!(title => move || format!("toast-says-{title}"))
+                            )
                             .child(title)
                     ))
                 });

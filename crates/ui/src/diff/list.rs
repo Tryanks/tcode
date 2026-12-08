@@ -610,9 +610,8 @@ fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &
             .diff_list()
             .is_some_and(|list| list.line_drag == Some(split))
     };
-    window.on_mouse_event({
-        let host = host.clone();
-        move |event: &MouseMoveEvent, phase, _, cx| {
+    window.on_mouse_event(
+        clone_move!(host => move |event: &MouseMoveEvent, phase, _, cx| {
             if !phase.capture() || !dragging(&host, cx) {
                 return;
             }
@@ -645,8 +644,8 @@ fn listen_for_line_drag<H: DiffListHost>(host: Entity<H>, split: bool, window: &
                         }
                     });
             });
-        }
-    });
+        }),
+    );
     window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase.capture() && event.button == MouseButton::Left && dragging(&host, cx) {
             host.update(cx, |host, _| {

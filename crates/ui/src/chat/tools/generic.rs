@@ -92,22 +92,22 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
 }
 
 fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> AnyElement {
-    h_flex()
-        .w_full()
-        .dbg(selector)
-        .min_w_0()
-        .gap_2()
-        .items_start()
-        .child(
-            div()
-                .flex_none()
-                .max_w(px(180.))
-                .overflow_hidden()
-                .text_meta_mono(false, cx)
-                .child(fade_text(key.to_owned())),
-        )
-        .child(div().grow_min().child(value))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .w_full()
+            .dbg(selector)
+            .min_w_0()
+            .gap_2()
+            .items_start(),
+        div()
+            .flex_none()
+            .max_w(px(180.))
+            .overflow_hidden()
+            .text_meta_mono(false, cx)
+            .child(fade_text(key.to_owned())),
+        div().grow_min().child(value)
+    )
+    .into_any_element()
 }
 
 fn value_element(
@@ -153,31 +153,24 @@ fn value_element(
                 ctx.app(),
             )
             .font_family(ctx.app().theme().mono_font_family.clone());
-            let control = h_flex().child(
-                div()
-                    .debug_selector({
-                        let fold_key = fold_key.clone();
-                        move || fold_key.clone()
-                    })
-                    .child(control),
-            );
+            let control = h_flex().child(div().dbg(fold_key.clone()).child(control));
             if !open {
                 return control.into_any_element();
             }
             let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
-            v_flex()
-                .full_min()
-                .items_start()
-                .child(control)
-                .child(bounded_text(
+            kids!(
+                v_flex().full_min().items_start(),
+                control,
+                bounded_text(
                     call.entry,
                     &format!("nested-{key}"),
                     &pretty,
                     true,
                     Bound::HEAD,
                     ctx,
-                ))
-                .into_any_element()
+                )
+            )
+            .into_any_element()
         }
     }
 }

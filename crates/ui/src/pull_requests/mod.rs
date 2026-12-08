@@ -397,11 +397,9 @@ pub fn sidebar_badge(
                             .cursor_pointer()
                             .bg(fill)
                             .on_hover(on_hover)
-                            .on_click(move |_, _, cx| {
-                                store.update(cx, |store, cx| {
-                                    open_in_thread(store, &id, open.clone(), cx)
-                                });
-                            }),
+                            .on_click(update_cb!(store => |store, cx| {
+                                open_in_thread(store, &id, open.clone(), cx)
+                            })),
                         Icon::new(glyph).text_color(color),
                         div().child(format!("#{}", key.number)),
                         div().grow_clip().child(fade_text(
@@ -1175,17 +1173,11 @@ impl PullRequestsPanel {
             .pl(inset + spacing.lg * depth.min(3) as f32)
             .items_start()
             .cursor_pointer()
-            .on_click({
-                let store = self.store.clone();
-                let window_state = self.window_state.clone();
-                let session = self.session_id.clone();
-                let key = key.clone();
-                move |_, window, cx| {
+            .on_click(clone_move!(store = self.store, window_state = self.window_state, session = self.session_id, key => move |_, window, cx| {
                     if let Some(session) = session.clone() {
                         open_pull_request(&store, &window_state, session, key.clone(), window, cx);
                     }
-                }
-            }), if depth > 0 => div().w(px(1.)).h(spacing.xl).bg(cx.theme().border), crate::typography::body(glyph, compact, cx), kids!(v_flex()
+                })), if depth > 0 => div().w(px(1.)).h(spacing.xl).bg(cx.theme().border), crate::typography::body(glyph, compact, cx), kids!(v_flex()
                     .grow_min()
                     .gap(spacing.xxs), kids!(h_flex()
                             .gap(spacing.sm)
@@ -1235,10 +1227,7 @@ impl PullRequestsPanel {
                             .when_some(menu_shown, |button, shown| {
                                 button.absolute().right_0().top_0().opacity(shown)
                             })
-                            .dropdown_menu({
-                                let menu = menu.clone();
-                                move |state, window, cx| (menu)(state, window, cx)
-                            })
+                            .dropdown_menu(clone_move!(menu => move |state, window, cx| (menu)(state, window, cx)))
                             .touch(compact)));
 
         row.context_menu(move |state, window, cx| (menu)(state, window, cx))

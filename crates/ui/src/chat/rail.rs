@@ -629,7 +629,7 @@ impl RailView {
                         )
                     }
                 })
-                .when(leaving, |body| body.child(crate::motion::shield()))
+                .child_if(leaving, crate::motion::shield)
                 .into_any_element()
         });
         stack::StackCard {

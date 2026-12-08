@@ -279,6 +279,19 @@ pub(crate) trait ContextSpawnExt<V: 'static> {
         rx: async_channel::Receiver<T>,
         on_item: impl FnMut(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
     ) -> gpui::Task<()>;
+
+    fn spawn_after(
+        &mut self,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+
+    fn spawn_in_after(
+        &mut self,
+        window: &mut gpui::Window,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
 }
 
 impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
@@ -336,6 +349,29 @@ impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
                     break;
                 }
             }
+        })
+    }
+
+    fn spawn_after(
+        &mut self,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, on_done);
+        })
+    }
+
+    fn spawn_in_after(
+        &mut self,
+        window: &mut gpui::Window,
+        delay: std::time::Duration,
+        on_done: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update_in(cx, on_done);
         })
     }
 }

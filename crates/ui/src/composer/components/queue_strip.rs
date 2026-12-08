@@ -3,6 +3,7 @@ use crate::motion::drag_ghost;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, WeakEntity};
 
+crate::tr_scope!("composer.");
 pub(in super::super) struct DraggedQueued {
     id: u64,
     label: SharedString,
@@ -282,11 +283,11 @@ impl Composer {
             });
             let scheduled = message.fire_at_unix_secs.is_some();
             let steer_tooltip = if scheduled {
-                tr_s!("composer.send_now")
+                ts!("send_now")
             } else if can_steer {
-                tr_s!("composer.steer_queued")
+                ts!("steer_queued")
             } else {
-                tr_s!("composer.steer_unsupported_tooltip", agent = agent)
+                ts!("steer_unsupported_tooltip", agent = agent)
             };
             let countdown = message.fire_at_unix_secs.map(|fire_at| {
                 crate::widgets::clock::Clock::until(
@@ -326,7 +327,7 @@ impl Composer {
                             .id(("queue-grip", id as usize))
                             .dbg(format!("queue-grip-{id}"))
                             .role(Role::Button)
-                            .aria_label(tr!("composer.reorder_queued"))
+                            .aria_label(t!("reorder_queued"))
                             .flex_none()
                             .size(px(crate::material::TOUCH_TARGET))
                             .center()
@@ -379,7 +380,7 @@ impl Composer {
                         .icon(IconName::Undo)
                         .cursor_default()
                         .disabled(!editable || !self.interactive(cx))
-                        .tooltip(tr!("composer.edit_queued"))
+                        .tooltip(t!("edit_queued"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.drop_queued_and_refill(id, text.clone(), window, cx);
                         })))
@@ -391,15 +392,15 @@ impl Composer {
                             .separator()
                             .menu_with_enable(
                                 if scheduled {
-                                    tr_s!("composer.send_now")
+                                    ts!("send_now")
                                 } else {
-                                    tr_s!("composer.steer_queued")
+                                    ts!("steer_queued")
                                 },
                                 ComposerMenu::QueueSteer(id),
                                 interactive && (scheduled || can_steer),
                             )
                             .menu_with_enable(
-                                tr_s!("composer.edit_queued"),
+                                ts!("edit_queued"),
                                 ComposerMenu::QueueEdit {
                                     id,
                                     text: text.clone(),
@@ -407,7 +408,7 @@ impl Composer {
                                 interactive,
                             )
                             .menu_with_enable(
-                                tr_s!("composer.drop_queued"),
+                                ts!("drop_queued"),
                                 ComposerMenu::QueueDrop(id),
                                 interactive,
                             )

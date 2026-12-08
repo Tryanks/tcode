@@ -1072,14 +1072,12 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
                 .primary()
                 .label(label)
                 .disabled(!enabled)
-                .on_click(move |_, window, cx| {
-                    go.update(cx, |dialog, cx| {
-                        let rows = dialog.rows(cx);
-                        let highlighted = dialog.highlighted(&rows);
-                        let primary = dialog.primary(&rows, highlighted, cx);
-                        dialog.run(primary, window, cx);
-                    });
-                }),
+                .on_click(update_win_cb!(go => |dialog, window, cx| {
+                    let rows = dialog.rows(cx);
+                    let highlighted = dialog.highlighted(&rows);
+                    let primary = dialog.primary(&rows, highlighted, cx);
+                    dialog.run(primary, window, cx);
+                })),
         )
     )
 }

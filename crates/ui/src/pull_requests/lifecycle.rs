@@ -1189,15 +1189,12 @@ pub(super) fn merge_method_section<V: Render + 'static>(
         methods,
         method,
         compact,
-        {
-            let view = view.clone();
-            move |method, cx| {
-                view.update(cx, |dialog, cx| {
-                    set_method(dialog, method);
-                    cx.notify();
-                })
-            }
-        },
+        clone_move!(view => move |method, cx| {
+            view.update(cx, |dialog, cx| {
+                set_method(dialog, method);
+                cx.notify();
+            })
+        }),
         cx,
     );
     let default_box = method

@@ -183,12 +183,10 @@ impl RenderOnce for Slider {
                                 })
                                 .on_mouse_up_out(
                                     gpui::MouseButton::Left,
-                                    move |_, _, cx| {
-                                        release.update(cx, |raised, cx| {
-                                            *raised = false;
-                                            cx.notify();
-                                        })
-                                    },
+                                    update_cb!(release => |raised, cx| {
+                                        *raised = false;
+                                        cx.notify();
+                                    }),
                                 )
                             }),
                     )

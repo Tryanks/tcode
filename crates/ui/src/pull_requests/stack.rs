@@ -402,12 +402,9 @@ pub(super) fn operation_chip(
                         .compact()
                         .icon(IconName::Copy)
                         .tooltip(ts!("copy_id"))
-                        .on_click({
-                            let id = id.clone();
-                            move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
-                            }
-                        })
+                        .on_click(clone_move!(id => move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
+                        }))
                 )
             )
         })
@@ -2350,20 +2347,18 @@ fn progress_view(
         Button::new("pr-stack-progress-stop")
             .ghost_sm()
             .label(ts!("stop_rebase"))
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| {
-                    store
-                        .command(
-                            Command::StopStackRebase {
-                                session_id: session.clone(),
-                                key: key.clone(),
-                                stack,
-                            },
-                            cx,
-                        )
-                        .detach();
-                });
-            })
+            .on_click(update_cb!(store => |store, cx| {
+                store
+                    .command(
+                        Command::StopStackRebase {
+                            session_id: session.clone(),
+                            key: key.clone(),
+                            stack,
+                        },
+                        cx,
+                    )
+                    .detach();
+            }))
     });
     body.child(kids!(
         h_flex().justify_end().gap_2(),

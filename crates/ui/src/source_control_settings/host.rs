@@ -311,9 +311,9 @@ impl HostEditor {
                 Button::new_dbg("source-control-done")
                     .primary_sm()
                     .label(t!("done"))
-                    .on_click(move |_, window, cx| {
-                        done.update(cx, |editor, cx| editor.finish(window, cx))
-                    }),
+                    .on_click(
+                        update_win_cb!(done => |editor, window, cx| editor.finish(window, cx)),
+                    ),
             );
             return actions.into_any_element();
         }
@@ -326,9 +326,7 @@ impl HostEditor {
                 .on_click(|_, window, cx| window.close_dialog(cx)),
             this.verify_button(&platform, cx)
                 .small()
-                .on_click(move |_, window, cx| {
-                    verify.update(cx, |editor, cx| editor.verify(window, cx))
-                })
+                .on_click(update_win_cb!(verify => |editor, window, cx| editor.verify(window, cx)))
         )
         .into_any_element()
     }
@@ -386,9 +384,7 @@ impl HostEditor {
             let shown = platform.clone();
             actions.push(
                 action("source-control-remove", t!("remove_host").into())
-                    .on_click(move |_, window, cx| {
-                        remove.update(cx, |editor, cx| editor.confirm_remove(&shown, window, cx))
-                    })
+                    .on_click(update_win_cb!(remove => |editor, window, cx| editor.confirm_remove(&shown, window, cx)))
                     .into_any_element(),
             );
         }
@@ -619,8 +615,8 @@ impl HostEditor {
             .as_ref()
             .map(|status| status.token_scopes.clone())
             .unwrap_or_default();
-        help.when(!scopes.is_empty(), |help| {
-            help.child(kids!(
+        help.child_if(!scopes.is_empty(), || {
+            kids!(
                 h_flex()
                     .flex_wrap()
                     .gap_1()
@@ -630,7 +626,7 @@ impl HostEditor {
                 ..scopes
                     .into_iter()
                     .map(|scope| { crate::material::chip(scope, cx).mono(cx) })
-            ))
+            )
         })
         .when_some(status.and_then(|status| status.token_url), |help, url| {
             help.child(crate::settings_rows::external_link(
@@ -801,8 +797,8 @@ impl HostEditor {
                     .border_1()
                     .border_color(if checked { theme.primary } else { theme.border })
                     .center()
-                    .when(checked, |ring| {
-                        ring.child(div().size(px(8.)).rounded_full().bg(theme.primary))
+                    .child_if(checked, || {
+                        div().size(px(8.)).rounded_full().bg(theme.primary)
                     });
                 let id = ss!(
                     "source-control-account-{}",
@@ -1012,13 +1008,13 @@ impl Render for HostEditor {
                 self.verify_button(&platform, cx)
                     .w_full()
                     .touch(true)
-                    .on_click(move |_, window, cx| {
-                        verify.update(cx, |editor, cx| editor.verify(window, cx))
-                    }),
+                    .on_click(
+                        update_win_cb!(verify => |editor, window, cx| editor.verify(window, cx)),
+                    ),
             )
         })
-        .when(!dangers.is_empty(), |body| {
-            body.child(crate::material::grouped(
+        .child_if(!dangers.is_empty(), || {
+            crate::material::grouped(
                 dangers
                     .into_iter()
                     .map(|action| {
@@ -1031,7 +1027,7 @@ impl Render for HostEditor {
                     })
                     .collect(),
                 cx,
-            ))
+            )
         })
     }
 }

@@ -179,10 +179,7 @@ pub(in crate::chat) fn stop_all(
         .outline_xs()
         .text_secondary(false, cx)
         .label(tr!("background.stop_all"))
-        .on_click({
-            let ask = ask.clone();
-            move |_, window, cx| ask(window, cx)
-        });
+        .on_click(clone_move!(ask => move |_, window, cx| ask(window, cx)));
     let stop = div()
         .id("background-stop-all-touch")
         .flex_none()
@@ -552,12 +549,9 @@ impl ChatView {
             key,
             highlight: self.background_highlight.clone(),
             touch: self.window_state.read(cx).compact,
-            leave: Some(Rc::new({
-                let view = view.clone();
-                move |_, cx| {
-                    let _ = view.update(cx, |chat, cx| chat.set_background_open(false, cx));
-                }
-            })),
+            leave: Some(Rc::new(clone_move!(view => move |_, cx| {
+                let _ = view.update(cx, |chat, cx| chat.set_background_open(false, cx));
+            }))),
             redraw: Rc::new(move |cx| {
                 let _ = view.update(cx, |_, cx| cx.notify());
             }),
@@ -587,16 +581,13 @@ impl ChatView {
         if !self.body.rail() {
             self.background_open = true;
         }
-        self.background_unmark = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(POINTED_OUT).await;
-            let _ = this.update(cx, |chat, cx| {
-                if chat.background_highlight.as_deref() == Some(item_id.as_str()) {
-                    chat.background_highlight = None;
-                    chat.rail
-                        .update(cx, |rail, cx| rail.highlight_background(None, cx));
-                    cx.notify();
-                }
-            });
+        self.background_unmark = Some(cx.spawn_after(POINTED_OUT, move |chat, cx| {
+            if chat.background_highlight.as_deref() == Some(item_id.as_str()) {
+                chat.background_highlight = None;
+                chat.rail
+                    .update(cx, |rail, cx| rail.highlight_background(None, cx));
+                cx.notify();
+            }
         }));
         cx.notify();
     }

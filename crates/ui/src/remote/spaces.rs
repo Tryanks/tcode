@@ -869,23 +869,15 @@ fn link_block(
         let actions = h_flex()
             .gap_2()
             .flex_wrap()
-            .when(copy, |actions| {
-                actions.child(
-                    Button::new(ss!("space-copy-{}", space.id))
+            .child_if(copy, || Button::new(ss!("space-copy-{}", space.id))
                         .ghost_outline_compact()
                         .label(t!("link.copy"))
-                        .on_click({
-                            let link = link.clone();
-                            move |_, window, cx| copy_link(link.clone(), window, cx)
-                        }),
-                )
-            })
+                        .on_click(clone_move!(link => move |_, window, cx| copy_link(link.clone(), window, cx))),)
             .when_some(regenerate.clone(), |actions, regenerate| {
                 actions.child(regenerate_button(regenerate).ghost().outline())
             });
         let text = kids!(v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_3(), crate::typography::secondary(description, compact, cx), if has_actions => actions);
         shown.fold(
             super::qr::beside_qr(id("qr-code"), reflow, text, &link, compact, window, cx)
@@ -1062,10 +1054,7 @@ mod section {
                     space.name.clone(),
                     cx,
                 )
-                .debug_selector({
-                    let id = id.clone();
-                    move || format!("space-row-{id}")
-                })
+                .debug_selector(clone_move!(id => move || format!("space-row-{id}")))
                 .cursor_pointer()
                 .bg(fill)
                 .on_hover(on_hover)
@@ -1073,7 +1062,7 @@ mod section {
                     section.open(id.clone(), window, cx);
                 })),
                 kids!(
-                    v_flex().flex_1().min_w_0().gap_0p5(),
+                    v_flex().grow_min().gap_0p5(),
                     div()
                         .text_body(compact, cx)
                         .overflow_hidden()
@@ -1218,13 +1207,10 @@ mod section {
             use tcode_protocol::{AgentGrant, AgentScope, ModelGrant, SpaceApproval, SpacePolicy};
             let space_id = space.id.clone();
             let policy = space.policy.clone();
-            let set = {
-                let space_id = space_id.clone();
-                move |policy: SpacePolicy| SetSpacePolicy {
-                    space_id: space_id.clone(),
-                    policy,
-                }
-            };
+            let set = clone_move!(space_id => move |policy: SpacePolicy| SetSpacePolicy {
+                space_id: space_id.clone(),
+                policy,
+            });
             let mut agent_rows: Vec<AnyElement> = Vec::new();
             match &policy.agents {
                 AgentScope::Every => {
@@ -1239,8 +1225,7 @@ mod section {
                         kids!(
                             row_frame(compact, cx),
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .text_secondary(compact, cx)
                                 .child(tr!("space_policy.agents.every")),
                             Button::new(ss!("space-agents-choose-{space_id}"))
@@ -1400,7 +1385,7 @@ mod section {
             let approval_row = kids!(
                 row_frame(compact, cx),
                 kids!(
-                    v_flex().flex_1().min_w_0(),
+                    v_flex().grow_min(),
                     div().child(fade_text(tr!("space_policy.approval.title"))),
                     crate::typography::secondary(
                         tr!(&approval_key(policy.approval, "_description")),
@@ -1572,7 +1557,7 @@ mod section {
                         )
                         .flex()
                         .items_center()
-                        .gap(cx.theme().tokens.spacing.xs)
+                        .gap_xs(cx)
                         .when(removed, |chip| chip.italic())
                         .child(
                             Button::new(ss!("space-unshare-{space_id}-{project_id}"))
@@ -1765,8 +1750,7 @@ mod section {
                             }))
                     );
                     let name = div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_body(compact, cx)
                         .overflow_hidden()
                         .child(fade_text(super::super::device_label(
@@ -1969,13 +1953,10 @@ mod section {
                         Checkbox::new("spaces-remove-regenerate")
                             .label(t!("members.regenerate"))
                             .checked(checked)
-                            .on_click({
-                                let toggle = toggle.clone();
-                                move |checked: &bool, window, _| {
-                                    toggle.set(*checked);
-                                    window.refresh();
-                                }
-                            })
+                            .on_click(clone_move!(toggle => move |checked: &bool, window, _| {
+                                toggle.set(*checked);
+                                window.refresh();
+                            }))
                     ))
                 })
                 .footer(DialogActions::cancel_primary(
@@ -2000,7 +1981,7 @@ mod section {
             h_flex()
                 .flex_none()
                 .max_w(px(160.))
-                .gap(cx.theme().tokens.spacing.xs)
+                .gap_xs(cx)
                 .px(cx.theme().tokens.spacing.sm)
                 .py(px(1.))
                 .items_center()
@@ -2118,10 +2099,7 @@ mod machines {
             let line = kids!(
                 crate::material::group_row(cx).dbg(format!("machine-space-{id}")),
                 kids!(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.xxs),
+                    v_flex().grow_min().gap_xxs(cx),
                     div()
                         .text_title(cx)
                         .overflow_hidden()

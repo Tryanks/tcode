@@ -121,13 +121,11 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
                 .zip(scenes)
                 .map(|((key, opacity), content)| {
                     let leaving = key != self.current;
-                    div()
+                    kids!(div()
                         .id((id.clone(), format!("scene-layer-{}", crate::hash_key(&key))))
                         .fill_abs()
-                        .opacity(opacity)
-                        .child(content)
-                        .when(leaving, |el| el.child(super::shield()))
-                        .into_any_element()
+                        .opacity(opacity), content, if leaving => super::shield())
+                    .into_any_element()
                 }),
         )
     }

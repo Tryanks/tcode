@@ -4,6 +4,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::CursorStyle;
+
+crate::tr_scope!("preview.");
 #[cfg(not(target_os = "android"))]
 use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, canvas};
 use tcode_protocol::{PreviewRequest, PreviewResponse};
@@ -241,9 +243,8 @@ impl PreviewPanel {
         canvas(
             |_, _, _| {},
             move |_, _, window, _| {
-                window.on_mouse_event({
-                    let panel = panel.clone();
-                    move |event: &MouseDownEvent, phase, _, cx| {
+                window.on_mouse_event(
+                    clone_move!(panel => move |event: &MouseDownEvent, phase, _, cx| {
                         if !phase.capture() || event.button != MouseButton::Left {
                             return;
                         }
@@ -257,31 +258,27 @@ impl PreviewPanel {
                                 panel.sync_visibility(cx);
                             });
                         }
-                    }
-                });
-                window.on_mouse_event({
-                    let panel = panel.clone();
-                    move |_: &MouseMoveEvent, phase, _, cx| {
+                    }),
+                );
+                window.on_mouse_event(
+                    clone_move!(panel => move |_: &MouseMoveEvent, phase, _, cx| {
                         if phase.capture() && resize_drag_active(cx) {
                             let _ = panel.update(cx, |panel, cx| panel.sync_visibility(cx));
                         }
+                    }),
+                );
+                window.on_mouse_event(clone_move!(panel => move |_: &MouseUpEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
                     }
-                });
-                window.on_mouse_event({
-                    let panel = panel.clone();
-                    move |_: &MouseUpEvent, phase, _, cx| {
-                        if !phase.capture() {
-                            return;
+                    let dragging = resize_drag_active(cx);
+                    let _ = panel.update(cx, |panel, cx| {
+                        if dragging || panel.backend.seam_pressed {
+                            panel.backend.seam_pressed = false;
+                            cx.notify();
                         }
-                        let dragging = resize_drag_active(cx);
-                        let _ = panel.update(cx, |panel, cx| {
-                            if dragging || panel.backend.seam_pressed {
-                                panel.backend.seam_pressed = false;
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
+                    });
+                }));
             },
         )
         .absolute()
@@ -346,38 +343,23 @@ impl PreviewPanel {
             .identity(cx)
             .is_some_and(|(_, key)| self.lifecycle().read(cx).page_loading(&key));
         let reload = if loading {
-            toolbar_icon_button(
-                "preview-stop",
-                IconName::Close,
-                tr!("preview.stop"),
-                compact,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+            toolbar_icon_button("preview-stop", IconName::Close, t!("stop"), compact)
+                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
-            toolbar_icon_button(
-                "preview-reload",
-                IconName::Replace,
-                tr!("preview.reload"),
-                compact,
-            )
-            .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
+            toolbar_icon_button("preview-reload", IconName::Replace, t!("reload"), compact)
+                .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
         };
         let spinner = crate::motion::fade_if("preview-loading", loading, window, cx, |_, cx| {
             crate::widgets::Spinner::new().color(cx.theme().muted_foreground)
         });
         vec![
-            toolbar_icon_button(
-                "preview-back",
-                IconName::ArrowLeft,
-                tr!("preview.back"),
-                compact,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
-            .into_any_element(),
+            toolbar_icon_button("preview-back", IconName::ArrowLeft, t!("back"), compact)
+                .on_click(cx.listener(|this, _, window, cx| this.go_back(window, cx)))
+                .into_any_element(),
             toolbar_icon_button(
                 "preview-forward",
                 IconName::ArrowRight,
-                tr!("preview.forward"),
+                t!("forward"),
                 compact,
             )
             .on_click(cx.listener(|this, _, _, cx| this.go_forward(cx)))
@@ -437,7 +419,6 @@ impl PreviewPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        use crate::sizing::Sizable as _;
         use crate::widgets::button::Button;
         let servers = self
             .dev_servers
@@ -459,7 +440,7 @@ impl PreviewPanel {
                         div()
                             .px(gap)
                             .text_secondary(compact, cx)
-                            .child(tr!("preview.no_dev_servers")),
+                            .child(t!("no_dev_servers")),
                     ),
                 ),
             );
@@ -483,8 +464,7 @@ impl PreviewPanel {
                         .pr(gap)
                         .child(
                             Button::new(("dev-server", server.port as usize))
-                                .outline()
-                                .small()
+                                .outline_sm()
                                 .compact()
                                 .label(label)
                                 .tooltip(url.clone())
@@ -599,21 +579,21 @@ impl PreviewPanel {
         let mut layers = Vec::new();
         for layer in (0..5).filter(|layer| fade.shows(*layer)) {
             let content = match layer {
-                0 => self.render_note(IconName::Globe, tr_s!("preview.url_placeholder"), None, cx),
-                1 => self.render_note(IconName::Globe, tr_s!("preview.starting"), None, cx),
+                0 => self.render_note(IconName::Globe, ts!("url_placeholder"), None, cx),
+                1 => self.render_note(IconName::Globe, ts!("starting"), None, cx),
                 2 => self.render_note(
                     IconName::TriangleAlert,
-                    tr_s!("preview.unavailable"),
+                    ts!("unavailable"),
                     Some(
                         self.lifecycle()
                             .read(cx)
                             .unavailable_error()
                             .map(str::to_owned)
-                            .unwrap_or_else(|| tr_s!("preview.unavailable_hint")),
+                            .unwrap_or_else(|| ts!("unavailable_hint")),
                     ),
                     cx,
                 ),
-                3 => self.render_note(IconName::Globe, tr_s!("preview.no_session"), None, cx),
+                3 => self.render_note(IconName::Globe, ts!("no_session"), None, cx),
                 _ => match page.take() {
                     Some(page) => page,
                     None => continue,
@@ -640,32 +620,32 @@ impl PreviewPanel {
                 .py(cx.theme().tokens.spacing.xs)
                 .text_xs_tok(cx)
                 .text_color(cx.theme().danger)
-                .child(tr!(
-                    "preview.load_error",
+                .child(t!(
+                    "load_error",
                     url = error.url,
                     message = error.message,
                     code = error.code
                 ));
-            return v_flex()
-                .size_full()
-                .child(div().flex_none().child(shown.fold(banner)))
-                .child(body)
-                .into_any_element();
+            return kids!(
+                v_flex().size_full(),
+                div().flex_none().child(shown.fold(banner)),
+                body
+            )
+            .into_any_element();
         }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         if self.store.read(cx).is_remote() {
-            return v_flex()
-                .size_full()
-                .child(
-                    div()
-                        .flex_none()
-                        .px(cx.theme().tokens.spacing.sm)
-                        .py(cx.theme().tokens.spacing.xs)
-                        .text_secondary(false, cx)
-                        .child(tr!("preview.remote_forwarding")),
-                )
-                .child(body)
-                .into_any_element();
+            return kids!(
+                v_flex().size_full(),
+                div()
+                    .flex_none()
+                    .px(cx.theme().tokens.spacing.sm)
+                    .py(cx.theme().tokens.spacing.xs)
+                    .text_secondary(false, cx)
+                    .child(t!("remote_forwarding")),
+                body
+            )
+            .into_any_element();
         }
         body
     }
@@ -1089,8 +1069,10 @@ struct PageSize {
 impl PageSize {
     fn measure_area(&self, element: AnyElement) -> impl IntoElement {
         let area = self.area.clone();
-        div().fill_abs().child(element).child(
-            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {}).fill_abs(),
+        kids!(
+            div().fill_abs(),
+            element,
+            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {}).fill_abs()
         )
     }
 }

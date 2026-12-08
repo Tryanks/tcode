@@ -5,6 +5,7 @@ use tcode_client::pairing::{PairError, PairInvite, PairedHost, parse_pair_url};
 
 use crate::widgets::input::InputState;
 
+crate::tr_scope!("hosts.pair.");
 pub struct PairForm {
     pub invitation: Entity<InputState>,
     pub address: Entity<InputState>,
@@ -116,7 +117,7 @@ impl PairForm {
                 self.unreachable = self.attempted.clone();
                 self.address_error = self
                     .attempted_address
-                    .map(|address| tr_s!("hosts.pair.address_unreachable", address = address));
+                    .map(|address| ts!("address_unreachable", address = address));
                 None
             }
             Err(error) => {
@@ -168,18 +169,18 @@ pub fn joined_message(host: &PairedHost) -> Option<String> {
 
 pub fn pair_error(error: &PairError) -> String {
     match error {
-        PairError::Invalid => tr_s!("hosts.pair.rejected"),
+        PairError::Invalid => ts!("rejected"),
         PairError::AlreadyMember => tr_s!("member.already_member"),
         PairError::SpaceUnavailable => tr_s!("member.space_unavailable"),
-        PairError::Disabled => tr_s!("hosts.pair.disabled"),
-        PairError::Protocol(_) => tr_s!("hosts.pair.unconfirmed"),
-        PairError::Busy => tr_s!("hosts.pair.busy"),
-        PairError::Lost(reason) => tr_s!("hosts.pair.lost", reason = reason),
+        PairError::Disabled => ts!("disabled"),
+        PairError::Protocol(_) => ts!("unconfirmed"),
+        PairError::Busy => ts!("busy"),
+        PairError::Lost(reason) => ts!("lost", reason = reason),
         PairError::Unreachable(reason) | PairError::Device(reason) => {
-            tr_s!("hosts.pair.failed", reason = reason)
+            ts!("failed", reason = reason)
         }
         PairError::Unsupported => {
-            tr_s!("hosts.pair.failed", reason = error)
+            ts!("failed", reason = error)
         }
     }
 }

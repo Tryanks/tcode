@@ -86,12 +86,14 @@ impl RenderOnce for ChoiceGroup {
             .enumerate()
             .map(|(ix, choice)| render_choice(choice, ix, count, compact, &glide, window, cx))
             .collect();
-        let group = RadioGroup::new(id.clone())
-            .axis(Axis::Horizontal)
-            .when_some(aria_label, |this, label| this.aria_label(label))
-            .child(glide.pill(dim, cx))
-            .children(radios)
-            .relative();
+        let group = kids!(
+            RadioGroup::new(id.clone())
+                .axis(Axis::Horizontal)
+                .when_some(aria_label, |this, label| this.aria_label(label)),
+            glide.pill(dim, cx),
+            ..radios
+        )
+        .relative();
         segmented_track(id.clone(), segment_list(group), compact, cx)
             .dbg(id.to_string())
             .refine_style(&style)

@@ -3,6 +3,7 @@ pub use tcode_core::provider_status::ProviderSnapshot;
 use tcode_core::provider_status::{AuthStatus, ProviderAuth, ProviderProbeDiagnostic};
 use tcode_protocol::HarnessDescription;
 
+crate::tr_scope!("providers.probe.");
 pub fn signed_in_account(snapshot: &ProviderSnapshot) -> Option<&ProviderAuth> {
     snapshot.auth.as_ref().filter(|auth| {
         auth.status == AuthStatus::Authenticated
@@ -49,28 +50,28 @@ pub fn snapshot_detail(description: &HarnessDescription, snapshot: &ProviderSnap
     let t = |key: &str| tr_s!(key);
     match snapshot.diagnostic {
         Some(ProviderProbeDiagnostic::MissingCli) => {
-            tr_s!("providers.probe.missing", binary = binary)
+            ts!("missing", binary = binary)
         }
         Some(ProviderProbeDiagnostic::FailedCli) => {
-            tr_s!("providers.probe.failed_run", binary = binary)
+            ts!("failed_run", binary = binary)
         }
         Some(ProviderProbeDiagnostic::Unauthenticated) if description.account_login => {
             t("providers.probe.signed_out_here")
         }
         Some(ProviderProbeDiagnostic::Unauthenticated) => match &description.sign_in_command {
             Some(command) => {
-                tr_s!("providers.probe.signed_out_command", command = command)
+                ts!("signed_out_command", command = command)
             }
-            None => tr_s!("providers.probe.signed_out_provider", binary = binary),
+            None => ts!("signed_out_provider", binary = binary),
         },
         Some(ProviderProbeDiagnostic::IndeterminateAuth) => {
-            tr_s!("providers.probe.indeterminate_auth", binary = binary)
+            ts!("indeterminate_auth", binary = binary)
         }
         Some(ProviderProbeDiagnostic::SharedCredentials) => {
             t("providers.status.shared_credentials")
         }
-        Some(ProviderProbeDiagnostic::MissingApiKey) => tr_s!(
-            "providers.probe.missing_key",
+        Some(ProviderProbeDiagnostic::MissingApiKey) => ts!(
+            "missing_key",
             variable = description
                 .endpoint
                 .as_ref()

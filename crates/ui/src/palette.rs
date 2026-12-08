@@ -960,44 +960,48 @@ impl CommandPalette {
         div()
             .pb_1()
             .child(
-                row.debug_selector({
-                    let action = action.clone();
-                    let hosts = self.hosts.len();
-                    move || match &action {
-                        Action::NewThread {
-                            host, project_id, ..
-                        } => format!(
-                            "palette-new-thread-{}",
-                            crate::sidebar::named(hosts, host, project_id)
-                        ),
-                        _ => format!("palette-row-{index}"),
-                    }
-                })
-                .role(Role::ListBoxOption)
-                .aria_label(item.label.clone())
-                .aria_selected(is_sel)
-                .when(is_sel, |row| row.aria_active_descendant())
-                .flex_none()
-                .w_full()
-                .cursor_pointer()
-                .child(match (&item.action, &store) {
-                    (Action::NewThread { project_id, .. }, Some(store)) => store
-                        .read(cx)
-                        .project(project_id)
-                        .map(|project| {
-                            crate::project_icon::artwork(store.read(cx).image_host(), project, 16.)
+                kids!(
+                    row.debug_selector({
+                        let action = action.clone();
+                        let hosts = self.hosts.len();
+                        move || match &action {
+                            Action::NewThread {
+                                host, project_id, ..
+                            } => format!(
+                                "palette-new-thread-{}",
+                                crate::sidebar::named(hosts, host, project_id)
+                            ),
+                            _ => format!("palette-row-{index}"),
+                        }
+                    })
+                    .role(Role::ListBoxOption)
+                    .aria_label(item.label.clone())
+                    .aria_selected(is_sel)
+                    .when(is_sel, |row| row.aria_active_descendant())
+                    .flex_none()
+                    .w_full()
+                    .cursor_pointer(),
+                    match (&item.action, &store) {
+                        (Action::NewThread { project_id, .. }, Some(store)) => store
+                            .read(cx)
+                            .project(project_id)
+                            .map(|project| {
+                                crate::project_icon::artwork(
+                                    store.read(cx).image_host(),
+                                    project,
+                                    16.,
+                                )
                                 .into_any_element()
-                        })
-                        .unwrap_or_else(|| {
-                            Icon::new(item.icon.clone())
-                                .text_color(muted)
-                                .into_any_element()
-                        }),
-                    _ => Icon::new(item.icon.clone())
-                        .text_color(muted)
-                        .into_any_element(),
-                })
-                .child(
+                            })
+                            .unwrap_or_else(|| {
+                                Icon::new(item.icon.clone())
+                                    .text_color(muted)
+                                    .into_any_element()
+                            }),
+                        _ => Icon::new(item.icon.clone())
+                            .text_color(muted)
+                            .into_any_element(),
+                    },
                     v_flex()
                         .grow_min()
                         .child(
@@ -1013,7 +1017,7 @@ impl CommandPalette {
                                     .overflow_hidden()
                                     .child(fade_text(sub)),
                             )
-                        }),
+                        })
                 )
                 .when_some(
                     item.provider.clone().zip(store),
@@ -1130,54 +1134,52 @@ impl CommandPalette {
         div()
             .pb_1()
             .child(
-                row.debug_selector({
-                    let action = action.clone();
-                    let hosts = self.hosts.len();
-                    move || match &action {
-                        Action::NewThread {
-                            host, project_id, ..
-                        } => format!(
-                            "picker-project-{}",
-                            crate::sidebar::named(hosts, host, project_id)
-                        ),
-                        Action::QuickChat(_) => "picker-quick".into(),
-                        _ => format!("palette-row-{index}"),
-                    }
-                })
-                .role(Role::ListBoxOption)
-                .aria_label(aria_label)
-                .aria_selected(is_sel)
-                .when(is_sel, |row| row.aria_active_descendant())
-                .flex_none()
-                .w_full()
-                .gap_2()
-                .cursor_pointer()
-                .child(icon)
-                .child(
-                    h_flex()
-                        .grow_min()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(gpui::relative(0.7))
-                                .overflow_hidden()
-                                .text_body(compact, cx)
-                                .when(item.current, |name| {
-                                    name.font_weight(gpui::FontWeight::MEDIUM)
-                                })
-                                .child(fade_text(item.label.clone())),
+                kids!(
+                    row.debug_selector({
+                        let action = action.clone();
+                        let hosts = self.hosts.len();
+                        move || match &action {
+                            Action::NewThread {
+                                host, project_id, ..
+                            } => format!(
+                                "picker-project-{}",
+                                crate::sidebar::named(hosts, host, project_id)
+                            ),
+                            Action::QuickChat(_) => "picker-quick".into(),
+                            _ => format!("palette-row-{index}"),
+                        }
+                    })
+                    .role(Role::ListBoxOption)
+                    .aria_label(aria_label)
+                    .aria_selected(is_sel)
+                    .when(is_sel, |row| row.aria_active_descendant())
+                    .flex_none()
+                    .w_full()
+                    .gap_2()
+                    .cursor_pointer(),
+                    icon,
+                    kids!(
+                        h_flex().grow_min().gap_2(),
+                        div()
+                            .flex_shrink_0()
+                            .max_w(gpui::relative(0.7))
+                            .overflow_hidden()
+                            .text_body(compact, cx)
+                            .when(item.current, |name| {
+                                name.font_weight(gpui::FontWeight::MEDIUM)
+                            })
+                            .child(fade_text(item.label.clone())),
+                        ..host
+                    ),
+                    ..ago,
+                    div().flex_none().w(px(16.)).when(item.current, |mark| {
+                        mark.dbg("picker-current").child(
+                            Icon::new(IconName::Check)
+                                .size(px(14.))
+                                .text_color(cx.theme().primary),
                         )
-                        .children(host),
+                    })
                 )
-                .children(ago)
-                .child(div().flex_none().w(px(16.)).when(item.current, |mark| {
-                    mark.dbg("picker-current").child(
-                        Icon::new(IconName::Check)
-                            .size(px(14.))
-                            .text_color(cx.theme().primary),
-                    )
-                }))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.activate(action.clone(), window, cx);
                 })),
@@ -1260,49 +1262,49 @@ impl Render for CommandPalette {
             crate::scroll::page_viewport(
                 "palette-list-bounce",
                 &self.list_state,
-                div()
-                    .id("palette-list")
-                    .role(Role::ListBox)
-                    .aria_label(t_if!(picker, "projects_results", "results"))
-                    .grow_min_h()
-                    .relative()
-                    .px(if compact {
-                        px(crate::material::COMPACT_PAGE_INSET)
-                    } else {
-                        cx.theme().tokens.spacing.sm
-                    })
-                    .py_2()
-                    .child(
-                        list(
-                            self.list_state.clone(),
-                            cx.processor(move |this, ix: usize, window, cx| {
-                                let row = this.render_row(
-                                    &results.rows[ix],
-                                    &results.items,
-                                    compact,
-                                    window,
-                                    cx,
-                                );
-                                this.arrived.around(ix as u64, cx).draw(
-                                    "palette-row",
-                                    ix as u64,
-                                    crate::motion::list_rows::Glide::Rest,
-                                    row,
-                                    |_, _| crate::empty(),
-                                    window,
-                                )
-                            }),
-                        )
-                        .size_full(),
+                kids!(
+                    div()
+                        .id("palette-list")
+                        .role(Role::ListBox)
+                        .aria_label(t_if!(picker, "projects_results", "results"))
+                        .grow_min_h()
+                        .relative()
+                        .px(if compact {
+                            px(crate::material::COMPACT_PAGE_INSET)
+                        } else {
+                            cx.theme().tokens.spacing.sm
+                        })
+                        .py_2(),
+                    list(
+                        self.list_state.clone(),
+                        cx.processor(move |this, ix: usize, window, cx| {
+                            let row = this.render_row(
+                                &results.rows[ix],
+                                &results.items,
+                                compact,
+                                window,
+                                cx,
+                            );
+                            this.arrived.around(ix as u64, cx).draw(
+                                "palette-row",
+                                ix as u64,
+                                crate::motion::list_rows::Glide::Rest,
+                                row,
+                                |_, _| crate::empty(),
+                                window,
+                            )
+                        }),
                     )
-                    .child(crate::scroll::list_height_hint(
+                    .size_full(),
+                    crate::scroll::list_height_hint(
                         &self.list_state,
                         px(if picker {
                             crate::material::selectable_row_height(compact)
                         } else {
                             crate::material::selectable_row_two_line_height(compact)
                         }) + cx.theme().tokens.spacing.xs,
-                    )),
+                    )
+                ),
             )
             .into_any_element()
         };
@@ -1330,32 +1332,30 @@ impl Render for CommandPalette {
                 cx,
             )
         }
-        .child(
+        .child(kids!(
             crate::material::bar("palette-header", crate::material::Bar::Toolbar, compact, cx)
-                .items_center()
-                .child(Icon::new(IconName::Search).text_color(muted))
-                .child(
-                    div().flex_1().child(
-                        Input::new(&self.query)
-                            .placeholder(t_if!(picker, "projects_placeholder", "placeholder"))
-                            .appearance(false),
-                    ),
-                ),
-        )
+                .items_center(),
+            Icon::new(IconName::Search).text_color(muted),
+            div().flex_1().child(
+                Input::new(&self.query)
+                    .placeholder(t_if!(picker, "projects_placeholder", "placeholder"))
+                    .appearance(false),
+            )
+        ))
         .child(body)
-        .when(!compact, |card| {
-            card.child(
+        .child_if(!compact, || {
+            kids!(
                 crate::material::bar("palette-footer", crate::material::Bar::Section, false, cx)
                     .items_center()
                     .gap_md(cx)
-                    .text_secondary(false, cx)
-                    .child(fade_text(t!("navigate")))
-                    .child(fade_text(t!("select")))
-                    .child(fade_text(t!("close")))
-                    .when(picker, |footer| {
-                        footer.spacer().child(fade_text(t!("recent_first")))
-                    }),
+                    .text_secondary(false, cx),
+                fade_text(t!("navigate")),
+                fade_text(t!("select")),
+                fade_text(t!("close"))
             )
+            .when(picker, |footer| {
+                footer.spacer().child(fade_text(t!("recent_first")))
+            })
         });
 
         let card = card
@@ -1418,13 +1418,11 @@ impl Render for CommandPalette {
             .relative()
             .top(crate::motion::lift(presence))
             .opacity(presence)
-            .when(exiting, |card| {
-                card.child(
-                    div()
-                        .fill_abs()
-                        .occlude()
-                        .on_scroll(|_, _, cx| cx.stop_propagation()),
-                )
+            .child_if(exiting, || {
+                div()
+                    .fill_abs()
+                    .occlude()
+                    .on_scroll(|_, _, cx| cx.stop_propagation())
             });
         let dialog = gpui_base::Dialog::new(cx)
             .layer(0, !exiting)

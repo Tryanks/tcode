@@ -574,13 +574,11 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                     } else {
                         item.child(div().flex_1().child(label))
                     };
-                    item.when(option.selected, |item| {
-                        item.child(Icon::new(IconName::Check))
-                    })
-                    .on_click(move |_, window, cx| {
-                        on_select(option.value.clone(), window, cx);
-                        popover.update(cx, |state, cx| state.dismiss(window, cx));
-                    })
+                    item.child_if(option.selected, || Icon::new(IconName::Check))
+                        .on_click(move |_, window, cx| {
+                            on_select(option.value.clone(), window, cx);
+                            popover.update(cx, |state, cx| state.dismiss(window, cx));
+                        })
                 }))
         })
 }

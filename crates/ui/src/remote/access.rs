@@ -116,15 +116,12 @@ impl AccessSection {
         let model = spaces.read(cx);
         let invitation = model.invitation(cx);
         let group = model.group().map(|group| group.name.clone());
-        let on_new: NewInvitation = Rc::new({
-            let spaces = spaces.clone();
-            move |window, cx| {
-                let task = spaces.update(cx, |spaces, cx| {
-                    spaces.act_hosting(HostingAction::NewInvitation, cx)
-                });
-                report("remote.failed", task, window, cx);
-            }
-        });
+        let on_new: NewInvitation = Rc::new(clone_move!(spaces => move |window, cx| {
+            let task = spaces.update(cx, |spaces, cx| {
+                spaces.act_hosting(HostingAction::NewInvitation, cx)
+            });
+            report("remote.failed", task, window, cx);
+        }));
         super::sync_countdown(&mut self.ticker, invitation.is_some(), cx);
         let expired = invitation.is_none().then_some(());
         let live = crate::motion::shown(

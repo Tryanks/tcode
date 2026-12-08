@@ -376,11 +376,9 @@ impl PullRequestView {
                         Button::new("pr-pending-undo")
                             .ghost_xs()
                             .label(t!("review.undo"))
-                            .on_click(move |_, window, cx| {
-                                view.update(cx, |view, cx| {
-                                    view.edit_draft(restore.clone(), window, cx, |_, _, _, _| {})
-                                })
-                            })
+                            .on_click(update_win_cb!(view => |view, window, cx| {
+                                view.edit_draft(restore.clone(), window, cx, |_, _, _, _| {})
+                            }))
                     }),
                     cx,
                 );
@@ -437,12 +435,9 @@ impl PullRequestView {
                     IconName::Copy,
                     t!("conversation.copy_text"),
                 )
-                .on_click({
-                    let text = comment.body.clone();
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-                    }
-                })
+                .on_click(clone_move!(text = comment.body => move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+                }))
             )
         })
         .child(
@@ -578,21 +573,18 @@ impl PullRequestView {
         let popover = Popover::new("pr-review-sheet")
             .anchor(gpui::Anchor::TopRight)
             .open(self.sheet_open(&Sheet::Review))
-            .on_open_change({
-                let view = view.clone();
-                move |open, window, cx| {
-                    view.update(cx, |view, cx| {
-                        if *open {
-                            view.open_review(window, cx);
-                        } else {
-                            view.open_sheet(None, cx);
-                            if let Some(writes) = view.writes_mut() {
-                                writes.review.verdict = None;
-                            }
+            .on_open_change(clone_move!(view => move |open, window, cx| {
+                view.update(cx, |view, cx| {
+                    if *open {
+                        view.open_review(window, cx);
+                    } else {
+                        view.open_sheet(None, cx);
+                        if let Some(writes) = view.writes_mut() {
+                            writes.review.verdict = None;
                         }
-                    })
-                }
-            });
+                    }
+                })
+            }));
         popover
             .trigger_opt(trigger)
             .bottom_sheet_if(compact, t!("review.sheet_title", number = number))
@@ -636,11 +628,10 @@ impl PullRequestView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let task = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(500))
-                .await;
-            let _ = this.update_in(cx, |this, window, cx| {
+        let task = cx.spawn_in_after(
+            window,
+            std::time::Duration::from_millis(500),
+            move |this, window, cx| {
                 let body = input.read(cx).value().to_string();
                 if let Some(writes) = this.writes_mut() {
                     writes.review.save = None;
@@ -651,8 +642,8 @@ impl PullRequestView {
                     cx,
                     |_, _, _, _| {},
                 );
-            });
-        });
+            },
+        );
         if let Some(writes) = self.writes_mut() {
             writes.review.save = Some(task);
         }
@@ -960,16 +951,14 @@ impl PullRequestView {
                         }), Button::new("pr-review-show")
                                 .ghost_xs()
                                 .label(t!("review.show"))
-                                .on_click(move |_, _, cx| {
-                                    show_view.update(cx, |view, cx| {
+                                .on_click(update_cb!(show_view => |view, cx| {
                                         if let Some(page) = view.page_mut() {
                                             page.tab = Some(super::detail::Tab::Files);
                                             page.files_view.off_diff_open = true;
                                             page.writes.sheet = None;
                                         }
                                         cx.notify();
-                                    })
-                                })),), ..summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))), ChoiceGroup::new("pr-verdict")
+                                    }))),), ..summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))), ChoiceGroup::new("pr-verdict")
                     .compact(compact)
                     .choices(segments), crate::typography::secondary(
                 tr!(caption, host_name = host_name.clone(), pr = noun.pr.clone()),
@@ -988,10 +977,7 @@ impl PullRequestView {
                     .child_if(compact && draft.is_some(), || Button::new("pr-review-sheet-discard")
                                 .ghost_xs()
                                 .label(t!("review.discard"))
-                                .on_click(move |_, window, cx| {
-                                    discard_view
-                                        .update(cx, |view, cx| view.confirm_discard(window, cx))
-                                }),)
+                                .on_click(update_win_cb!(discard_view => |view, window, cx| view.confirm_discard(window, cx))),)
                     .spacer()
                     .child(
                         Button::new("pr-review-submit")
@@ -1003,9 +989,7 @@ impl PullRequestView {
                             } else {
                                 t!("review.submit")
                             })
-                            .on_click(move |_, window, cx| {
-                                submit_view.update(cx, |view, cx| view.submit_review(window, cx))
-                            }),
+                            .on_click(update_win_cb!(submit_view => |view, window, cx| view.submit_review(window, cx))),
                     ))
             .into_any_element()
     }

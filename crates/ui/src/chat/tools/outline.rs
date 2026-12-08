@@ -194,19 +194,18 @@ pub(in crate::chat) fn section_of(
                 ))
                 .into_any_element()
         });
-        v_flex()
-            .id(SharedString::from(key.clone()))
-            .debug_selector({
-                let key = key.clone();
-                move || key.clone()
-            })
-            .full_min()
-            .max_h(px(360.))
-            .overflow_y_scroll()
-            .text_secondary(false, cx)
-            .children(rows)
-            .children(beyond)
-            .autoscroll_target()
+        kids!(
+            v_flex()
+                .id(SharedString::from(key.clone()))
+                .dbg(key.clone())
+                .full_min()
+                .max_h(px(360.))
+                .overflow_y_scroll()
+                .text_secondary(false, cx),
+            ..rows,
+            ..beyond
+        )
+        .autoscroll_target()
     });
     let body = super::toggle_section(
         key,

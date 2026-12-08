@@ -163,30 +163,32 @@ fn row(
     let key = line.key.clone();
     let session = session.to_owned();
     let selector = id.clone();
-    crate::material::accessible_clickable(
-        h_flex(),
-        ss!("rail-pr-{id}"),
-        Role::Button,
-        format!("{number} {title} · {detail}"),
-        cx,
+    kids!(
+        crate::material::accessible_clickable(
+            h_flex(),
+            ss!("rail-pr-{id}"),
+            Role::Button,
+            format!("{number} {title} · {detail}"),
+            cx,
+        )
+        .dbg(format!("rail-pr-{selector}"))
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .gap_1()
+        .items_center()
+        .rounded(radius)
+        .cursor_pointer()
+        .text_body(false, cx),
+        crate::material::row_hover(radius, cx),
+        div().flex_none().muted_fg(cx).child(number),
+        fade_flex(title),
+        state,
+        ..checks,
+        ..review,
+        ..watch
     )
-    .dbg(format!("rail-pr-{selector}"))
-    .relative()
-    .full_min()
-    .px_1()
-    .py_1()
-    .gap_1()
-    .items_center()
-    .rounded(radius)
-    .cursor_pointer()
-    .text_body(false, cx)
-    .child(crate::material::row_hover(radius, cx))
-    .child(div().flex_none().muted_fg(cx).child(number))
-    .child(fade_flex(title))
-    .child(state)
-    .children(checks)
-    .children(review)
-    .children(watch)
     .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
     .on_click(cx.listener(move |rail, _, _, cx| {
         let key = key.clone();

@@ -6,6 +6,7 @@ use tcode_protocol::terminal::{
     mappings::{self, Modifiers},
 };
 
+crate::tr_scope!("terminal.");
 const SYMBOL_KEYS: [(&str, char); 7] = [
     ("terminal-key-dash", '-'),
     ("terminal-key-slash", '/'),
@@ -223,38 +224,39 @@ impl EventEmitter<TerminalKeyBarEvent> for TerminalKeyBar {}
 
 impl Render for TerminalKeyBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let fixed = h_flex()
-            .flex_none()
-            .child(self.key_button(
+        let fixed = kids!(
+            h_flex().flex_none(),
+            self.key_button(
                 "terminal-key-escape",
                 "Esc",
-                tr_s!("terminal.key_escape"),
+                ts!("key_escape"),
                 TerminalKey::Escape,
                 cx,
-            ))
-            .child(self.key_button(
+            ),
+            self.key_button(
                 "terminal-key-tab",
                 "Tab",
-                tr_s!("terminal.key_tab"),
+                ts!("key_tab"),
                 TerminalKey::Tab,
                 cx,
-            ))
-            .child(self.modifier_button(
+            ),
+            self.modifier_button(
                 "terminal-key-control",
                 "Ctrl",
-                tr_s!("terminal.key_control"),
+                ts!("key_control"),
                 self.encoder.modifiers.control,
                 true,
                 cx,
-            ))
-            .child(self.modifier_button(
+            ),
+            self.modifier_button(
                 "terminal-key-alt",
                 "Alt",
-                tr_s!("terminal.key_alt"),
+                ts!("key_alt"),
                 self.encoder.modifiers.alt,
                 false,
                 cx,
-            ));
+            )
+        );
         let arrows = [
             (
                 "terminal-key-left",
@@ -302,30 +304,30 @@ impl Render for TerminalKeyBar {
             tail = tail.child(self.key_button(
                 id,
                 symbol.to_string(),
-                tr_s!("terminal.key_symbol", symbol = symbol),
+                ts!("key_symbol", symbol = symbol),
                 TerminalKey::Symbol(symbol),
                 cx,
             ));
         }
 
-        material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
-            .dbg("terminal-key-bar")
-            .aria_label(tr!("terminal.key_bar"))
-            .pr_0()
-            .clip_min()
-            .text_body(true, cx)
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().popover)
-            .child(fixed)
-            .child(
-                h_flex()
-                    .id("terminal-key-scroll")
-                    .grow_min()
-                    .h_full()
-                    .overflow_x_scroll_area()
-                    .child(tail),
-            )
+        kids!(
+            material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
+                .dbg("terminal-key-bar")
+                .aria_label(t!("key_bar"))
+                .pr_0()
+                .clip_min()
+                .text_body(true, cx)
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover),
+            fixed,
+            h_flex()
+                .id("terminal-key-scroll")
+                .grow_min()
+                .h_full()
+                .overflow_x_scroll_area()
+                .child(tail)
+        )
     }
 }
 

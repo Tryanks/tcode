@@ -33,6 +33,7 @@ use crate::{
 };
 use tcode_core::ui::{MAX_TERMINALS_PER_SESSION, TerminalSplitDirection};
 
+crate::tr_scope!("terminal.");
 pub(crate) const TERMINAL_FONT_SIZE: f32 = 13.;
 pub(crate) const TERMINAL_CELL_WIDTH: f32 = 7.83;
 pub(crate) const TERMINAL_CELL_HEIGHT: f32 = 17.;
@@ -981,9 +982,8 @@ impl TerminalDrawer {
                             cell_height,
                         },
                     );
-                    window.on_mouse_event({
-                        let drawer = drawer.clone();
-                        move |event: &MouseMoveEvent, phase, _, cx| {
+                    window.on_mouse_event(
+                        clone_move!(drawer => move |event: &MouseMoveEvent, phase, _, cx| {
                             if phase.capture()
                                 && drawer.read(cx).selection_drag.pressed_on(terminal_id)
                             {
@@ -991,11 +991,10 @@ impl TerminalDrawer {
                                     drawer.drag_selection(terminal_id, event, cx)
                                 });
                             }
-                        }
-                    });
-                    window.on_mouse_event({
-                        let drawer = drawer.clone();
-                        move |event: &MouseUpEvent, phase, _, cx| {
+                        }),
+                    );
+                    window.on_mouse_event(
+                        clone_move!(drawer => move |event: &MouseUpEvent, phase, _, cx| {
                             if phase.capture()
                                 && event.button == MouseButton::Left
                                 && drawer.read(cx).selection_drag.pressed_on(terminal_id)
@@ -1004,8 +1003,8 @@ impl TerminalDrawer {
                                     drawer.end_selection_drag(terminal_id, cx)
                                 });
                             }
-                        }
-                    });
+                        }),
+                    );
 
                     let cursor_bounds = paint_terminal_grid(
                         bounds,
@@ -1099,8 +1098,8 @@ impl TerminalDrawer {
         terminal.model_mut().clear_damage();
         let status = exited.then(|| {
             exit_code
-                .map(|code| tr_s!("terminal.exited_code", code = code))
-                .unwrap_or_else(|| tr_s!("terminal.exited"))
+                .map(|code| ts!("exited_code", code = code))
+                .unwrap_or_else(|| ts!("exited"))
         });
         let (cell_height, muted) = (self.cell_height, cx.theme().muted_foreground);
         grid = grid.child(crate::motion::Sampled::new(
@@ -1124,7 +1123,7 @@ impl TerminalDrawer {
             .hovered_link
             .as_ref()
             .is_some_and(|(id, _)| *id == terminal_id);
-        div()
+        kids!(div()
             .id(("terminal-grid", terminal_id))
             .relative()
             .full_min_h()
@@ -1187,13 +1186,11 @@ impl TerminalDrawer {
                     .collect::<Vec<_>>()
                     .join(" ");
                 this.paste_to_terminal(terminal_id, &format!(" {quoted} "), cx);
-            }))
-            .child(grid)
-            .child({
+            })), grid, {
                 let button = Button::new(("terminal-add-context", terminal_id))
                     .small()
-                    .label(tr!("terminal.add_context"))
-                    .tooltip(format!("{} · {}", label, tr!("terminal.selection")))
+                    .label(t!("add_context"))
+                    .tooltip(format!("{} · {}", label, t!("selection")))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
@@ -1221,10 +1218,7 @@ impl TerminalDrawer {
                     }
                 })
             })
-            .context_menu({
-                let workspace_store = self.workspace_store.clone();
-                let session_id = self.session_id.clone();
-                move |menu, _window, cx| {
+            .context_menu(clone_move!(workspace_store = self.workspace_store, session_id = self.session_id => move |menu, _window, cx| {
                     let has_selection = workspace_store
                         .read(cx)
                         .with_terminal_workspace_for(
@@ -1239,23 +1233,22 @@ impl TerminalDrawer {
                         )
                         .unwrap_or(false);
                     menu.menu_with_enable(
-                        tr_s!("terminal.copy"),
+                        ts!("copy"),
                         TerminalCopy(terminal_id),
                         has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu(tr_s!("terminal.paste"), TerminalPaste(terminal_id))
+                        menu.menu(ts!("paste"), TerminalPaste(terminal_id))
                     })
-                    .menu(tr_s!("terminal.select_all"), TerminalSelectAll(terminal_id))
-                    .menu(tr_s!("terminal.clear"), TerminalClear(terminal_id))
+                    .menu(ts!("select_all"), TerminalSelectAll(terminal_id))
+                    .menu(ts!("clear"), TerminalClear(terminal_id))
                     .separator()
                     .menu_with_enable(
-                        tr_s!("terminal.add_context"),
+                        ts!("add_context"),
                         TerminalAddContext(terminal_id),
                         has_selection,
                     )
-                }
-            })
+                }))
             .into_any_element()
     }
 }
@@ -1332,28 +1325,28 @@ impl Render for TerminalDrawer {
         let header = self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx);
         let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
-        let drawer = crate::on_actions!(
-            v_flex()
-                .id(self.scene.id("terminal-scene"))
-                .full_min_h()
-                .font_family(TERMINAL_FONT_FAMILY)
-                .text_size(px(TERMINAL_FONT_SIZE)),
-            cx =>
-            Self::on_terminal_copy,
-            Self::on_terminal_paste,
-            Self::on_terminal_select_all,
-            Self::on_terminal_clear,
-            Self::on_terminal_add_context,
-            Self::on_overflow,
-            Self::on_tab_menu,
-        )
-        .child(header)
-        .child(
+        let drawer = kids!(
+            crate::on_actions!(
+                v_flex()
+                    .id(self.scene.id("terminal-scene"))
+                    .full_min_h()
+                    .font_family(TERMINAL_FONT_FAMILY)
+                    .text_size(px(TERMINAL_FONT_SIZE)),
+                cx =>
+                Self::on_terminal_copy,
+                Self::on_terminal_paste,
+                Self::on_terminal_select_all,
+                Self::on_terminal_clear,
+                Self::on_terminal_add_context,
+                Self::on_overflow,
+                Self::on_tab_menu,
+            ),
+            header,
             crate::material::accessible_clickable(
                 div(),
                 "terminal-content",
                 Role::Terminal,
-                tr!("terminal.content"),
+                t!("content"),
                 cx,
             )
             .key_context(CONTEXT)
@@ -1363,15 +1356,13 @@ impl Render for TerminalDrawer {
             .grow_min_h()
             .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
             .child(body),
-        )
-        .children(
-            crate::motion::shown_if(
+            ..crate::motion::shown_if(
                 "terminal-key-bar-shown",
                 should_show_terminal_key_bar(self.terminal_focused, cx),
                 window,
                 cx,
             )
-            .map(|shown| shown.fold(self.key_bar.clone())),
+            .map(|shown| shown.fold(self.key_bar.clone()))
         );
         self.sync_blink(cx);
         drawer

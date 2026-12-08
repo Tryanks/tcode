@@ -452,14 +452,11 @@ impl PullRequestView {
         };
         let popover = Popover::new(ss!("{id}-picker"))
             .open(self.sheet_open(&sheet))
-            .on_open_change({
-                let view = view.clone();
-                move |open, _, cx| {
-                    if !*open {
-                        view.update(cx, |view, cx| view.close_picker(cx));
-                    }
+            .on_open_change(clone_move!(view => move |open, _, cx| {
+                if !*open {
+                    view.update(cx, |view, cx| view.close_picker(cx));
                 }
-            })
+            }))
             .trigger(Button::new(id).ghost_xs().label(t!("meta.edit")).on_click(
                 cx.listener(move |this, _, window, cx| this.open_picker(kind, window, cx)),
             ));
@@ -575,11 +572,9 @@ impl PullRequestView {
                                         .child(fade_text(secondary))
                                 })
                             )
-                            .on_click(move |_, _, cx| {
-                                toggle_view.update(cx, |view, cx| {
-                                    view.toggle_staged(id.clone(), applied, cx)
-                                })
-                            })
+                            .on_click(update_cb!(toggle_view => |view, cx| {
+                                view.toggle_staged(id.clone(), applied, cx)
+                            }))
                             .into_any_element()
                         }))
                         .autoscroll_target()

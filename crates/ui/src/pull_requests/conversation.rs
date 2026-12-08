@@ -777,14 +777,11 @@ impl PullRequestView {
         let head_key = ss!("pr-comment-head-{id}");
         let popover = Popover::new(ss!("pr-reactions-{id}-{head}"))
             .open(self.sheet_open(&sheet))
-            .on_open_change({
-                let view = view.clone();
-                move |open, _, cx| {
-                    if !*open {
-                        view.update(cx, |view, cx| view.open_sheet(None, cx));
-                    }
+            .on_open_change(clone_move!(view => move |open, _, cx| {
+                if !*open {
+                    view.update(cx, |view, cx| view.open_sheet(None, cx));
                 }
-            })
+            }))
             .trigger_with(move |_, _, _, _| match hover {
                 Some(hover) => crate::motion::Sampled::new(move |window, cx| {
                     let (focus, focused) =
@@ -825,11 +822,9 @@ impl PullRequestView {
                             })
                             .text_token(&cx.theme().tokens.typography.md)
                             .child(fade_text(reaction_emoji(content)))
-                            .on_click(move |_, window, cx| {
-                                view.update(cx, |view, cx| {
-                                    view.react(id.clone(), content, !reacted, window, cx)
-                                })
-                            })
+                            .on_click(update_win_cb!(view => |view, window, cx| {
+                                view.react(id.clone(), content, !reacted, window, cx)
+                            }))
                     }))
             })
             .into_any_element();
@@ -926,11 +921,9 @@ impl PullRequestView {
         );
         if interactive {
             let (view, id, content) = (view.clone(), comment_id.to_owned(), reaction.content);
-            chip.on_click(move |_, window, cx| {
-                view.update(cx, |this, cx| {
-                    this.react(id.clone(), content, !own, window, cx)
-                })
-            })
+            chip.on_click(update_win_cb!(view => |this, window, cx| {
+                this.react(id.clone(), content, !own, window, cx)
+            }))
             .into_any_element()
         } else {
             chip.into_any_element()
@@ -1943,8 +1936,7 @@ fn media_stand_in(
                     .text_color(muted),
                     fade_flex(name),
                     Button::new(ss!("pr-media-external-{url}"))
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .icon(IconName::ExternalLink)
                         .label(t!("media.open_in_browser"))
                         .on_click({

@@ -436,7 +436,7 @@ impl PreviewPanel {
             .panel_state_for(self.session_id.as_deref())
             .right_panel_expanded;
         kids!(h_flex()
-            .gap(cx.theme().tokens.spacing.xs)
+            .gap_xs(cx)
             .items_center(), if offer_ports => material::toolbar_icon_button(
                         "preview-ports",
                         IconName::Globe,
@@ -559,8 +559,7 @@ impl PreviewPanel {
                 .into_iter()
                 .flatten(),
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .child(Input::new(&self.url_input).placeholder(tr!("preview.url_placeholder"))),
             {
                 let swap = self

@@ -8,6 +8,8 @@ use tcode_core::session::SteeringStatus;
 
 use super::changed_files::ClickHandler;
 
+crate::tr_scope!("chat.");
+
 const BODY_MAX_HEIGHT: f32 = 320.;
 
 pub(crate) struct Capsule {
@@ -202,17 +204,15 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         )
     });
     let caption = match sender {
-        Sender::Tcode => h_flex().child(tr!("chat.from_tcode")),
+        Sender::Tcode => h_flex().child(t!("from_tcode")),
         Sender::Threads(threads) => {
             const TITLE: &str = "\u{1}";
-            let template = tr_s!("chat.from_thread", title = TITLE);
+            let template = ts!("from_thread", title = TITLE);
             let (before, after) = template.split_once(TITLE).unwrap_or((&template, ""));
             let mut caption = h_flex()
                 .min_w_0()
                 .gap_1()
-                .when(!before.trim().is_empty(), |caption| {
-                    caption.child(before.trim_end().to_owned())
-                });
+                .child_if(!before.trim().is_empty(), || before.trim_end().to_owned());
             for (index, thread) in threads.into_iter().enumerate() {
                 if index > 0 {
                     caption = caption.child("·");
@@ -225,16 +225,14 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
                 );
                 caption = on_machine(caption, link, thread.machine.as_deref());
             }
-            caption.when(!after.trim().is_empty(), |caption| {
-                caption.child(after.trim_start().to_owned())
-            })
+            caption.child_if(!after.trim().is_empty(), || after.trim_start().to_owned())
         }
     };
     let steering = steering.map(|steering| {
         crate::material::semantic_chip(
             match steering {
-                SteeringStatus::Pending => tr!("chat.steering"),
-                SteeringStatus::Accepted => tr!("chat.steered"),
+                SteeringStatus::Pending => t!("steering"),
+                SteeringStatus::Accepted => t!("steered"),
             },
             theme.muted,
             theme.muted_foreground,
@@ -347,7 +345,7 @@ pub(crate) fn relay_handoff(
         let primary = cx.theme().primary;
         let toggle = relayed.is_some().then(|| {
             let selector = format!("relay-toggle-{id}");
-            let label = tr_s!("chat.relay_content");
+            let label = ts!("relay_content");
             Button::new(SharedString::from(selector.clone()))
                 .motion(&motion)
                 .text()
@@ -412,6 +410,7 @@ pub(crate) enum MessageTag {
 impl MessageTag {
     pub(crate) fn of(content: &tcode_core::session::EntryContent) -> Option<Self> {
         use tcode_core::session::EntryContent;
+
         match content {
             EntryContent::SettingsKept => Some(Self::SettingsKept),
             EntryContent::ContextWindowChanged { window } => Some(Self::ContextWindow(*window)),
@@ -428,16 +427,16 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
         .children(tags.iter().enumerate().map(|(index, tag)| {
             let (label, tooltip, warning, name) = match tag {
                 MessageTag::SettingsKept => (
-                    tr_s!("chat.settings_kept_tag"),
-                    tr_s!("chat.settings_kept"),
+                    ts!("settings_kept_tag"),
+                    ts!("settings_kept"),
                     true,
                     "settings-kept",
                 ),
                 MessageTag::ContextWindow(window) => {
                     let window = agent::context_window::format(*window);
                     (
-                        tr_s!("chat.context_window_tag", window = window.as_str()),
-                        tr_s!("chat.context_window_changed", window = window.as_str()),
+                        ts!("context_window_tag", window = window.as_str()),
+                        ts!("context_window_changed", window = window.as_str()),
                         false,
                         "context-window",
                     )
@@ -741,18 +740,18 @@ pub(crate) fn withheld_placeholder(
     let size = crate::thread_export::format_size(bytes);
     let control_id = format!("withheld-{id}-read");
     let (label, control) = match read {
-        None => (tr!("chat.record_withheld", size = size), None),
+        None => (t!("record_withheld", size = size), None),
         Some(WithheldRead::Offered(load)) => (
-            tr!("chat.record_withheld", size = size),
-            Some((tr!("chat.load_record"), load)),
+            t!("record_withheld", size = size),
+            Some((t!("load_record"), load)),
         ),
         Some(WithheldRead::Loading(cancel)) => (
-            tr!("chat.record_loading", size = size),
-            Some((tr!("chat.cancel_record_load"), cancel)),
+            t!("record_loading", size = size),
+            Some((t!("cancel_record_load"), cancel)),
         ),
         Some(WithheldRead::Failed(error, load)) => (
-            tr!("chat.record_load_failed", size = size, error = error),
-            Some((tr!("chat.load_record"), load)),
+            t!("record_load_failed", size = size, error = error),
+            Some((t!("load_record"), load)),
         ),
     };
     kids!(
@@ -774,8 +773,7 @@ pub(crate) fn withheld_placeholder(
             let action = SharedString::from(action.into_owned());
             Button::new_dbg(SharedString::from(control_id))
                 .ghost()
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .flex_none()
                 .aria_label(action.clone())
                 .text_xs_tok(cx)

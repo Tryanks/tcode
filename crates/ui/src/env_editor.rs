@@ -250,16 +250,10 @@ impl Render for EnvEditor {
                 div()
                     .grow_min()
                     .text_secondary(false, cx)
-                    .when(any_sensitive, |note| {
-                        note.child(tr!("providers.env.security_help"))
-                    }),
+                    .child_if(any_sensitive, || tr!("providers.env.security_help")),
                 Button::new(ss!("{id}-add"))
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("{id}-add")
-                    })
-                    .outline()
-                    .xsmall()
+                    .debug_selector(clone_move!(id => move || format!("{id}-add")))
+                    .outline_xs()
                     .icon(IconName::Plus)
                     .label(tr!("providers.env.add"))
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))

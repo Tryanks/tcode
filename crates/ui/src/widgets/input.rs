@@ -1,4 +1,6 @@
 use crate::ui_prelude::*;
+
+crate::tr_scope!("edit_menu.");
 #[path = "input_configuration.rs"]
 mod input_configuration;
 
@@ -103,29 +105,23 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
     let mut items = Vec::with_capacity(4);
     if editable && copyable {
         let dispatch = dispatch.clone();
-        items.push(EditMenuItem::new(
-            "cut",
-            tr_s!("edit_menu.cut"),
-            move |window, cx| dispatch(&gpui_base::input::Cut, window, cx),
-        ));
+        items.push(EditMenuItem::new("cut", ts!("cut"), move |window, cx| {
+            dispatch(&gpui_base::input::Cut, window, cx)
+        }));
     }
     if copyable {
         let dispatch = dispatch.clone();
         let state = state.clone();
-        items.push(EditMenuItem::new(
-            "copy",
-            tr_s!("edit_menu.copy"),
-            move |window, cx| {
-                dispatch(&Copy, window, cx);
-                dispatch_state!(&state, |base| base
-                    .update(cx, |base, cx| base.close_edit_menu(cx)));
-            },
-        ));
+        items.push(EditMenuItem::new("copy", ts!("copy"), move |window, cx| {
+            dispatch(&Copy, window, cx);
+            dispatch_state!(&state, |base| base
+                .update(cx, |base, cx| base.close_edit_menu(cx)));
+        }));
     }
     if pasteable {
         let dispatch = dispatch.clone();
         items.push(
-            EditMenuItem::new("paste", tr_s!("edit_menu.paste"), move |window, cx| {
+            EditMenuItem::new("paste", ts!("paste"), move |window, cx| {
                 dispatch(&Paste, window, cx)
             })
             .native_paste(),
@@ -135,7 +131,7 @@ fn render_touch_selection(state: &State, window: &Window, cx: &App) -> Vec<AnyEl
         let state = state.clone();
         items.push(EditMenuItem::new(
             "select-all",
-            tr_s!("edit_menu.select_all"),
+            ts!("select_all"),
             move |window, cx| {
                 dispatch_state!(&state, |base| base
                     .update(cx, |base, cx| base.select_all_from_edit_menu(window, cx)))
@@ -375,21 +371,17 @@ impl RenderOnce for Input {
                 let copyable = capabilities.is_copyable();
                 let has_selection = capabilities.has_selection();
                 menu.menu_with_enable(
-                    tr_s!("edit_menu.cut"),
+                    ts!("cut"),
                     InputMenu::Cut,
                     editable && copyable && has_selection,
                 )
-                .menu_with_enable(
-                    tr_s!("edit_menu.copy"),
-                    InputMenu::Copy,
-                    copyable && has_selection,
-                )
+                .menu_with_enable(ts!("copy"), InputMenu::Copy, copyable && has_selection)
                 .when(!cfg!(target_family = "wasm"), |menu| {
-                    menu.menu_with_enable(tr_s!("edit_menu.paste"), InputMenu::Paste, editable)
+                    menu.menu_with_enable(ts!("paste"), InputMenu::Paste, editable)
                 })
                 .separator()
                 .menu_with_enable(
-                    tr_s!("edit_menu.select_all"),
+                    ts!("select_all"),
                     InputMenu::SelectAll,
                     has_text,
                 )

@@ -18,7 +18,9 @@ pub(super) fn set_frame(raw: &wry::WebView, bounds: Bounds<Pixels>) {
 
 pub(super) fn element(view: Entity<WebView>) -> impl IntoElement {
     let placed = view.clone();
-    div().relative().size_full().child(view).child(
+    kids!(
+        div().relative().size_full(),
+        view,
         canvas(
             move |bounds, _, cx| {
                 let view = placed.read(cx);
@@ -31,6 +33,6 @@ pub(super) fn element(view: Entity<WebView>) -> impl IntoElement {
         .absolute()
         .top_0()
         .left_0()
-        .size_full(),
+        .size_full()
     )
 }

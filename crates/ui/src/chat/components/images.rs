@@ -198,10 +198,7 @@ pub(crate) fn item_tile(
         title.clone(),
         cx,
     )
-    .debug_selector({
-        let selector = format!("image-read-{entry_id}-{index}");
-        move || selector.clone()
-    })
+    .dbg(format!("image-read-{entry_id}-{index}"))
     .on_click({
         let session_id = session_id.to_owned();
         let entry_id = entry_id.clone();

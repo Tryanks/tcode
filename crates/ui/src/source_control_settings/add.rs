@@ -253,9 +253,7 @@ pub(super) fn open(
                 Button::new_dbg("source-control-add-confirm")
                     .primary_sm()
                     .label(tr!("source_control.continue"))
-                    .on_click(move |_, window, cx| {
-                        confirm.update(cx, |add, cx| add.add(window, cx))
-                    })
+                    .on_click(update_win_cb!(confirm => |add, window, cx| add.add(window, cx)))
             )
             .into_any_element(),
         )

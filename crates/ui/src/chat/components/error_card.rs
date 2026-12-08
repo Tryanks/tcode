@@ -57,8 +57,7 @@ pub(crate) fn error_card(
             .gap_2()
             .items_center(), Button::new(ss!("retry-turn:{id}"))
                     .motion(motion)
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .map(|button| match retry_at {
                         Some(retry_at) => button
                             .aria_label(retry_countdown(
@@ -83,8 +82,7 @@ pub(crate) fn error_card(
             .child(
                 Button::new(ss!("schedule-limit-resume:{id}"))
                     .motion(motion)
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .icon(IconName::ArrowUp)
                     .label(tr!("chat.limit_resume.schedule"))
                     .on_click(on_schedule),

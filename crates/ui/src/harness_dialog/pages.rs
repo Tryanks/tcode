@@ -1,6 +1,4 @@
 use super::*;
-
-crate::tr_scope!("providers.harness.");
 impl HarnessDialog {
     pub(super) fn render_profile(
         &mut self,

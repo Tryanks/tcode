@@ -109,10 +109,7 @@ pub(crate) fn callback_card(
                 theme.muted_foreground,
                 cx,
             )
-            .debug_selector({
-                let selector = format!("callback-card-steering-{key}");
-                move || selector
-            })
+            .dbg(format!("callback-card-steering-{key}"))
         });
         let link = motion
             .shown(
@@ -165,10 +162,7 @@ pub(crate) fn callback_card(
                     .w_full()
                     .max_h(px(BODY_MAX_HEIGHT))
                     .overflow_y_scroll_area()
-                    .debug_selector({
-                        let selector = format!("callback-card-body-{key}");
-                        move || selector
-                    })
+                    .dbg(format!("callback-card-body-{key}"))
                     .child(body_text(full.clone(), cx))
             },
         );
@@ -185,10 +179,7 @@ pub(crate) fn callback_card(
             )
             .motion(&motion)
             .aria_expanded(expanded)
-            .debug_selector({
-                let selector = format!("callback-card-toggle-{key}");
-                move || selector
-            })
+            .dbg(format!("callback-card-toggle-{key}"))
         });
         let mut decisions = None;
         let outcome = match request {
@@ -229,10 +220,7 @@ pub(crate) fn callback_card(
             Some(CallbackRequest::Elsewhere(note)) => Some(
                 event_card::section(cx).child(
                     div()
-                        .debug_selector({
-                            let selector = format!("callback-card-elsewhere-{key}");
-                            move || selector
-                        })
+                        .dbg(format!("callback-card-elsewhere-{key}"))
                         .text_secondary(false, cx)
                         .child(note),
                 ),
@@ -240,10 +228,7 @@ pub(crate) fn callback_card(
             Some(CallbackRequest::Gone) => Some(
                 event_card::section(cx).child(
                     div()
-                        .debug_selector({
-                            let selector = format!("callback-card-gone-{key}");
-                            move || selector
-                        })
+                        .dbg(format!("callback-card-gone-{key}"))
                         .text_secondary(false, cx)
                         .child(t!("no_longer_pending")),
                 ),
@@ -253,10 +238,7 @@ pub(crate) fn callback_card(
             .then(|| kids!(event_card::footer(cx), ..toggle, ..decisions));
 
         kids!(
-            event_card::event_card(tone, cx).debug_selector({
-                let selector = format!("callback-card-{key}");
-                move || selector
-            }),
+            event_card::event_card(tone, cx).dbg(format!("callback-card-{key}")),
             header,
             ..body,
             ..outcome,
@@ -273,10 +255,7 @@ fn settled(key: &str, lines: Vec<String>, cx: &App) -> impl gpui::IntoElement {
     let first = lines.next().unwrap_or_default();
     kids!(
         v_flex()
-            .debug_selector({
-                let selector = format!("callback-card-settled-{key}");
-                move || selector
-            })
+            .dbg(format!("callback-card-settled-{key}"))
             .w_full()
             .gap_1(),
         kids!(
@@ -380,10 +359,7 @@ fn question_form(
                 option,
                 cx,
             )
-            .debug_selector({
-                let selector = format!("callback-card-option-{key}-{option_index}");
-                move || selector
-            })
+            .dbg(format!("callback-card-option-{key}-{option_index}"))
             .when(chosen, |row| row.bg(theme.list_active))
             .when(enabled, |row| {
                 row.cursor_pointer().on_click(move |_, window, cx| {
@@ -403,10 +379,7 @@ fn question_form(
             .icon(IconName::ArrowUp)
             .disabled(!enabled || (!typed && !skips))
             .tooltip(question_send_tooltip(skips))
-            .debug_selector({
-                let selector = format!("callback-card-send-{key}");
-                move || selector
-            })
+            .dbg(format!("callback-card-send-{key}"))
             .on_click(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
     };
     let typed_answer = question_custom_box(
@@ -417,10 +390,7 @@ fn question_form(
         send,
         cx,
     )
-    .debug_selector({
-        let selector = format!("callback-card-answer-{key}");
-        move || selector
-    });
+    .dbg(format!("callback-card-answer-{key}"));
 
     let confirm = (multi && crate::composer::model::user_input_answered(question, &selections))
         .then(|| {
@@ -435,10 +405,7 @@ fn question_form(
                 } else {
                     tr!("userinput.next_question")
                 })
-                .debug_selector({
-                    let selector = format!("callback-card-confirm-{key}");
-                    move || selector
-                })
+                .dbg(format!("callback-card-confirm-{key}"))
                 .on_click(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
         });
     let footer = kids!(
@@ -446,15 +413,12 @@ fn question_form(
         div()
             .grow_min()
             .text_secondary(false, cx)
-            .when(multi, |hint| hint.child(tr!("userinput.multi_hint"))),
+            .child_if(multi, || tr!("userinput.multi_hint")),
         ..confirm
     );
 
     kids!(v_flex()
-        .debug_selector({
-            let selector = format!("callback-card-question-{key}");
-            move || selector
-        })
+        .dbg(format!("callback-card-question-{key}"))
         .w_full()
         .gap(theme.tokens.spacing.sm), strip, crate::typography::body(
             question.question.clone(),
@@ -592,9 +556,6 @@ fn open_child_link(
     .flex_none()
     .text_xs_tok(cx)
     .text_color(primary)
-    .debug_selector({
-        let selector = format!("callback-card-open-{key}");
-        move || selector
-    })
+    .dbg(format!("callback-card-open-{key}"))
     .child(fade_text(tr!("agents.open_child")))
 }

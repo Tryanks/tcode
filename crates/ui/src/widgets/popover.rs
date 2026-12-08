@@ -166,19 +166,19 @@ impl RenderOnce for Popover {
                     state.update(cx, |state, cx| state.toggle_open(window, cx));
                     cx.notify(parent);
                 });
-                div()
-                    .child(trigger(open, Some(toggle), window, cx))
-                    .child(release.release_listener())
-                    .into_any_element()
+                kids!(
+                    div(),
+                    trigger(open, Some(toggle), window, cx),
+                    release.release_listener()
+                )
+                .into_any_element()
             }
         });
 
         if leaving && let Some(trigger) = trigger {
             let content =
                 content.map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
-            let surface = surface(appearance, progress, cx)
-                .children(content)
-                .children(children)
+            let surface = kids!(surface(appearance, progress, cx), ..content, ..children)
                 .refine_style(&style)
                 .child(div().fill_abs().occlude());
             let confirm = state.clone();
@@ -215,17 +215,18 @@ impl RenderOnce for Popover {
                 if !state.is_open() {
                     shown.set(false);
                 }
-                surface(appearance, progress, cx)
-                    .when(closable, |el| {
+                kids!(
+                    surface(appearance, progress, cx).when(closable, |el| {
                         el.on_mouse_down_out(move |_, window, cx| {
                             dismissal.consume(window, cx);
                             popover.update(cx, |state, cx| state.dismiss(window, cx));
                             cx.notify(parent);
                         })
-                    })
-                    .children(content)
-                    .children(children)
-                    .refine_style(&style)
+                    }),
+                    ..content,
+                    ..children
+                )
+                .refine_style(&style)
             })
             .render(window, cx)
             .into_any_element()
@@ -273,18 +274,15 @@ impl HoverIntent {
         } else {
             HOVER_CLOSE_DELAY
         };
-        self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(delay).await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                let stays = open || (!this.on_trigger && !this.on_content);
-                if this.epoch == epoch && stays && this.open != open {
-                    this.open = open;
-                    cx.notify();
-                    if let Some(callback) = this.on_open_change.clone() {
-                        callback(&open, window, cx);
-                    }
+        self.task = Some(cx.spawn_in_after(window, delay, move |this, window, cx| {
+            let stays = open || (!this.on_trigger && !this.on_content);
+            if this.epoch == epoch && stays && this.open != open {
+                this.open = open;
+                cx.notify();
+                if let Some(callback) = this.on_open_change.clone() {
+                    callback(&open, window, cx);
                 }
-            });
+            }
         }));
     }
 }
@@ -328,16 +326,18 @@ impl Popover {
         let content = self
             .content
             .map(|builder| state.update(cx, |state, cx| builder(state, window, cx)));
-        let surface = surface(self.appearance, progress, cx)
-            .children(content)
-            .children(self.children)
-            .refine_style(&self.style)
-            .when(open && hoverable, |surface| {
-                surface.on_hover(window.listener_for(&intent, |intent, hovered, window, cx| {
-                    intent.hover_content(*hovered, window, cx)
-                }))
-            })
-            .when(leaving, |surface| surface.child(div().fill_abs().occlude()));
+        let surface = kids!(
+            surface(self.appearance, progress, cx),
+            ..content,
+            ..self.children
+        )
+        .refine_style(&self.style)
+        .when(open && hoverable, |surface| {
+            surface.on_hover(window.listener_for(&intent, |intent, hovered, window, cx| {
+                intent.hover_content(*hovered, window, cx)
+            }))
+        })
+        .child_if(leaving, || div().fill_abs().occlude());
         popup
             .content(div().id("content").child(surface))
             .into_any_element()
@@ -402,22 +402,16 @@ impl Popover {
             .transition(gpui_base::motion::Transition::new(STEP))
             .sample(window, cx);
         let progress = presence.progress;
-        let toggle: SheetToggle = Rc::new({
-            let state = state.clone();
-            move |window, cx| {
-                state.update(cx, |state, cx| state.toggle_open(window, cx));
-                cx.notify(parent);
-            }
-        });
+        let toggle: SheetToggle = Rc::new(clone_move!(state => move |window, cx| {
+            state.update(cx, |state, cx| state.toggle_open(window, cx));
+            cx.notify(parent);
+        }));
         let mut root = div()
             .id(self.id)
-            .on_click({
-                let toggle = toggle.clone();
-                move |_, window, cx| {
-                    cx.stop_propagation();
-                    toggle(window, cx)
-                }
-            })
+            .on_click(clone_move!(toggle => move |_, window, cx| {
+                cx.stop_propagation();
+                toggle(window, cx)
+            }))
             .when_some(self.trigger, |el, trigger| {
                 el.child(trigger(open, Some(toggle), window, cx))
             })
@@ -433,55 +427,53 @@ impl Popover {
             let content = self
                 .content
                 .map(|content| state.update(cx, |state, cx| content(state, window, cx)));
-            let surface = material::sheet_contour(gpui_base::v_flex(), cx)
-                .id_dbg("touch-picker-sheet")
-                .role(Role::Group)
-                .aria_label(self.sheet_title.clone().unwrap_or_default())
-                .occlude()
-                .opacity(progress)
-                .w(viewport.width)
-                .max_w(viewport.width)
-                .flex_none()
-                .max_h(max_height + insets.bottom)
-                .pb(insets.bottom)
-                .fg(cx)
-                .child(material::sheet_grabber(cx))
-                .child(
+            let surface = kids!(
+                material::sheet_contour(gpui_base::v_flex(), cx)
+                    .id_dbg("touch-picker-sheet")
+                    .role(Role::Group)
+                    .aria_label(self.sheet_title.clone().unwrap_or_default())
+                    .occlude()
+                    .opacity(progress)
+                    .w(viewport.width)
+                    .max_w(viewport.width)
+                    .flex_none()
+                    .max_h(max_height + insets.bottom)
+                    .pb(insets.bottom)
+                    .fg(cx),
+                material::sheet_grabber(cx),
+                kids!(
                     gpui_base::h_flex()
                         .h(px(material::SHEET_TITLE_HEIGHT))
                         .flex_none()
                         .px(px(material::COMPACT_PAGE_INSET))
                         .items_center()
-                        .text_body(true, cx)
-                        .child(
-                            div()
-                                .grow_min()
-                                .text_title(cx)
-                                .overflow_hidden()
-                                .children(self.sheet_title.map(super::fade_text)),
-                        )
-                        .child(
-                            Button::new("touch-picker-close")
-                                .text()
-                                .touch(true)
-                                .label(tr!("mobile.cancel"))
-                                .on_click(move |_, window, cx| {
-                                    close.update(cx, |state, cx| state.dismiss(window, cx));
-                                    cx.notify(parent);
-                                }),
-                        ),
-                )
-                .child(material::faded_hairline(cx))
-                .child(
+                        .text_body(true, cx),
+                    div()
+                        .grow_min()
+                        .text_title(cx)
+                        .overflow_hidden()
+                        .children(self.sheet_title.map(super::fade_text)),
+                    Button::new("touch-picker-close")
+                        .text()
+                        .touch(true)
+                        .label(tr!("mobile.cancel"))
+                        .on_click(move |_, window, cx| {
+                            close.update(cx, |state, cx| state.dismiss(window, cx));
+                            cx.notify(parent);
+                        })
+                ),
+                material::faded_hairline(cx),
+                kids!(
                     div()
                         .id_dbg("touch-picker-content")
                         .w_full()
                         .max_h((max_height - chrome_height).max(px(0.)))
                         .overflow_y_scroll_area()
-                        .p(px(material::COMPACT_PAGE_INSET))
-                        .children(content)
-                        .children(self.children),
-                );
+                        .p(px(material::COMPACT_PAGE_INSET)),
+                    ..content,
+                    ..self.children
+                )
+            );
             let request_close = state.clone();
             root = root.child(
                 deferred(

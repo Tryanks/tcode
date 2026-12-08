@@ -116,14 +116,9 @@ impl SelectionHandles {
             });
         }
 
-        let dragging = {
-            let source = source.clone();
-            move |window: &Window, cx: &App| source(window, cx).and_then(|s| s.dragging)
-        };
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            let dragging = dragging.clone();
-            move |event: &TouchDragEvent, phase, window, cx| {
+        let dragging = clone_move!(source => move |window: &Window, cx: &App| source(window, cx).and_then(|s| s.dragging));
+        window.on_mouse_event(
+            clone_move!(on_drag, dragging => move |event: &TouchDragEvent, phase, window, cx| {
                 if !phase.bubble() || event.phase == TouchPhase::Started {
                     return;
                 }
@@ -132,12 +127,10 @@ impl SelectionHandles {
                 };
                 cx.stop_propagation();
                 on_drag(edge, event.phase, event.position, window, cx);
-            }
-        });
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            let dragging = dragging.clone();
-            move |event: &MouseMoveEvent, phase, window, cx| {
+            }),
+        );
+        window.on_mouse_event(
+            clone_move!(on_drag, dragging => move |event: &MouseMoveEvent, phase, window, cx| {
                 if !phase.bubble() || event.pressed_button != Some(MouseButton::Left) {
                     return;
                 }
@@ -145,11 +138,10 @@ impl SelectionHandles {
                     return;
                 };
                 on_drag(edge, TouchPhase::Moved, event.position, window, cx);
-            }
-        });
-        window.on_mouse_event({
-            let on_drag = on_drag.clone();
-            move |event: &MouseUpEvent, phase, window, cx| {
+            }),
+        );
+        window.on_mouse_event(
+            clone_move!(on_drag => move |event: &MouseUpEvent, phase, window, cx| {
                 if !phase.bubble() || event.button != MouseButton::Left {
                     return;
                 }
@@ -157,8 +149,8 @@ impl SelectionHandles {
                     return;
                 };
                 on_drag(edge, TouchPhase::Ended, event.position, window, cx);
-            }
-        });
+            }),
+        );
     }
 }
 
@@ -181,21 +173,17 @@ impl RenderOnce for SelectionHandles {
         let opacity = presence.progress;
         deferred(
             canvas(
-                {
-                    let source = source.clone();
-                    let last = last.clone();
-                    move |_, window, cx| {
-                        if !present {
-                            return Vec::new();
-                        }
-                        let handles = Self::layout(&source, window, cx);
-                        *last.borrow_mut() = handles
-                            .iter()
-                            .map(|handle| (handle.edge, handle.caret))
-                            .collect();
-                        handles
+                clone_move!(source, last => move |_, window, cx| {
+                    if !present {
+                        return Vec::new();
                     }
-                },
+                    let handles = Self::layout(&source, window, cx);
+                    *last.borrow_mut() = handles
+                        .iter()
+                        .map(|handle| (handle.edge, handle.caret))
+                        .collect();
+                    handles
+                }),
                 move |_, handles, window, cx| {
                     if present {
                         for handle in &handles {

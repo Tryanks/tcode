@@ -145,14 +145,16 @@ pub(crate) fn status(
     color: Hsla,
     cx: &App,
 ) -> Div {
-    h_flex()
-        .flex_none()
-        .items_center()
-        .gap_xs(cx)
-        .text_xs_tok(cx)
-        .text_color(color)
-        .children(glyph)
-        .child(label.into())
+    kids!(
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_xs(cx)
+            .text_xs_tok(cx)
+            .text_color(color),
+        ..glyph,
+        label.into()
+    )
 }
 
 pub(crate) fn section(cx: &App) -> Div {

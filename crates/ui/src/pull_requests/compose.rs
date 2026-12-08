@@ -552,42 +552,39 @@ impl PullRequestView {
         }
         self.set_submitting(&slot, true);
         cx.notify();
-        let done = {
-            let slot = slot.clone();
-            move |this: &mut Self,
-                  result: &PullRequestActionResult,
-                  window: &mut Window,
-                  cx: &mut Context<Self>| {
-                this.set_submitting(&slot, false);
-                if *result != PullRequestActionResult::Applied {
-                    return;
-                }
-                match &slot {
-                    Slot::Composer => {
-                        if let Some(input) = this
-                            .writes()
-                            .and_then(|writes| writes.editors.get(&slot))
-                            .map(|editor| editor.input.clone())
-                        {
-                            input.update(cx, |input, cx| input.set_value("", window, cx));
-                        }
-                        if let Some(writes) = this.writes_mut()
-                            && writes.sheet == Some(Sheet::Editor(Slot::Composer))
-                        {
-                            writes.sheet = None;
-                        }
-                        this.scroll_conversation_to_end(cx);
-                    }
-                    Slot::Reply(thread) => {
-                        if let Some(page) = this.page_mut() {
-                            page.conversation_view.replies.remove(thread);
-                        }
-                        this.close_editor(&slot, cx);
-                    }
-                    _ => this.close_editor(&slot, cx),
-                }
+        let done = clone_move!(slot => move |this: &mut Self,
+              result: &PullRequestActionResult,
+              window: &mut Window,
+              cx: &mut Context<Self>| {
+            this.set_submitting(&slot, false);
+            if *result != PullRequestActionResult::Applied {
+                return;
             }
-        };
+            match &slot {
+                Slot::Composer => {
+                    if let Some(input) = this
+                        .writes()
+                        .and_then(|writes| writes.editors.get(&slot))
+                        .map(|editor| editor.input.clone())
+                    {
+                        input.update(cx, |input, cx| input.set_value("", window, cx));
+                    }
+                    if let Some(writes) = this.writes_mut()
+                        && writes.sheet == Some(Sheet::Editor(Slot::Composer))
+                    {
+                        writes.sheet = None;
+                    }
+                    this.scroll_conversation_to_end(cx);
+                }
+                Slot::Reply(thread) => {
+                    if let Some(page) = this.page_mut() {
+                        page.conversation_view.replies.remove(thread);
+                    }
+                    this.close_editor(&slot, cx);
+                }
+                _ => this.close_editor(&slot, cx),
+            }
+        });
         match slot.clone() {
             Slot::Composer => self.send_write(
                 PullRequestAction::Comment { body: text },

@@ -407,13 +407,10 @@ fn option_list(
                 .into_any_element()
         }
     };
-    let leaving = {
-        let row = row.clone();
-        move |left: u64, _: &mut Window, cx: &mut App| {
-            let index = options.iter().position(|option| key(option) == left)?;
-            Some(row(index, &options[index], cx))
-        }
-    };
+    let leaving = clone_move!(row => move |left: u64, _: &mut Window, cx: &mut App| {
+        let index = options.iter().position(|option| key(option) == left)?;
+        Some(row(index, &options[index], cx))
+    });
     crate::scroll::VirtualList::measured(
         ("settings-model-options", tab),
         available.len(),

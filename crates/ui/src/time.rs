@@ -1,6 +1,8 @@
 use crate::ui_prelude::*;
 use gpui::BackgroundExecutor;
 use std::time::Duration;
+
+crate::tr_scope!("time.");
 #[cfg(not(target_family = "wasm"))]
 use std::time::UNIX_EPOCH;
 #[cfg(target_family = "wasm")]
@@ -42,37 +44,33 @@ pub(crate) fn format_span(secs: u64) -> String {
     let minutes = secs.div_ceil(60);
     if minutes >= 1_440 {
         let hours = secs.div_ceil(3_600);
-        tr_s!("time.span_days", days = hours / 24, hours = hours % 24)
+        ts!("span_days", days = hours / 24, hours = hours % 24)
     } else if minutes >= 60 {
-        tr_s!(
-            "time.span_hours",
-            hours = minutes / 60,
-            minutes = minutes % 60
-        )
+        ts!("span_hours", hours = minutes / 60, minutes = minutes % 60)
     } else {
-        tr_s!("time.span_minutes", minutes = minutes)
+        ts!("span_minutes", minutes = minutes)
     }
 }
 
 pub fn humanize_ago(secs: u64) -> String {
     if secs < 60 {
-        tr_s!("time.just_now")
+        ts!("just_now")
     } else if secs < 3600 {
-        tr_s!("time.minutes_ago", count = secs / 60)
+        ts!("minutes_ago", count = secs / 60)
     } else if secs < 86_400 {
-        tr_s!("time.hours_ago", count = secs / 3600)
+        ts!("hours_ago", count = secs / 3600)
     } else {
-        tr_s!("time.days_ago", count = secs / 86_400)
+        ts!("days_ago", count = secs / 86_400)
     }
 }
 
 pub fn humanize_in(secs: u64) -> String {
     if secs < 3600 {
-        tr_s!("time.in_minutes", count = secs.div_ceil(60).max(1))
+        ts!("in_minutes", count = secs.div_ceil(60).max(1))
     } else if secs < 86_400 {
-        tr_s!("time.in_hours", count = secs.div_ceil(3600))
+        ts!("in_hours", count = secs.div_ceil(3600))
     } else {
-        tr_s!("time.in_days", count = secs.div_ceil(86_400))
+        ts!("in_days", count = secs.div_ceil(86_400))
     }
 }
 

@@ -299,33 +299,22 @@ impl Element for Inline {
         });
         crate::widgets::tooltip::track_parts(
             owner,
-            {
-                let rows = self.link_rows.clone();
-                let links = self.links.clone();
-                let view = self.view.clone();
-                move |window, cx| {
-                    if cx.has_active_drag() {
-                        return None;
-                    }
-                    let row = rows.iter().find(|row| row.hitbox.is_hovered(window))?;
-                    let (view, url) = (view.clone(), links.get(row.link)?.1.url.clone());
-                    let build: crate::overlay::TooltipBuilder = Rc::new(move |_, cx| {
-                        Tooltip::new(view.read(cx).resolve_link(&url, cx).tooltip_text())
-                    });
-                    Some((row.link, row.placement, build))
+            clone_move!(rows = self.link_rows, links = self.links, view = self.view => move |window, cx| {
+                if cx.has_active_drag() {
+                    return None;
                 }
-            },
+                let row = rows.iter().find(|row| row.hitbox.is_hovered(window))?;
+                let (view, url) = (view.clone(), links.get(row.link)?.1.url.clone());
+                let build: crate::overlay::TooltipBuilder = Rc::new(move |_, cx| {
+                    Tooltip::new(view.read(cx).resolve_link(&url, cx).tooltip_text())
+                });
+                Some((row.link, row.placement, build))
+            }),
             window,
             cx,
         );
 
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let layout = text_layout.clone();
-            let links = self.links.clone();
-            let text = self.text.clone();
-            let view = self.view.clone();
-            move |event: &MouseDownEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &MouseDownEvent, phase, window, cx| {
                 if !phase.bubble() || !hitbox.is_hovered(window) {
                     return;
                 }
@@ -341,24 +330,16 @@ impl Element for Inline {
                     }
                     _ => {}
                 }
-            }
-        });
+            }));
 
-        window.on_mouse_event({
-            let hitbox = hitbox.clone();
-            let layout = text_layout.clone();
-            let links = self.links.clone();
-            let text = self.text.clone();
-            let view = self.view.clone();
-            move |event: &LongPressEvent, phase, window, cx| {
+        window.on_mouse_event(clone_move!(hitbox, layout = text_layout, links = self.links, text = self.text, view = self.view => move |event: &LongPressEvent, phase, window, cx| {
                 if phase.capture()
                     && event.phase == TouchPhase::Started
                     && hitbox.is_hovered(window)
                 {
                     Self::record_link(&view, &layout, &links, &text, event.position, cx);
                 }
-            }
-        });
+            }));
 
         window.on_mouse_event({
             let links = self.links.clone();

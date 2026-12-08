@@ -270,13 +270,10 @@ fn confirm_and_open(
                         }), crate::widgets::checkbox::Checkbox::new("remote-zed-note-dismiss")
                                 .label(tr!("editor.zed.remote_dont_show"))
                                 .checked(checked)
-                                .on_click({
-                                    let toggle = toggle.clone();
-                                    move |checked: &bool, window, _| {
+                                .on_click(clone_move!(toggle => move |checked: &bool, window, _| {
                                         toggle.set(*checked);
                                         window.refresh();
-                                    }
-                                })),
+                                    }))),
                 )
             })
             .footer(DialogActions::cancel_primary(
@@ -388,10 +385,9 @@ fn open_input_dialog(
     cx: &mut App,
 ) {
     let (id, title, confirm) = info;
-    let action: Submit = Rc::new({
-        let field = field.clone();
-        move |window, cx| submit(field.read(cx).value().trim().to_owned(), window, cx)
-    });
+    let action: Submit = Rc::new(
+        clone_move!(field => move |window, cx| submit(field.read(cx).value().trim().to_owned(), window, cx)),
+    );
     let input = field.clone();
     window.open_dialog(cx, move |dialog, _, _| {
         let input = input.clone();

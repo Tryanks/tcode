@@ -162,10 +162,7 @@ pub(crate) fn harness_row(
         tr!("providers.configure", name = name.clone()),
         cx,
     )
-    .debug_selector({
-        let key = key.clone();
-        move || format!("harness-row-{key}")
-    })
+    .debug_selector(clone_move!(key => move || format!("harness-row-{key}")))
     .grow_min()
     .gap_3()
     .items_center()

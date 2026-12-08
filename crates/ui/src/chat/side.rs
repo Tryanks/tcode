@@ -926,7 +926,7 @@ impl ChatView {
                 )
         });
         let card = self.side_surface(content, morph, live, cx);
-        super::rail::slot(self.side.width, fade.map_or(presence, |_| 1.))
+        kids!(super::rail::slot(self.side.width, fade.map_or(presence, |_| 1.))
             .when_some(fade, |slot, fade| slot.opacity(fade))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<SideEdgeDrag>, _, cx| {
@@ -941,10 +941,7 @@ impl ChatView {
                         cx.notify();
                     }
                 }),
-            )
-            .child(crate::motion::faded::faded(fade.unwrap_or(presence), card))
-            .children(edge)
-            .when(!shown, |card| card.child(crate::motion::shield()))
+            ), crate::motion::faded::faded(fade.unwrap_or(presence), card), ..edge, if !shown => crate::motion::shield())
             .into_any_element()
     }
 
@@ -1006,9 +1003,7 @@ impl ChatView {
                         }),
                 )
             })
-            .when(slide > 0. && slide < 1., |body| {
-                body.child(div().fill_abs().occlude())
-            })
+            .child_if(slide > 0. && slide < 1., || div().fill_abs().occlude())
             .into_any_element()
     }
 
@@ -1020,18 +1015,22 @@ impl ChatView {
             .as_ref()
             .and(self.side.leaving.as_ref())
             .filter(|_| swap < 1.);
-        div()
-            .size_full()
-            .relative()
-            .key_context(SIDE_CONTEXT)
-            .on_action(cx.listener(|this, _: &CloseSide, window, cx| this.close_side(window, cx)))
-            .children(under.map(|under| div().fill_abs().child(under.frame.clone())))
-            .children(current.map(|current| {
+        kids!(
+            div()
+                .size_full()
+                .relative()
+                .key_context(SIDE_CONTEXT)
+                .on_action(
+                    cx.listener(|this, _: &CloseSide, window, cx| this.close_side(window, cx))
+                ),
+            ..under.map(|under| div().fill_abs().child(under.frame.clone())),
+            ..current.map(|current| {
                 div()
                     .fill_abs()
                     .when(under.is_some(), |layer| layer.opacity(swap))
                     .child(current.frame.clone())
-            }))
+            })
+        )
     }
 
     pub(super) fn render_side_header(
@@ -1061,24 +1060,16 @@ impl ChatView {
         let execution = heading.as_ref().and_then(|heading| heading.execution);
         let key = heading.map_or_else(|| session.clone(), |heading| heading.key);
 
-        let close = {
-            let lead = of.lead.clone();
-            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-                let _ = lead.update(cx, |lead, cx| lead.close_side(window, cx));
+        let close = clone_move!(lead = of.lead => move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            let _ = lead.update(cx, |lead, cx| lead.close_side(window, cx));
+        });
+        let go_back = clone_move!(lead = of.lead, up, close => move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| match &up {
+            Some(up) => {
+                let _ =
+                    lead.update(cx, |lead, cx| lead.open_side(up.clone(), None, window, cx));
             }
-        };
-        let go_back = {
-            let lead = of.lead.clone();
-            let up = up.clone();
-            let close = close.clone();
-            move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| match &up {
-                Some(up) => {
-                    let _ =
-                        lead.update(cx, |lead, cx| lead.open_side(up.clone(), None, window, cx));
-                }
-                None => close(event, window, cx),
-            }
-        };
+            None => close(event, window, cx),
+        });
         let on_sheet = of.mode == SideMode::Overlay;
         let nested = up.is_some();
         let back = self
@@ -1140,23 +1131,23 @@ impl ChatView {
                 )
             });
         Some(
-            crate::material::bar("chat-side-header", crate::material::Bar::Toolbar, false, cx)
-                .dbg("chat-side-header")
-                .items_center()
-                .children(back)
-                .children(badge)
-                .child(div().flex_none().child(crate::agents_panel::status_mark(
+            kids!(
+                crate::material::bar("chat-side-header", crate::material::Bar::Toolbar, false, cx)
+                    .dbg("chat-side-header")
+                    .items_center(),
+                ..back,
+                ..badge,
+                div().flex_none().child(crate::agents_panel::status_mark(
                     &key, execution, window, cx,
-                )))
-                .child(
-                    div()
-                        .dbg("chat-side-title")
-                        .grow_clip()
-                        .text_body(false, cx)
-                        .child(fade_text(title)),
-                )
-                .children(close)
-                .into_any_element(),
+                )),
+                div()
+                    .dbg("chat-side-title")
+                    .grow_clip()
+                    .text_body(false, cx)
+                    .child(fade_text(title)),
+                ..close
+            )
+            .into_any_element(),
         )
     }
 }

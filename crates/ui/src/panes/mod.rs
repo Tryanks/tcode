@@ -200,13 +200,14 @@ impl ThreadPanel {
             }
         });
         let on_entered: Entered = Rc::new(on_entered);
-        let focus_in = cx.on_focus_in(&focus_handle, window, {
-            let on_entered = on_entered.clone();
-            move |_, window, cx| {
+        let focus_in = cx.on_focus_in(
+            &focus_handle,
+            window,
+            clone_move!(on_entered => move |_, window, cx| {
                 let (pane, on_entered) = (cx.entity(), on_entered.clone());
                 window.defer(cx, move |window, cx| on_entered(pane, window, cx));
-            }
-        });
+            }),
+        );
         let session_id = chat.read(cx).session_id().map(str::to_owned);
         let store = chat.read(cx).workspace_store().clone();
         let frame = chat.read(cx).frame();
@@ -835,8 +836,8 @@ impl TabGroupRenderer for ThreadTabs {
                 true => this.child(div().size_full()),
                 false => this.child(panel),
             })
-            .when(fill.a > 0., |this| {
-                this.child(div().dbg("pane-row-hovered").fill_abs().bg(fill))
+            .child_if(fill.a > 0., || {
+                div().dbg("pane-row-hovered").fill_abs().bg(fill)
             })
             .into_any_element()
     }

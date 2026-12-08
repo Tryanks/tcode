@@ -12,6 +12,8 @@ use tcode_core::{
     settings::{CredentialSource, HostProblem, HostSettings, HostStatus, SourceControlSettings},
 };
 
+crate::tr_scope!("source_control.");
+
 fn slug(kind: HostKind) -> String {
     crate::pull_requests::host_key(kind.terms())
 }
@@ -121,7 +123,7 @@ impl Platform {
         let mut line = self.kind.terms().name.to_owned();
         if self.added {
             line.push_str(" · ");
-            line.push_str(&tr!("source_control.origin_added"));
+            line.push_str(&t!("origin_added"));
         }
         line
     }
@@ -199,28 +201,26 @@ pub(crate) fn status_text(standing: &Standing, cx: &App) -> AnyElement {
     let text = |text: String| div().child(text).into_any_element();
     match standing {
         Standing::Connected { login: Some(login) } => connected_as(login, None, cx),
-        Standing::Connected { login: None } => text(tr!("source_control.connected").into()),
-        Standing::Rejected { .. } => text(tr!("source_control.rejected").into()),
-        Standing::Unverified => text(tr!("source_control.unverified").into()),
-        Standing::NotSignedIn { tool } => {
-            text(tr!("source_control.not_signed_in", tool = tool).into())
-        }
+        Standing::Connected { login: None } => text(t!("connected").into()),
+        Standing::Rejected { .. } => text(t!("rejected").into()),
+        Standing::Unverified => text(t!("unverified").into()),
+        Standing::NotSignedIn { tool } => text(t!("not_signed_in", tool = tool).into()),
         Standing::CredentialsUnreadable { error } => {
-            text(tr!("source_control.credentials_unreadable", error = error).into())
+            text(t!("credentials_unreadable", error = error).into())
         }
         Standing::CliFailed { tool, error } => {
-            text(tr!("source_control.cli_failed", tool = tool, error = error).into())
+            text(t!("cli_failed", tool = tool, error = error).into())
         }
-        Standing::NotConnected => text(tr!("source_control.not_connected").into()),
-        Standing::Paused => text(tr!("source_control.paused").into()),
+        Standing::NotConnected => text(t!("not_connected").into()),
+        Standing::Paused => text(t!("paused").into()),
     }
 }
 
 pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElement {
     const AT: &str = "\u{1}";
     let sentence = match name {
-        Some(name) => tr!("source_control.connected_as_named", login = AT, name = name),
-        None => tr!("source_control.connected_as", login = AT),
+        Some(name) => t!("connected_as_named", login = AT, name = name),
+        None => t!("connected_as", login = AT),
     };
     let (before, after) = sentence.split_once(AT).unwrap_or((&sentence, ""));
     kids!(
@@ -238,16 +238,16 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
 pub(crate) fn source_label(source: &CredentialSource) -> String {
     match source {
         CredentialSource::Saved | CredentialSource::SavedBearer => {
-            tr_s!("source_control.order_saved")
+            ts!("order_saved")
         }
         CredentialSource::SavedBasic { email } => {
-            tr_s!("source_control.source_api_token", email = email)
+            ts!("source_api_token", email = email)
         }
         CredentialSource::Env { name } => {
-            tr_s!("source_control.source_env", name = name)
+            ts!("source_env", name = name)
         }
         CredentialSource::Cli { tool } => {
-            tr_s!("source_control.order_cli", tool = tool)
+            ts!("order_cli", tool = tool)
         }
     }
 }
@@ -373,11 +373,7 @@ impl SourceControlPanel {
         } else {
             let button_host = host.clone();
             let open = open.clone();
-            let label = if connect {
-                tr!("source_control.connect")
-            } else {
-                tr!("source_control.manage")
-            };
+            let label = if connect { t!("connect") } else { t!("manage") };
             let id = format!(
                 "source-control-{}-{host}",
                 if connect { "connect" } else { "manage" }
@@ -406,10 +402,7 @@ impl SourceControlPanel {
                 host.clone(),
                 cx,
             )
-            .debug_selector({
-                let selector = format!("source-control-row-{host}");
-                move || selector
-            })
+            .dbg(format!("source-control-row-{host}"))
             .relative()
             .cursor_pointer()
             .child(crate::material::row_hover(px(0.), cx))
@@ -438,7 +431,7 @@ impl SourceControlPanel {
     fn add_row(&self, listed: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
-        let label = tr_s!("source_control.add_host_menu");
+        let label = ts!("add_host_menu");
         kids!(
             crate::material::accessible_clickable(
                 crate::material::group_row(cx),
@@ -488,7 +481,7 @@ impl Render for SourceControlPanel {
         let add = self.add_row(names, cx);
         kids!(
             v_flex().gap(crate::material::section_gap(cx)),
-            crate::typography::secondary(tr!("source_control.description"), compact, cx,),
+            crate::typography::secondary(t!("description"), compact, cx,),
             kids!(
                 v_flex(),
                 crate::material::group_caption(tr!("settings.hosts_section"), cx,),
@@ -498,7 +491,7 @@ impl Render for SourceControlPanel {
                     crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
                     add
                 ),
-                crate::settings_rows::footnote(tr_s!("source_control.detection_note"), compact, cx,)
+                crate::settings_rows::footnote(ts!("detection_note"), compact, cx,)
             )
         )
     }
@@ -515,9 +508,9 @@ pub(crate) fn confirm_remove(
     window.confirm_dialog(
         cx,
         crate::overlay::ConfirmSpec::new(
-            tr!("source_control.remove_title", host = &host),
-            tr!("source_control.remove_desc", pr = noun(kind)),
-            tr!("source_control.remove"),
+            t!("remove_title", host = &host),
+            t!("remove_desc", pr = noun(kind)),
+            t!("remove"),
             move |window, cx| {
                 store.update(cx, |store, _| {
                     store.remove_source_control_host(host.clone())

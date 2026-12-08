@@ -92,13 +92,10 @@ pub(super) fn body(
             cx,
         )
     };
-    let leaving = {
-        let draw = draw.clone();
-        move |key: u64, window: &mut Window, cx: &mut App| {
-            let line = left.borrow().as_ref()?.get(key)?.clone();
-            Some(draw(&line, window, cx))
-        }
-    };
+    let leaving = clone_move!(draw => move |key: u64, window: &mut Window, cx: &mut App| {
+        let line = left.borrow().as_ref()?.get(key)?.clone();
+        Some(draw(&line, window, cx))
+    });
     Some(
         VirtualList::measured("rail-agents", lines.len(), move |index, window, cx| {
             draw(&lines[index], window, cx)
@@ -150,20 +147,21 @@ fn row(
         (None, Some(elapsed)) => Some(fade_text(elapsed.clone()).into_any_element()),
         (None, None) => None,
     };
-    let title_line = h_flex()
-        .full_min()
-        .gap_2()
-        .items_center()
-        .text_body(false, cx)
-        .child(fade_flex(title))
-        .children(elapsed.map(|elapsed| {
+    let title_line = kids!(
+        h_flex()
+            .full_min()
+            .gap_2()
+            .items_center()
+            .text_body(false, cx),
+        fade_flex(title),
+        ..elapsed.map(|elapsed| {
             div()
                 .flex_none()
                 .whitespace_nowrap()
                 .text_secondary(false, cx)
                 .child(elapsed)
-        }))
-        .children(background.map(|(background, task, place)| {
+        }),
+        ..background.map(|(background, task, place)| {
             crate::chat::background::controls(
                 background,
                 task,
@@ -173,7 +171,8 @@ fn row(
                 window,
                 cx,
             )
-        }));
+        })
+    );
     let facts: Vec<String> = [line.model.clone(), line.effort.clone()]
         .into_iter()
         .flatten()
@@ -202,14 +201,11 @@ fn row(
             });
             let separator = word.is_some() && !facts.is_empty();
             shown.fold(
-                h_flex()
+                kids!(h_flex()
                     .full_min()
                     .gap_1()
                     .text_secondary(false, cx)
-                    .text_color(muted)
-                    .children(word.map(|word| div().flex_none().child(word)))
-                    .when(separator, |line| line.child(div().flex_none().child("·")))
-                    .when(!facts.is_empty(), |line| line.child(fade_flex(facts)))
+                    .text_color(muted), ..word.map(|word| div().flex_none().child(word)), if separator => div().flex_none().child("·"), if !facts.is_empty() => fade_flex(facts))
                     .into_any_element(),
             )
         },
@@ -243,27 +239,34 @@ fn row(
         },
     );
     let origin = ss!("rail-agent-{}", line.key);
-    let row = crate::material::accessible_clickable(
-        v_flex(),
-        ss!("rail-agent-{}", line.key),
-        Role::Button,
-        label,
-        cx,
+    let row = kids!(
+        crate::material::accessible_clickable(
+            v_flex(),
+            ss!("rail-agent-{}", line.key),
+            Role::Button,
+            label,
+            cx,
+        )
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .rounded(radius)
+        .when_some(
+            crate::chat::background::wash(
+                &format!("rail-agent-{}", line.key),
+                highlighted,
+                window,
+                cx
+            ),
+            |row, wash| row.bg(wash),
+        ),
+        crate::material::row_hover(radius, cx),
+        title_line,
+        ..about,
+        ..activity,
+        ..result
     )
-    .relative()
-    .full_min()
-    .px_1()
-    .py_1()
-    .rounded(radius)
-    .when_some(
-        crate::chat::background::wash(&format!("rail-agent-{}", line.key), highlighted, window, cx),
-        |row, wash| row.bg(wash),
-    )
-    .child(crate::material::row_hover(radius, cx))
-    .child(title_line)
-    .children(about)
-    .children(activity)
-    .children(result)
     .when_some(line.open.clone(), |row, id| {
         let store = store.clone();
         let origin = origin.clone();

@@ -361,10 +361,7 @@ fn spawn(path: &str, attempt: Attempt, snap: bool, cx: &mut Context<MarkdownStat
 }
 
 fn wake(delay: Duration, cx: &mut Context<MarkdownState>) -> Task<()> {
-    cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(delay).await;
-        let _ = this.update(cx, |_, cx| cx.notify());
-    })
+    cx.spawn_after(delay, |_, cx| cx.notify())
 }
 
 fn complete_statements(source: &str) -> Option<&str> {
@@ -519,23 +516,22 @@ pub(super) fn block(
                 .child(text)
                 .dbg(format!("markdown-mermaid-error-{path}"))
         });
-        let code = div()
-            .w_full()
-            .p(px(super::render::CODE_BLOCK_PADDING))
-            .child(lines(cx))
-            .children(failure);
+        let code = kids!(
+            div().w_full().p(px(super::render::CODE_BLOCK_PADDING)),
+            lines(cx),
+            ..failure
+        );
         let code = match reserve {
-            Some(size) => div()
-                .relative()
-                .w_full()
-                .overflow_hidden()
-                .child(div().w_full().p_3().child(Fitted::<gpui::Img> {
+            Some(size) => kids!(
+                div().relative().w_full().overflow_hidden(),
+                div().w_full().p_3().child(Fitted::<gpui::Img> {
                     intrinsic: size,
                     blend: None,
                     image: None,
-                }))
-                .child(code.absolute().top_0().left_0())
-                .into_any_element(),
+                }),
+                code.absolute().top_0().left_0()
+            )
+            .into_any_element(),
             None => code.into_any_element(),
         };
         layers.push((0, code));
@@ -648,43 +644,48 @@ pub(super) fn block(
         .motion(&buttons)
     };
     let pinned = super::math::actions_pinned(view, path, compact, window, cx);
-    let actions = h_flex()
-        .id(ss!("markdown-mermaid-actions-{path}"))
-        .on_hover(hover.on_hover(hover_key.clone()))
-        .absolute()
-        .top_1()
-        .right_1()
-        .items_center()
-        .block_mouse_except_scroll()
-        .rounded(crate::material::radius_card(cx))
-        .bg(cx.theme().tokens.colors.muted)
-        .children(drawing)
-        .children(toggle)
-        .child(copy)
-        .when(layer == Layer::Diagram, |actions| {
-            actions.opacity(reveal + (1. - reveal) * pinned)
-        });
-    let card = div()
-        .w_full()
-        .relative()
-        .rounded(px(super::render::CODE_BLOCK_RADIUS))
-        .bg(cx.theme().tokens.colors.muted)
-        .child(SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress))
-        .child(actions);
+    let actions = kids!(
+        h_flex()
+            .id(ss!("markdown-mermaid-actions-{path}"))
+            .on_hover(hover.on_hover(hover_key.clone()))
+            .absolute()
+            .top_1()
+            .right_1()
+            .items_center()
+            .block_mouse_except_scroll()
+            .rounded(crate::material::radius_card(cx))
+            .bg(cx.theme().tokens.colors.muted),
+        ..drawing,
+        ..toggle,
+        copy
+    )
+    .when(layer == Layer::Diagram, |actions| {
+        actions.opacity(reveal + (1. - reveal) * pinned)
+    });
+    let card = kids!(
+        div()
+            .w_full()
+            .relative()
+            .rounded(px(super::render::CODE_BLOCK_RADIUS))
+            .bg(cx.theme().tokens.colors.muted),
+        SizeGlide::new(&glide, faces).gliding(swap.and_then(|swap| swap.from), progress),
+        actions
+    );
     let context_view = view.clone();
     let block = div()
         .id(SharedString::from(path.to_string()))
         .on_hover(hover.on_hover(hover_key))
         .w_full()
         .when(!is_last, |block| block.pb(super::render::BLOCK_GAP))
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            context_view.update(cx, |state, cx| {
+        .on_mouse_down(
+            MouseButton::Right,
+            update_cb!(context_view => |state, cx| {
                 state.set_pending_context(
                     Some(PendingContextTarget::CodeBlock(whole_code.clone())),
                     cx,
                 )
-            });
-        })
+            }),
+        )
         .child(card);
     block.into_any_element()
 }

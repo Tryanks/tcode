@@ -1,5 +1,6 @@
 use super::super::*;
 
+crate::tr_scope!("composer.");
 impl Composer {
     pub(in super::super) fn menu_visible(&self, cx: &App) -> bool {
         let Some(trigger) = self.active_trigger.as_ref() else {
@@ -67,9 +68,9 @@ impl Composer {
         match trigger.kind {
             TriggerKind::Path => {
                 let (entries, empty) = match self.workspace.as_ref().map(|(_, listed)| listed) {
-                    Some(Err(reason)) => (&[][..], tr_s!("composer.files_failed", reason = reason)),
-                    Some(Ok(listing)) => (listing.entries.as_slice(), tr_s!("composer.no_files")),
-                    None => (&[][..], tr_s!("composer.no_files")),
+                    Some(Err(reason)) => (&[][..], ts!("files_failed", reason = reason)),
+                    Some(Ok(listing)) => (listing.entries.as_slice(), ts!("no_files")),
+                    None => (&[][..], ts!("no_files")),
                 };
                 let threads = self.thread_rows(&trigger.query, cx);
                 let file_group = (!threads.is_empty()).then_some("composer.group_files");
@@ -284,10 +285,10 @@ impl Composer {
         };
         let truncated = listing
             .truncated
-            .then(|| tr_s!("composer.files_truncated", count = listing.entries.len()));
+            .then(|| ts!("files_truncated", count = listing.entries.len()));
         let unreadable = listing.unreadable.first().map(|reason| {
-            tr_s!(
-                "composer.files_unreadable",
+            ts!(
+                "files_unreadable",
                 count = listing.unreadable.len(),
                 reason = reason
             )
@@ -316,7 +317,7 @@ impl Composer {
             .harness_name_for(self.session_id.as_deref(), cx);
         let list = if rows.is_empty() {
             let text: gpui::SharedString = if loading {
-                tr!("composer.searching").into()
+                t!("searching").into()
             } else {
                 empty_text.into()
             };
@@ -397,7 +398,7 @@ impl Composer {
             .rounded(crate::material::radius_overlay(cx))
             .id("composer-trigger-menu")
             .role(Role::ListBox)
-            .aria_label(tr!("composer.trigger_results"))
+            .aria_label(t!("trigger_results"))
             .w_full()
             .child(list)
             .when_some(note, |menu, note| {
@@ -426,8 +427,8 @@ fn render_menu_row(
         MenuIcon::Skill => Icon::empty().path("icons/ruler.svg"),
         MenuIcon::Thread => Icon::new(IconName::MessageSquare),
     };
-    let accessible_label = tr_s!(
-        "composer.trigger_option",
+    let accessible_label = ts!(
+        "trigger_option",
         primary = row.primary.clone(),
         secondary = row.secondary.clone()
     );

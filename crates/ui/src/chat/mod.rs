@@ -884,18 +884,13 @@ impl ChatView {
                         .ghost_sm()
                         .dbg("retry-delivery")
                         .label(tr!("chat.retry_delivery"))
-                        .on_click(move |_, _, cx| {
-                            retry_store.update(cx, |store, cx| store.retry_delivery(&retry_key, cx))
-                        }),
+                        .on_click(update_cb!(retry_store => |store, cx| store.retry_delivery(&retry_key, cx))),
                     Button::new(ss!("discard-{key}"))
                         .motion(&motion)
                         .ghost_sm()
                         .dbg("discard-delivery")
                         .label(tr!("chat.discard_delivery"))
-                        .on_click(move |_, _, cx| {
-                            discard_store
-                                .update(cx, |store, _| store.discard_delivery(&discard_key))
-                        })
+                        .on_click(update_cb!(discard_store => |store, _| store.discard_delivery(&discard_key)))
                 )
             });
             delivery_rows.push(kids!(

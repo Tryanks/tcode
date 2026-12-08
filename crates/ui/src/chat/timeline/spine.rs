@@ -242,13 +242,10 @@ impl SpineView {
         self.pointer = Some(y);
         self.last_pointer = y;
         if !self.rested && self.resting.is_none() {
-            self.resting = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(REST).await;
-                _ = this.update(cx, |this, cx| {
-                    this.resting = None;
-                    this.rested = this.pointer.is_some();
-                    cx.notify();
-                });
+            self.resting = Some(cx.spawn_after(REST, |this, cx| {
+                this.resting = None;
+                this.rested = this.pointer.is_some();
+                cx.notify();
             }));
         }
         cx.notify();

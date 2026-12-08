@@ -430,10 +430,7 @@ impl TimelineView {
             ..action,
             div()
                 .flex_none()
-                .debug_selector({
-                    let id = id.clone();
-                    move || format!("thread-card-status-{id}")
-                })
+                .debug_selector(clone_move!(id => move || format!("thread-card-status-{id}")))
                 .child(status)
         );
         let theme = cx.theme();
@@ -474,10 +471,7 @@ impl TimelineView {
         } else {
             CardTone::Neutral
         };
-        let selector = {
-            let id = id.clone();
-            move || format!("thread-card-{id}")
-        };
+        let selector = clone_move!(id => move || format!("thread-card-{id}"));
         let surface = kids!(event_card::event_card(tone, cx)
             .relative(), if card.opens.is_some() => self.hover
                         .layer(format!("thread-card-{id}"), theme.accent, radius), header, ..failure, ..message, ..notes);

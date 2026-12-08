@@ -58,15 +58,12 @@ impl CopiedMark {
         cx: &mut Context<T>,
     ) {
         self.key = Some(key.clone());
-        self._reset = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            let _ = this.update(cx, |this, cx| {
-                let mark = slot(this);
-                if mark.key.as_deref() == Some(key.as_str()) {
-                    mark.key = None;
-                    cx.notify();
-                }
-            });
+        self._reset = Some(cx.spawn_after(Duration::from_secs(2), move |this, cx| {
+            let mark = slot(this);
+            if mark.key.as_deref() == Some(key.as_str()) {
+                mark.key = None;
+                cx.notify();
+            }
         }));
         cx.notify();
     }

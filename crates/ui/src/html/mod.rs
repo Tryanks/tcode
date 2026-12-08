@@ -412,8 +412,7 @@ impl RenderOnce for HtmlView {
         let page = div()
             .id(("html", self.state.entity_id()))
             .relative()
-            .w_full()
-            .min_w_0();
+            .full_min();
         let Some((membership, focus)) = selection else {
             return page.child(element);
         };
@@ -436,15 +435,17 @@ impl RenderOnce for HtmlView {
         )
         .absolute()
         .size_full();
-        page.key_context(CONTEXT)
-            .track_focus(&focus)
-            .on_action(move |_: &SelectAll, _, cx| {
-                membership.document.update(cx, |document, cx| {
-                    document.select_entry(membership.entry, cx)
-                });
-            })
-            .child(placed)
-            .child(element)
+        kids!(
+            page.key_context(CONTEXT)
+                .track_focus(&focus)
+                .on_action(move |_: &SelectAll, _, cx| {
+                    membership.document.update(cx, |document, cx| {
+                        document.select_entry(membership.entry, cx)
+                    });
+                }),
+            placed,
+            element
+        )
     }
 }
 

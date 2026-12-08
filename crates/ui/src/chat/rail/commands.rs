@@ -273,13 +273,15 @@ pub(super) fn body(
             )
         });
     Some(
-        v_flex()
-            .full_min()
-            .px(px(CARD_INSET))
-            .pb(cx.theme().tokens.spacing.sm)
-            .child(rows)
-            .children(more)
-            .into_any_element(),
+        kids!(
+            v_flex()
+                .full_min()
+                .px(px(CARD_INSET))
+                .pb(cx.theme().tokens.spacing.sm),
+            rows,
+            ..more
+        )
+        .into_any_element(),
     )
 }
 
@@ -361,25 +363,25 @@ fn row(
     };
     let call = line.call.clone();
     let selector = key.clone();
-    crate::material::accessible_clickable(
-        h_flex(),
-        ss!("rail-command-{key}"),
-        Role::Button,
-        label,
-        cx,
-    )
-    .dbg(format!("rail-command-{selector}"))
-    .relative()
-    .full_min()
-    .px_1()
-    .py_1()
-    .gap_2()
-    .items_center()
-    .rounded(radius)
-    .when_some(wash, |row, wash| row.bg(wash))
-    .when(ended, |row| row.opacity(0.6))
-    .child(crate::material::row_hover(radius, cx))
-    .child(
+    kids!(
+        crate::material::accessible_clickable(
+            h_flex(),
+            ss!("rail-command-{key}"),
+            Role::Button,
+            label,
+            cx,
+        )
+        .dbg(format!("rail-command-{selector}"))
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .gap_2()
+        .items_center()
+        .rounded(radius)
+        .when_some(wash, |row, wash| row.bg(wash))
+        .when(ended, |row| row.opacity(0.6)),
+        crate::material::row_hover(radius, cx),
         div()
             .grow_clip()
             .map(|command| {
@@ -391,16 +393,16 @@ fn row(
             })
             .when(ended, |command| command.text_color(muted))
             .child(fade_text(line.command.clone())),
-    )
-    .child(
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .items_center()
-            .whitespace_nowrap()
-            .text_secondary(false, cx)
-            .children(trailing)
-            .child(mark),
+        kids!(
+            h_flex()
+                .flex_none()
+                .gap_1()
+                .items_center()
+                .whitespace_nowrap()
+                .text_secondary(false, cx),
+            ..trailing,
+            mark
+        )
     )
     .map(|row| match call {
         Some((_turn, entry_id)) => {

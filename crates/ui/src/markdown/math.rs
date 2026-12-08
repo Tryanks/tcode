@@ -61,11 +61,9 @@ fn on_right_click(
     target: PendingContextTarget,
 ) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
     let view = view.clone();
-    move |_, _, cx| {
-        view.update(cx, |state, cx| {
-            state.set_pending_context(Some(target.clone()), cx)
-        })
-    }
+    update_cb!(view => |state, cx| {
+        state.set_pending_context(Some(target.clone()), cx)
+    })
 }
 
 pub(super) fn block(
@@ -132,27 +130,29 @@ pub(super) fn block(
         .motion()
         .reflow(format!("{path}/actions"), u64::from(compact))
         .at_end();
-    let actions = h_flex()
-        .id(ss!("math-actions-{path}"))
-        .on_hover(hover.on_hover(hover_key.clone()))
-        .when(!beside, |actions| actions.absolute().top_1().right_1())
-        .when(beside, |actions| actions.flex_none().mt_1())
-        .items_center()
-        .block_mouse_except_scroll()
-        .rounded(crate::material::radius_card(cx))
-        .bg(cx.theme().tokens.colors.muted)
-        .when_some(error, |actions, error| {
-            actions.pl_2().child(crate::typography::secondary(
-                tr!("markdown.math_error", error = error),
-                false,
-                cx,
-            ))
-        })
-        .children(toggle)
-        .child(copy)
-        .when(tree.is_some() && !show_source, |actions| {
-            actions.opacity(reveal + (1. - reveal) * pinned)
-        });
+    let actions = kids!(
+        h_flex()
+            .id(ss!("math-actions-{path}"))
+            .on_hover(hover.on_hover(hover_key.clone()))
+            .when(!beside, |actions| actions.absolute().top_1().right_1())
+            .when(beside, |actions| actions.flex_none().mt_1())
+            .items_center()
+            .block_mouse_except_scroll()
+            .rounded(crate::material::radius_card(cx))
+            .bg(cx.theme().tokens.colors.muted)
+            .when_some(error, |actions, error| {
+                actions.pl_2().child(crate::typography::secondary(
+                    tr!("markdown.math_error", error = error),
+                    false,
+                    cx,
+                ))
+            }),
+        ..toggle,
+        copy
+    )
+    .when(tree.is_some() && !show_source, |actions| {
+        actions.opacity(reveal + (1. - reveal) * pinned)
+    });
 
     let shown = match &tree {
         Some(tree) if !show_source => div()
@@ -172,12 +172,11 @@ pub(super) fn block(
             .into_any_element(),
         _ => div().grow_min().child(code).into_any_element(),
     };
-    let body = h_flex()
-        .relative()
-        .w_full()
-        .items_start()
-        .child(shown)
-        .child(reflow.part("actions", actions));
+    let body = kids!(
+        h_flex().relative().w_full().items_start(),
+        shown,
+        reflow.part("actions", actions)
+    );
     let body = crate::motion::SizeGlide::new(&view.read(cx).glide(path), reflow.render(body))
         .on_change(show_source as u64);
     let block = div()

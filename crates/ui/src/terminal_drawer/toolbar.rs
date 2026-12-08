@@ -1,5 +1,4 @@
 use super::*;
-
 impl TerminalDrawer {
     pub(super) fn render_tab_strip(
         &self,
@@ -13,7 +12,7 @@ impl TerminalDrawer {
             .hairline(false)
             .compact(compact)
             .label_max_w(px(160.))
-            .aria_label(tr!("terminal.tabs"))
+            .aria_label(t!("tabs"))
             .grow_min()
             .mb(px(-1.));
         for (id, label, _, bell) in tabs {
@@ -52,7 +51,7 @@ impl TerminalDrawer {
                                     .ghost_compact()
                                     .xsmall()
                                     .icon(crate::muted_icon(IconName::Close, cx))
-                                    .tooltip(tr!("terminal.close_tab"))
+                                    .tooltip(t!("close_tab"))
                                     .on_click(move |_, _, cx| {
                                         _ = drawer.update(cx, |this, cx| {
                                             this.workspace_store.update(cx, |store, cx| {
@@ -76,25 +75,19 @@ impl TerminalDrawer {
                             .is_some_and(|status| status.terminal_split_available);
                         move |menu, _, _| {
                             let item = |kind| TerminalTabMenu { id, kind };
-                            menu.menu(
-                                tr_s!("terminal.restart"),
-                                item(TerminalTabMenuKind::Restart),
-                            )
-                            .menu_with_enable(
-                                tr_s!("terminal.split_horizontal"),
-                                item(TerminalTabMenuKind::SplitHorizontal),
-                                can_split,
-                            )
-                            .menu_with_enable(
-                                tr_s!("terminal.split_vertical"),
-                                item(TerminalTabMenuKind::SplitVertical),
-                                can_split,
-                            )
-                            .separator()
-                            .menu(
-                                tr_s!("terminal.close_tab"),
-                                item(TerminalTabMenuKind::Close),
-                            )
+                            menu.menu(ts!("restart"), item(TerminalTabMenuKind::Restart))
+                                .menu_with_enable(
+                                    ts!("split_horizontal"),
+                                    item(TerminalTabMenuKind::SplitHorizontal),
+                                    can_split,
+                                )
+                                .menu_with_enable(
+                                    ts!("split_vertical"),
+                                    item(TerminalTabMenuKind::SplitVertical),
+                                    can_split,
+                                )
+                                .separator()
+                                .menu(ts!("close_tab"), item(TerminalTabMenuKind::Close))
                         }
                     }),
             );
@@ -125,9 +118,9 @@ impl TerminalDrawer {
             .iter()
             .any(|(id, _, exited, _)| Some(*id) == active_id && *exited);
         let new_tooltip = if at_limit {
-            tr!("terminal.max_reached", count = MAX_TERMINALS_PER_SESSION)
+            t!("max_reached", count = MAX_TERMINALS_PER_SESSION)
         } else {
-            tr!("terminal.new")
+            t!("new")
         };
         let mut header = material::bar_divider_below(
             material::bar("terminal-toolbar", material::Bar::Toolbar, compact, cx),
@@ -154,22 +147,18 @@ impl TerminalDrawer {
                 .flex_none()
                 .dropdown_menu(move |menu, _, _| {
                     menu.menu_with_enable(
-                        tr_s!("terminal.split_horizontal"),
+                        ts!("split_horizontal"),
                         TerminalOverflow::SplitHorizontal,
                         can_split,
                     )
                     .menu_with_enable(
-                        tr_s!("terminal.split_vertical"),
+                        ts!("split_vertical"),
                         TerminalOverflow::SplitVertical,
                         can_split,
                     )
-                    .menu_with_enable(
-                        tr_s!("terminal.restart"),
-                        TerminalOverflow::Restart,
-                        active_exited,
-                    )
+                    .menu_with_enable(ts!("restart"), TerminalOverflow::Restart, active_exited)
                     .separator()
-                    .menu(tr_s!("terminal.close"), TerminalOverflow::Close)
+                    .menu(ts!("close"), TerminalOverflow::Close)
                 })
             );
         } else {
@@ -184,7 +173,7 @@ impl TerminalDrawer {
                             Button::new("terminal-restart")
                                 .flex_none()
                                 .ghost_sm()
-                                .label(tr!("terminal.restart"))
+                                .label(t!("restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workspace_store.update(cx, |store, _cx| {
                                         store.restart_terminal_for(
@@ -200,7 +189,7 @@ impl TerminalDrawer {
                     .ghost_sm_compact()
                     .label("↔")
                     .disabled(!can_split)
-                    .tooltip(tr!("terminal.split_horizontal"))
+                    .tooltip(t!("split_horizontal"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.split_terminal_for(
@@ -214,7 +203,7 @@ impl TerminalDrawer {
                     .ghost_sm_compact()
                     .label("↕")
                     .disabled(!can_split)
-                    .tooltip(tr!("terminal.split_vertical"))
+                    .tooltip(t!("split_vertical"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.workspace_store.update(cx, |store, _cx| {
                             store.split_terminal_for(
@@ -237,7 +226,7 @@ impl TerminalDrawer {
                 material::toolbar_icon_button(
                     "terminal-close-drawer",
                     IconName::Close,
-                    tr!("terminal.close"),
+                    t!("close"),
                     false,
                 )
                 .flex_none()

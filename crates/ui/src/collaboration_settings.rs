@@ -281,8 +281,7 @@ impl CollaborationsPanel {
                 let research_button = lead.clone().filter(|_| !has).map(|lead| {
                     let (store, model) = (self.store.clone(), model.clone());
                     Button::new(("collaboration-guide-research", index))
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .icon(Icon::empty().path("icons/sparkles.svg"))
                         .label(t!("guide.research"))
                         .on_click(move |_, window, cx| {
@@ -776,8 +775,7 @@ impl PlanDialog {
                     Button::new(ss!("{id}-trigger"))
                         .dbg(format!("collaboration-effort-{index}"))
                         .ghost()
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .aria_label(label.clone())
                         .child(menu_label(label, cx)),
                 )
@@ -852,8 +850,7 @@ impl PlanDialog {
             .trigger(
                 Button::new(ss!("{id}-trigger"))
                     .ghost()
-                    .outline()
-                    .xsmall()
+                    .outline_xs()
                     .aria_label(t!("members.template"))
                     .child(menu_label(t!("members.template"), cx)),
             )
