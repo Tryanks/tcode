@@ -109,10 +109,12 @@ fn send_toast(
 }
 
 #[gpui::test]
-fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppContext) {
+fn a_host_refused_or_gone_leaves_a_panes_conversation_and_re_pairing_restores_it(
+    cx: &mut TestAppContext,
+) {
     let _g = locale();
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1600.);
     cx.update(|_, cx| {
         crate::shortcut::init(cx);
         DevicePreferences::set_sidebar_layout(tcode_core::settings::SidebarLayout::Grouped, cx)
@@ -125,34 +127,27 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
     send_events(&hosts[&key_a].host, vec![panes_index(&[])]);
     a.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
     serve_and_load(&shell, &hosts[&key_a].host, "thread-1", cx);
-    let card = cx.debug_bounds("composer-card").expect("A's composer");
-    cx.simulate_click(
-        gpui::point(card.center().x, card.top() + px(24.)),
-        Default::default(),
-    );
+    open_pane_on(&shell, &hosts, &b, &key_b, "thread-2", cx);
+    let [pane_a, pane_b]: [Entity<ThreadPanel>; 2] = shell
+        .read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx))
+        .try_into()
+        .expect("two panes");
+    let chat_a = pane_a.read_with(cx, |p, _| p.chat());
+    type_into(&pane_a, cx);
     cx.simulate_input("half a thought");
     draw(cx);
-    let pane = shell.read_with(cx, |s, _| {
-        s.column.as_ref().expect("a column").current_pane.clone()
-    });
     let link_a = a.read_with(cx, |s, _| s.connection_state());
-    sent(&hosts[&key_a].host);
-    let unchanged = |cx: &mut VisualTestContext| {
+    let _ = sent(&hosts[&key_a].host);
+    let a_unchanged = |cx: &mut VisualTestContext| {
         assert_eq!(store_of(&shell, cx), a, "the column stays on A");
-        shell.read_with(cx, |s, cx| {
-            let col = s.column.as_ref().unwrap();
-            assert_eq!(col.current_pane, pane);
-            assert_eq!(col.panes(cx), std::slice::from_ref(&pane));
-        });
         assert_eq!(
-            pane.read_with(cx, |p, _| p.session_id().map(str::to_owned)),
-            Some("thread-1".into())
+            pane_a.read_with(cx, |p, cx| p.thread(cx)),
+            Some(a.read_with(cx, |s, _| s.thread_key("thread-1")))
         );
-        a.read_with(cx, |s, cx| {
-            assert!(s.is_thread_open("thread-1"));
-            assert!(!s.chat_loading_for(Some("thread-1"), cx));
-            assert_eq!(s.connection_state(), link_a);
-        });
+        assert_eq!(pane_a.read_with(cx, |p, _| p.chat()), chat_a);
+        assert!(a.read_with(cx, |s, cx| s.is_thread_open("thread-1")
+            && !s.chat_loading_for(Some("thread-1"), cx)));
+        assert_eq!(a.read_with(cx, |s, _| s.connection_state()), link_a);
         assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A hears nothing");
     };
 
@@ -160,7 +155,16 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
     let again = cx
         .debug_bounds("host-pair-again-host-b")
         .expect("B offers Pair again in its section");
-    unchanged(cx);
+    a_unchanged(cx);
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)),
+        [pane_a.clone(), pane_b.clone()],
+        "B's pane stays"
+    );
+    assert_eq!(
+        pane_b.read_with(cx, |p, cx| p.thread(cx)),
+        Some(b.read_with(cx, |s, _| s.thread_key("thread-2")))
+    );
 
     let paired_again = WorkspaceHost::offer(&client, "host-b", cx);
     cx.simulate_click(again.center(), Default::default());
@@ -171,12 +175,17 @@ fn a_host_refused_and_paired_again_changes_nothing_on_another(cx: &mut TestAppCo
     settle(cx);
     assert!(cx.debug_bounds("host-pair-again-host-b").is_none());
     assert!(b.read_with(cx, |s, _| s.connection_state().is_connected()));
-    unchanged(cx);
-    let card = cx.debug_bounds("composer-card").expect("A's composer");
-    cx.simulate_click(
-        gpui::point(card.center().x, card.top() + px(24.)),
-        Default::default(),
+    a_unchanged(cx);
+
+    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_b, w, cx)));
+    settle(cx);
+    a_unchanged(cx);
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().all_panes(cx)),
+        std::slice::from_ref(&pane_a),
+        "B's pane has gone"
     );
+    type_into(&pane_a, cx);
     keys("enter", cx);
     draw(cx);
     assert_eq!(
@@ -204,9 +213,10 @@ fn park_and_reconnect_reach_every_host(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContext) {
+fn only_the_columns_host_offers_and_accepts_drafts(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, hosts, client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
+    cx.update(|_, cx| crate::shortcut::init(cx));
     let drafted = |host: &WorkspaceHost| -> Vec<String> {
         sent(&host.host)
             .into_iter()
@@ -223,11 +233,40 @@ fn only_the_columns_host_offers_its_draft_until_it_leaves(cx: &mut TestAppContex
     assert_eq!(drafted(&hosts[&key_a]), ["on-a"]);
     assert_eq!(drafted(&hosts[&key_b]), Vec::<String>::new());
 
+    a.update(cx, |s, cx| s.start_scratch_draft(cx));
+    let mut meta = codex_meta(PANES_CWD, "thread-1", 0);
+    meta.project_id = Some("on-b".into());
+    send_events(
+        &hosts[&key_b].host,
+        vec![ev_index(vec![meta], vec![panes_project("on-b")])],
+    );
+    serve_thread(&hosts[&key_b].host, "thread-1");
+    b.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
+    heard(&hosts[&key_b], cx);
+    assert_eq!(
+        shell.read_with(cx, |s, cx| s.page_thread(cx)),
+        Some(ThreadKey {
+            host: key_b.clone(),
+            session_id: "thread-1".into()
+        })
+    );
+    ack_draft(&hosts[&key_a].host, "late");
+    cx.run_until_parked();
+    settle(cx);
+    assert_eq!(store_of(&shell, cx), b, "late draft leaves column on B");
+    assert!(!a.read_with(cx, |s, _| s.is_thread_open("late")));
+    let _ = sent(&hosts[&key_a].host);
+    let _ = sent(&hosts[&key_b].host);
+
+    keys("secondary-d", cx);
+    draw(cx);
+    assert_eq!(drafts_asked(&hosts[&key_b]), [Some("on-b".to_owned())]);
+    assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
+
     cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_a, w, cx)));
     draw(cx);
     assert_eq!(linked(&shell, cx), std::slice::from_ref(&key_b));
     assert_eq!(store_of(&shell, cx), b);
-    assert_eq!(drafted(&hosts[&key_b]), ["on-b"]);
     assert_eq!(
         client
             .load_preferences()
@@ -621,93 +660,6 @@ fn a_view_only_machines_thread_takes_no_message(cx: &mut TestAppContext) {
     );
     type_into(&panes[1], cx);
     assert_eq!(typed_reaches(&hosts[&key_b].host, cx), ["thread-1"]);
-}
-
-#[gpui::test]
-fn a_row_of_another_host_dropped_on_a_panes_edge_opens_beside_it(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, _hosts, cx) = a_thread_of_a_beside_b(cx, 1200.);
-    let (a, b) = two_stores(&shell, cx);
-    let pane = only_pane(&shell, cx);
-    let to = gpui::point(pane.right() - px(40.), pane.center().y);
-    drag_row("sidebar-thread-host-b/thread-2", to, cx);
-    assert!(
-        cx.debug_bounds("pane-drop-indicator").is_some(),
-        "the drop would land"
-    );
-    cx.simulate_mouse_up(to, MouseButton::Left, Default::default());
-    settle(cx);
-    assert_eq!(
-        pane_threads(&shell, cx),
-        [Some("thread-1".into()), Some("thread-2".into())]
-    );
-    assert_eq!(pane_hosts(&shell, cx), [remote("host-a"), remote("host-b")]);
-    assert!(b.read_with(cx, |s, _| s.is_thread_open("thread-2")));
-    assert!(a.read_with(cx, |s, _| s.is_thread_open("thread-1")));
-    assert!(!a.read_with(cx, |s, _| s.is_thread_open("thread-2")));
-}
-
-#[gpui::test]
-fn another_host_refused_or_gone_leaves_a_panes_conversation(cx: &mut TestAppContext) {
-    let _g = locale();
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let (shell, hosts, cx) = a_thread_of_a_beside_b(cx, 1600.);
-    let (a, b) = two_stores(&shell, cx);
-    let (key_a, key_b) = two_host_keys();
-    open_pane_on(&shell, &hosts, &b, &key_b, "thread-2", cx);
-    let [pane_a, pane_b]: [Entity<ThreadPanel>; 2] = shell
-        .read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx))
-        .try_into()
-        .expect("two panes");
-    let chat_a = pane_a.read_with(cx, |p, _| p.chat());
-    type_into(&pane_a, cx);
-    cx.simulate_input("half a thought");
-    draw(cx);
-    let _ = sent(&hosts[&key_a].host);
-    let a_unchanged = |cx: &mut VisualTestContext| {
-        assert_eq!(
-            pane_a.read_with(cx, |p, cx| p.thread(cx)),
-            Some(a.read_with(cx, |s, _| s.thread_key("thread-1")))
-        );
-        assert_eq!(
-            pane_a.read_with(cx, |p, _| p.chat()),
-            chat_a,
-            "the same conversation, scrolled where it was"
-        );
-        assert!(a.read_with(cx, |s, cx| s.is_thread_open("thread-1")
-            && !s.chat_loading_for(Some("thread-1"), cx)));
-        assert_eq!(sent(&hosts[&key_a].host), Vec::new(), "A hears nothing");
-    };
-
-    reject_auth(&hosts, &key_b, cx);
-    a_unchanged(cx);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().panes(cx)),
-        [pane_a.clone(), pane_b.clone()],
-        "B's pane stays"
-    );
-    assert_eq!(
-        pane_b.read_with(cx, |p, cx| p.thread(cx)),
-        Some(b.read_with(cx, |s, _| s.thread_key("thread-2")))
-    );
-
-    cx.update(|w, cx| shell.update(cx, |s, cx| s.leave_host(&key_b, w, cx)));
-    settle(cx);
-    a_unchanged(cx);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.column.as_ref().unwrap().all_panes(cx)),
-        std::slice::from_ref(&pane_a),
-        "B's pane has gone"
-    );
-    assert_eq!(store_of(&shell, cx), a);
-    type_into(&pane_a, cx);
-    keys("enter", cx);
-    draw(cx);
-    assert_eq!(
-        turns_sent(&hosts[&key_a].host),
-        [("thread-1".to_owned(), "half a thought".to_owned())],
-        "the half-written message is still A's"
-    );
 }
 
 #[gpui::test]
@@ -1127,65 +1079,6 @@ fn a_new_thread_with_none_current_starts_on_the_host_picked(cx: &mut TestAppCont
     settle(cx);
     assert_eq!(store_of(&shell, cx), b, "the column goes to B");
     assert_eq!(pane_threads(&shell, cx), [Some("draft".into())]);
-}
-
-#[gpui::test]
-fn a_split_drafts_on_the_current_threads_host(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    cx.update(|_, cx| crate::shortcut::init(cx));
-    let (key_a, key_b) = two_host_keys();
-    let (a, b) = two_stores(&shell, cx);
-    hosts[&key_a].come_up(&a, Vec::new(), None, cx);
-    hosts[&key_b].come_up(&b, Vec::new(), None, cx);
-    let mut meta = codex_meta(PANES_CWD, "thread-1", 0);
-    meta.project_id = Some("on-b".into());
-    send_events(
-        &hosts[&key_b].host,
-        vec![ev_index(vec![meta], vec![panes_project("on-b")])],
-    );
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    b.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
-    heard(&hosts[&key_b], cx);
-    assert_eq!(
-        shell.read_with(cx, |s, cx| s.page_thread(cx)),
-        Some(ThreadKey {
-            host: key_b.clone(),
-            session_id: "thread-1".into()
-        })
-    );
-    heard(&hosts[&key_a], cx);
-    heard(&hosts[&key_b], cx);
-
-    keys("secondary-d", cx);
-    draw(cx);
-    assert_eq!(drafts_asked(&hosts[&key_b]), [Some("on-b".to_owned())]);
-    assert_eq!(drafts_asked(&hosts[&key_a]), Vec::<Option<String>>::new());
-}
-
-#[gpui::test]
-fn a_draft_answered_after_the_column_left_its_host_stays_off(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, hosts, _client, cx) = mount_workspace(cx, two_hosts(), Default::default(), 1200.);
-    let (key_a, key_b) = two_host_keys();
-    let (a, b) = two_stores(&shell, cx);
-    hosts[&key_a].come_up(&a, Vec::new(), None, cx);
-    hosts[&key_b].come_up(&b, Vec::new(), None, cx);
-    send_events(&hosts[&key_b].host, vec![panes_index(&[])]);
-    serve_thread(&hosts[&key_b].host, "thread-1");
-    assert_eq!(store_of(&shell, cx), a);
-
-    a.update(cx, |s, cx| s.start_scratch_draft(cx));
-    b.update(cx, |s, cx| s.show_thread("thread-1".into(), cx));
-    draw(cx);
-    assert_eq!(store_of(&shell, cx), b);
-
-    ack_draft(&hosts[&key_a].host, "late");
-    cx.run_until_parked();
-    settle(cx);
-    assert_eq!(store_of(&shell, cx), b, "the column stays on B");
-    assert_eq!(pane_threads(&shell, cx), [Some("thread-1".into())]);
-    assert!(!a.read_with(cx, |s, _| s.is_thread_open("late")));
 }
 
 #[gpui::test]

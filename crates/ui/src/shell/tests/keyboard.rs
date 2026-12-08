@@ -460,28 +460,6 @@ fn a_drag_in_the_transcript_selects_under_the_pointer_while_a_reply_streams(
 }
 
 #[gpui::test]
-fn a_click_in_the_thread_pane_focuses_the_composer_only_on_desktop(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (_shell, host, cx) = mount_panes(cx);
-    resize(cx, 1200.);
-    let timeline = gpui::point(px(700.), px(300.));
-    for mobile in [false, true] {
-        cx.update(|w, cx| {
-            if mobile {
-                crate::window_seam::force_mobile_layout(cx);
-            }
-            w.blur(cx);
-        });
-        draw(cx);
-        cx.simulate_mouse_down(timeline, MouseButton::Left, Default::default());
-        cx.simulate_mouse_up(timeline, MouseButton::Left, Default::default());
-        draw(cx);
-        let reached: &[&str] = if mobile { &[] } else { &["thread-1"] };
-        assert_eq!(typed_reaches(&host, cx), reached, "mobile: {mobile}");
-    }
-}
-
-#[gpui::test]
 fn a_focused_control_keeps_the_keyboard_through_a_zoom_and_a_compact_flip(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);

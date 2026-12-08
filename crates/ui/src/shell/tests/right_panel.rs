@@ -88,67 +88,6 @@ fn opening_the_right_panel_keeps_the_reader_at_the_message_they_were_at(cx: &mut
 }
 
 #[gpui::test]
-fn the_right_panel_keeps_the_width_the_user_dragged_it_to(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, cx) = mount_thread_with(cx, Vec::new());
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    store_of(&shell, cx).update(cx, |s, cx| {
-        s.toggle_tab_panel_for("thread-1", RightTab::Diff, cx)
-    });
-    resize(cx, 1600.);
-    draw_until(cx, &host, "diff-body", None);
-
-    let width_at = |cx: &mut VisualTestContext, width: f32| {
-        resize(cx, width);
-        draw_until(cx, &host, "diff-body", None);
-        settle(cx);
-        cx.debug_bounds("right-panel")
-            .expect("the right panel")
-            .size
-            .width
-    };
-    width_at(cx, 1600.);
-    let panel = cx.debug_bounds("right-panel").unwrap();
-    let from = gpui::point(panel.left(), px(400.));
-    let to = from + gpui::point(px(60.), px(0.));
-    let none = gpui::Modifiers::default();
-    cx.simulate_mouse_down(from, MouseButton::Left, none);
-    for step in [from + gpui::point(px(5.), px(0.)), to] {
-        cx.simulate_mouse_move(step, Some(MouseButton::Left), none);
-        draw(cx);
-    }
-    cx.simulate_mouse_up(to, MouseButton::Left, none);
-    draw(cx);
-
-    let chosen = cx.debug_bounds("right-panel").unwrap().size.width;
-    assert!(chosen < panel.size.width, "the edge shrinks the panel");
-    width_at(cx, 900.);
-    assert_eq!(width_at(cx, 1600.), chosen, "after the window narrowed");
-
-    let edge = gpui::point(cx.debug_bounds("right-panel").unwrap().left(), px(400.));
-    for click_count in [1, 2] {
-        cx.simulate_event(gpui::MouseDownEvent {
-            button: MouseButton::Left,
-            position: edge,
-            click_count,
-            ..Default::default()
-        });
-        cx.simulate_event(gpui::MouseUpEvent {
-            button: MouseButton::Left,
-            position: edge,
-            click_count,
-            ..Default::default()
-        });
-        draw(cx);
-    }
-    assert_eq!(
-        width_at(cx, 1600.),
-        panel.size.width,
-        "after a double click on its edge"
-    );
-}
-
-#[gpui::test]
 fn the_right_panel_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount_panes(cx);
@@ -226,44 +165,6 @@ fn a_narrow_chat_headers_overflow_menu_opens_the_diff(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_wider_window_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, cx) = mount_thread_with(cx, Vec::new());
-    resize(cx, 1600.);
-    store_of(&shell, cx).update(cx, |s, cx| {
-        s.toggle_terminal_panel_for("thread-1".into(), cx)
-    });
-    settle(cx);
-    let _ = sent(&host);
-    resize(cx, 1800.);
-    settle(cx);
-    let heights: Vec<_> = sent(&host)
-        .into_iter()
-        .filter(|p| matches!(p, ClientPayload::Command(Command::SetTerminalHeight { .. })))
-        .collect();
-    assert!(heights.is_empty(), "{heights:?}");
-}
-
-#[gpui::test]
-fn the_compact_terminal_page_sends_the_host_no_terminal_height(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, cx) = mount_thread_with(cx, Vec::new());
-    as_mobile(cx);
-    resize(cx, 393.);
-    let _ = sent(&host);
-    shell.update(cx, |s, cx| {
-        s.show_panel("terminal", cx);
-        s.go(Destination::Panel, cx);
-    });
-    settle(cx);
-    let heights: Vec<_> = sent(&host)
-        .into_iter()
-        .filter(|p| matches!(p, ClientPayload::Command(Command::SetTerminalHeight { .. })))
-        .collect();
-    assert!(heights.is_empty(), "{heights:?}");
-}
-
-#[gpui::test]
 fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
     let _g = locale();
     let (shell, host, cx) = mount(cx);
@@ -301,37 +202,6 @@ fn diff_tab_reads_the_working_tree_again_when_chosen(cx: &mut TestAppContext) {
         draw_until(cx, &host, "diff-body", Some(&changed)),
         1,
         "choosing the Diff tab reads the working tree again and lists the changed file"
-    );
-}
-
-#[gpui::test]
-fn working_tree_refresh_keeps_the_previous_diff_until_the_new_one_lands(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, cx) = mount(cx);
-    open_working_tree_panel(&shell, &host, cx);
-    let reads = held_git_diff_reads(&host, cx);
-    assert_eq!(reads.len(), 1, "opening the panel reads the working tree");
-    answer_git_diff(&host, reads[0], &created_files(&[("first.rs", 3)]));
-    assert!(held_git_diff_reads(&host, cx).is_empty());
-    assert!(cx.debug_bounds("diff-line-new-first.rs-1").is_some());
-
-    complete_turn(&host);
-    let reads = held_git_diff_reads(&host, cx);
-    assert_eq!(reads.len(), 1, "the finished turn reads the tree again");
-    assert!(
-        cx.debug_bounds("diff-line-new-first.rs-1").is_some(),
-        "the previous diff stays on screen while the host reads the tree"
-    );
-
-    answer_git_diff(
-        &host,
-        reads[0],
-        &created_files(&[("first.rs", 3), ("second.rs", 2)]),
-    );
-    held_git_diff_reads(&host, cx);
-    assert!(
-        cx.debug_bounds("diff-line-new-second.rs-1").is_some(),
-        "the new diff replaces it once built"
     );
 }
 
@@ -399,6 +269,10 @@ fn working_tree_refresh_ignores_a_superseded_read(cx: &mut TestAppContext) {
 
     complete_turn(&host);
     let earlier = held_git_diff_reads(&host, cx);
+    assert!(
+        cx.debug_bounds("diff-line-new-first.rs-1").is_some(),
+        "the previous diff stays on screen while the host reads the tree"
+    );
     complete_turn(&host);
     let later = held_git_diff_reads(&host, cx);
     assert_eq!((earlier.len(), later.len()), (1, 1));

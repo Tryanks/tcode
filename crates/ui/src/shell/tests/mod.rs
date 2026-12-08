@@ -692,16 +692,10 @@ fn deliver_thread(
     });
 }
 
+use crate::test_frames::{draw, draw_settled as settle};
+
 fn snapshot(turns: u64, records: Vec<tcode_core::session::StoredEvent>) -> ServerEvent {
-    let len = records.len() as u64;
-    ServerEvent::SessionSnapshot {
-        total: len,
-        total_turns: turns,
-        truncated: false,
-        from: 0,
-        end: len,
-        records,
-    }
+    tcode_protocol::test_support::session_snapshot(records, turns)
 }
 
 fn mount_panes(
@@ -1092,190 +1086,6 @@ fn press_only(at: gpui::Point<Pixels>, cx: &mut VisualTestContext) {
     draw(cx);
 }
 
-fn row_fill(row: &'static str, cx: &mut VisualTestContext) -> f32 {
-    let row = cx.debug_bounds(row).expect("the thread's row");
-    cx.update(|window, cx| {
-        let active = cx.theme().list_active;
-        let row = row.scale(window.scale_factor());
-        window
-            .painted_quads()
-            .iter()
-            .filter(|quad| quad.bounds == row)
-            .filter_map(|quad| quad.background.as_solid())
-            .filter(|fill| (fill.h, fill.s, fill.l) == (active.h, active.s, active.l))
-            .map(|fill| fill.a)
-            .fold(0., f32::max)
-    })
-}
-
-fn serve_answer(host: &MountedShell, id: &str) {
-    send_events(
-        host,
-        vec![ev_snap(
-            id,
-            0,
-            vec![
-                turn_start("turn-1"),
-                msg_done("answer", "Selectable answer alpha beta gamma"),
-                turn_done("turn-1"),
-            ],
-        )],
-    );
-}
-
-fn new_thread_from_projects(
-    cx: &mut TestAppContext,
-    mobile: bool,
-    compact: bool,
-    project_count: usize,
-) {
-    let (shell, host, cx) = mount(cx);
-    cx.update(|_, cx| {
-        if mobile {
-            crate::window_seam::force_mobile_layout(cx);
-        }
-        cx.set_reduce_motion(true);
-    });
-    cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
-    settle(cx);
-    let projects: Vec<_> = (0..project_count)
-        .map(|i| {
-            project(
-                &format!("project-{i}"),
-                &format!("Project {i}"),
-                PANES_CWD,
-                i as u64,
-            )
-        })
-        .collect();
-    let chosen = projects.last().unwrap().id.clone();
-    send_events(
-        &host,
-        vec![
-            ev_settings(Default::default()),
-            ev_index(Vec::new(), projects),
-        ],
-    );
-    await_restore_update(&shell, cx, |store, _| store.index_hydrated());
-    draw(cx);
-    let ack_start_draft = |project: Option<&str>, draft: &str| {
-        ack_draft_matching(&host, draft, |payload| match payload {
-            ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
-                if let Some(expected) = project {
-                    assert_eq!(project_id, expected);
-                }
-                true
-            }
-            _ => false,
-        });
-    };
-    ack_start_draft(None, "fallback");
-    await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
-    settle(cx);
-
-    for reopen in [false, true] {
-        if reopen && compact {
-            cx.update(|window, cx| shell.update(cx, |shell, cx| assert!(shell.back(window, cx))));
-            settle(cx);
-        }
-        if compact {
-            tap(
-                cx.debug_bounds("compact-new-thread")
-                    .expect("Threads new-thread button")
-                    .center(),
-                cx,
-            );
-        } else {
-            open_command_palette(&shell, cx);
-        }
-        settle(cx);
-        if project_count > 1 {
-            cx.update(|window, cx| {
-                let palette = &shell.read(cx).palette;
-                assert_eq!(
-                    !palette.read(cx).focus_handle(cx).is_focused(window),
-                    !(compact && mobile),
-                    "the chooser raises the keyboard only off a phone"
-                );
-                assert!(
-                    palette
-                        .read(cx)
-                        .focus_handle(cx)
-                        .contains_focused(window, cx),
-                    "the palette owns focus so Escape closes it"
-                );
-            });
-            tap(
-                cx.debug_bounds("palette-new-thread-project-1")
-                    .expect("project choice")
-                    .center(),
-                cx,
-            );
-        } else {
-            draw(cx);
-        }
-        shell.read_with(cx, |shell, cx| {
-            assert!(
-                !shell.window_state.read(cx).palette_open,
-                "choosing a project closes the chooser"
-            );
-        });
-
-        ack_start_draft(Some(&chosen), "draft");
-        await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft"));
-        serve_thread(&host, "draft");
-        serve_status(&host, "draft", true);
-        await_loaded(&shell, "draft", cx);
-        settle(cx);
-        shell.read_with(cx, |shell, cx| {
-            assert_eq!(
-                shell.page_thread(cx).map(|t| t.session_id).as_deref(),
-                Some("draft")
-            );
-            let state = shell.window_state.read(cx);
-            if compact {
-                assert_eq!(
-                    state.history().last(),
-                    Some(&Destination::Thread),
-                    "the host's answer navigates to the draft, reused or new"
-                );
-            } else {
-                assert_eq!(state.route(), Route::Chat);
-            }
-        });
-
-        let typed_into: &[&str] = if mobile { &[] } else { &["draft"] };
-        assert_eq!(
-            typed_reaches(&host, cx),
-            typed_into,
-            "the draft raises the keyboard only off a phone"
-        );
-        if mobile {
-            let card = cx.debug_bounds("composer-card").expect("draft composer");
-            tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
-            assert_eq!(
-                typed_reaches(&host, cx),
-                ["draft"],
-                "an explicit tap focuses"
-            );
-            let rotation = if compact {
-                [1024., 393.]
-            } else {
-                [393., 1024.]
-            };
-            for width in rotation {
-                cx.simulate_resize(size(px(width), px(852.)));
-                settle(cx);
-                assert_eq!(
-                    typed_reaches(&host, cx),
-                    ["draft"],
-                    "rotation keeps editing focus"
-                );
-            }
-        }
-    }
-}
-
 fn mount_on_host(
     cx: &mut TestAppContext,
     disk: tcode_services::store::SessionStore,
@@ -1368,8 +1178,6 @@ fn mount_with(
     )
 }
 
-use crate::test_frames::draw_settled as settle;
-
 fn locale() -> crate::settings::TestLocaleGuard {
     crate::settings::TestLocaleGuard::acquire()
 }
@@ -1423,13 +1231,9 @@ fn codex_meta(cwd: &str, id: &str, updated_at: u64) -> tcode_core::project::Sess
 
 fn project(id: &str, name: &str, root: &str, created_at: u64) -> tcode_core::project::Project {
     tcode_core::project::Project {
-        id: id.into(),
         name: name.into(),
-        root: root.into(),
-        quick_chat: false,
-        icon_path: None,
-        permission_defaults: Default::default(),
         created_at,
+        ..crate::test_client::project_at(id, std::path::Path::new(root))
     }
 }
 
@@ -1443,19 +1247,13 @@ fn ev_index(
 ) -> (Topic, ServerEvent) {
     (
         Topic::Index,
-        ServerEvent::IndexSnapshot(IndexSnapshot {
-            summary: Default::default(),
-            sessions,
-            projects,
-        }),
+        tcode_protocol::test_support::index_snapshot(projects, sessions),
     )
 }
 
 fn ev_status(status: tcode_protocol::SessionStatus) -> (Topic, ServerEvent) {
     (
-        Topic::SessionStatus {
-            session_id: status.session_id.clone(),
-        },
+        tcode_protocol::test_support::status_topic(&status.session_id),
         ServerEvent::SessionStatusReplaced(Box::new(status)),
     )
 }
@@ -1500,84 +1298,46 @@ fn item(id: &str, content: agent::ItemContent) -> agent::ThreadItem {
 }
 
 fn turn_start(id: &str) -> agent::AgentEvent {
-    agent::AgentEvent::TurnStarted { turn_id: id.into() }
+    agent::test_support::ev::turn_started(id)
 }
 
 fn turn_done(id: &str) -> agent::AgentEvent {
-    agent::AgentEvent::TurnCompleted {
-        turn_id: id.into(),
-        status: agent::TurnStatus::Completed,
-        usage: None,
-    }
+    agent::test_support::ev::turn_done(id)
 }
 
 fn msg_done(id: &str, text: &str) -> agent::AgentEvent {
-    agent::AgentEvent::ItemCompleted(item(
-        id,
-        agent::ItemContent::AssistantMessage {
-            text: text.into(),
-            summarized: false,
-        },
-    ))
+    agent::test_support::ev::assistant(id, text)
 }
 
 fn user_done(id: &str, text: &str) -> agent::AgentEvent {
-    agent::AgentEvent::ItemCompleted(item(
-        id,
-        agent::ItemContent::UserMessage {
-            text: text.into(),
-            attachments: Vec::new(),
-        },
-    ))
+    agent::test_support::ev::completed(agent::test_support::item::user(id, text))
 }
 
 fn subagent_started(id: &str, description: &str) -> agent::AgentEvent {
-    agent::AgentEvent::ItemStarted(item(
+    agent::test_support::ev::started(agent::test_support::item::subagent(
         id,
-        agent::ItemContent::Subagent {
-            agent_type: "explore".into(),
-            description: description.into(),
-            status: agent::ItemStatus::InProgress,
-            summary: None,
-            model: None,
-            effort: None,
-        },
+        None,
+        "explore",
+        description,
+        agent::ItemStatus::InProgress,
     ))
 }
 
 fn pr_link(number: u64) -> tcode_core::pull_request::ThreadPullRequestLink {
-    tcode_core::pull_request::ThreadPullRequestLink {
-        key: tcode_core::pull_request::PullRequestKey {
+    tcode_core::pull_request::ThreadPullRequestLink::new(
+        tcode_core::pull_request::PullRequestKey {
             host: "github.com".into(),
             repository: "acme/api".into(),
             number,
         },
-        source: tcode_core::pull_request::PullRequestSource::Manual,
-        url: String::new(),
-        linked_at: None,
-        snapshot: None,
-        stack: Default::default(),
-        sync_error: None,
-        watch: None,
-    }
-}
-
-fn draw(cx: &mut VisualTestContext) {
-    frame(cx, |_, _| ());
-}
-
-fn frame<R>(cx: &mut VisualTestContext, read: impl FnOnce(&mut Window, &mut App) -> R) -> R {
-    cx.run_until_parked();
-    cx.update(|window, cx| {
-        window.refresh();
-        _ = window.draw(cx);
-        read(window, cx)
-    })
+        String::new(),
+        tcode_core::pull_request::PullRequestSource::Manual,
+        None,
+    )
 }
 
 fn resize(cx: &mut VisualTestContext, width: f32) {
-    cx.simulate_resize(size(px(width), px(800.)));
-    draw(cx);
+    crate::test_frames::resize(cx, width, 800.);
 }
 
 fn as_mobile(cx: &mut TestAppContext) {
@@ -1587,19 +1347,7 @@ fn as_mobile(cx: &mut TestAppContext) {
 fn touch_drag(cx: &mut VisualTestContext, id: u64, steps: &[(gpui::TouchPhase, f32, f32, u64)]) {
     for &(phase, x, y, elapsed) in steps {
         cx.executor().advance_clock(Duration::from_millis(elapsed));
-        cx.update(|window, cx| {
-            window.dispatch_event(
-                gpui::PlatformInput::Touch(gpui::TouchEvent {
-                    id: gpui::TouchId(id),
-                    phase,
-                    position: gpui::point(px(x), px(y)),
-                    predicted_position: None,
-                    force: None,
-                }),
-                cx,
-            );
-        });
-        draw(cx);
+        crate::test_frames::touch(cx, id, phase, gpui::point(px(x), px(y)));
     }
 }
 

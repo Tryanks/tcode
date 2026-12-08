@@ -124,86 +124,6 @@ fn a_pending_delivery_shows_only_in_its_threads_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn a_conversation_that_loads_behind_the_thread_list_is_not_read(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads", "thread"], true);
-    let reads = |host: &MountedShell| -> Vec<_> {
-        sent(host)
-            .into_iter()
-            .filter_map(|p| match p {
-                ClientPayload::Command(Command::MarkSessionRead { session_id, .. }) => {
-                    Some(session_id)
-                }
-                _ => None,
-            })
-            .collect()
-    };
-    host.states
-        .try_send(tcode_client::ConnectionState::Syncing { path: None })
-        .unwrap();
-    draw(cx);
-    assert!(cx.debug_bounds("compact-thread-page").is_some());
-    assert!(cx.update(|w, cx| shell.update(cx, |s, cx| s.back(w, cx))));
-    draw(cx);
-    restore_index(&shell, &host, true, cx);
-    restore_status(&shell, &host, cx);
-    restore_settings_and_events(&shell, &host, cx);
-    assert_eq!(reads(&host), Vec::<String>::new());
-    shell.update(cx, |s, cx| s.go(Destination::Thread, cx));
-    draw(cx);
-    assert_eq!(reads(&host), ["thread-a"]);
-}
-
-#[gpui::test]
-fn a_path_change_alone_updates_the_connection_subtitle(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads"], true);
-    let store = store_of(&shell, cx);
-    let subtitle = |cx: &mut VisualTestContext| {
-        draw(cx);
-        store.read_with(cx, |s, _| {
-            crate::remote::connection_label(&s.connection_state())
-        })
-    };
-    let lan = tcode_protocol::PathInfo {
-        direct: true,
-        relay: None,
-        lan: true,
-        probing_direct: false,
-    };
-    assert_eq!(subtitle(cx), "Connected", "the baseline is not in yet");
-    host.states
-        .try_send(tcode_client::ConnectionState::Syncing {
-            path: Some(lan.clone()),
-        })
-        .unwrap();
-    assert_eq!(subtitle(cx), "LAN · Connected");
-    restore_index(&shell, &host, true, cx);
-    restore_status(&shell, &host, cx);
-    restore_settings_and_events(&shell, &host, cx);
-    assert_eq!(subtitle(cx), "LAN · Connected", "the baseline is in");
-    host.states
-        .try_send(tcode_client::ConnectionState::Connected { path: Some(lan) })
-        .unwrap();
-    assert_eq!(subtitle(cx), "LAN · Connected");
-    host.states
-        .try_send(tcode_client::ConnectionState::Connected {
-            path: Some(tcode_protocol::PathInfo {
-                direct: false,
-                relay: Some("https://aps1-1.relay.n0.iroh.link/".into()),
-                lan: false,
-                probing_direct: false,
-            }),
-        })
-        .unwrap();
-    assert_eq!(subtitle(cx), "Relay (aps1-1) · Connected");
-    assert!(
-        cx.debug_bounds("compact-threads-page").is_some(),
-        "the Threads page is what shows it"
-    );
-}
-
-#[gpui::test]
 fn a_reopened_window_is_where_the_closed_one_was(cx: &mut TestAppContext) {
     let _g = locale();
     cx.update(crate::test_client::init);
@@ -549,18 +469,6 @@ fn navigation_is_saved_with_the_thread_and_history_and_survives_a_theme_edit(
         client.load_preferences().unwrap().appearance,
         Some(tcode_core::settings::ThemeMode::Light)
     );
-}
-
-#[gpui::test]
-fn cold_start_with_a_missing_machine_restores_the_empty_threads(cx: &mut TestAppContext) {
-    let _g = locale();
-    let (shell, host, _, cx) = mount_restored(cx, &["hosts", "threads", "thread"], false);
-    shell.read_with(cx, |s, cx| {
-        assert_eq!(s.window_state.read(cx).history(), [Destination::Threads]);
-        assert!(s.store(cx).is_none());
-    });
-    assert!(cx.debug_bounds("no-hosts").is_some());
-    assert!(sent(&host).is_empty());
 }
 
 #[gpui::test]

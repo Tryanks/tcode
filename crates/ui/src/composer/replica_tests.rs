@@ -1,6 +1,5 @@
 use super::*;
-use crate::store::tests::LocalHostDriver;
-use crate::test_client::{ScratchDir, ScriptedHost, draft_status};
+use crate::test_client::{LiveHost, ScratchDir, ScriptedHost, draft_status};
 use crate::test_frames::{draw, draw_settled, resize_desktop, tap, touch};
 use gpui::{Modifiers, TestAppContext};
 use std::time::Duration;
@@ -553,10 +552,7 @@ fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
 }
 
 struct DraftHost {
-    root: ScratchDir,
-    host: tcode_runtime::pipe::SpawnedHost,
-    driver: LocalHostDriver,
-    store: gpui::Entity<WorkspaceStore>,
+    live: LiveHost,
     session_id: String,
     launches: smol::channel::Receiver<agent::SessionOptions>,
 }
@@ -572,52 +568,42 @@ fn draft_host(
 ) -> DraftHost {
     use agent::ProviderKind;
     cx.update(|cx| cx.set_reduce_motion(true));
-    cx.update(crate::test_client::init);
     cx.update(crate::markdown::init);
-    let root = ScratchDir::new(name);
-    let project = tcode_core::project::Project::from_root(root.0.clone());
-    let disk = tcode_services::store::SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project).unwrap();
-    let spec = |id: &str| agent::ModelSpec {
-        id: id.into(),
-        display_name: id.into(),
-        is_default: false,
-        options: Vec::new(),
-    };
-    let models = vec![spec("first-model"), spec("shared-model")];
-    disk.save_models(ProviderKind::ClaudeCode, &models).unwrap();
-    let mut settings = tcode_core::settings::Settings::default();
-    configure(&disk, &models, &mut settings);
-    tcode_services::settings::SettingsStore::new(root.0.clone())
-        .save(&settings)
-        .unwrap();
     let scripted = tcode_runtime::app::scripted_provider(ProviderKind::ClaudeCode);
     let launches = scripted.launches.clone();
-    let host = tcode_runtime::pipe::spawn_host(
-        disk,
-        tcode_runtime::pipe::HostServices {
-            provider_launcher: scripted.launcher.clone(),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let mut driver = LocalHostDriver::new(&host);
-    let link = driver.link.clone();
-    let CommandResponse::SessionId(Some(session_id)) = driver
+    let services = tcode_runtime::pipe::HostServices {
+        provider_launcher: scripted.launcher.clone(),
+        ..Default::default()
+    };
+    let mut project_id = String::new();
+    let mut live = LiveHost::with_services(cx, name, services, |disk, root| {
+        let project = tcode_core::project::Project::from_root(root.to_path_buf());
+        project_id = project.id.clone();
+        disk.upsert_project(&project).unwrap();
+        let spec = |id: &str| agent::test_support::ev::model_spec(id, false);
+        let models = vec![spec("first-model"), spec("shared-model")];
+        disk.save_models(ProviderKind::ClaudeCode, &models).unwrap();
+        let mut settings = tcode_core::settings::Settings::default();
+        configure(disk, &models, &mut settings);
+        tcode_services::settings::SettingsStore::new(root.to_path_buf())
+            .save(&settings)
+            .unwrap();
+    });
+    let link = live.driver.link.clone();
+    let cwd = live.root().to_path_buf();
+    let CommandResponse::SessionId(Some(session_id)) = live
+        .driver
         .await_with_events(
             cx,
-            link.command(tcode_protocol::Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd: root.0.clone(),
-            }),
+            link.command(tcode_protocol::Command::StartDraft { project_id, cwd }),
         )
         .unwrap()
     else {
         panic!("the host starts a draft");
     };
-    let store = driver.workspace(cx);
+    let store = live.store.clone();
     store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-    driver.wait_until(cx, "the draft's status", |cx| {
+    live.wait_until(cx, "the draft's status", |cx| {
         store.read_with(cx, |store, cx| {
             store
                 .composer_state_for(Some(&session_id), cx)
@@ -626,10 +612,7 @@ fn draft_host(
         })
     });
     DraftHost {
-        root,
-        host,
-        driver,
-        store,
+        live,
         session_id,
         launches,
     }
@@ -662,38 +645,86 @@ fn open_picker(cx: &mut gpui::VisualTestContext) {
     crate::test_frames::click(cx, "model-picker");
 }
 
+fn star_in_rail_and_open_favorites<'a>(
+    env: &mut DraftHost,
+    cx: &'a mut TestAppContext,
+    rail: PickerRail,
+    check_favorites: impl FnOnce(&mut gpui::VisualTestContext, &Entity<WorkspaceStore>),
+    picked: impl Fn(agent::ProviderKind, Option<&str>, Option<&str>, Option<&str>) -> bool,
+) -> (Entity<Composer>, &'a mut gpui::VisualTestContext) {
+    let store = env.live.store.clone();
+    let session_id = env.session_id.clone();
+    let (composer, cx) = cx.add_window_view(|window, cx| {
+        Composer::new(store.clone(), Some(session_id.clone()), window, cx)
+    });
+    resize_desktop(cx);
+    open_picker(cx);
+    show_rail(&composer, rail, cx);
+    let star = cx.debug_bounds("model-fav-1").expect("row star");
+    cx.simulate_click(star.center(), Modifiers::default());
+    env.live.wait_until(cx, "the star to reach the host", |cx| {
+        store.read_with(cx, |store, _| !store.settings().favorite_models.is_empty())
+    });
+    draw_settled(cx);
+    check_favorites(cx, &store);
+
+    show_rail(&composer, PickerRail::Favorites, cx);
+    assert!(cx.debug_bounds("model-fav-0").is_some());
+    assert!(cx.debug_bounds("model-fav-1").is_none());
+    open_picker(cx);
+    assert!(
+        cx.debug_bounds("model-fav-0").is_none(),
+        "the picker closed"
+    );
+    open_picker(cx);
+    show_rail(&composer, PickerRail::Favorites, cx);
+    cx.simulate_keystrokes("secondary-1");
+    env.live.wait_until(cx, "the favourite's pick", |cx| {
+        store.read_with(cx, |store, cx| {
+            store
+                .composer_state_for(Some(&session_id), cx)
+                .active_model
+                .is_some_and(|active| {
+                    picked(
+                        active.provider,
+                        active.profile_id.as_deref(),
+                        active.acp_agent_id.as_deref(),
+                        active.model.as_deref(),
+                    )
+                })
+        })
+    });
+    (composer, cx)
+}
+
 #[gpui::test]
 fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContext) {
     use agent::ProviderKind;
 
-    let DraftHost {
-        root: _root,
-        host,
-        mut driver,
-        store,
-        session_id,
-        launches,
-    } = two_accounts(cx, "account-selection");
-    let session = Some(session_id.clone());
-    let (composer, cx) =
-        cx.add_window_view(|window, cx| Composer::new(store.clone(), session, window, cx));
+    let mut env = two_accounts(cx, "account-selection");
+    let store = env.live.store.clone();
+    let session_id = env.session_id.clone();
+    let (composer, cx) = cx.add_window_view(|window, cx| {
+        Composer::new(store.clone(), Some(session_id.clone()), window, cx)
+    });
     resize_desktop(cx);
 
     open_picker(cx);
     show_rail(&composer, PickerRail::Profile("second-account".into()), cx);
     cx.simulate_keystrokes("secondary-2");
     draw_settled(cx);
-    driver.wait_until(cx, "the pick to reach the thread", |cx| {
-        store.read_with(cx, |store, cx| {
-            store
-                .composer_state_for(Some(&session_id), cx)
-                .active_model
-                .is_some_and(|active| {
-                    active.model.as_deref() == Some("shared-model")
-                        && active.profile_id.as_deref() == Some("second-account")
-                })
-        })
-    });
+    env.live
+        .wait_until(cx, "the pick to reach the thread", |cx| {
+            store.read_with(cx, |store, cx| {
+                store
+                    .composer_state_for(Some(&session_id), cx)
+                    .active_model
+                    .is_some_and(|active| {
+                        active.model.as_deref() == Some("shared-model")
+                            && active.profile_id.as_deref() == Some("second-account")
+                    })
+            })
+        });
     draw_settled(cx);
 
     open_picker(cx);
@@ -712,8 +743,9 @@ fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContex
     store.update(cx, |store, _| {
         store.send_turn_for(session_id.clone(), "hello".into(), Vec::new())
     });
-    driver.wait_until(cx, "the provider launch", |_| !launches.is_empty());
-    let launch = launches.try_recv().unwrap();
+    env.live
+        .wait_until(cx, "the provider launch", |_| !env.launches.is_empty());
+    let launch = env.launches.try_recv().unwrap();
     assert_eq!(launch.model.as_deref(), Some("shared-model"));
     assert!(
         launch
@@ -725,88 +757,42 @@ fn a_model_is_selected_under_the_account_it_was_picked_on(cx: &mut TestAppContex
             )),
         "the thread launches on the second account"
     );
-    driver.shutdown(cx, &host);
+    env.live.shutdown(cx);
 }
 
 #[gpui::test]
 fn a_favorite_under_the_second_account_stars_only_that_row(cx: &mut TestAppContext) {
-    let DraftHost {
-        root: _root,
-        host,
-        mut driver,
-        store,
-        session_id,
-        ..
-    } = two_accounts(cx, "account-favorites");
-    let session = Some(session_id.clone());
-    let (composer, cx) =
-        cx.add_window_view(|window, cx| Composer::new(store.clone(), session, window, cx));
-    resize_desktop(cx);
-
-    open_picker(cx);
-    show_rail(&composer, PickerRail::Profile("second-account".into()), cx);
-    let star = cx
-        .debug_bounds("model-fav-1")
-        .expect("the second row's star");
-    cx.simulate_click(star.center(), Modifiers::default());
-    driver.wait_until(cx, "the star to reach the host", |cx| {
-        store.read_with(cx, |store, _| !store.settings().favorite_models.is_empty())
-    });
-    draw_settled(cx);
-
-    let starred = |profile: &str, cx: &gpui::VisualTestContext| {
-        store.read_with(cx, |store, _| {
-            store
-                .picker_models_for_profile(profile)
-                .into_iter()
-                .filter(|model| model.favorite)
-                .map(|model| model.id)
-                .collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(starred("second-account", cx), ["shared-model"]);
-    assert!(starred("claude", cx).is_empty());
-
-    show_rail(&composer, PickerRail::Favorites, cx);
-    assert!(cx.debug_bounds("model-fav-0").is_some());
-    assert!(
-        cx.debug_bounds("model-fav-1").is_none(),
-        "Favorites lists the starred row, not its namesake on the other account"
-    );
-    open_picker(cx);
-    assert!(
-        cx.debug_bounds("model-fav-0").is_none(),
-        "the picker closed"
-    );
-    open_picker(cx);
-    show_rail(&composer, PickerRail::Favorites, cx);
-    cx.simulate_keystrokes("secondary-1");
-    driver.wait_until(cx, "the favourite's pick", |cx| {
-        store.read_with(cx, |store, cx| {
-            store
-                .composer_state_for(Some(&session_id), cx)
-                .active_model
-                .is_some_and(|active| {
-                    active.model.as_deref() == Some("shared-model")
-                        && active.profile_id.as_deref() == Some("second-account")
+    let mut env = two_accounts(cx, "account-favorites");
+    let (_, cx) = star_in_rail_and_open_favorites(
+        &mut env,
+        cx,
+        PickerRail::Profile("second-account".into()),
+        |cx, store| {
+            let starred = |profile: &str| {
+                store.read_with(cx, |store, _| {
+                    store
+                        .picker_models_for_profile(profile)
+                        .into_iter()
+                        .filter(|model| model.favorite)
+                        .map(|model| model.id)
+                        .collect::<Vec<_>>()
                 })
-        })
-    });
-    driver.shutdown(cx, &host);
+            };
+            assert_eq!(starred("second-account"), ["shared-model"]);
+            assert!(starred("claude").is_empty());
+        },
+        |_, profile_id, _, model| {
+            model == Some("shared-model") && profile_id == Some("second-account")
+        },
+    );
+    env.live.shutdown(cx);
 }
 
 #[gpui::test]
 fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext) {
     use agent::ProviderKind;
 
-    let DraftHost {
-        root: _root,
-        host,
-        mut driver,
-        store,
-        session_id,
-        ..
-    } = draft_host(cx, "acp-favorites", |disk, models, settings| {
+    let mut env = draft_host(cx, "acp-favorites", |disk, models, settings| {
         let catalog = agent::AcpCatalog {
             models: models.to_vec(),
             options: Vec::new(),
@@ -830,72 +816,44 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
             settings.acp_agents.insert(id.into(), acp_agent(id, name));
         }
     });
-
-    let session = Some(session_id.clone());
-    let (composer, cx) =
-        cx.add_window_view(|window, cx| Composer::new(store.clone(), session, window, cx));
-    resize_desktop(cx);
-
-    open_picker(cx);
-    show_rail(&composer, PickerRail::Acp("custom:alpha".into()), cx);
-    let star = cx
-        .debug_bounds("model-fav-1")
-        .expect("the second ACP model's star");
-    cx.simulate_click(star.center(), Modifiers::default());
-    driver.wait_until(cx, "the ACP star to reach the host", |cx| {
-        store.read_with(cx, |store, _| !store.settings().favorite_models.is_empty())
-    });
-    draw_settled(cx);
-
-    let acp_order = |agent: &str, cx: &gpui::VisualTestContext| {
-        store.read_with(cx, |store, _| {
-            store
-                .picker_models_for_acp(agent)
-                .into_iter()
-                .map(|model| (model.id, model.favorite))
-                .collect::<Vec<_>>()
-        })
-    };
-    assert_eq!(
-        acp_order("custom:alpha", cx),
-        [("shared-model".into(), true), ("first-model".into(), false),]
-    );
-    assert_eq!(
-        acp_order("custom:beta", cx),
-        [
-            ("first-model".into(), false),
-            ("shared-model".into(), false),
-        ]
-    );
-    assert!(store.read_with(cx, |store, _| {
-        store
-            .picker_models_for_profile("claude")
-            .into_iter()
-            .all(|model| !model.favorite)
-    }));
-
-    show_rail(&composer, PickerRail::Favorites, cx);
-    assert!(cx.debug_bounds("model-fav-0").is_some());
-    assert!(
-        cx.debug_bounds("model-fav-1").is_none(),
-        "Favorites lists only the starred ACP model"
-    );
-    open_picker(cx);
-    open_picker(cx);
-    show_rail(&composer, PickerRail::Favorites, cx);
-    cx.simulate_keystrokes("secondary-1");
-    driver.wait_until(cx, "the ACP favourite's pick", |cx| {
-        store.read_with(cx, |store, cx| {
-            store
-                .composer_state_for(Some(&session_id), cx)
-                .active_model
-                .is_some_and(|active| {
-                    active.provider == ProviderKind::Acp
-                        && active.acp_agent_id.as_deref() == Some("custom:alpha")
-                        && active.model.as_deref() == Some("shared-model")
+    let (composer, cx) = star_in_rail_and_open_favorites(
+        &mut env,
+        cx,
+        PickerRail::Acp("custom:alpha".into()),
+        |cx, store| {
+            let acp_order = |agent: &str| {
+                store.read_with(cx, |store, _| {
+                    store
+                        .picker_models_for_acp(agent)
+                        .into_iter()
+                        .map(|model| (model.id, model.favorite))
+                        .collect::<Vec<_>>()
                 })
-        })
-    });
+            };
+            assert_eq!(
+                acp_order("custom:alpha"),
+                [("shared-model".into(), true), ("first-model".into(), false)]
+            );
+            assert_eq!(
+                acp_order("custom:beta"),
+                [
+                    ("first-model".into(), false),
+                    ("shared-model".into(), false)
+                ]
+            );
+            assert!(store.read_with(cx, |store, _| {
+                store
+                    .picker_models_for_profile("claude")
+                    .into_iter()
+                    .all(|model| !model.favorite)
+            }));
+        },
+        |provider, _, acp_agent_id, model| {
+            provider == ProviderKind::Acp
+                && acp_agent_id == Some("custom:alpha")
+                && model == Some("shared-model")
+        },
+    );
 
     composer.update(cx, |composer, cx| {
         composer.picker_rail = None;
@@ -907,30 +865,7 @@ fn an_acp_model_can_be_starred_and_picked_from_favorites(cx: &mut TestAppContext
         cx.debug_bounds("model-row-current").is_some(),
         "Favorites opens on the running ACP model"
     );
-
-    driver.shutdown(cx, &host);
-}
-
-#[gpui::test]
-fn switching_language_relocalizes_the_model_search_placeholder(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-    let (host, status) = attach(cx);
-    let session_id = Some(status.session_id.clone());
-    host.seed_status(status);
-    cx.run_until_parked();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), session_id.clone(), window, cx)
-    });
-    resize_desktop(cx);
-    let picker = cx.debug_bounds("model-picker").expect("model picker");
-    cx.simulate_click(picker.center(), Modifiers::default());
-    crate::settings::assert_follows_language_switch(cx, "composer.search_models", |cx| {
-        composer.read_with(cx, |composer, cx| {
-            let search = composer.model_search.read(cx);
-            search.presentation().placeholder().to_string()
-        })
-    });
+    env.live.shutdown(cx);
 }
 
 #[gpui::test]
@@ -1079,10 +1014,8 @@ fn the_phone_queue_buttons_release_height_sends_steer_queue_or_nothing(cx: &mut 
 fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
-    status.activity.turn_running = true;
-    status.stopping = true;
-    status.stopping_since = Some(1);
-    host.seed_status(status);
+    status.preparing_turn = true;
+    host.seed_status(status.clone());
     cx.run_until_parked();
     let (_root, cx) = cx.add_window_view(|window, cx| {
         let composer =
@@ -1091,6 +1024,22 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     });
     cx.simulate_resize(gpui::size(px(1024.), px(768.)));
     cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+    let _ = host.drain_outgoing();
+    let stop = cx.debug_bounds("stop-turn").expect("Stop is offered");
+    cx.simulate_click(stop.center(), Modifiers::default());
+    cx.run_until_parked();
+    assert!(
+        host.commands()
+            .into_iter()
+            .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::Interrupt { .. }))
+    );
+
+    status.preparing_turn = false;
+    status.activity.turn_running = true;
+    status.stopping = true;
+    status.stopping_since = Some(1);
+    host.seed_status(status);
     draw(cx);
     assert!(
         cx.debug_bounds("force-terminate").is_none(),
@@ -1112,32 +1061,6 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
             .into_iter()
             .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::ForceTerminate { .. })),
         "the process is killed only once the user confirms"
-    );
-}
-
-#[gpui::test]
-fn a_turn_still_being_prepared_offers_stop(cx: &mut TestAppContext) {
-    let (host, mut status) = attach(cx);
-    let session_id = Some(status.session_id.clone());
-    status.preparing_turn = true;
-    host.seed_status(status);
-    cx.run_until_parked();
-    let (_root, cx) = cx.add_window_view(|window, cx| {
-        let composer =
-            cx.new(|cx| Composer::new(host.store.clone(), session_id.clone(), window, cx));
-        gpui_base::Root::new(composer, window, cx)
-    });
-    cx.simulate_resize(gpui::size(px(1024.), px(768.)));
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    draw(cx);
-    let _ = host.drain_outgoing();
-    let stop = cx.debug_bounds("stop-turn").expect("Stop is offered");
-    cx.simulate_click(stop.center(), Modifiers::default());
-    cx.run_until_parked();
-    assert!(
-        host.commands()
-            .into_iter()
-            .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::Interrupt { .. }))
     );
 }
 
@@ -1424,17 +1347,17 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
 ) {
     let mut env = two_accounts(cx, "draft-sync");
     let draft_id = env.session_id.clone();
-    let project_id = env
-        .store
+    let store = env.live.store.clone();
+    let project_id = store
         .read_with(cx, |store, cx| {
             store
                 .session_status_for(Some(&draft_id), cx)
                 .and_then(|status| status.project_id.clone())
         })
         .expect("draft project id");
-    let store = env.store.clone();
     let (composer, cx) = cx.add_window_view({
         let draft_id = draft_id.clone();
+        let store = store.clone();
         move |window, cx| Composer::new(store, Some(draft_id), window, cx)
     });
     cx.update(|_, cx| cx.set_reduce_motion(true));
@@ -1442,8 +1365,9 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     draw_settled(cx);
 
     let set_remote_draft = |env: &mut DraftHost, cx: &mut gpui::VisualTestContext, text: &str| {
-        let link = env.driver.link.clone();
-        env.driver
+        let link = env.live.driver.link.clone();
+        env.live
+            .driver
             .await_with_events(
                 cx,
                 link.command(tcode_protocol::Command::SetDraftText {
@@ -1452,8 +1376,8 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
                 }),
             )
             .unwrap();
-        env.driver.wait_until(cx, "host draft text", |cx| {
-            env.store.read_with(cx, |store, cx| {
+        env.live.wait_until(cx, "host draft text", |cx| {
+            store.read_with(cx, |store, cx| {
                 store.draft_text_for(Some(&draft_id), cx) == Some(text)
             })
         });
@@ -1471,28 +1395,26 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     set_remote_draft(&mut env, cx, "From remote, edited");
     assert_eq!(field_text(cx), "From remote, edited");
 
-    let link = env.driver.link.clone();
+    let link = env.live.driver.link.clone();
+    let cwd = env.live.root().to_path_buf();
     let CommandResponse::SessionId(Some(other_id)) = env
+        .live
         .driver
         .await_with_events(
             cx,
-            link.command(tcode_protocol::Command::StartDraft {
-                project_id,
-                cwd: env.root.0.clone(),
-            }),
+            link.command(tcode_protocol::Command::StartDraft { project_id, cwd }),
         )
         .unwrap()
     else {
         panic!("expected second draft");
     };
     assert_ne!(other_id, draft_id);
-    env.store
-        .update(cx, |store, cx| store.show_alone(other_id.clone(), cx));
+    store.update(cx, |store, cx| store.show_alone(other_id.clone(), cx));
     composer.update(cx, |composer, cx| {
         composer.set_session(Some(other_id.clone()), cx)
     });
-    env.driver.wait_until(cx, "second draft status", |cx| {
-        env.store.read_with(cx, |store, cx| {
+    env.live.wait_until(cx, "second draft status", |cx| {
+        store.read_with(cx, |store, cx| {
             store.session_status_for(Some(&other_id), cx).is_some()
         })
     });
@@ -1500,13 +1422,12 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
 
     set_remote_draft(&mut env, cx, "Edited while away");
 
-    env.store
-        .update(cx, |store, cx| store.show_alone(draft_id.clone(), cx));
+    store.update(cx, |store, cx| store.show_alone(draft_id.clone(), cx));
     composer.update(cx, |composer, cx| {
         composer.set_session(Some(draft_id.clone()), cx)
     });
-    env.driver.wait_until(cx, "first draft status", |cx| {
-        env.store.read_with(cx, |store, cx| {
+    env.live.wait_until(cx, "first draft status", |cx| {
+        store.read_with(cx, |store, cx| {
             store.session_status_for(Some(&draft_id), cx).is_some()
         })
     });
@@ -1518,8 +1439,9 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
 
     set_remote_draft(&mut env, cx, "Ready to send");
     assert_eq!(field_text(cx), "Ready to send");
-    let link = env.driver.link.clone();
-    env.driver
+    let link = env.live.driver.link.clone();
+    env.live
+        .driver
         .await_with_events(
             cx,
             link.command(tcode_protocol::Command::SendTurn {
@@ -1529,8 +1451,8 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
             }),
         )
         .unwrap();
-    env.driver.wait_until(cx, "draft committed", |cx| {
-        env.store.read_with(cx, |store, cx| {
+    env.live.wait_until(cx, "draft committed", |cx| {
+        store.read_with(cx, |store, cx| {
             store
                 .session_status_for(Some(&draft_id), cx)
                 .is_some_and(|status| !status.draft)
@@ -1539,7 +1461,7 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
     draw_settled(cx);
     assert_eq!(field_text(cx), "");
 
-    env.driver.shutdown(cx, &env.host);
+    env.live.shutdown(cx);
 }
 
 #[gpui::test]

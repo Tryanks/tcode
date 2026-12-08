@@ -1,5 +1,158 @@
 use super::*;
 
+fn new_thread_from_projects(
+    cx: &mut TestAppContext,
+    mobile: bool,
+    compact: bool,
+    project_count: usize,
+) {
+    let (shell, host, cx) = mount(cx);
+    cx.update(|_, cx| {
+        if mobile {
+            crate::window_seam::force_mobile_layout(cx);
+        }
+        cx.set_reduce_motion(true);
+    });
+    cx.simulate_resize(size(px(if compact { 393. } else { 1024. }), px(852.)));
+    settle(cx);
+    let projects: Vec<_> = (0..project_count)
+        .map(|i| {
+            project(
+                &format!("project-{i}"),
+                &format!("Project {i}"),
+                PANES_CWD,
+                i as u64,
+            )
+        })
+        .collect();
+    let chosen = projects.last().unwrap().id.clone();
+    send_events(
+        &host,
+        vec![
+            ev_settings(Default::default()),
+            ev_index(Vec::new(), projects),
+        ],
+    );
+    await_restore_update(&shell, cx, |store, _| store.index_hydrated());
+    draw(cx);
+    let ack_start_draft = |project: Option<&str>, draft: &str| {
+        ack_draft_matching(&host, draft, |payload| match payload {
+            ClientPayload::Command(Command::StartDraft { project_id, .. }) => {
+                if let Some(expected) = project {
+                    assert_eq!(project_id, expected);
+                }
+                true
+            }
+            _ => false,
+        });
+    };
+    ack_start_draft(None, "fallback");
+    await_restore_update(&shell, cx, |store, _| store.is_thread_open("fallback"));
+    settle(cx);
+
+    for reopen in [false, true] {
+        if reopen && compact {
+            cx.update(|window, cx| shell.update(cx, |shell, cx| assert!(shell.back(window, cx))));
+            settle(cx);
+        }
+        if compact {
+            tap(
+                cx.debug_bounds("compact-new-thread")
+                    .expect("Threads new-thread button")
+                    .center(),
+                cx,
+            );
+        } else {
+            open_command_palette(&shell, cx);
+        }
+        settle(cx);
+        if project_count > 1 {
+            cx.update(|window, cx| {
+                let palette = &shell.read(cx).palette;
+                assert_eq!(
+                    !palette.read(cx).focus_handle(cx).is_focused(window),
+                    !(compact && mobile),
+                    "the chooser raises the keyboard only off a phone"
+                );
+                assert!(
+                    palette
+                        .read(cx)
+                        .focus_handle(cx)
+                        .contains_focused(window, cx),
+                    "the palette owns focus so Escape closes it"
+                );
+            });
+            tap(
+                cx.debug_bounds("palette-new-thread-project-1")
+                    .expect("project choice")
+                    .center(),
+                cx,
+            );
+        } else {
+            draw(cx);
+        }
+        shell.read_with(cx, |shell, cx| {
+            assert!(
+                !shell.window_state.read(cx).palette_open,
+                "choosing a project closes the chooser"
+            );
+        });
+
+        ack_start_draft(Some(&chosen), "draft");
+        await_restore_update(&shell, cx, |store, _| store.is_thread_open("draft"));
+        serve_thread(&host, "draft");
+        serve_status(&host, "draft", true);
+        await_loaded(&shell, "draft", cx);
+        settle(cx);
+        shell.read_with(cx, |shell, cx| {
+            assert_eq!(
+                shell.page_thread(cx).map(|t| t.session_id).as_deref(),
+                Some("draft")
+            );
+            let state = shell.window_state.read(cx);
+            if compact {
+                assert_eq!(
+                    state.history().last(),
+                    Some(&Destination::Thread),
+                    "the host's answer navigates to the draft, reused or new"
+                );
+            } else {
+                assert_eq!(state.route(), Route::Chat);
+            }
+        });
+
+        let typed_into: &[&str] = if mobile { &[] } else { &["draft"] };
+        assert_eq!(
+            typed_reaches(&host, cx),
+            typed_into,
+            "the draft raises the keyboard only off a phone"
+        );
+        if mobile {
+            let card = cx.debug_bounds("composer-card").expect("draft composer");
+            tap(gpui::point(card.center().x, card.top() + px(24.)), cx);
+            assert_eq!(
+                typed_reaches(&host, cx),
+                ["draft"],
+                "an explicit tap focuses"
+            );
+            let rotation = if compact {
+                [1024., 393.]
+            } else {
+                [393., 1024.]
+            };
+            for width in rotation {
+                cx.simulate_resize(size(px(width), px(852.)));
+                settle(cx);
+                assert_eq!(
+                    typed_reaches(&host, cx),
+                    ["draft"],
+                    "rotation keeps editing focus"
+                );
+            }
+        }
+    }
+}
+
 #[gpui::test]
 fn project_choice_reuses_drafts_and_focuses_only_on_desktop(cx: &mut TestAppContext) {
     let _g = locale();
