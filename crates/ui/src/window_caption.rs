@@ -113,19 +113,17 @@ pub(crate) fn below_caption(close: impl IntoElement, cx: &App) -> gpui::Div {
 
 pub(crate) fn caption_controls(window: &Window, cx: &App) -> impl IntoElement {
     let maximized = window.is_maximized();
-    div()
-        .id("window-caption")
-        .flex()
-        .flex_none()
-        .h_full()
-        .items_center()
-        .child(caption_button(CaptionButton::Minimize, maximized, cx))
-        .child(caption_button(
-            CaptionButton::MaximizeRestore,
-            maximized,
-            cx,
-        ))
-        .child(caption_button(CaptionButton::Close, maximized, cx))
+    kids!(
+        div()
+            .id("window-caption")
+            .flex()
+            .flex_none()
+            .h_full()
+            .items_center(),
+        caption_button(CaptionButton::Minimize, maximized, cx),
+        caption_button(CaptionButton::MaximizeRestore, maximized, cx,),
+        caption_button(CaptionButton::Close, maximized, cx)
+    )
 }
 
 fn caption_button(button: CaptionButton, maximized: bool, cx: &App) -> impl IntoElement {

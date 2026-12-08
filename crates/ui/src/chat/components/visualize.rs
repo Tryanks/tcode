@@ -118,13 +118,12 @@ pub(crate) fn visualization(
             .into_any_element()
     };
     match shown {
-        Shown::Building => h_flex()
-            .full_min()
-            .gap_2()
-            .items_center()
-            .child(Spinner::new().small())
-            .child(note(tr_s!("chat.visualize_building")))
-            .into_any_element(),
+        Shown::Building => kids!(
+            h_flex().full_min().gap_2().items_center(),
+            Spinner::new().small(),
+            note(tr_s!("chat.visualize_building"))
+        )
+        .into_any_element(),
         Shown::Unreadable(why) => note(why),
         Shown::Page { state, html } => {
             let mut view = HtmlView::new(&state);

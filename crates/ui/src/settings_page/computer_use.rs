@@ -38,36 +38,33 @@ impl SettingsPage {
                 SettingsPatch::ComputerUseShowAgentCursor,
             ),
         ];
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(
-                v_flex()
-                    .child(crate::material::group_caption(
-                        tr!("computer_use.section"),
-                        cx,
-                    ))
-                    .child(crate::material::group(cx).children(rows))
-                    .children(
-                        self.store
-                            .read(cx)
-                            .harness_descriptions()
-                            .iter()
-                            .filter(|description| description.native_computer_use)
-                            .map(|description| description.provider)
-                            .collect::<Vec<_>>()
-                            .into_iter()
-                            .map(|kind| {
-                                div()
-                                    .pt(cx.theme().tokens.spacing.sm)
-                                    .pl(px(crate::material::CARD_INSET))
-                                    .text_secondary(compact, cx)
-                                    .child(tr!(
-                                        "providers.native_computer_use",
-                                        name = kind.display_name()
-                                    ))
-                            }),
-                    ),
-            )
-            .child(self.permissions_group(cx))
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            kids!(
+                v_flex(),
+                crate::material::group_caption(tr!("computer_use.section"), cx,),
+                crate::material::group(cx).children(rows),
+                ..self
+                    .store
+                    .read(cx)
+                    .harness_descriptions()
+                    .iter()
+                    .filter(|description| description.native_computer_use)
+                    .map(|description| description.provider)
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .map(|kind| {
+                        div()
+                            .pt(cx.theme().tokens.spacing.sm)
+                            .pl(px(crate::material::CARD_INSET))
+                            .text_secondary(compact, cx)
+                            .child(tr!(
+                                "providers.native_computer_use",
+                                name = kind.display_name()
+                            ))
+                    })
+            ),
+            self.permissions_group(cx)
+        )
     }
 }

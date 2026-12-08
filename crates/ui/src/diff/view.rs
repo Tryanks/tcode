@@ -867,7 +867,7 @@ impl DiffPanel {
                     .into_iter()
                     .filter(|(_, opacity)| *opacity > 0.)
                     .map(|(icon_only, opacity)| {
-                        let mut tabs = div()
+                        let mut tabs = kids!(div()
                             .id(if icon_only {
                                 "tabs-icons"
                             } else {
@@ -875,11 +875,7 @@ impl DiffPanel {
                             })
                             .relative()
                             .size_full()
-                            .opacity(opacity)
-                            .child(build_tabs(icon_only))
-                            .when(icon_only != shown, |tabs| {
-                                tabs.child(crate::motion::shield())
-                            })
+                            .opacity(opacity), build_tabs(icon_only), if icon_only != shown => crate::motion::shield())
                             .into_any_element();
                         tabs.layout_as_root(
                             size(
@@ -909,51 +905,49 @@ impl DiffPanel {
         } else {
             material::Bar::Toolbar
         };
-        material::bar_divider_below(material::bar("right-panel-header", kind, false, cx), cx)
-            .when(hosts_caption, |strip| strip.pr_0())
-            .child(tabs)
-            .children(subject)
-            .child(window_caption::drag_region(crate::window_drag_area(
+        kids!(
+            material::bar_divider_below(material::bar("right-panel-header", kind, false, cx), cx)
+                .when(hosts_caption, |strip| strip.pr_0()),
+            tabs,
+            ..subject,
+            window_caption::drag_region(crate::window_drag_area(
                 "right-panel-tabs-drag",
                 div().flex_none().w(cx.theme().tokens.spacing.sm).h_full(),
                 window,
                 cx,
-            )))
-            .child(
-                material::toolbar_icon_button(
-                    "diff-expand",
-                    if expanded {
-                        IconName::Minimize
-                    } else {
-                        IconName::Maximize
-                    },
-                    if expanded {
-                        t!("restore_width")
-                    } else {
-                        t!("expand_width")
-                    },
-                    false,
-                )
-                .dbg("diff-expand")
+            )),
+            material::toolbar_icon_button(
+                "diff-expand",
+                if expanded {
+                    IconName::Minimize
+                } else {
+                    IconName::Maximize
+                },
+                if expanded {
+                    t!("restore_width")
+                } else {
+                    t!("expand_width")
+                },
+                false,
+            )
+            .dbg("diff-expand")
+            .flex_none()
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.toggle_diff_expanded_for(session_expand.as_deref(), cx);
+                });
+            }),
+            material::toolbar_icon_button("diff-close", IconName::Close, t!("close"), false)
+                .dbg("diff-close")
                 .flex_none()
                 .on_click(move |_, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.toggle_diff_expanded_for(session_expand.as_deref(), cx);
+                    store_close.update(cx, |store, cx| {
+                        store.close_right_panel_for(session_close.as_deref(), cx);
                     });
                 }),
-            )
-            .child(
-                material::toolbar_icon_button("diff-close", IconName::Close, t!("close"), false)
-                    .dbg("diff-close")
-                    .flex_none()
-                    .on_click(move |_, _, cx| {
-                        store_close.update(cx, |store, cx| {
-                            store.close_right_panel_for(session_close.as_deref(), cx);
-                        });
-                    }),
-            )
-            .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
-            .into_any_element()
+            ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
+        )
+        .into_any_element()
     }
 
     fn compact(&self, cx: &App) -> bool {
@@ -1066,15 +1060,15 @@ impl DiffPanel {
 
         let trigger = Button::new("diff-turn-select")
             .ghost_outline_compact()
-            .child(
+            .child(kids!(
                 h_flex()
                     .gap_sm(cx)
                     .items_center()
                     .text_body(compact, cx)
-                    .font_medium()
-                    .child(fade_text(label))
-                    .child(Icon::new(IconName::ChevronDown).text_color(muted)),
-            );
+                    .font_medium(),
+                fade_text(label),
+                Icon::new(IconName::ChevronDown).text_color(muted)
+            ));
 
         let selector =
             Popover::new("diff-turn-popover")
@@ -1089,17 +1083,13 @@ impl DiffPanel {
                          cx: &mut gpui::Context<gpui_base::PopoverState>| {
                             let panel = panel_for.clone();
                             let session = session_for.clone();
-                            menu_row(
+                            kids!(menu_row(
                                 id.into(),
                                 label.clone(),
                                 selected_scope == Some(scope),
                                 compact,
                                 cx,
-                            )
-                            .child(div().flex_1().child(fade_text(label)))
-                            .when(selected_scope == Some(scope), |row| {
-                                row.child(Icon::new(IconName::Check))
-                            })
+                            ), div().flex_1().child(fade_text(label)), if selected_scope == Some(scope) => Icon::new(IconName::Check))
                             .on_click({
                                 let popover = cx.entity();
                                 move |_, window, cx| {
@@ -1146,7 +1136,7 @@ impl DiffPanel {
                         .w_full()
                         .min_h_0()
                     });
-                    v_flex()
+                    kids!(v_flex()
                         .id("diff-turn-list")
                         .role(Role::Menu)
                         .aria_label(t!("scope_menu"))
@@ -1159,29 +1149,23 @@ impl DiffPanel {
                         } else {
                             cx.theme().tokens.spacing.xs
                         })
-                        .gap_0p5()
-                        .child(scope_row(
+                        .gap_0p5(), scope_row(
                             "diff-scope-working",
                             t!("working_tree").into(),
                             DiffScope::WorkingTree,
                             cx,
-                        ))
-                        .child(scope_row(
+                        ), scope_row(
                             "diff-scope-branch",
                             t!("branch_changes").into(),
                             DiffScope::Branch,
                             cx,
-                        ))
-                        .child(
-                            div()
+                        ), div()
                                 .flex_none()
                                 .px_2()
                                 .pt_2()
                                 .pb_1()
                                 .text_caption(cx)
-                                .child(fade_text(t!("turns"))),
-                        )
-                        .children(turn_rows)
+                                .child(fade_text(t!("turns"))), ..turn_rows)
                 });
 
         let branch_scope = selected_scope == Some(DiffScope::Branch);
@@ -1552,26 +1536,26 @@ impl DiffPanel {
                     } == Some(comment.line_end)
             })
             .map(|comment| {
-                material::card(cx)
-                    .flex_row()
-                    .items_center()
-                    .min_w_full()
-                    .relative()
-                    .font_family(cx.theme().font_family.clone())
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.))
-                            .top(px(6.))
-                            .bottom(px(6.))
-                            .w(px(2.))
-                            .rounded_full()
-                            .bg(cx.theme().primary),
-                    )
-                    .child(Icon::empty().path("icons/pencil.svg"))
-                    .child(comment.text.clone())
-                    .into_any_element()
+                kids!(
+                    material::card(cx)
+                        .flex_row()
+                        .items_center()
+                        .min_w_full()
+                        .relative()
+                        .font_family(cx.theme().font_family.clone())
+                        .text_token(&cx.theme().tokens.typography.xs),
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(6.))
+                        .bottom(px(6.))
+                        .w(px(2.))
+                        .rounded_full()
+                        .bg(cx.theme().primary),
+                    Icon::empty().path("icons/pencil.svg"),
+                    comment.text.clone()
+                )
+                .into_any_element()
             })
             .collect::<Vec<_>>();
         let selection = self
@@ -1588,21 +1572,21 @@ impl DiffPanel {
         if selection.is_some() {
             if let Some(input) = &self.comment_input {
                 rows.push(
-                    material::card(cx)
-                        .min_w_full()
-                        .font_family(cx.theme().font_family.clone())
-                        .child(Input::new(input).appearance(false))
-                        .child(
-                            h_flex().justify_end().child(
-                                Button::new("diff-submit-comment")
-                                    .primary_sm()
-                                    .label(t!("submit_comment"))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.submit_comment(cx);
-                                    })),
-                            ),
+                    kids!(
+                        material::card(cx)
+                            .min_w_full()
+                            .font_family(cx.theme().font_family.clone()),
+                        Input::new(input).appearance(false),
+                        h_flex().justify_end().child(
+                            Button::new("diff-submit-comment")
+                                .primary_sm()
+                                .label(t!("submit_comment"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.submit_comment(cx);
+                                })),
                         )
-                        .into_any_element(),
+                    )
+                    .into_any_element(),
                 );
             } else {
                 rows.push(super::list::selection_row(
@@ -1676,15 +1660,13 @@ fn turn_row(
     let popover = popover.clone();
     let number = panel.read(cx).turn_number(&session, turn, cx);
     let label: gpui::SharedString = t!("turn", count = number).into();
-    menu_row(
+    kids!(menu_row(
         ("diff-turn-item", turn).into(),
         label.clone(),
         selected,
         compact,
         cx,
-    )
-    .child(fade_flex(label))
-    .when(selected, |this| this.child(Icon::new(IconName::Check)))
+    ), fade_flex(label), if selected => Icon::new(IconName::Check))
     .on_click(move |_, window, cx| {
         panel.update(cx, |this, cx| {
             this.scopes.insert(session.clone(), DiffScope::Turn(turn));
@@ -1707,15 +1689,13 @@ fn base_row(
     cx: &App,
 ) -> impl IntoElement {
     let chosen = branch.to_string();
-    menu_row(
+    kids!(menu_row(
         ("diff-base-item", index).into(),
         ts!("base_branch", branch = branch).into(),
         selected,
         compact,
         cx,
-    )
-    .child(fade_flex(branch.to_string()))
-    .when(selected, |row| row.child(Icon::new(IconName::Check)))
+    ), fade_flex(branch.to_string()), if selected => Icon::new(IconName::Check))
     .on_click(move |_, window, cx| on_pick(chosen.clone(), window, cx))
 }
 
@@ -1824,9 +1804,9 @@ impl Render for DiffPanel {
         if fade.shows(0) {
             layers.push((
                 0,
-                body()
-                    .dbg("diff-tab-body")
-                    .child({
+                kids!(
+                    body().dbg("diff-tab-body"),
+                    {
                         let toolbar =
                             self.motion
                                 .swap("toolbar", usize::from(compact), 2, window, cx);
@@ -1836,9 +1816,10 @@ impl Render for DiffPanel {
                             .map(|(layer, compact)| (layer, self.render_toolbar(compact, cx)))
                             .collect::<Vec<_>>();
                         toolbar.render(layers)
-                    })
-                    .child(self.render_body(window, cx))
-                    .into_any_element(),
+                    },
+                    self.render_body(window, cx)
+                )
+                .into_any_element(),
             ));
         }
         for (index, view) in [

@@ -1,5 +1,14 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct RowCtx<'a> {
+    pub(super) columns: &'a [Account],
+    pub(super) row: &'a Row,
+    pub(super) project: bool,
+    pub(super) scope: PluginScope,
+    pub(super) kind: ProviderKind,
+}
+
 impl PluginsSettingsPanel {
     pub(super) fn failures(
         &self,
@@ -34,15 +43,12 @@ impl PluginsSettingsPanel {
                 material::notice(tone, cx)
                     .debug_selector(move || id.clone())
                     .child(
-                        h_flex()
+                        kids!(h_flex()
                             .w_full()
                             .items_start()
-                            .gap_3()
-                            .child(
-                                v_flex()
+                            .gap_3(), kids!(v_flex()
                                     .grow_min()
-                                    .gap_1()
-                                    .child(crate::typography::body(
+                                    .gap_1(), crate::typography::body(
                                         if failed {
                                             tr_s!(
                                                 "providers.plugins.list_failed",
@@ -61,14 +67,9 @@ impl PluginsSettingsPanel {
                                         },
                                         false,
                                         cx,
-                                    ))
-                                    .children(errors.into_iter().map(|error| {
+                                    ), ..errors.into_iter().map(|error| {
                                         crate::typography::meta_mono(verbatim(error, cx), false, cx)
-                                    })),
-                            )
-                            .when(failed || stopped, |row| {
-                                row.child(
-                                    Button::new(ss!("plugins-retry-{}", account.id))
+                                    })), if failed || stopped => Button::new(ss!("plugins-retry-{}", account.id))
                                         .outline()
                                         .small()
                                         .label(tr!("providers.plugins.retry"))
@@ -76,9 +77,7 @@ impl PluginsSettingsPanel {
                                             cx.listener(move |this, _, _, cx| {
                                                 this.relist(kind, cx)
                                             }),
-                                        ),
-                                )
-                            }),
+                                        )),
                     )
                     .into_any_element(),
             );
@@ -140,23 +139,19 @@ impl PluginsSettingsPanel {
         let installs = plugins_of(self.store.read(cx), kind).supports(PluginActionKind::Install);
         material::grouped(
             vec![
-                material::group_row_stacked(cx)
-                    .items_center()
-                    .gap_2()
-                    .child(div().text_secondary(self.touch, cx).muted_fg(cx).child(tr!(
-                        "providers.plugins.no_installed",
-                        name = kind.display_name()
-                    )))
-                    .when(installs, |col| {
-                        col.child(self.install_button(
-                            "plugins-empty-browse",
-                            kind,
-                            accounts,
-                            false,
-                            cx,
-                        ))
-                    })
-                    .into_any_element(),
+                kids!(material::group_row_stacked(cx)
+                .items_center()
+                .gap_2(), div().text_secondary(self.touch, cx).muted_fg(cx).child(tr!(
+                    "providers.plugins.no_installed",
+                    name = kind.display_name()
+                )), if installs => self.install_button(
+                        "plugins-empty-browse",
+                        kind,
+                        accounts,
+                        false,
+                        cx,
+                    ))
+                .into_any_element(),
             ],
             cx,
         )
@@ -175,56 +170,58 @@ impl PluginsSettingsPanel {
         cx: &App,
     ) -> AnyElement {
         let headings = (!compact).then(|| {
-            h_flex()
-                .flex_none()
-                .children(columns.iter().map(|account| {
-                    h_flex()
-                        .w(px(CELL_WIDTH))
-                        .justify_center()
-                        .gap_1()
-                        .overflow_hidden()
-                        .child(material::status_dot(account.color))
-                        .child(
-                            div()
-                                .clip_min()
-                                .text_caption(cx)
-                                .child(fade_text(account.name.clone())),
-                        )
-                }))
-                .child(div().w(px(MENU_WIDTH)))
+            kids!(
+                h_flex().flex_none(),
+                ..columns.iter().map(|account| {
+                    kids!(
+                        h_flex()
+                            .w(px(CELL_WIDTH))
+                            .justify_center()
+                            .gap_1()
+                            .overflow_hidden(),
+                        material::status_dot(account.color),
+                        div()
+                            .clip_min()
+                            .text_caption(cx)
+                            .child(fade_text(account.name.clone()))
+                    )
+                }),
+                div().w(px(MENU_WIDTH))
+            )
         });
-        v_flex()
-            .w_full()
-            .child(
+        kids!(
+            v_flex().w_full(),
+            kids!(
                 h_flex()
                     .w_full()
                     .items_center()
                     .pl(px(material::CARD_INSET))
                     .pr(px(material::CARD_INSET))
                     .pb(cx.theme().tokens.spacing.sm)
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .grow_min()
-                            .flex_wrap()
-                            .items_center()
-                            .gap_2()
-                            .text_caption(cx)
-                            .child(caption)
-                            .children(lead),
-                    )
-                    .children(headings),
-            )
-            .child(body)
-            .children(note.map(|note| {
+                    .gap_2(),
+                kids!(
+                    h_flex()
+                        .grow_min()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .text_caption(cx),
+                    caption,
+                    ..lead
+                ),
+                ..headings
+            ),
+            body,
+            ..note.map(|note| {
                 div()
                     .pt_2()
                     .pl(px(material::CARD_INSET))
                     .text_secondary(self.touch, cx)
                     .muted_fg(cx)
                     .child(note)
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -250,10 +247,17 @@ impl PluginsSettingsPanel {
                 window,
                 cx,
                 |_, row, window, cx| {
+                    let rcx = RowCtx {
+                        columns,
+                        row,
+                        project,
+                        scope,
+                        kind,
+                    };
                     div()
                         .w_full()
                         .pb_3()
-                        .child(self.plugin_card(columns, row, project, scope, kind, window, cx))
+                        .child(self.plugin_card(rcx, window, cx))
                         .into_any_element()
                 },
             );
@@ -264,7 +268,19 @@ impl PluginsSettingsPanel {
             rows,
             window,
             cx,
-            |_, row, window, cx| self.plugin_row(columns, row, project, scope, kind, window, cx),
+            |_, row, window, cx| {
+                self.plugin_row(
+                    RowCtx {
+                        columns,
+                        row,
+                        project,
+                        scope,
+                        kind,
+                    },
+                    window,
+                    cx,
+                )
+            },
         );
         material::group(cx).child(rows).into_any_element()
     }
@@ -280,69 +296,69 @@ impl PluginsSettingsPanel {
         let id = entry.id.clone();
         let toggle_id = format!("plugin-details-{}-{}", scope_key(scope), entry.id);
         let muted = cx.theme().muted_foreground;
-        v_flex()
-            .grow_min()
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .id(SharedString::from(toggle_id.clone()))
-                    .debug_selector(move || toggle_id.clone())
-                    .w_full()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.expanded.remove(&id) {
-                            this.expanded.insert(id.clone());
-                        }
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .text_body(self.touch, cx)
-                            .font_medium()
-                            .child(fade_text(entry.name.clone())),
-                    )
-                    .child(source_chip(entry, cx))
-                    .child(
-                        Icon::new(if expanded {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .xsmall()
-                        .text_color(muted),
-                    ),
-            )
-            .when_some(entry.description.clone(), |col, description| {
-                col.child(crate::typography::secondary(description, self.touch, cx))
-            })
-            .children(components_line(entry, self.touch, cx))
-            .children(entry.errors.iter().map(|error| {
+        kids!(
+            v_flex()
+                .grow_min()
+                .gap_0p5()
+                .child(kids!(
+                    h_flex()
+                        .id(SharedString::from(toggle_id.clone()))
+                        .debug_selector(move || toggle_id.clone())
+                        .w_full()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.expanded.remove(&id) {
+                                this.expanded.insert(id.clone());
+                            }
+                            cx.notify();
+                        })),
+                    div()
+                        .text_body(self.touch, cx)
+                        .font_medium()
+                        .child(fade_text(entry.name.clone())),
+                    source_chip(entry, cx),
+                    Icon::new(if expanded {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .xsmall()
+                    .text_color(muted)
+                ),)
+                .when_some(entry.description.clone(), |col, description| {
+                    col.child(crate::typography::secondary(description, self.touch, cx))
+                }),
+            ..components_line(entry, self.touch, cx),
+            ..entry.errors.iter().map(|error| {
                 div()
                     .text_secondary(self.touch, cx)
                     .text_color(cx.theme().danger)
                     .child(verbatim(error.clone(), cx))
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn plugin_row(
         &self,
-        columns: &[Account],
-        row: &Row,
-        project: bool,
-        scope: PluginScope,
-        kind: ProviderKind,
+        rcx: RowCtx<'_>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let RowCtx {
+            columns,
+            row,
+            project,
+            scope,
+            ..
+        } = rcx;
         let row_id = format!("plugin-row-{}-{}", scope_key(scope), row.entry.id);
         let differ = row.versions_differ(scope);
         let right: AnyElement = if project {
-            self.project_switches(columns, row, cx)
+            self.project_switches(rcx, cx)
         } else {
             h_flex()
                 .flex_none()
@@ -366,110 +382,93 @@ impl PluginsSettingsPanel {
         };
         let expanded = self.expanded.contains(&row.entry.id);
         let summary = self.plugin_summary(row, scope, cx);
-        let readiness = project.then(|| self.readiness(columns, row, kind, cx));
-        material::group_row_stacked(cx)
-            .id(SharedString::from(row_id.clone()))
-            .debug_selector(move || row_id.clone())
-            .gap_2()
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_start()
-                    .gap_3()
-                    .child(crate::muted_icon(IconName::Puzzle, cx).mt_0p5())
-                    .child(summary)
-                    .child(right)
-                    .child(self.row_menu(columns, row, project, scope, cx)),
-            )
-            .children(readiness)
-            .child(
-                Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
-                    .motion(&self.motion)
-                    .w_full()
-                    .content(details(columns, row, project, scope, cx)),
-            )
-            .into_any_element()
+        let readiness = project.then(|| self.readiness(rcx, cx));
+        kids!(
+            material::group_row_stacked(cx).id_dbg(row_id).gap_2(),
+            kids!(
+                h_flex().w_full().items_start().gap_3(),
+                crate::muted_icon(IconName::Puzzle, cx).mt_0p5(),
+                summary,
+                right,
+                self.row_menu(rcx, cx)
+            ),
+            ..readiness,
+            Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
+                .motion(&self.motion)
+                .w_full()
+                .content(details(rcx, cx))
+        )
+        .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn plugin_card(
         &self,
-        columns: &[Account],
-        row: &Row,
-        project: bool,
-        scope: PluginScope,
-        kind: ProviderKind,
+        rcx: RowCtx<'_>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let RowCtx {
+            columns,
+            row,
+            project,
+            scope,
+            ..
+        } = rcx;
         let row_id = format!("plugin-row-{}-{}", scope_key(scope), row.entry.id);
         let differ = row.versions_differ(scope);
         let expanded = self.expanded.contains(&row.entry.id);
         let mut lines = vec![
-            material::group_row_stacked(cx)
-                .gap_1()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .items_start()
-                        .gap_2()
-                        .child(self.plugin_summary(row, scope, cx))
-                        .child(self.row_menu(columns, row, project, scope, cx)),
-                )
-                .child(
-                    Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
-                        .motion(&self.motion)
-                        .w_full()
-                        .content(details(columns, row, project, scope, cx)),
-                )
-                .into_any_element(),
+            kids!(
+                material::group_row_stacked(cx).gap_1(),
+                kids!(
+                    h_flex().w_full().items_start().gap_2(),
+                    self.plugin_summary(row, scope, cx),
+                    self.row_menu(rcx, cx)
+                ),
+                Collapsible::new(ss!("plugin-more-{}", row.entry.id), expanded)
+                    .motion(&self.motion)
+                    .w_full()
+                    .content(details(rcx, cx))
+            )
+            .into_any_element(),
         ];
         if project {
             lines.push(
-                material::group_row(cx)
-                    .child(
-                        div()
-                            .grow_min()
-                            .text_body(self.touch, cx)
-                            .child(fade_text(tr!("providers.plugins.this_project_shared"))),
-                    )
-                    .child(self.project_switches(columns, row, cx))
-                    .into_any_element(),
+                kids!(
+                    material::group_row(cx),
+                    div()
+                        .grow_min()
+                        .text_body(self.touch, cx)
+                        .child(fade_text(tr!("providers.plugins.this_project_shared"))),
+                    self.project_switches(rcx, cx)
+                )
+                .into_any_element(),
             );
             lines.push(
                 material::group_row_stacked(cx)
-                    .child(self.readiness(columns, row, kind, cx))
+                    .child(self.readiness(rcx, cx))
                     .into_any_element(),
             );
         } else {
             for (account, cell) in columns.iter().zip(&row.cells) {
                 lines.push(
-                    material::group_row(cx)
-                        .when(self.touch, |row| row.min_h(px(material::TOUCH_TARGET)))
-                        .gap_2()
-                        .child(material::status_dot(account.color))
-                        .child(
-                            div()
-                                .grow_clip()
-                                .text_body(self.touch, cx)
-                                .child(fade_text(account.name.clone())),
-                        )
-                        .child(self.cell(
-                            account,
-                            cell.as_ref(),
-                            &row.entry,
-                            scope,
-                            differ,
-                            true,
-                            cx,
-                        ))
-                        .into_any_element(),
+                    kids!(
+                        material::group_row(cx)
+                            .when(self.touch, |row| row.min_h(px(material::TOUCH_TARGET)))
+                            .gap_2(),
+                        material::status_dot(account.color),
+                        div()
+                            .grow_clip()
+                            .text_body(self.touch, cx)
+                            .child(fade_text(account.name.clone())),
+                        self.cell(account, cell.as_ref(), &row.entry, scope, differ, true, cx,)
+                    )
+                    .into_any_element(),
                 );
             }
         }
         div()
-            .id(SharedString::from(row_id.clone()))
-            .debug_selector(move || row_id.clone())
+            .id_dbg(row_id)
             .w_full()
             .child(material::grouped(lines, cx))
             .into_any_element()
@@ -632,19 +631,9 @@ impl PluginsSettingsPanel {
             });
         let version = version.map(|version| crate::typography::meta_mono(version, inline, cx));
         if inline {
-            lines
-                .children(fact)
-                .children(version)
-                .children(update_button)
-                .child(control)
-                .into_any_element()
+            kids!(lines, ..fact, ..version, ..update_button, control).into_any_element()
         } else {
-            lines
-                .child(control)
-                .children(version)
-                .children(fact)
-                .children(update_button)
-                .into_any_element()
+            kids!(lines, control, ..version, ..fact, ..update_button).into_any_element()
         }
     }
 }

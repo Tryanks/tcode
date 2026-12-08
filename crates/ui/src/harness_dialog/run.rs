@@ -81,21 +81,23 @@ impl HarnessDialog {
         let env = self.harness_env(window, cx);
         let unreadable = self.secrets_unreadable(cx);
         rows.push(
-            v_flex()
-                .w_full()
-                .px(px(crate::material::CARD_INSET))
-                .py(px(10.))
-                .gap_1()
-                .child(row_labels(
+            kids!(
+                v_flex()
+                    .w_full()
+                    .px(px(crate::material::CARD_INSET))
+                    .py(px(10.))
+                    .gap_1(),
+                row_labels(
                     tr_s!("providers.env.title"),
                     shared.then(|| tr_s!("providers.harness.all_accounts").into()),
                     None,
                     self.compact(),
                     cx,
-                ))
-                .children(unreadable)
-                .child(env)
-                .into_any_element(),
+                ),
+                ..unreadable,
+                env
+            )
+            .into_any_element(),
         );
         v_flex()
             .w_full()
@@ -212,16 +214,16 @@ impl HarnessDialog {
         };
         let name = harness_name(self.store.read(cx), &self.harness);
         Some(
-            v_flex()
-                .w_full()
-                .dbg("harness-native-mcp")
-                .child(self.group(Some(tr_s!("providers.harness.native_mcp")), rows, cx))
-                .child(crate::settings_rows::footnote(
+            kids!(
+                v_flex().w_full().dbg("harness-native-mcp"),
+                self.group(Some(tr_s!("providers.harness.native_mcp")), rows, cx),
+                crate::settings_rows::footnote(
                     tr!("providers.harness.native_mcp_help", name = name),
                     self.compact(),
                     cx,
-                ))
-                .into_any_element(),
+                )
+            )
+            .into_any_element(),
         )
     }
 
@@ -235,25 +237,27 @@ impl HarnessDialog {
         if description.plugins.manages() {
             let builtin = self.builtin_id().to_owned();
             rows.push(
-                crate::material::accessible_clickable(
-                    crate::material::group_row(cx),
-                    "harness-plugins",
-                    gpui::Role::Button,
-                    tr_s!("providers.harness.plugins"),
-                    cx,
+                kids!(
+                    crate::material::accessible_clickable(
+                        crate::material::group_row(cx),
+                        "harness-plugins",
+                        gpui::Role::Button,
+                        tr_s!("providers.harness.plugins"),
+                        cx,
+                    )
+                    .dbg("harness-plugins")
+                    .cursor_pointer()
+                    .relative(),
+                    crate::material::row_hover(px(0.), cx),
+                    row_labels(
+                        tr_s!("providers.harness.plugins"),
+                        Some(tr_s!("providers.harness.plugins_help").into()),
+                        None,
+                        self.compact(),
+                        cx,
+                    ),
+                    crate::muted_icon(IconName::ChevronRight, cx)
                 )
-                .dbg("harness-plugins")
-                .cursor_pointer()
-                .relative()
-                .child(crate::material::row_hover(px(0.), cx))
-                .child(row_labels(
-                    tr_s!("providers.harness.plugins"),
-                    Some(tr_s!("providers.harness.plugins_help").into()),
-                    None,
-                    self.compact(),
-                    cx,
-                ))
-                .child(crate::muted_icon(IconName::ChevronRight, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.manage_plugins(builtin.clone(), window, cx)
                 }))
@@ -291,23 +295,17 @@ impl HarnessDialog {
     ) -> AnyElement {
         crate::material::grouped(
             vec![
-                crate::material::group_row(cx)
-                    .child(row_labels(
-                        title,
-                        Some(body.into()),
-                        None,
-                        self.compact(),
-                        cx,
-                    ))
-                    .child(
-                        Button::new(id)
-                            .debug_selector(move || id.into())
-                            .danger()
-                            .xsmall()
-                            .label(action)
-                            .on_click(on_click),
-                    )
-                    .into_any_element(),
+                kids!(
+                    crate::material::group_row(cx),
+                    row_labels(title, Some(body.into()), None, self.compact(), cx,),
+                    Button::new(id)
+                        .debug_selector(move || id.into())
+                        .danger()
+                        .xsmall()
+                        .label(action)
+                        .on_click(on_click)
+                )
+                .into_any_element(),
             ],
             cx,
         )

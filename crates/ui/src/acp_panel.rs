@@ -140,36 +140,22 @@ impl AcpPanel {
                     .into_any_element(),
             ));
         }
-        material::group_row(cx)
+        kids!(material::group_row(cx)
             .id(ss!("acp-market-row-{id}"))
             .items_start()
-            .relative()
-            .child(crate::material::row_hover(gpui::px(0.), cx))
-            .child(Icon::empty().path("icons/box.svg").muted_fg(cx))
-            .child(
-                v_flex()
+            .relative(), crate::material::row_hover(gpui::px(0.), cx), Icon::empty().path("icons/box.svg").muted_fg(cx), kids!(v_flex()
                     .grow_min()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
+                    .gap_0p5(), kids!(h_flex()
                             .gap_2()
-                            .items_center()
-                            .child(crate::typography::title(fade_text(agent.name.clone()), cx))
-                            .when(!agent.version.is_empty(), |row| {
-                                row.child(crate::typography::meta_mono(
+                            .items_center(), crate::typography::title(fade_text(agent.name.clone()), cx), if !agent.version.is_empty() => crate::typography::meta_mono(
                                     format!("v{}", agent.version),
                                     false,
                                     cx,
-                                ))
-                            }),
-                    )
-                    .child(crate::typography::secondary(
+                                )), crate::typography::secondary(
                         agent.description.clone(),
                         false,
                         cx,
-                    )),
-            )
-            .child(state.render(layers).flex_none())
+                    )), state.render(layers).flex_none())
             .into_any_element()
     }
 
@@ -311,7 +297,7 @@ impl AcpPanel {
             ));
         }
         let rows = state.render(layers).size_full();
-        v_flex()
+        kids!(v_flex()
             .w_full()
             .grow_min_h()
             .gap_3()
@@ -325,23 +311,12 @@ impl AcpPanel {
                             .child(stale.value.clone()),
                     ),
                 )
-            })
-            .child(
-                v_flex()
+            }), kids!(v_flex()
                     .w_full()
                     .grow_min_h()
                     .relative()
                     .rounded(material::radius_card(cx))
-                    .bg(cx.theme().muted)
-                    .child(rows)
-                    .when(!window.is_inspector_picking(cx), |rows| {
-                        rows.child(
-                            Scrollbar::vertical(&self.market_list).id("acp-market-scrollbar"),
-                        )
-                    }),
-            )
-            .child(
-                h_flex().w_full().child(
+                    .bg(cx.theme().muted), rows, if !window.is_inspector_picking(cx) => Scrollbar::vertical(&self.market_list).id("acp-market-scrollbar")), h_flex().w_full().child(
                     Button::new_dbg("acp-custom-open")
                         .ghost_sm()
                         .icon(IconName::Plus)
@@ -349,8 +324,7 @@ impl AcpPanel {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.navigate(PanelView::CustomAcp, window, cx);
                         })),
-                ),
-            )
+                ))
             .into_any_element()
     }
 
@@ -360,58 +334,51 @@ impl AcpPanel {
             self.custom_command.clone(),
             self.custom_args.clone(),
         );
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(
-                Button::new("acp-custom-back")
-                    .ghost_xs()
-                    .icon(IconName::ArrowLeft)
-                    .label(tr!("settings.back"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.navigate(PanelView::Home, window, cx);
-                    })),
+        kids!(
+            v_flex().w_full().gap_3(),
+            Button::new("acp-custom-back")
+                .ghost_xs()
+                .icon(IconName::ArrowLeft)
+                .label(tr!("settings.back"))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.navigate(PanelView::Home, window, cx);
+                })),
+            crate::typography::title(tr!("providers.acp.custom"), cx),
+            crate::typography::secondary(tr!("providers.acp.custom_help"), false, cx,),
+            Input::new(&self.custom_name),
+            Input::new(&self.custom_command),
+            Input::new(&self.custom_args)
+        )
+        .when_some(self.custom_args_error.clone(), |form, error| {
+            form.child(
+                div()
+                    .text_secondary(false, cx)
+                    .text_color(cx.theme().danger_foreground)
+                    .child(tr!("providers.acp.args_unreadable", error = error)),
             )
-            .child(crate::typography::title(tr!("providers.acp.custom"), cx))
-            .child(crate::typography::secondary(
-                tr!("providers.acp.custom_help"),
-                false,
-                cx,
-            ))
-            .child(Input::new(&self.custom_name))
-            .child(Input::new(&self.custom_command))
-            .child(Input::new(&self.custom_args))
-            .when_some(self.custom_args_error.clone(), |form, error| {
-                form.child(
-                    div()
-                        .text_secondary(false, cx)
-                        .text_color(cx.theme().danger_foreground)
-                        .child(tr!("providers.acp.args_unreadable", error = error)),
+        })
+        .child(
+            DialogActions::new()
+                .w_full()
+                .child(
+                    Button::new("acp-custom-cancel")
+                        .ghost_xs()
+                        .label(tr!("settings.cancel"))
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
-            })
-            .child(
-                DialogActions::new()
-                    .w_full()
-                    .child(
-                        Button::new("acp-custom-cancel")
-                            .ghost_xs()
-                            .label(tr!("settings.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("acp-custom-add")
-                            .with_variant(ButtonVariant::Primary)
-                            .xsmall()
-                            .label(tr!("providers.acp.add"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let name = name.read(cx).value().to_string();
-                                let command = command.read(cx).value().to_string();
-                                if name.trim().is_empty() || command.trim().is_empty() {
-                                    return;
-                                }
-                                let args = match tcode_core::settings::split_args(
-                                    &args.read(cx).value(),
-                                ) {
+                .child(
+                    Button::new("acp-custom-add")
+                        .with_variant(ButtonVariant::Primary)
+                        .xsmall()
+                        .label(tr!("providers.acp.add"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let name = name.read(cx).value().to_string();
+                            let command = command.read(cx).value().to_string();
+                            if name.trim().is_empty() || command.trim().is_empty() {
+                                return;
+                            }
+                            let args =
+                                match tcode_core::settings::split_args(&args.read(cx).value()) {
                                     Ok(args) => args,
                                     Err(error) => {
                                         this.custom_args_error = Some(error);
@@ -419,14 +386,14 @@ impl AcpPanel {
                                         return;
                                     }
                                 };
-                                this.custom_args_error = None;
-                                this.store.update(cx, |store, _cx| {
-                                    store.add_custom_acp_agent(name, command, args);
-                                });
-                                window.close_dialog(cx);
-                            })),
-                    ),
-            )
+                            this.custom_args_error = None;
+                            this.store.update(cx, |store, _cx| {
+                                store.add_custom_acp_agent(name, command, args);
+                            });
+                            window.close_dialog(cx);
+                        })),
+                ),
+        )
     }
 }
 

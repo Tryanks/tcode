@@ -145,13 +145,10 @@ impl SettingsPage {
         let mut section = v_flex().w_full().gap_3().child(header);
         if let Some(shown) = crate::motion::shown("provider-update-run", run, window, cx) {
             let run = &shown.value;
-            section = section.child(
-                shown.fold(
-                    v_flex()
+            section = section.child(shown.fold(kids!(v_flex()
                         .w_full()
                         .gap_2()
-                        .px(px(crate::material::CARD_INSET))
-                        .child(crate::typography::secondary(
+                        .px(px(crate::material::CARD_INSET)), crate::typography::secondary(
                             tr!(
                                 "providers.update_progress",
                                 provider = run
@@ -163,13 +160,8 @@ impl SettingsPage {
                             ),
                             compact,
                             cx,
-                        ))
-                        .child(
-                            crate::widgets::progress::Progress::new("provider-update-progress")
-                                .value(100. * run.completed as f32 / run.total.max(1) as f32),
-                        ),
-                ),
-            );
+                        ), crate::widgets::progress::Progress::new("provider-update-progress")
+                                .value(100. * run.completed as f32 / run.total.max(1) as f32))));
         }
         if let Some(error) = self.store.read(cx).login_shell_unread() {
             section = section.child(

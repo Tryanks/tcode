@@ -661,24 +661,23 @@ impl AddProjectDialog {
                     };
                     (
                         IconName::History,
-                        h_flex()
-                            .min_w_0()
-                            .gap_2()
-                            .child(div().flex_none().font_bold().child(fade_text(name)))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_secondary(false, cx)
-                                    .overflow_hidden()
-                                    .child(fade_text(recent.path.display().to_string())),
+                        kids!(
+                            h_flex().min_w_0().gap_2(),
+                            div().flex_none().font_bold().child(fade_text(name)),
+                            div()
+                                .min_w_0()
+                                .text_secondary(false, cx)
+                                .overflow_hidden()
+                                .child(fade_text(recent.path.display().to_string()))
+                        )
+                        .into_any_element(),
+                        Some(
+                            kids!(
+                                h_flex().gap_2(),
+                                tag_chip(tag, cx),
+                                crate::typography::secondary(fade_text(ago), false, cx)
                             )
                             .into_any_element(),
-                        Some(
-                            h_flex()
-                                .gap_2()
-                                .child(tag_chip(tag, cx))
-                                .child(crate::typography::secondary(fade_text(ago), false, cx))
-                                .into_any_element(),
                         ),
                         false,
                     )
@@ -724,36 +723,36 @@ impl AddProjectDialog {
         };
         let key = row.key();
         let selector = key.clone();
-        crate::material::menu_item_frame(false, fill, cx)
-            .id(("add-project-row", index))
-            .debug_selector(move || match selector {
-                RowKey::Recent(path) => format!("add-project-recent-{}", path.display()),
-                RowKey::Up => "add-project-up".to_owned(),
-                RowKey::Folder(name) => format!("add-project-folder-{name}"),
-                RowKey::Create => "add-project-create".to_owned(),
-            })
-            .role(gpui::Role::ListBoxOption)
-            .aria_selected(highlighted)
-            .w_full()
-            .h(px(ROW_HEIGHT))
-            .flex_none()
-            .items_center()
-            .cursor_pointer()
-            .on_click(cx.listener(move |dialog, event, window, cx| {
-                dialog.click_row(&key, event, window, cx);
-            }))
-            .child(Icon::new(icon).text_color(if accent { cx.theme().primary } else { muted }))
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .text_body(false, cx)
-                    .overflow_hidden()
-                    .when(accent, |label| label.text_color(cx.theme().primary))
-                    .child(label),
-            )
-            .children(trailing.map(|trailing| div().flex_none().child(trailing)))
-            .into_any_element()
+        kids!(
+            crate::material::menu_item_frame(false, fill, cx)
+                .id(("add-project-row", index))
+                .debug_selector(move || match selector {
+                    RowKey::Recent(path) => format!("add-project-recent-{}", path.display()),
+                    RowKey::Up => "add-project-up".to_owned(),
+                    RowKey::Folder(name) => format!("add-project-folder-{name}"),
+                    RowKey::Create => "add-project-create".to_owned(),
+                })
+                .role(gpui::Role::ListBoxOption)
+                .aria_selected(highlighted)
+                .w_full()
+                .h(px(ROW_HEIGHT))
+                .flex_none()
+                .items_center()
+                .cursor_pointer()
+                .on_click(cx.listener(move |dialog, event, window, cx| {
+                    dialog.click_row(&key, event, window, cx);
+                })),
+            Icon::new(icon).text_color(if accent { cx.theme().primary } else { muted }),
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_body(false, cx)
+                .overflow_hidden()
+                .when(accent, |label| label.text_color(cx.theme().primary))
+                .child(label),
+            ..trailing.map(|trailing| div().flex_none().child(trailing))
+        )
+        .into_any_element()
     }
 }
 
@@ -821,43 +820,35 @@ impl Render for AddProjectDialog {
         } else {
             "Ctrl"
         };
-        v_flex()
-            .id("add-project")
-            .gap_2()
-            .key_context(CONTEXT)
-            .on_action(cx.listener(Self::on_confirm))
-            .on_action(cx.listener(Self::complete_folder))
-            .capture_action(cx.listener(Self::select_up))
-            .capture_action(cx.listener(Self::select_down))
-            .child(Input::new(&self.path_input).w_full())
-            .when_some(path_hint, |column, hint| {
-                column.child(crate::typography::secondary(hint, false, cx))
-            })
-            .children(crate::material::shown_error(
-                "add-project-error",
-                self.error.clone(),
-                window,
-                cx,
-            ))
-            .child(
-                div()
-                    .id("add-project-list")
-                    .role(gpui::Role::ListBox)
-                    .aria_label(t!("add_project"))
-                    .w_full()
-                    .h(list_height)
-                    .overflow_y_scroll_area()
-                    .track_scroll(&self.list_scroll)
-                    .children(children),
-            )
-            .when(loading, |column| {
-                column.child(Progress::new("add-project-loading").loading(true))
-            })
-            .child(crate::typography::secondary(
-                t!("add_project_keys", modifier = modifier),
-                false,
-                cx,
-            ))
+        kids!(v_flex()
+        .id("add-project")
+        .gap_2()
+        .key_context(CONTEXT)
+        .on_action(cx.listener(Self::on_confirm))
+        .on_action(cx.listener(Self::complete_folder))
+        .capture_action(cx.listener(Self::select_up))
+        .capture_action(cx.listener(Self::select_down))
+        .child(Input::new(&self.path_input).w_full())
+        .when_some(path_hint, |column, hint| {
+            column.child(crate::typography::secondary(hint, false, cx))
+        }), ..crate::material::shown_error(
+            "add-project-error",
+            self.error.clone(),
+            window,
+            cx,
+        ), div()
+                .id("add-project-list")
+                .role(gpui::Role::ListBox)
+                .aria_label(t!("add_project"))
+                .w_full()
+                .h(list_height)
+                .overflow_y_scroll_area()
+                .track_scroll(&self.list_scroll)
+                .children(children), if loading => Progress::new("add-project-loading").loading(true), crate::typography::secondary(
+            t!("add_project_keys", modifier = modifier),
+            false,
+            cx,
+        ))
     }
 }
 
@@ -971,60 +962,50 @@ impl Render for ImportProgress {
         }
         if let Some((imported, skipped, failed)) = summary {
             let failures = (!failed.is_empty()).then(|| {
-                v_flex()
-                    .gap_1()
-                    .child(crate::typography::secondary(
+                kids!(
+                    v_flex().gap_1(),
+                    crate::typography::secondary(
                         t!("import_failures", count = failed.len()),
                         false,
                         cx,
-                    ))
-                    .child(
-                        div()
-                            .id("external-import-failures")
-                            .max_h(px(160.))
-                            .overflow_y_scroll_area()
-                            .text_code(cx)
-                            .children(failed.into_iter().map(|failure| {
-                                div().child(format!(
-                                    "{}: {}",
-                                    failure.file.display(),
-                                    failure.error
-                                ))
-                            })),
-                    )
+                    ),
+                    div()
+                        .id("external-import-failures")
+                        .max_h(px(160.))
+                        .overflow_y_scroll_area()
+                        .text_code(cx)
+                        .children(failed.into_iter().map(|failure| {
+                            div().child(format!("{}: {}", failure.file.display(), failure.error))
+                        }))
+                )
             });
             layers.push((
                 1,
-                v_flex()
-                    .gap_3()
-                    .child(crate::typography::title(
+                kids!(
+                    v_flex().gap_3(),
+                    crate::typography::title(
                         t!("import_summary", imported = imported, skipped = skipped),
                         cx,
-                    ))
-                    .children(failures)
-                    .child(
-                        h_flex().w_full().justify_end().child(
-                            Button::new("external-import-ok")
-                                .primary()
-                                .label(t!("import_ok"))
-                                .on_click(move |_, window, cx| {
-                                    store.update(cx, |store, _cx| {
-                                        store.unwatch_external_import(&project_id);
-                                    });
-                                    window.close_dialog(cx);
-                                }),
-                        ),
+                    ),
+                    ..failures,
+                    h_flex().w_full().justify_end().child(
+                        Button::new("external-import-ok")
+                            .primary()
+                            .label(t!("import_ok"))
+                            .on_click(move |_, window, cx| {
+                                store.update(cx, |store, _cx| {
+                                    store.unwatch_external_import(&project_id);
+                                });
+                                window.close_dialog(cx);
+                            }),
                     )
-                    .into_any_element(),
+                )
+                .into_any_element(),
             ));
         }
-        v_flex()
+        kids!(v_flex()
             .gap_3()
-            .py_2()
-            .child(Progress::new("external-import-progress").value(percent))
-            .when(!layers.is_empty(), |column| {
-                column.child(outcome.render(layers).w_full())
-            })
+            .py_2(), Progress::new("external-import-progress").value(percent), if !layers.is_empty() => outcome.render(layers).w_full())
     }
 }
 
@@ -1076,19 +1057,15 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
         Primary::Nothing => (ts!("summary_empty"), t!("action_add").into(), false),
     };
     let go = dialog.clone();
-    h_flex()
-        .w_full()
-        .gap_3()
-        .items_center()
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .text_secondary(false, cx)
-                .overflow_hidden()
-                .child(fade_text(summary)),
-        )
-        .child(DialogActions::cancel_primary(
+    kids!(
+        h_flex().w_full().gap_3().items_center(),
+        div()
+            .min_w_0()
+            .flex_1()
+            .text_secondary(false, cx)
+            .overflow_hidden()
+            .child(fade_text(summary)),
+        DialogActions::cancel_primary(
             "add-project-cancel",
             t!("cancel"),
             Button::new("add-project-go")
@@ -1103,7 +1080,8 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
                         dialog.run(primary, window, cx);
                     });
                 }),
-        ))
+        )
+    )
 }
 
 fn browse_target(typed: &str, start: &str) -> (String, String) {

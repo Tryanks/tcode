@@ -134,48 +134,44 @@ fn option_row(
     );
     let on_select = option.on_select.clone();
     let title_line = cx.theme().tokens.typography.md.line_height;
-    Radio::new(id)
-        .track_focus(&focus)
-        .checked(option.selected)
-        .disabled(disabled)
-        .set_position(index + 1, size)
-        .accessibility_label(option.title.clone())
-        .when_some(on_select.filter(|_| !disabled), |radio, handler| {
-            radio.on_change(move |_, _, window, cx| handler(window, cx))
-        })
-        .when_some(
-            option.on_select.filter(|_| option.selected && !disabled),
-            |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),
+    crate::kids!(
+        Radio::new(id)
+            .track_focus(&focus)
+            .checked(option.selected)
+            .disabled(disabled)
+            .set_position(index + 1, size)
+            .accessibility_label(option.title.clone())
+            .when_some(on_select.filter(|_| !disabled), |radio, handler| {
+                radio.on_change(move |_, _, window, cx| handler(window, cx))
+            })
+            .when_some(
+                option.on_select.filter(|_| option.selected && !disabled),
+                |radio, handler| radio.on_click(move |_, window, cx| handler(window, cx)),
+            )
+            .h_flex()
+            .w_full()
+            .min_h(px(crate::material::TOUCH_TARGET))
+            .px(px(crate::material::CARD_INSET))
+            .py(px(10.))
+            .gap_md(cx)
+            .items_start()
+            .relative()
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .child(crate::material::row_hover(px(0.), cx))
+            })
+            .when(disabled, |row| row.opacity(0.5)),
+        div().h(title_line).flex().items_center().child(indicator),
+        crate::kids!(
+            v_flex().grow_min().gap_0p5(),
+            crate::kids!(
+                gpui_base::h_flex().gap_2().items_center(),
+                div().min_w_0().text_body(compact, cx).child(option.title),
+                ..option.badge
+            ),
+            ..option
+                .description
+                .map(|text| crate::typography::secondary(text, compact, cx))
         )
-        .h_flex()
-        .w_full()
-        .min_h(px(crate::material::TOUCH_TARGET))
-        .px(px(crate::material::CARD_INSET))
-        .py(px(10.))
-        .gap_md(cx)
-        .items_start()
-        .relative()
-        .when(!disabled, |row| {
-            row.cursor_pointer()
-                .child(crate::material::row_hover(px(0.), cx))
-        })
-        .when(disabled, |row| row.opacity(0.5))
-        .child(div().h(title_line).flex().items_center().child(indicator))
-        .child(
-            v_flex()
-                .grow_min()
-                .gap_0p5()
-                .child(
-                    gpui_base::h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(div().min_w_0().text_body(compact, cx).child(option.title))
-                        .children(option.badge),
-                )
-                .children(
-                    option
-                        .description
-                        .map(|text| crate::typography::secondary(text, compact, cx)),
-                ),
-        )
+    )
 }

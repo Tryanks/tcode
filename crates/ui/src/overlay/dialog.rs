@@ -161,21 +161,15 @@ crate::impl_styled!(DialogActions => style);
 
 impl RenderOnce for DialogActions {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        gpui_base::h_flex()
+        kids!(gpui_base::h_flex()
             .items_center()
             .gap_2()
             .justify_end()
-            .refine_style(&self.style)
-            .when(!self.leading.is_empty(), |el| {
-                el.child(
-                    gpui_base::h_flex()
+            .refine_style(&self.style), if !self.leading.is_empty() => gpui_base::h_flex()
                         .flex_1()
                         .flex_wrap()
                         .gap_2()
-                        .children(self.leading),
-                )
-            })
-            .children(self.children)
+                        .children(self.leading), ..self.children)
     }
 }
 
@@ -615,12 +609,10 @@ impl AlertDialog {
                     window.close_dialog(cx);
                 }
             });
-        let footer = self.footer.take().unwrap_or_else(|| {
-            DialogActions::new()
-                .children(cancel)
-                .child(ok)
-                .into_any_element()
-        });
+        let footer = self
+            .footer
+            .take()
+            .unwrap_or_else(|| kids!(DialogActions::new(), ..cancel, ok).into_any_element());
         let typography = &cx.theme().tokens.typography;
         self.base.button_props = self.button_props;
         self.base.title = None;

@@ -18,16 +18,13 @@ pub(super) fn beside_qr(
         reflow.part("qr", qr)
     });
     let layout = if compact {
-        v_flex()
-            .items_center()
-            .children(qr)
-            .child(reflow.part("text", text))
+        kids!(v_flex().items_center(), ..qr, reflow.part("text", text))
     } else {
-        h_flex()
-            .flex_wrap()
-            .items_start()
-            .child(reflow.part("text", div().flex_1().min_w(px(200.)).child(text)))
-            .children(qr)
+        kids!(
+            h_flex().flex_wrap().items_start(),
+            reflow.part("text", div().flex_1().min_w(px(200.)).child(text)),
+            ..qr
+        )
     };
     let layout = layout.w_full().gap(crate::material::section_gap(cx));
     div().w_full().child(reflow.render(layout))

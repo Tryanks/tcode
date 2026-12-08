@@ -183,13 +183,7 @@ impl EndingActions {
         );
         action_row(self.compact)
             .opacity(reveal)
-            .child(
-                h_flex()
-                    .gap(ACTION_GAP)
-                    .items_center()
-                    .child(copy)
-                    .children(fork),
-            )
+            .child(kids!(h_flex().gap(ACTION_GAP).items_center(), copy, ..fork))
             .into_any_element()
     }
 
@@ -300,24 +294,16 @@ pub(crate) fn assistant(
                 .into_any_element()
         },
     );
-    let message = v_flex()
+    let message = kids!(v_flex()
         .w_full()
         .items_start()
-        .gap(px(MESSAGE_GAP))
-        .child(
-            div()
+        .gap(px(MESSAGE_GAP)), div()
                 .w_full()
                 .text_token(&crate::typography::chat_prose(cx))
-                .child(content),
-        )
-        .when(summarized, |message| {
-            message.child(
-                div()
+                .child(content), if summarized => div()
                     .text_token(&cx.theme().tokens.typography.xs)
                     .muted_fg(cx)
-                    .child(tr!("chat.message_summarized")),
-            )
-        });
+                    .child(tr!("chat.message_summarized")));
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         menu_items(menu, window, cx)
     };
@@ -334,21 +320,19 @@ pub(crate) fn assistant(
             MessageActions::InFooter => true,
         };
     let on_hover = hover.on_hover(hover_key.clone());
-    v_flex()
-        .id(hover_key.clone())
-        .w_full()
-        .items_start()
-        .when(reveals, |message| message.on_hover(on_hover))
-        .child(message)
-        .child(crate::motion::Sampled::new(move |window, cx| match motion
-            .shown_if(fold_id, below, window, cx)
-        {
-            Some(fold) => {
-                let reveal = hover.reveal(&hover_key, window, cx);
-                let actions = h_flex()
-                    .gap(ACTION_GAP)
-                    .items_center()
-                    .child(
+    kids!(
+        v_flex()
+            .id(hover_key.clone())
+            .w_full()
+            .items_start()
+            .when(reveals, |message| message.on_hover(on_hover)),
+        message,
+        crate::motion::Sampled::new(move |window, cx| {
+            match motion.shown_if(fold_id, below, window, cx) {
+                Some(fold) => {
+                    let reveal = hover.reveal(&hover_key, window, cx);
+                    let actions = kids!(
+                        h_flex().gap(ACTION_GAP).items_center(),
                         copy_button(&key, copied, compact, on_copy, cx)
                             .touch_in_row(compact)
                             .motion(&motion)
@@ -356,26 +340,20 @@ pub(crate) fn assistant(
                                 let selector = format!("copy-{key}");
                                 move || selector
                             }),
+                        ..fork_action(&fork_id, fork.clone(), None, compact, &motion, window, cx,)
+                    );
+                    fold.fold(
+                        div()
+                            .pt(px(MESSAGE_GAP))
+                            .child(reserve_action_row(actions, reveal, pinned, compact)),
                     )
-                    .children(fork_action(
-                        &fork_id,
-                        fork.clone(),
-                        None,
-                        compact,
-                        &motion,
-                        window,
-                        cx,
-                    ));
-                fold.fold(
-                    div()
-                        .pt(px(MESSAGE_GAP))
-                        .child(reserve_action_row(actions, reveal, pinned, compact)),
-                )
+                }
+                None => crate::empty(),
             }
-            None => crate::empty(),
-        }))
-        .context_menu(margin_menu)
-        .into_any_element()
+        })
+    )
+    .context_menu(margin_menu)
+    .into_any_element()
 }
 
 pub(crate) fn reserve_action_row(

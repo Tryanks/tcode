@@ -38,24 +38,22 @@ fn model_pill(
     } else {
         (theme.secondary, theme.foreground)
     };
-    h_flex()
-        .flex_none()
-        .items_center()
-        .gap_1p5()
-        .h(px(24.))
-        .pl(px(8.))
-        .pr(px(10.))
-        .rounded_full()
-        .bg(bg)
-        .text_color(fg)
-        .text_secondary(compact, cx)
-        .when(lead, |pill| pill.font_medium())
-        .child(profile_glyph(
-            store,
-            model.provider,
-            model.profile_id.as_deref(),
-        ))
-        .child(model_name(store, model))
+    kids!(
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .h(px(24.))
+            .pl(px(8.))
+            .pr(px(10.))
+            .rounded_full()
+            .bg(bg)
+            .text_color(fg)
+            .text_secondary(compact, cx)
+            .when(lead, |pill| pill.font_medium()),
+        profile_glyph(store, model.provider, model.profile_id.as_deref(),),
+        model_name(store, model)
+    )
 }
 
 fn guide_state(guide: Option<&ModelGuide>, now_secs: u64, compact: bool, cx: &App) -> gpui::Div {
@@ -198,34 +196,32 @@ impl CollaborationsPanel {
     fn plans(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let collaborations = store.settings_ref().collaborations.clone();
-        let rows: Vec<AnyElement> =
-            collaborations
-                .iter()
-                .map(|collaboration| {
-                    let name = if collaboration.name.trim().is_empty() {
-                        ts!("unnamed")
+        let rows: Vec<AnyElement> = collaborations
+            .iter()
+            .map(|collaboration| {
+                let name = if collaboration.name.trim().is_empty() {
+                    ts!("unnamed")
+                } else {
+                    collaboration.name.clone()
+                };
+                let store = self.store.read(cx);
+                let flow = kids!(
+                    h_flex().w_full().flex_wrap().gap_1p5().items_center(),
+                    model_pill(store, &collaboration.lead, true, compact, cx),
+                    (if collaboration.members.is_empty() {
+                        crate::typography::secondary(t!("members.none_short"), compact, cx)
+                            .into_any_element()
                     } else {
-                        collaboration.name.clone()
-                    };
-                    let store = self.store.read(cx);
-                    let flow =
-                        h_flex()
-                            .w_full()
-                            .flex_wrap()
-                            .gap_1p5()
-                            .items_center()
-                            .child(model_pill(store, &collaboration.lead, true, compact, cx))
-                            .child(if collaboration.members.is_empty() {
-                                crate::typography::secondary(t!("members.none_short"), compact, cx)
-                                    .into_any_element()
-                            } else {
-                                crate::muted_icon(IconName::ArrowRight, cx).into_any_element()
-                            })
-                            .children(collaboration.members.iter().map(|member| {
-                                model_pill(store, &member.model, false, compact, cx)
-                            }));
-                    let selector = format!("collaboration-row-{}", collaboration.id);
-                    let opened = collaboration.clone();
+                        crate::muted_icon(IconName::ArrowRight, cx).into_any_element()
+                    }),
+                    ..collaboration
+                        .members
+                        .iter()
+                        .map(|member| { model_pill(store, &member.model, false, compact, cx) })
+                );
+                let selector = format!("collaboration-row-{}", collaboration.id);
+                let opened = collaboration.clone();
+                kids!(
                     crate::material::accessible_clickable(
                         v_flex()
                             .w_full()
@@ -239,21 +235,20 @@ impl CollaborationsPanel {
                     )
                     .debug_selector(move || selector.clone())
                     .cursor_pointer()
-                    .relative()
-                    .child(crate::material::row_hover(px(0.), cx))
-                    .child(
-                        div()
-                            .text_body(compact, cx)
-                            .font_medium()
-                            .child(fade_text(name)),
-                    )
-                    .child(flow)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        open_plan(&this.store, Some(opened.clone()), window, cx);
-                    }))
-                    .into_any_element()
-                })
-                .collect();
+                    .relative(),
+                    crate::material::row_hover(px(0.), cx),
+                    div()
+                        .text_body(compact, cx)
+                        .font_medium()
+                        .child(fade_text(name)),
+                    flow
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    open_plan(&this.store, Some(opened.clone()), window, cx);
+                }))
+                .into_any_element()
+            })
+            .collect();
         let body = if rows.is_empty() {
             crate::material::group(cx)
                 .child(crate::material::empty_row(t!("empty"), cx))
@@ -261,28 +256,25 @@ impl CollaborationsPanel {
         } else {
             crate::material::grouped(rows, cx).into_any_element()
         };
-        v_flex()
-            .w_full()
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_end()
-                    .child(crate::material::group_caption(t!("section"), cx).flex_1())
-                    .child(
-                        div().pb_1().child(
-                            Button::new_dbg("collaboration-new")
-                                .outline_sm()
-                                .icon(IconName::Plus)
-                                .label(t!("new"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    open_plan(&this.store, None, window, cx);
-                                })),
-                        ),
-                    ),
-            )
-            .child(body)
-            .child(crate::settings_rows::footnote(t!("footnote"), compact, cx))
-            .into_any_element()
+        kids!(
+            v_flex().w_full(),
+            kids!(
+                h_flex().w_full().items_end(),
+                crate::material::group_caption(t!("section"), cx).flex_1(),
+                div().pb_1().child(
+                    Button::new_dbg("collaboration-new")
+                        .outline_sm()
+                        .icon(IconName::Plus)
+                        .label(t!("new"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            open_plan(&this.store, None, window, cx);
+                        })),
+                )
+            ),
+            body,
+            crate::settings_rows::footnote(t!("footnote"), compact, cx)
+        )
+        .into_any_element()
     }
 
     fn guides(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -326,19 +318,19 @@ impl CollaborationsPanel {
                 });
                 let (opened, opened_lead) = (model.clone(), lead.clone());
                 let entity = self.store.clone();
-                crate::material::accessible_clickable(
-                    crate::material::group_row(cx),
-                    ("collaboration-guide", index),
-                    Role::Button,
-                    SharedString::from(name.clone()),
-                    cx,
-                )
-                .debug_selector(move || format!("collaboration-guide-{index}"))
-                .cursor_pointer()
-                .relative()
-                .gap_2()
-                .child(crate::material::row_hover(px(0.), cx))
-                .child(
+                kids!(
+                    crate::material::accessible_clickable(
+                        crate::material::group_row(cx),
+                        ("collaboration-guide", index),
+                        Role::Button,
+                        SharedString::from(name.clone()),
+                        cx,
+                    )
+                    .debug_selector(move || format!("collaboration-guide-{index}"))
+                    .cursor_pointer()
+                    .relative()
+                    .gap_2(),
+                    crate::material::row_hover(px(0.), cx),
                     div()
                         .flex_none()
                         .text_body(compact, cx)
@@ -347,16 +339,12 @@ impl CollaborationsPanel {
                             model.provider,
                             model.profile_id.as_deref(),
                         )),
-                )
-                .child(
                     div()
                         .grow_min()
                         .text_body(compact, cx)
                         .child(fade_text(name)),
-                )
-                .child(guide_state(guide.as_ref(), now_secs, compact, cx))
-                .children(research_button)
-                .child(
+                    guide_state(guide.as_ref(), now_secs, compact, cx),
+                    ..research_button,
                     Button::new(("collaboration-guide-edit", index))
                         .debug_selector(move || format!("collaboration-guide-edit-{index}"))
                         .ghost_xs()
@@ -376,7 +364,7 @@ impl CollaborationsPanel {
                                     cx,
                                 );
                             }
-                        }),
+                        })
                 )
                 .on_click(move |_, window, cx| {
                     GuideDialog::open(
@@ -398,16 +386,13 @@ impl CollaborationsPanel {
         } else {
             crate::material::grouped(rows, cx).into_any_element()
         };
-        v_flex()
-            .w_full()
-            .child(crate::material::group_caption(t!("guide.section"), cx))
-            .child(body)
-            .child(crate::settings_rows::footnote(
-                t!("guide.footnote"),
-                compact,
-                cx,
-            ))
-            .into_any_element()
+        kids!(
+            v_flex().w_full(),
+            crate::material::group_caption(t!("guide.section"), cx),
+            body,
+            crate::settings_rows::footnote(t!("guide.footnote"), compact, cx,)
+        )
+        .into_any_element()
     }
 
     fn templates_group(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
@@ -418,36 +403,29 @@ impl CollaborationsPanel {
             ),
             None => (ts!("templates.loading"), String::new()),
         };
-        v_flex()
-            .w_full()
-            .child(crate::material::group_caption(t!("templates.section"), cx))
-            .child(
-                crate::material::group(cx).child(
-                    crate::settings_rows::row_frame(compact, cx)
-                        .child(crate::settings_rows::row_labels(
-                            title,
-                            (!detail.is_empty()).then(|| detail.into()),
-                            None,
-                            compact,
-                            cx,
-                        ))
-                        .child(
-                            Button::new_dbg("collaboration-templates-refresh")
-                                .ghost_outline_compact()
-                                .label(t!("templates.refresh"))
-                                .loading(self.refreshing)
-                                .disabled(self.refreshing)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.refresh_templates(window, cx);
-                                })),
-                        ),
+        kids!(
+            v_flex().w_full(),
+            crate::material::group_caption(t!("templates.section"), cx),
+            crate::material::group(cx).child(kids!(
+                crate::settings_rows::row_frame(compact, cx),
+                crate::settings_rows::row_labels(
+                    title,
+                    (!detail.is_empty()).then(|| detail.into()),
+                    None,
+                    compact,
+                    cx,
                 ),
-            )
-            .child(crate::settings_rows::footnote(
-                t!("templates.footnote"),
-                compact,
-                cx,
-            ))
+                Button::new_dbg("collaboration-templates-refresh")
+                    .ghost_outline_compact()
+                    .label(t!("templates.refresh"))
+                    .loading(self.refreshing)
+                    .disabled(self.refreshing)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.refresh_templates(window, cx);
+                    }))
+            ),),
+            crate::settings_rows::footnote(t!("templates.footnote"), compact, cx,)
+        )
     }
 }
 
@@ -456,13 +434,13 @@ impl Render for CollaborationsPanel {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let needs_control = (!self.store.read(cx).settings_ref().control.enabled)
             .then(|| crate::material::notice(cx.theme().warning, cx).child(t!("needs_control")));
-        v_flex()
-            .w_full()
-            .gap(crate::material::section_gap(cx))
-            .children(needs_control)
-            .child(self.plans(compact, cx))
-            .child(self.guides(compact, cx))
-            .child(self.templates_group(compact, cx))
+        kids!(
+            v_flex().w_full().gap(crate::material::section_gap(cx)),
+            ..needs_control,
+            self.plans(compact, cx),
+            self.guides(compact, cx),
+            self.templates_group(compact, cx)
+        )
     }
 }
 
@@ -474,13 +452,15 @@ struct MemberDraft {
 }
 
 fn menu_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
-    h_flex()
-        .items_center()
-        .gap_1()
-        .text_secondary(false, cx)
-        .fg(cx)
-        .child(label.into())
-        .child(crate::muted_icon(IconName::ChevronDown, cx))
+    kids!(
+        h_flex()
+            .items_center()
+            .gap_1()
+            .text_secondary(false, cx)
+            .fg(cx),
+        label.into(),
+        crate::muted_icon(IconName::ChevronDown, cx)
+    )
 }
 
 struct Efforts {
@@ -796,11 +776,11 @@ impl PlanDialog {
         hint: impl Into<SharedString>,
         cx: &App,
     ) -> gpui::Div {
-        v_flex()
-            .grow_min()
-            .gap_0p5()
-            .child(div().text_body(false, cx).font_medium().child(title.into()))
-            .child(crate::typography::secondary(hint.into(), false, cx))
+        kids!(
+            v_flex().grow_min().gap_0p5(),
+            div().text_body(false, cx).font_medium().child(title.into()),
+            crate::typography::secondary(hint.into(), false, cx)
+        )
     }
 
     fn effort_menu(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -843,7 +823,7 @@ impl PlanDialog {
                             let (dialog, popover) = (dialog.clone(), popover.clone());
                             let (levels, value) = (levels.clone(), value.clone());
                             let held = held.clone();
-                            crate::material::accessible_clickable(
+                            kids!(crate::material::accessible_clickable(
                                 crate::material::menu_item_frame(
                                     false,
                                     crate::material::ItemFill::Hover,
@@ -858,9 +838,7 @@ impl PlanDialog {
                             .w_full()
                             .items_center()
                             .text_body(false, cx)
-                            .cursor_pointer()
-                            .child(div().grow_min().child(label.clone()))
-                            .when(on, |row| row.child(Icon::new(IconName::Check)))
+                            .cursor_pointer(), div().grow_min().child(label.clone()), if on => Icon::new(IconName::Check))
                             .on_click(move |_, _, cx| {
                                 dialog.update(cx, |dialog, cx| {
                                     let chosen: Vec<String> = levels
@@ -881,13 +859,11 @@ impl PlanDialog {
                             .into_any_element()
                         })
                         .collect();
-                    v_flex().w(px(240.)).p_1().gap_0p5().children(rows).child(
-                        div()
+                    kids!(v_flex().w(px(240.)).p_1().gap_0p5(), ..rows, div()
                             .px_2()
                             .py_1p5()
                             .text_caption(cx)
-                            .child(t!("members.effort_hint")),
-                    )
+                            .child(t!("members.effort_hint")))
                 })
                 .into_any_element(),
         )
@@ -976,46 +952,37 @@ impl Render for PlanDialog {
         let store = self.store.read(cx);
         let now_secs = store.host_now_secs(cx);
 
-        let name = v_flex()
-            .w_full()
-            .gap(spacing.xs)
-            .child(
-                div()
-                    .text_body(false, cx)
-                    .font_medium()
-                    .child(t!("dialog.name")),
-            )
-            .child(Input::new(&self.name).placeholder(t!("name_placeholder")));
+        let name = kids!(
+            v_flex().w_full().gap(spacing.xs),
+            div()
+                .text_body(false, cx)
+                .font_medium()
+                .child(t!("dialog.name")),
+            Input::new(&self.name).placeholder(t!("name_placeholder"))
+        );
 
         let template = self.templates.lead.clone();
-        let lead = v_flex()
-            .w_full()
-            .gap(spacing.sm)
-            .child(self.caption(t!("lead.title"), t!("lead.description"), cx))
-            .child(h_flex().child(self.lead_picker.clone()))
-            .child(Textarea::new(&self.lead_mandate).placeholder(t!("lead.mandate_placeholder")))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .grow_min()
-                            .text_secondary(false, cx)
-                            .child(t!("lead.template_hint")),
-                    )
-                    .child(
-                        Button::new("collaboration-lead-template")
-                            .ghost_xs()
-                            .label(t!("lead.template_restore"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                let template = template.clone();
-                                this.lead_mandate
-                                    .update(cx, |input, cx| input.set_value(template, window, cx));
-                            })),
-                    ),
-            );
+        let lead = kids!(
+            v_flex().w_full().gap(spacing.sm),
+            self.caption(t!("lead.title"), t!("lead.description"), cx),
+            h_flex().child(self.lead_picker.clone()),
+            Textarea::new(&self.lead_mandate).placeholder(t!("lead.mandate_placeholder")),
+            kids!(
+                h_flex().w_full().gap_2().items_center(),
+                div()
+                    .grow_min()
+                    .text_secondary(false, cx)
+                    .child(t!("lead.template_hint")),
+                Button::new("collaboration-lead-template")
+                    .ghost_xs()
+                    .label(t!("lead.template_restore"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let template = template.clone();
+                        this.lead_mandate
+                            .update(cx, |input, cx| input.set_value(template, window, cx));
+                    }))
+            )
+        );
 
         let cards: Vec<AnyElement> = self
             .members
@@ -1031,74 +998,65 @@ impl Render for PlanDialog {
                     Rc::new(move |cx: &mut App| dialog.update(cx, |dialog, cx| dialog.save(cx)))
                 };
                 let selector = format!("collaboration-member-{index}");
-                v_flex()
-                    .debug_selector(move || selector.clone())
-                    .w_full()
-                    .gap(spacing.sm)
-                    .p(px(10.))
-                    .rounded(crate::material::radius_card(cx))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .child(model_pill(store, &member.model, false, false, cx))
-                            .children(self.effort_menu(index, cx))
-                            .spacer()
-                            .child(self.template_menu(index, cx))
-                            .child(
-                                Button::new(("collaboration-member-remove", index))
-                                    .debug_selector(move || {
-                                        format!("collaboration-member-remove-{index}")
-                                    })
-                                    .ghost_xs()
-                                    .icon(IconName::Close)
-                                    .tooltip(t!("members.remove"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if index < this.members.len() {
-                                            this.members.remove(index);
-                                        }
-                                        this.members_changed(cx);
-                                    })),
-                            ),
+                kids!(
+                    v_flex()
+                        .debug_selector(move || selector.clone())
+                        .w_full()
+                        .gap(spacing.sm)
+                        .p(px(10.))
+                        .rounded(crate::material::radius_card(cx))
+                        .border_1()
+                        .border_color(cx.theme().border),
+                    kids!(
+                        kids!(
+                            h_flex().w_full().gap_2().items_center(),
+                            model_pill(store, &member.model, false, false, cx),
+                            ..self.effort_menu(index, cx)
+                        )
+                        .spacer(),
+                        self.template_menu(index, cx),
+                        Button::new(("collaboration-member-remove", index))
+                            .debug_selector(move || {
+                                format!("collaboration-member-remove-{index}")
+                            })
+                            .ghost_xs()
+                            .icon(IconName::Close)
+                            .tooltip(t!("members.remove"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if index < this.members.len() {
+                                    this.members.remove(index);
+                                }
+                                this.members_changed(cx);
+                            }))
+                    ),
+                    Textarea::new(&member.mandate).placeholder(t!("members.mandate_placeholder")),
+                    kids!(
+                        h_flex().w_full().gap_2().items_center(),
+                        div()
+                            .flex_none()
+                            .text_secondary(false, cx)
+                            .child(t!("guide.label")),
+                        guide_state(guide.as_ref(), now_secs, false, cx)
                     )
+                    .spacer()
                     .child(
-                        Textarea::new(&member.mandate)
-                            .placeholder(t!("members.mandate_placeholder")),
+                        Button::new(("collaboration-member-guide", index))
+                            .ghost_xs()
+                            .icon(IconName::Pencil)
+                            .label(t!("guide.edit"))
+                            .on_click(move |_, window, cx| {
+                                GuideDialog::open(
+                                    entity.clone(),
+                                    model.clone(),
+                                    lead.clone(),
+                                    Some(saving.clone()),
+                                    window,
+                                    cx,
+                                );
+                            }),
                     )
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_secondary(false, cx)
-                                    .child(t!("guide.label")),
-                            )
-                            .child(guide_state(guide.as_ref(), now_secs, false, cx))
-                            .spacer()
-                            .child(
-                                Button::new(("collaboration-member-guide", index))
-                                    .ghost_xs()
-                                    .icon(IconName::Pencil)
-                                    .label(t!("guide.edit"))
-                                    .on_click(move |_, window, cx| {
-                                        GuideDialog::open(
-                                            entity.clone(),
-                                            model.clone(),
-                                            lead.clone(),
-                                            Some(saving.clone()),
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                            ),
-                    )
-                    .into_any_element()
+                )
+                .into_any_element()
             })
             .collect();
         let none = cards.is_empty().then(|| {
@@ -1112,32 +1070,27 @@ impl Render for PlanDialog {
                 .text_secondary(false, cx)
                 .child(t!("members.none"))
         });
-        let members = v_flex()
-            .w_full()
-            .gap(spacing.sm)
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_end()
-                    .child(self.caption(t!("members.title"), t!("members.description"), cx))
-                    .child(self.member_picker.clone()),
-            )
-            .children(cards)
-            .children(none);
+        let members = kids!(
+            v_flex().w_full().gap(spacing.sm),
+            kids!(
+                h_flex().w_full().gap_2().items_end(),
+                self.caption(t!("members.title"), t!("members.description"), cx),
+                self.member_picker.clone()
+            ),
+            ..cards,
+            ..none
+        );
 
         div()
             .id_dbg("collaboration-dialog-body")
             .size_full()
             .overflow_y_scroll_area()
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap(spacing.lg)
-                    .child(name)
-                    .child(lead)
-                    .child(members),
-            )
+            .child(kids!(
+                v_flex().w_full().gap(spacing.lg),
+                name,
+                lead,
+                members
+            ))
     }
 }
 
@@ -1262,30 +1215,24 @@ impl GuideDialog {
             let (entity, model) = (this.store.clone(), this.model.clone());
             let leaving = this.leaving.clone();
             let on = model_name(store, &lead);
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Button::new_dbg("collaboration-guide-research")
-                        .outline()
-                        .icon(Icon::empty().path("icons/sparkles.svg"))
-                        .label(t_if!(has, "guide.research_again", "guide.research"))
-                        .on_click(move |_, window, cx| {
-                            research(
-                                &entity,
-                                model.clone(),
-                                lead.clone(),
-                                leaving.clone(),
-                                window,
-                                cx,
-                            );
-                        }),
-                )
-                .child(crate::typography::secondary(
-                    t!("guide.on_lead", model = on),
-                    false,
-                    cx,
-                ))
+            kids!(
+                h_flex().gap_2().items_center(),
+                Button::new_dbg("collaboration-guide-research")
+                    .outline()
+                    .icon(Icon::empty().path("icons/sparkles.svg"))
+                    .label(t_if!(has, "guide.research_again", "guide.research"))
+                    .on_click(move |_, window, cx| {
+                        research(
+                            &entity,
+                            model.clone(),
+                            lead.clone(),
+                            leaving.clone(),
+                            window,
+                            cx,
+                        );
+                    }),
+                crate::typography::secondary(t!("guide.on_lead", model = on), false, cx,)
+            )
         });
         DialogActions::new().leading(research_button).child(
             Button::new("collaboration-guide-done")
@@ -1310,19 +1257,17 @@ impl Render for GuideDialog {
                     open_thread(thread_id.clone(), window, cx);
                 })
         });
-        v_flex()
-            .w_full()
-            .gap_sm(cx)
-            .child(crate::typography::secondary(t!("guide.hint"), false, cx))
-            .child(Textarea::new(&self.text).placeholder(t!("guide.placeholder")))
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(guide_state(guide.as_ref(), now_secs, false, cx))
-                    .spacer()
-                    .children(thread_link),
-            )
+        kids!(
+            v_flex().w_full().gap_sm(cx),
+            crate::typography::secondary(t!("guide.hint"), false, cx),
+            Textarea::new(&self.text).placeholder(t!("guide.placeholder")),
+            h_flex()
+                .w_full()
+                .gap_2()
+                .items_center()
+                .child(guide_state(guide.as_ref(), now_secs, false, cx))
+                .spacer()
+                .children(thread_link)
+        )
     }
 }

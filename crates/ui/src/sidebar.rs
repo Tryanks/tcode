@@ -1118,7 +1118,7 @@ impl SessionsSidebar {
     }
 
     fn render_footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        bar("sidebar-footer", Bar::Toolbar, false, cx).child(
+        bar("sidebar-footer", Bar::Toolbar, false, cx).child(kids!(
             selectable_row(
                 crate::material::accessible_clickable(
                     h_flex(),
@@ -1138,10 +1138,10 @@ impl SessionsSidebar {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.window_state
                     .update(cx, |state, cx| state.open_settings(cx));
-            }))
-            .child(crate::muted_icon(IconName::Settings, cx))
-            .child(fade_text(tr!("settings.title"))),
-        )
+            })),
+            crate::muted_icon(IconName::Settings, cx),
+            fade_text(tr!("settings.title"))
+        ))
     }
 }
 
@@ -1243,13 +1243,11 @@ fn thread_list_scrollbar(
     state: &ListState,
     estimated_row_height: f32,
 ) -> impl IntoElement {
-    div()
-        .fill_abs()
-        .child(crate::scroll::list_height_hint(
-            state,
-            px(estimated_row_height),
-        ))
-        .child(Scrollbar::vertical(state).id(id))
+    kids!(
+        div().fill_abs(),
+        crate::scroll::list_height_hint(state, px(estimated_row_height),),
+        Scrollbar::vertical(state).id(id)
+    )
 }
 
 fn replace_list_rows<K: PartialEq>(
@@ -1392,11 +1390,12 @@ impl Render for SessionsSidebar {
             header,
             self.loading_body(
                 |this, window, cx| {
-                    v_flex()
-                        .grow_min_h()
-                        .child(this.pending_thread_rows(window, cx))
-                        .child(thread_list)
-                        .into_any_element()
+                    kids!(
+                        v_flex().grow_min_h(),
+                        this.pending_thread_rows(window, cx),
+                        thread_list
+                    )
+                    .into_any_element()
                 },
                 window,
                 cx,

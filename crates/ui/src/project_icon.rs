@@ -269,7 +269,14 @@ impl Picker {
             window,
             cx,
         );
-        crate::material::accessible_clickable(v_flex(), id, Role::Button, entry.name.clone(), cx)
+        kids!(
+            crate::material::accessible_clickable(
+                v_flex(),
+                id,
+                Role::Button,
+                entry.name.clone(),
+                cx
+            )
             .aria_selected(is_selected)
             .debug_selector({
                 let name = entry.name.clone();
@@ -287,34 +294,31 @@ impl Picker {
             .border_color(border)
             .bg(bg)
             .on_hover(on_hover)
-            .cursor_pointer()
-            .child(
-                div()
-                    .fill_abs()
-                    .rounded(crate::material::radius_card(cx))
-                    .bg(hover),
-            )
-            .child(div().h(px(68.)).center().child(content))
-            .child(
-                div()
-                    .w_full()
-                    .overflow_hidden()
-                    .text_secondary(false, cx)
-                    .child(fade_text(entry.name.clone())),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.saving {
-                    return;
-                }
-                if is_dir {
-                    this.browse(path.clone(), window, cx);
-                } else {
-                    this.selected = Some(path.clone());
-                    this.error = None;
-                    cx.notify();
-                }
-            }))
-            .into_any_element()
+            .cursor_pointer(),
+            div()
+                .fill_abs()
+                .rounded(crate::material::radius_card(cx))
+                .bg(hover),
+            div().h(px(68.)).center().child(content),
+            div()
+                .w_full()
+                .overflow_hidden()
+                .text_secondary(false, cx)
+                .child(fade_text(entry.name.clone()))
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if this.saving {
+                return;
+            }
+            if is_dir {
+                this.browse(path.clone(), window, cx);
+            } else {
+                this.selected = Some(path.clone());
+                this.error = None;
+                cx.notify();
+            }
+        }))
+        .into_any_element()
     }
 }
 
@@ -374,88 +378,64 @@ impl Render for Picker {
             .size_full()
             .track_scroll(&self.grid_scroll);
             let scroll = self.grid_scroll.0.borrow().base_handle.clone();
-            div()
-                .size_full()
-                .child(crate::scroll::page_viewport(
+            kids!(div()
+                .size_full(), crate::scroll::page_viewport(
                     "icon-file-grid-bounce",
                     &scroll,
                     list,
-                ))
-                .when(!window.is_inspector_picking(cx), |grid| {
-                    grid.child(Scrollbar::vertical(&self.grid_scroll).id("icon-file-scrollbar"))
-                })
+                ), if !window.is_inspector_picking(cx) => Scrollbar::vertical(&self.grid_scroll).id("icon-file-scrollbar"))
                 .into_any_element()
         };
         let picker = cx.entity().downgrade();
-        v_flex()
-            .id_dbg("project-icon-picker")
-            .gap_3()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(artwork(
-                        self.store.read(cx).image_host(),
-                        &self.project,
-                        32.,
-                    ))
-                    .child(
-                        v_flex()
-                            .child(crate::typography::body(
-                                fade_text(self.project.name.clone()),
-                                false,
+        kids!(
+            kids!(
+                v_flex().id_dbg("project-icon-picker").gap_3(),
+                kids!(
+                    h_flex().gap_2().items_center(),
+                    artwork(self.store.read(cx).image_host(), &self.project, 32.,),
+                    kids!(
+                        v_flex(),
+                        crate::typography::body(fade_text(self.project.name.clone()), false, cx,),
+                        crate::typography::secondary(host, false, cx)
+                    )
+                ),
+                kids!(
+                    h_flex().gap_2(),
+                    Button::new("icon-project-root")
+                        .ghost()
+                        .icon(IconName::Folder)
+                        .tooltip(tr!("project_icon.project_folder"))
+                        .disabled(busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.browse(root.clone(), window, cx)
+                        })),
+                    Button::new("icon-parent")
+                        .ghost()
+                        .icon(IconName::ArrowUp)
+                        .tooltip(tr!("project_icon.parent"))
+                        .disabled(parent.is_none() || busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(parent) = &parent {
+                                this.browse(parent.clone(), window, cx);
+                            }
+                        })),
+                    div().id_dbg("icon-path").grow_min().child(
+                        Input::new(&self.path)
+                            .aria_label(tr!("project_icon.folder"))
+                            .disabled(busy),
+                    ),
+                    Button::new("icon-go")
+                        .label(tr!("project_icon.go"))
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.browse(
+                                PathBuf::from(this.path.read(cx).value().as_str()),
+                                window,
                                 cx,
-                            ))
-                            .child(crate::typography::secondary(host, false, cx)),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("icon-project-root")
-                            .ghost()
-                            .icon(IconName::Folder)
-                            .tooltip(tr!("project_icon.project_folder"))
-                            .disabled(busy)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.browse(root.clone(), window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("icon-parent")
-                            .ghost()
-                            .icon(IconName::ArrowUp)
-                            .tooltip(tr!("project_icon.parent"))
-                            .disabled(parent.is_none() || busy)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(parent) = &parent {
-                                    this.browse(parent.clone(), window, cx);
-                                }
-                            })),
-                    )
-                    .child(
-                        div().id_dbg("icon-path").grow_min().child(
-                            Input::new(&self.path)
-                                .aria_label(tr!("project_icon.folder"))
-                                .disabled(busy),
-                        ),
-                    )
-                    .child(
-                        Button::new("icon-go")
-                            .label(tr!("project_icon.go"))
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.browse(
-                                    PathBuf::from(this.path.read(cx).value().as_str()),
-                                    window,
-                                    cx,
-                                )
-                            })),
-                    ),
-            )
-            .child(Input::new(&self.search).aria_label(tr!("project_icon.search")))
-            .child(
+                            )
+                        }))
+                ),
+                Input::new(&self.search).aria_label(tr!("project_icon.search")),
                 div()
                     .id("icon-file-grid")
                     .h(px(viewport_height))
@@ -483,7 +463,7 @@ impl Render for Picker {
                                 cx.notify();
                             }
                         });
-                    }),
+                    })
             )
             .when_some(
                 crate::motion::shown("icon-error", self.error.clone(), window, cx),
@@ -497,8 +477,8 @@ impl Render for Picker {
                         ),
                     )
                 },
-            )
-            .child(crate::typography::secondary(
+            ),
+            crate::typography::secondary(
                 self.entries
                     .iter()
                     .find(|entry| Some(&entry.path) == selected.as_ref())
@@ -506,47 +486,36 @@ impl Render for Picker {
                     .unwrap_or_else(|| tr_s!("project_icon.hint")),
                 false,
                 cx,
-            ))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .justify_between()
-                    .child(
-                        Button::new("icon-reset")
-                            .ghost()
-                            .label(tr!("project_icon.default"))
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save(None, window, cx)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new("icon-cancel")
-                                    .label(tr!("sidebar.cancel"))
-                                    .disabled(busy)
-                                    .on_click(|_, window, cx| window.close_dialog(cx)),
-                            )
-                            .child(
-                                Button::new("icon-save")
-                                    .primary()
-                                    .label(if busy {
-                                        tr!("project_icon.saving")
-                                    } else {
-                                        tr!("project_icon.choose")
-                                    })
-                                    .disabled(selected.is_none() || busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if let Some(path) = &selected {
-                                            this.save(Some(path.clone()), window, cx);
-                                        }
-                                    })),
-                            ),
-                    ),
+            ),
+            kids!(
+                h_flex().gap_2().flex_wrap().justify_between(),
+                Button::new("icon-reset")
+                    .ghost()
+                    .label(tr!("project_icon.default"))
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.save(None, window, cx)),),
+                kids!(
+                    h_flex().gap_2(),
+                    Button::new("icon-cancel")
+                        .label(tr!("sidebar.cancel"))
+                        .disabled(busy)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                    Button::new("icon-save")
+                        .primary()
+                        .label(if busy {
+                            tr!("project_icon.saving")
+                        } else {
+                            tr!("project_icon.choose")
+                        })
+                        .disabled(selected.is_none() || busy)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(path) = &selected {
+                                this.save(Some(path.clone()), window, cx);
+                            }
+                        }))
+                )
             )
+        )
     }
 }
 

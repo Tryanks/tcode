@@ -145,13 +145,15 @@ impl SettingsPage {
             |slot, window, cx| match *slot {
                 "windows" => {
                     let error = match error.as_ref() {
-                        Some(error) => {
-                            error.fold(div().child(hairline(cx)).child(self.usage_note_row(
+                        Some(error) => error.fold(kids!(
+                            div(),
+                            hairline(cx),
+                            self.usage_note_row(
                                 tr_s!("usage.unavailable"),
                                 Some(error.value.clone()),
                                 cx,
-                            )))
-                        }
+                            )
+                        )),
                         None => crate::empty(),
                     };
                     let now = self.store.read(cx).host_now_secs(cx);
@@ -176,16 +178,13 @@ impl SettingsPage {
                             )
                         },
                     );
-                    v_flex()
-                        .w_full()
-                        .child(error)
-                        .child(windows.render(v_flex().w_full()))
+                    kids!(v_flex().w_full(), error, windows.render(v_flex().w_full()))
                         .into_any_element()
                 }
-                slot => v_flex()
-                    .w_full()
-                    .child(hairline(cx))
-                    .child(self.usage_note_row(
+                slot => kids!(
+                    v_flex().w_full(),
+                    hairline(cx),
+                    self.usage_note_row(
                         if slot == "checking" {
                             tr_s!("usage.checking")
                         } else {
@@ -193,8 +192,9 @@ impl SettingsPage {
                         },
                         None,
                         cx,
-                    ))
-                    .into_any_element(),
+                    )
+                )
+                .into_any_element(),
             },
         );
         div()
@@ -213,23 +213,20 @@ impl SettingsPage {
     ) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let compact = self.window_state.read(cx).compact;
-        crate::material::group_row(cx)
-            .text_body(compact, cx)
-            .child(crate::provider_card::profile_glyph(
-                self.store.read(cx),
-                kind,
-                Some(profile_id),
-            ))
-            .child(div().flex_1().child(fade_text(name.to_owned())))
-            .when_some(plan, |row, plan| {
-                row.child(plan.fade(crate::material::semantic_chip(
-                    crate::usage::plan_label(&plan.value),
-                    cx.theme().muted,
-                    muted,
-                    cx,
-                )))
-            })
-            .into_any_element()
+        kids!(
+            crate::material::group_row(cx).text_body(compact, cx),
+            crate::provider_card::profile_glyph(self.store.read(cx), kind, Some(profile_id),),
+            div().flex_1().child(fade_text(name.to_owned()))
+        )
+        .when_some(plan, |row, plan| {
+            row.child(plan.fade(crate::material::semantic_chip(
+                crate::usage::plan_label(&plan.value),
+                cx.theme().muted,
+                muted,
+                cx,
+            )))
+        })
+        .into_any_element()
     }
 
     pub(super) fn usage_window_row(
@@ -241,38 +238,34 @@ impl SettingsPage {
         let compact = self.window_state.read(cx).compact;
         let fill = crate::usage::bar_color(window.used_percent, cx);
         let label = crate::usage::window_label(window);
-        crate::material::group_row_stacked(cx)
-            .child(
+        kids!(
+            crate::material::group_row_stacked(cx),
+            kids!(
                 gpui_base::h_flex()
                     .w_full()
                     .items_start()
                     .justify_between()
-                    .gap_3()
-                    .child(
-                        v_flex()
-                            .gap_0p5()
-                            .child(crate::typography::caption(fade_text(label.clone()), cx))
-                            .when_some(
-                                crate::usage::resets_label(window.resets_at, now),
-                                |col, label| {
-                                    col.child(crate::typography::secondary(label, compact, cx))
-                                },
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_meta_mono(compact, cx)
-                            .child(crate::usage::percent_label(window.used_percent)),
+                    .gap_3(),
+                v_flex()
+                    .gap_0p5()
+                    .child(crate::typography::caption(fade_text(label.clone()), cx))
+                    .when_some(
+                        crate::usage::resets_label(window.resets_at, now),
+                        |col, label| {
+                            col.child(crate::typography::secondary(label, compact, cx))
+                        },
                     ),
-            )
-            .child(
-                crate::widgets::progress::Progress::new(ss!("usage-window-{label}"))
-                    .small()
-                    .color(fill)
-                    .value(window.used_percent),
-            )
-            .into_any_element()
+                div()
+                    .flex_none()
+                    .text_meta_mono(compact, cx)
+                    .child(crate::usage::percent_label(window.used_percent))
+            ),
+            crate::widgets::progress::Progress::new(ss!("usage-window-{label}"))
+                .small()
+                .color(fill)
+                .value(window.used_percent)
+        )
+        .into_any_element()
     }
 
     pub(super) fn usage_note_row(
@@ -282,10 +275,11 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let compact = self.window_state.read(cx).compact;
-        crate::material::group_row_stacked(cx)
-            .text_secondary(compact, cx)
-            .child(label)
-            .children(detail)
-            .into_any_element()
+        kids!(
+            crate::material::group_row_stacked(cx).text_secondary(compact, cx),
+            label,
+            ..detail
+        )
+        .into_any_element()
     }
 }

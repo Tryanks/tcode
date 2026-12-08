@@ -96,14 +96,12 @@ impl ChatView {
                 .outline()
                 .chip()
                 .aria_label(tr!("chat.choose_project"))
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .child(lead)
-                        .child(label)
-                        .child(Icon::new(IconName::ChevronDown).size_3().text_color(muted)),
-                )
+                .child(kids!(
+                    h_flex().gap_1p5().items_center(),
+                    lead,
+                    label,
+                    Icon::new(IconName::ChevronDown).size_3().text_color(muted)
+                ))
                 .on_click(cx.listener(|this, _, _, cx| this.open_project_picker(cx)))
         };
 
@@ -113,22 +111,14 @@ impl ChatView {
                 .ghost()
                 .chip()
                 .aria_label(tr!("sidebar.add_project"))
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .child(
-                            Icon::empty()
-                                .path("icons/folder-plus.svg")
-                                .size_3p5()
-                                .text_color(muted),
-                        )
-                        .child(crate::typography::body(
-                            fade_text(tr!("sidebar.add_project")),
-                            false,
-                            cx,
-                        )),
-                )
+                .child(kids!(
+                    h_flex().gap_1p5().items_center(),
+                    Icon::empty()
+                        .path("icons/folder-plus.svg")
+                        .size_3p5()
+                        .text_color(muted),
+                    crate::typography::body(fade_text(tr!("sidebar.add_project")), false, cx,)
+                ))
                 .on_click(cx.listener(|this, _, window, cx| {
                     crate::add_project_dialog::open(this.workspace_store.clone(), window, cx);
                 }))
@@ -147,61 +137,54 @@ impl ChatView {
             .px(px(CONTENT_MIN_PADDING))
             .pr(px(CONTENT_MIN_PADDING) + shift);
         let hero = match project.as_ref().filter(|project| !project.quick_chat) {
-            None => hero
-                .child(title.child(words(&tr!(crate::i18n::variant_key(
+            None => kids!(
+                hero,
+                title.child(words(&tr!(crate::i18n::variant_key(
                     "chat.slogan_quick",
                     seed
-                )))))
-                .child(
-                    h_flex()
-                        .items_center()
-                        .gap_2()
-                        .child(picker(
-                            "new-thread-kind",
-                            Icon::empty()
-                                .path("icons/message-square.svg")
-                                .size_3p5()
-                                .text_color(muted)
-                                .into_any_element(),
-                            crate::typography::body(
-                                fade_text(tr!("sidebar.quick_chat")),
-                                false,
-                                cx,
-                            )
+                )))),
+                kids!(
+                    h_flex().items_center().gap_2(),
+                    picker(
+                        "new-thread-kind",
+                        Icon::empty()
+                            .path("icons/message-square.svg")
+                            .size_3p5()
+                            .text_color(muted)
                             .into_any_element(),
-                        ))
-                        .children(add_project),
-                ),
+                        crate::typography::body(fade_text(tr!("sidebar.quick_chat")), false, cx,)
+                            .into_any_element(),
+                    ),
+                    ..add_project
+                )
+            ),
             Some(project) => {
                 let sentence = tr_s!(crate::i18n::variant_key("chat.slogan_project", seed));
                 let (before, after) = sentence
                     .split_once("%{project}")
                     .unwrap_or((sentence.as_str(), ""));
                 hero.child(
-                    title
-                        .when(!before.trim().is_empty(), |title| {
-                            title.child(words(before))
-                        })
-                        .child(picker(
+                    kids!(title, if !before.trim().is_empty() => words(before), picker(
                             "new-thread-project",
                             crate::project_icon::artwork(image_host, project, 18.),
                             words(&project.name).into_any_element(),
-                        ))
-                        .when(!after.trim().is_empty(), |title| title.child(words(after))),
+                        ), if !after.trim().is_empty() => words(after)),
                 )
             }
         };
 
-        v_flex()
-            .id_dbg("new-thread-page")
-            .grow_min_h()
-            .w_full()
-            .justify_center()
-            .pb(px(48.))
-            .child(hero)
-            .child(composer)
-            .children(self.render_recent_threads(project.as_ref(), shift, cx))
-            .into_any_element()
+        kids!(
+            v_flex()
+                .id_dbg("new-thread-page")
+                .grow_min_h()
+                .w_full()
+                .justify_center()
+                .pb(px(48.)),
+            hero,
+            composer,
+            ..self.render_recent_threads(project.as_ref(), shift, cx)
+        )
+        .into_any_element()
     }
 
     fn render_recent_threads(
@@ -230,35 +213,35 @@ impl ChatView {
         let now = self.workspace_store.read(cx).host_now_secs(cx);
         let rows = threads.into_iter().map(|meta| {
             let id = meta.id.clone();
-            crate::material::accessible_clickable(
-                crate::material::selectable_row(h_flex(), false, false, cx)
-                    .w_full()
-                    .gap_3()
-                    .cursor_pointer()
-                    .debug_selector({
-                        let id = meta.id.clone();
-                        move || format!("new-thread-recent-{id}")
-                    }),
-                ss!("new-thread-recent-{}", meta.id),
-                Role::Button,
-                meta.title.clone(),
-                cx,
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let id = id.clone();
-                this.workspace_store
-                    .update(cx, |store, cx| store.show_thread(id, cx));
-            }))
-            .child(
+            kids!(
+                crate::material::accessible_clickable(
+                    crate::material::selectable_row(h_flex(), false, false, cx)
+                        .w_full()
+                        .gap_3()
+                        .cursor_pointer()
+                        .debug_selector({
+                            let id = meta.id.clone();
+                            move || format!("new-thread-recent-{id}")
+                        }),
+                    ss!("new-thread-recent-{}", meta.id),
+                    Role::Button,
+                    meta.title.clone(),
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let id = id.clone();
+                    this.workspace_store
+                        .update(cx, |store, cx| store.show_thread(id, cx));
+                })),
                 div()
                     .grow_clip()
                     .text_body(false, cx)
                     .fg(cx)
                     .child(fade_text(meta.title.clone())),
+                div().flex_none().text_secondary(false, cx).child(fade_text(
+                    crate::time::humanize_ago(now.saturating_sub(meta.updated_at)),
+                ))
             )
-            .child(div().flex_none().text_secondary(false, cx).child(fade_text(
-                crate::time::humanize_ago(now.saturating_sub(meta.updated_at)),
-            )))
             .into_any_element()
         });
         Some(
@@ -267,23 +250,21 @@ impl ChatView {
                 .justify_center()
                 .px(px(CONTENT_MIN_PADDING))
                 .pr(px(CONTENT_MIN_PADDING) + shift)
-                .child(
+                .child(kids!(
                     v_flex()
                         .w_full()
                         .max_w(px(CONTENT_MAX_WIDTH))
                         .min_w_0()
                         .pt_2()
                         .gap_0p5()
-                        .dbg("new-thread-recent")
-                        .child(
-                            div()
-                                .px(crate::material::selectable_row_inset(false))
-                                .pb_1()
-                                .text_caption(cx)
-                                .child(fade_text(tr!("chat.continue_recent"))),
-                        )
-                        .children(rows),
-                )
+                        .dbg("new-thread-recent"),
+                    div()
+                        .px(crate::material::selectable_row_inset(false))
+                        .pb_1()
+                        .text_caption(cx)
+                        .child(fade_text(tr!("chat.continue_recent"))),
+                    ..rows
+                ))
                 .into_any_element(),
         )
     }

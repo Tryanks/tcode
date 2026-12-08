@@ -18,35 +18,28 @@ impl PluginsSettingsPanel {
                     accounts = accounts.len(),
                     plugins = installed
                 );
-                material::list_row(
-                    SharedString::from(id.clone()),
-                    kind.display_name().into(),
-                    cx,
+                kids!(
+                    material::list_row(
+                        SharedString::from(id.clone()),
+                        kind.display_name().into(),
+                        cx,
+                    )
+                    .debug_selector(move || id.clone()),
+                    kids!(
+                        v_flex().grow_min(),
+                        crate::typography::body(kind.display_name(), self.touch, cx),
+                        crate::typography::secondary(subtitle.into_owned(), self.touch, cx,)
+                    ),
+                    crate::muted_icon(IconName::ChevronRight, cx)
                 )
-                .debug_selector(move || id.clone())
-                .child(
-                    v_flex()
-                        .grow_min()
-                        .child(crate::typography::body(kind.display_name(), self.touch, cx))
-                        .child(crate::typography::secondary(
-                            subtitle.into_owned(),
-                            self.touch,
-                            cx,
-                        )),
-                )
-                .child(crate::muted_icon(IconName::ChevronRight, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.open(Page::Harness, kind, cx)))
                 .into_any_element()
             })
             .collect();
         let empty = rows.is_empty();
-        v_flex()
+        kids!(v_flex()
             .w_full()
-            .gap_lg(cx)
-            .when(!self.touch, |page| {
-                page.child(material::group_caption(tr!("settings.plugins_section"), cx))
-            })
-            .child(if empty {
+            .gap_lg(cx), if !self.touch => material::group_caption(tr!("settings.plugins_section"), cx), (if empty {
                 material::grouped(
                     vec![note_row(tr_s!("providers.plugins.no_providers"), cx)],
                     cx,
@@ -54,8 +47,7 @@ impl PluginsSettingsPanel {
                 .into_any_element()
             } else {
                 material::grouped(rows, cx).into_any_element()
-            })
-            .children(self.other_harnesses(cx))
+            }), ..self.other_harnesses(cx))
             .into_any_element()
     }
 
@@ -74,28 +66,24 @@ impl PluginsSettingsPanel {
                 };
                 let id = format!("plugins-other-{}", tcode_core::settings::provider_key(kind));
                 Some(
-                    material::group_row_stacked(cx)
-                        .debug_selector(move || id.clone())
-                        .gap_0p5()
-                        .child(crate::typography::body(name, self.touch, cx))
-                        .child(crate::typography::secondary(
-                            line.into_owned(),
-                            self.touch,
-                            cx,
-                        ))
-                        .into_any_element(),
+                    kids!(
+                        material::group_row_stacked(cx)
+                            .debug_selector(move || id.clone())
+                            .gap_0p5(),
+                        crate::typography::body(name, self.touch, cx),
+                        crate::typography::secondary(line.into_owned(), self.touch, cx,)
+                    )
+                    .into_any_element(),
                 )
             })
             .collect();
         (!rows.is_empty()).then(|| {
-            v_flex()
-                .w_full()
-                .child(material::group_caption(
-                    tr!("providers.plugins.other_harnesses"),
-                    cx,
-                ))
-                .child(material::grouped(rows, cx))
-                .into_any_element()
+            kids!(
+                v_flex().w_full(),
+                material::group_caption(tr!("providers.plugins.other_harnesses"), cx,),
+                material::grouped(rows, cx)
+            )
+            .into_any_element()
         })
     }
 
@@ -278,11 +266,13 @@ impl PluginsSettingsPanel {
                     crate::empty()
                 };
                 let id = format!("plugins-account-{}", account.id);
-                material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
-                    .debug_selector(move || id.clone())
-                    .child(material::status_dot(account.color))
-                    .child(fade_text(account.name.clone()))
-                    .child(state)
+                kids!(
+                    material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
+                        .debug_selector(move || id.clone()),
+                    material::status_dot(account.color),
+                    fade_text(account.name.clone()),
+                    state
+                )
             })
             .collect();
         let listing: Vec<String> = accounts
@@ -330,34 +320,29 @@ impl PluginsSettingsPanel {
             cx,
         );
         if compact {
-            v_flex()
-                .w_full()
-                .gap_2()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .children(browse.map(|b| div().flex_1().child(b)))
-                        .child(refresh),
-                )
-                .child(description)
-                .child(h_flex().w_full().flex_wrap().gap_1p5().children(chips))
-                .into_any_element()
+            kids!(
+                v_flex().w_full().gap_2(),
+                kids!(
+                    h_flex().w_full().gap_2(),
+                    ..browse.map(|b| div().flex_1().child(b)),
+                    refresh
+                ),
+                description,
+                h_flex().w_full().flex_wrap().gap_1p5().children(chips)
+            )
+            .into_any_element()
         } else {
-            h_flex()
-                .w_full()
-                .items_start()
-                .gap_3()
-                .child(
-                    v_flex()
-                        .grow_min()
-                        .gap_2()
-                        .child(description)
-                        .child(h_flex().w_full().flex_wrap().gap_1p5().children(chips)),
-                )
-                .child(refresh)
-                .children(browse)
-                .into_any_element()
+            kids!(
+                h_flex().w_full().items_start().gap_3(),
+                kids!(
+                    v_flex().grow_min().gap_2(),
+                    description,
+                    h_flex().w_full().flex_wrap().gap_1p5().children(chips)
+                ),
+                refresh,
+                ..browse
+            )
+            .into_any_element()
         }
     }
 

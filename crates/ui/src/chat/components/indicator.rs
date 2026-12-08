@@ -162,13 +162,12 @@ pub(crate) fn working_indicator(
             .top(drop)
             .child(elapsed)
     });
-    h_flex()
-        .gap(px(10.))
-        .items_center()
-        .muted_fg(cx)
-        .child(pixels)
-        .child(shimmer_label(ss!("{id}-label"), label, cx))
-        .children(timer)
+    kids!(
+        h_flex().gap(px(10.)).items_center().muted_fg(cx),
+        pixels,
+        shimmer_label(ss!("{id}-label"), label, cx),
+        ..timer
+    )
 }
 
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -199,35 +198,35 @@ pub(crate) fn turn_working_indicator(
     let primary = cx.theme().primary;
     let muted = cx.theme().muted_foreground;
     let radius = crate::material::radius_chip(cx);
-    let header = h_flex()
-        .gap_2()
-        .items_center()
-        .text_body(false, cx)
-        .text_color(muted)
-        .child(WorkingIndicator {
+    let header = kids!(
+        h_flex()
+            .gap_2()
+            .items_center()
+            .text_body(false, cx)
+            .text_color(muted),
+        WorkingIndicator {
             id: ss!("working-{turn}").into(),
             started_at,
             stopping,
-        })
-        .child(crate::motion::Sampled::new(move |window, cx| {
+        },
+        crate::motion::Sampled::new(move |window, cx| {
             let id = ss!("served-model-{turn}");
             match motion.shown(id.clone(), served_model, window, cx) {
                 Some(served) => {
                     let tooltip = tr_s!("chat.served_model_tooltip");
                     served.fade(
-                        h_flex()
-                            .id(id)
-                            .gap_1()
-                            .items_center()
-                            .text_color(warning)
-                            .child(crate::icon::Icon::new(crate::icon::IconName::TriangleAlert))
-                            .child(fade_text(served.value.clone()))
-                            .with_text_tooltip(tooltip),
+                        kids!(
+                            h_flex().id(id).gap_1().items_center().text_color(warning),
+                            crate::icon::Icon::new(crate::icon::IconName::TriangleAlert),
+                            fade_text(served.value.clone())
+                        )
+                        .with_text_tooltip(tooltip),
                     )
                 }
                 None => crate::empty(),
             }
-        }));
+        })
+    );
     if stopping || running_activities.is_empty() {
         return header.into_any_element();
     }
@@ -236,34 +235,32 @@ pub(crate) fn turn_working_indicator(
     let rows = running_activities[..shown].iter().map(|row| {
         let selector = row.id.clone();
         let on_click = row.on_click.clone();
-        crate::material::accessible_clickable(
-            h_flex(),
-            ss!("working-activity-{}", row.id),
-            Role::Button,
-            row.label.clone(),
-            cx,
-        )
-        .debug_selector(move || format!("working-activity-{selector}"))
-        .relative()
-        .self_start()
-        .max_w_full()
-        .min_w_0()
-        .px_1p5()
-        .py_0p5()
-        .gap_1p5()
-        .items_center()
-        .rounded(radius)
-        .cursor_pointer()
-        .text_color(muted)
-        .child(crate::material::row_hover(radius, cx))
-        .child(Spinner::new().color(primary))
-        .child(
+        kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                ss!("working-activity-{}", row.id),
+                Role::Button,
+                row.label.clone(),
+                cx,
+            )
+            .debug_selector(move || format!("working-activity-{selector}"))
+            .relative()
+            .self_start()
+            .max_w_full()
+            .min_w_0()
+            .px_1p5()
+            .py_0p5()
+            .gap_1p5()
+            .items_center()
+            .rounded(radius)
+            .cursor_pointer()
+            .text_color(muted),
+            crate::material::row_hover(radius, cx),
+            Spinner::new().color(primary),
             Icon::empty()
                 .path(row.icon.clone())
                 .xsmall()
                 .text_color(muted),
-        )
-        .child(
             div()
                 .grow_clip()
                 .map(|text| {
@@ -273,25 +270,18 @@ pub(crate) fn turn_working_indicator(
                         text.text_secondary(false, cx)
                     }
                 })
-                .child(fade_text(row.label.clone())),
+                .child(fade_text(row.label.clone()))
         )
         .on_click(move |event, window, cx| on_click(event, window, cx))
     });
-    v_flex()
+    kids!(v_flex()
         .full_min()
-        .gap_1()
-        .child(header)
-        .children(rows)
-        .when(more > 0, |column| {
-            column.child(
-                div()
+        .gap_1(), header, ..rows, if more > 0 => div()
                     .px_1p5()
                     .text_secondary(false, cx)
                     .text_color(muted)
-                    .child(tr!("chat.working_activities_more", count = more)),
-            )
-        })
-        .into_any_element()
+                    .child(tr!("chat.working_activities_more", count = more)))
+    .into_any_element()
 }
 
 fn turn_time_footer(
@@ -313,43 +303,43 @@ fn turn_time_footer(
         )
     };
     let mono_baseline = below_centre("0");
-    h_flex()
-        .id(id)
-        .w_full()
-        .gap_1p5()
-        .items_center()
-        .text_meta_mono(false, cx)
-        .children(actions.map(|actions| div().flex_none().child(actions)))
-        .child(
-            h_flex()
-                .grow_clip()
-                .justify_end()
-                .children(before_time.map(|before| div().flex_none().pr_1p5().child(before)))
-                .children(clauses.into_iter().enumerate().map(|(index, clause)| {
-                    let selector = clause.selector;
-                    let drop = mono_baseline - below_centre(&clause.text);
-                    let lead = if index > 0 { " · " } else { "" };
-                    let line = format!("{lead}{}", clause.text);
-                    let highlights = clause.warning.then(|| {
-                        let style = gpui::HighlightStyle {
-                            color: Some(warning),
-                            ..Default::default()
-                        };
-                        (lead.len()..line.len(), style)
-                    });
-                    div()
-                        .id(selector)
-                        .clip_min()
-                        .flex_shrink(SHRINK_STEP.powi(index as i32))
-                        .relative()
-                        .top(drop)
-                        .debug_selector(move || selector.into())
-                        .child(fade_text(line).with_highlights(highlights))
-                        .when_some(clause.tooltip, |text, tooltip| {
-                            text.with_text_tooltip(tooltip)
-                        })
-                })),
+    kids!(
+        h_flex()
+            .id(id)
+            .w_full()
+            .gap_1p5()
+            .items_center()
+            .text_meta_mono(false, cx),
+        ..actions.map(|actions| div().flex_none().child(actions)),
+        kids!(
+            h_flex().grow_clip().justify_end(),
+            ..before_time.map(|before| div().flex_none().pr_1p5().child(before)),
+            ..clauses.into_iter().enumerate().map(|(index, clause)| {
+                let selector = clause.selector;
+                let drop = mono_baseline - below_centre(&clause.text);
+                let lead = if index > 0 { " · " } else { "" };
+                let line = format!("{lead}{}", clause.text);
+                let highlights = clause.warning.then(|| {
+                    let style = gpui::HighlightStyle {
+                        color: Some(warning),
+                        ..Default::default()
+                    };
+                    (lead.len()..line.len(), style)
+                });
+                div()
+                    .id(selector)
+                    .clip_min()
+                    .flex_shrink(SHRINK_STEP.powi(index as i32))
+                    .relative()
+                    .top(drop)
+                    .debug_selector(move || selector.into())
+                    .child(fade_text(line).with_highlights(highlights))
+                    .when_some(clause.tooltip, |text, tooltip| {
+                        text.with_text_tooltip(tooltip)
+                    })
+            })
         )
+    )
 }
 
 const SHRINK_STEP: f32 = 1000.;

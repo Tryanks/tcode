@@ -128,37 +128,24 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
     };
     let cx = ctx.app();
     let silent = output.trim().is_empty() && !running;
-    v_flex()
+    kids!(v_flex()
         .full_min()
         .gap_1()
-        .debug_selector(move || format!("tool-shell-{id}"))
-        .child(panel)
-        .when(silent, |body| {
-            body.child(crate::typography::secondary(
+        .debug_selector(move || format!("tool-shell-{id}")), panel, if silent => crate::typography::secondary(
                 tr!("tools.no_output"),
                 false,
                 cx,
-            ))
-        })
-        .when(!input.is_empty(), |body| {
-            body.child(
-                v_flex()
+            ), if !input.is_empty() => kids!(v_flex()
                     .debug_selector({
                         let id = entry.id.clone();
                         move || format!("tool-shell-input-{id}")
-                    })
-                    .child(crate::typography::secondary(
+                    }), crate::typography::secondary(
                         tr!("tools.typed_input"),
                         false,
                         cx,
-                    ))
-                    .children(
-                        input.iter().map(|line| {
+                    ), ..input.iter().map(|line| {
                             crate::typography::meta_mono(format!("> {line}"), false, cx)
-                        }),
-                    ),
-            )
-        })
+                        })))
         .into_any_element()
 }
 

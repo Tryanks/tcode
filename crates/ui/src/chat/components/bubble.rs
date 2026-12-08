@@ -154,16 +154,18 @@ pub(crate) fn rewind_button(
 pub(crate) fn rewind_in_progress(key: &str, cx: &App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     let selector = format!("rewind-in-progress-{key}");
-    h_flex()
-        .gap_1()
-        .px_1()
-        .items_center()
-        .debug_selector(move || selector)
-        .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(muted)
-        .child(crate::widgets::Spinner::new().xsmall().color(muted))
-        .child(fade_text(tr!("rewind.in_progress")))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .gap_1()
+            .px_1()
+            .items_center()
+            .debug_selector(move || selector)
+            .text_token(&cx.theme().tokens.typography.xs)
+            .text_color(muted),
+        crate::widgets::Spinner::new().xsmall().color(muted),
+        fade_text(tr!("rewind.in_progress"))
+    )
+    .into_any_element()
 }
 
 pub(crate) fn user_bubble(
@@ -232,13 +234,12 @@ pub(crate) fn user_bubble(
                 };
                 shown.fold_across_gap(gap, button)
             });
-            h_flex()
-                .gap(gap)
-                .items_center()
-                .justify_end()
-                .children(copy)
-                .children(rewind)
-                .into_any_element()
+            kids!(
+                h_flex().gap(gap).items_center().justify_end(),
+                ..copy,
+                ..rewind
+            )
+            .into_any_element()
         }
     });
 
@@ -316,85 +317,74 @@ pub(crate) fn user_bubble(
         },
     );
     let bubble_selector = format!("user-bubble-{entry_id}");
-    v_flex()
-        .id(hover_key.clone())
-        .when(reveals, |column| column.on_hover(hover.on_hover(hover_key)))
-        .debug_selector(move || bubble_selector)
-        .w_full()
-        .items_end()
-        .gap(px(2.))
-        .when_some(steering, |column, steering| {
-            let selector = format!("steering-{entry_id}");
-            let chip = |label| {
-                crate::material::semantic_chip(
-                    label,
-                    cx.theme().muted,
-                    cx.theme().muted_foreground,
-                    cx,
-                )
-            };
-            let label = match steering {
-                SteeringStatus::Pending => tr!("chat.steering"),
-                SteeringStatus::Accepted => tr!("chat.steered"),
-            };
-            column.child(
-                div()
-                    .relative()
-                    .debug_selector(move || selector)
-                    .child(chip(label).when_some(taken, |chip, taken| chip.opacity(taken)))
-                    .when_some(taken.filter(|taken| *taken < 1.), |frame, taken| {
-                        frame.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .opacity(1. - taken)
-                                .child(chip(tr!("chat.steering"))),
-                        )
-                    }),
+    kids!(v_flex()
+    .id(hover_key.clone())
+    .when(reveals, |column| column.on_hover(hover.on_hover(hover_key)))
+    .debug_selector(move || bubble_selector)
+    .w_full()
+    .items_end()
+    .gap(px(2.))
+    .when_some(steering, |column, steering| {
+        let selector = format!("steering-{entry_id}");
+        let chip = |label| {
+            crate::material::semantic_chip(
+                label,
+                cx.theme().muted,
+                cx.theme().muted_foreground,
+                cx,
             )
-        })
-        .children(thumbnails)
-        .children(files)
-        .when(!visible.trim().is_empty(), |column| {
-            column.child({
-                let pending = match (steering, taken) {
-                    (Some(SteeringStatus::Pending), _) => Some(1.),
-                    (Some(SteeringStatus::Accepted), Some(taken)) if taken < 1. => Some(1. - taken),
-                    _ => None,
-                };
-                div()
-                    .w((text_width + padding_x * 2.).ceil() + px(3.))
-                    .flex_none()
-                    .max_w_3_4()
-                    .px(padding_x)
-                    .py(padding_y)
-                    .rounded(crate::material::radius_user_bubble())
-                    .bg(crate::material::user_bubble_fill(cx))
-                    .when_some(pending, |bubble, pending| {
-                        bubble
-                            .border_1()
-                            .border_dashed()
-                            .border_color(cx.theme().border.opacity(pending))
-                    })
-                    .fg(cx)
-                    .text_token(&prose)
-                    .child(content)
-            })
-        })
-        .children(tags)
-        .child(
-            h_flex()
-                .max_w_full()
-                .min_w_0()
-                .gap_1()
-                .items_center()
-                .justify_end()
-                .children(rewind_failure)
-                .child(assistant::reserve_action_row(
-                    actions, reveal, pinned, compact,
-                )),
+        };
+        let label = match steering {
+            SteeringStatus::Pending => tr!("chat.steering"),
+            SteeringStatus::Accepted => tr!("chat.steered"),
+        };
+        column.child(
+            div()
+                .relative()
+                .debug_selector(move || selector)
+                .child(chip(label).when_some(taken, |chip, taken| chip.opacity(taken)))
+                .when_some(taken.filter(|taken| *taken < 1.), |frame, taken| {
+                    frame.child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .right_0()
+                            .opacity(1. - taken)
+                            .child(chip(tr!("chat.steering"))),
+                    )
+                }),
         )
-        .context_menu(move |menu, window, cx| menu_items(menu, window, cx))
-        .into_any_element()
+    }), ..thumbnails, ..files, if !visible.trim().is_empty() => {
+            let pending = match (steering, taken) {
+                (Some(SteeringStatus::Pending), _) => Some(1.),
+                (Some(SteeringStatus::Accepted), Some(taken)) if taken < 1. => Some(1. - taken),
+                _ => None,
+            };
+            div()
+                .w((text_width + padding_x * 2.).ceil() + px(3.))
+                .flex_none()
+                .max_w_3_4()
+                .px(padding_x)
+                .py(padding_y)
+                .rounded(crate::material::radius_user_bubble())
+                .bg(crate::material::user_bubble_fill(cx))
+                .when_some(pending, |bubble, pending| {
+                    bubble
+                        .border_1()
+                        .border_dashed()
+                        .border_color(cx.theme().border.opacity(pending))
+                })
+                .fg(cx)
+                .text_token(&prose)
+                .child(content)
+        }, ..tags, kids!(h_flex()
+            .max_w_full()
+            .min_w_0()
+            .gap_1()
+            .items_center()
+            .justify_end(), ..rewind_failure, assistant::reserve_action_row(
+                actions, reveal, pinned, compact,
+            )))
+    .context_menu(move |menu, window, cx| menu_items(menu, window, cx))
+    .into_any_element()
 }

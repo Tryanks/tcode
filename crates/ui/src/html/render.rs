@@ -80,13 +80,15 @@ pub(crate) fn render_document(
     };
 
     let children = render_children(&doc.roots, root_style, None, &mut ctx, cx);
-    let root = v_flex()
-        .full_min()
-        .text_color(root_style.color)
-        .font_family(root_style.font_family.clone())
-        .text_size(px(root_style.font_size))
-        .children(children)
-        .children(left_out_notes(state, computed, cx));
+    let root = kids!(
+        v_flex()
+            .full_min()
+            .text_color(root_style.color)
+            .font_family(root_style.font_family.clone())
+            .text_size(px(root_style.font_size)),
+        ..children,
+        ..left_out_notes(state, computed, cx)
+    );
 
     ctx.frame.text = ctx.text.text;
     (root.into_any_element(), ctx.frame)
@@ -533,13 +535,14 @@ fn render_list_item(
     style.apply_to(row.style(), ctx.viewport_width);
     row.style().display = Some(gpui::Display::Flex);
     row.style().flex_direction = Some(gpui::FlexDirection::Row);
-    row.child(
+    kids!(
+        row,
         div()
             .flex_shrink_0()
             .text_color(ctx.theme.muted_foreground)
             .child(marker),
+        content
     )
-    .child(content)
     .into_any_element()
 }
 
@@ -1025,9 +1028,7 @@ fn table_cell(
     let outer_cell = ctx.text.enter_cell();
     let children = render_children(&ctx.doc.nodes[cell_id].children, cell_style, None, ctx, cx);
     ctx.text.leave(outer_cell);
-    cell_div
-        .children(decorations(cell_style))
-        .children(children)
+    kids!(cell_div, ..decorations(cell_style), ..children)
 }
 
 fn render_table(
@@ -1159,20 +1160,18 @@ fn render_table(
         table = table.child(row_div);
     }
 
-    v_flex()
-        .full_min()
-        .items_start()
-        .children(caption_el)
-        .child(
-            div()
-                .id(("html-table", node_id))
-                .max_w_full()
-                .min_w_0()
-                .when(fills, |this| this.w_full())
-                .overflow_x_scroll_area()
-                .child(table),
-        )
-        .into_any_element()
+    kids!(
+        v_flex().full_min().items_start(),
+        ..caption_el,
+        div()
+            .id(("html-table", node_id))
+            .max_w_full()
+            .min_w_0()
+            .when(fills, |this| this.w_full())
+            .overflow_x_scroll_area()
+            .child(table)
+    )
+    .into_any_element()
 }
 
 pub(crate) fn measure(
@@ -1496,12 +1495,7 @@ impl<'a> InlineFlow<'a> {
             .into_any_element();
         match self.items.pop() {
             Some(before) if glued => self.items.push(
-                h_flex()
-                    .flex_none()
-                    .items_baseline()
-                    .child(before)
-                    .child(piece)
-                    .into_any_element(),
+                kids!(h_flex().flex_none().items_baseline(), before, piece).into_any_element(),
             ),
             before => {
                 self.items.extend(before);

@@ -36,14 +36,9 @@ impl TerminalDrawer {
                         let bell = *bell;
                         move |window, cx| {
                             let drawer = drawer.clone();
-                            h_flex()
-                                .children(
-                                    crate::motion::shown_if(
-                                        ("terminal-bell", id),
-                                        bell,
-                                        window,
-                                        cx,
-                                    )
+                            kids!(
+                                h_flex(),
+                                ..crate::motion::shown_if(("terminal-bell", id), bell, window, cx,)
                                     .map(|shown| {
                                         shown.fold_across(
                                             div()
@@ -53,26 +48,24 @@ impl TerminalDrawer {
                                                 .child("●"),
                                         )
                                     }),
-                                )
-                                .child(
-                                    Button::new(("terminal-tab-close", close_id))
-                                        .ghost_compact()
-                                        .xsmall()
-                                        .icon(crate::muted_icon(IconName::Close, cx))
-                                        .tooltip(tr!("terminal.close_tab"))
-                                        .on_click(move |_, _, cx| {
-                                            _ = drawer.update(cx, |this, cx| {
-                                                this.workspace_store.update(cx, |store, cx| {
-                                                    store.close_terminal_for(
-                                                        this.session_id.clone().unwrap_or_default(),
-                                                        close_id,
-                                                        cx,
-                                                    )
-                                                });
+                                Button::new(("terminal-tab-close", close_id))
+                                    .ghost_compact()
+                                    .xsmall()
+                                    .icon(crate::muted_icon(IconName::Close, cx))
+                                    .tooltip(tr!("terminal.close_tab"))
+                                    .on_click(move |_, _, cx| {
+                                        _ = drawer.update(cx, |this, cx| {
+                                            this.workspace_store.update(cx, |store, cx| {
+                                                store.close_terminal_for(
+                                                    this.session_id.clone().unwrap_or_default(),
+                                                    close_id,
+                                                    cx,
+                                                )
                                             });
-                                        }),
-                                )
-                                .into_any_element()
+                                        });
+                                    })
+                            )
+                            .into_any_element()
                         }
                     })
                     .context_menu({
@@ -142,14 +135,9 @@ impl TerminalDrawer {
         )
         .child(tab_strip);
         if compact {
-            header = header
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-new",
-                        IconName::Plus,
-                        new_tooltip,
-                        true,
-                    )
+            header = kids!(
+                header,
+                material::toolbar_icon_button("terminal-new", IconName::Plus, new_tooltip, true,)
                     .flex_none()
                     .disabled(at_limit)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -157,41 +145,39 @@ impl TerminalDrawer {
                             store.new_terminal_for(this.session_id.clone().unwrap_or_default())
                         });
                     })),
+                material::toolbar_icon_button(
+                    "terminal-overflow",
+                    IconName::Ellipsis,
+                    tr!("mobile.more_actions"),
+                    true,
                 )
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-overflow",
-                        IconName::Ellipsis,
-                        tr!("mobile.more_actions"),
-                        true,
+                .flex_none()
+                .dropdown_menu(move |menu, _, _| {
+                    menu.menu_with_enable(
+                        tr_s!("terminal.split_horizontal"),
+                        TerminalOverflow::SplitHorizontal,
+                        can_split,
                     )
-                    .flex_none()
-                    .dropdown_menu(move |menu, _, _| {
-                        menu.menu_with_enable(
-                            tr_s!("terminal.split_horizontal"),
-                            TerminalOverflow::SplitHorizontal,
-                            can_split,
-                        )
-                        .menu_with_enable(
-                            tr_s!("terminal.split_vertical"),
-                            TerminalOverflow::SplitVertical,
-                            can_split,
-                        )
-                        .menu_with_enable(
-                            tr_s!("terminal.restart"),
-                            TerminalOverflow::Restart,
-                            active_exited,
-                        )
-                        .separator()
-                        .menu(tr_s!("terminal.close"), TerminalOverflow::Close)
-                    }),
-                );
+                    .menu_with_enable(
+                        tr_s!("terminal.split_vertical"),
+                        TerminalOverflow::SplitVertical,
+                        can_split,
+                    )
+                    .menu_with_enable(
+                        tr_s!("terminal.restart"),
+                        TerminalOverflow::Restart,
+                        active_exited,
+                    )
+                    .separator()
+                    .menu(tr_s!("terminal.close"), TerminalOverflow::Close)
+                })
+            );
         } else {
             let gap = cx.theme().tokens.spacing.xs;
             let restart =
                 crate::motion::shown_if("terminal-restart-shown", active_exited, window, cx);
-            header = header
-                .when_some(restart, |this, shown| {
+            header = kids!(
+                header.when_some(restart, |this, shown| {
                     this.child(
                         shown.fold_across_gap(
                             gap,
@@ -208,69 +194,62 @@ impl TerminalDrawer {
                                 })),
                         ),
                     )
-                })
-                .child(
-                    Button::new("terminal-split-horizontal")
-                        .flex_none()
-                        .ghost_sm_compact()
-                        .label("↔")
-                        .disabled(!can_split)
-                        .tooltip(tr!("terminal.split_horizontal"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.split_terminal_for(
-                                    this.session_id.clone().unwrap_or_default(),
-                                    TerminalSplitDirection::Horizontal,
-                                )
-                            });
-                        })),
-                )
-                .child(
-                    Button::new("terminal-split-vertical")
-                        .flex_none()
-                        .ghost_sm_compact()
-                        .label("↕")
-                        .disabled(!can_split)
-                        .tooltip(tr!("terminal.split_vertical"))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.split_terminal_for(
-                                    this.session_id.clone().unwrap_or_default(),
-                                    TerminalSplitDirection::Vertical,
-                                )
-                            });
-                        })),
-                )
-                .child(
-                    Button::new("terminal-new")
-                        .flex_none()
-                        .ghost_sm_compact()
-                        .label("+")
-                        .disabled(at_limit)
-                        .tooltip(new_tooltip)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.workspace_store.update(cx, |store, _cx| {
-                                store.new_terminal_for(this.session_id.clone().unwrap_or_default())
-                            });
-                        })),
-                )
-                .child(
-                    material::toolbar_icon_button(
-                        "terminal-close-drawer",
-                        IconName::Close,
-                        tr!("terminal.close"),
-                        false,
-                    )
+                }),
+                Button::new("terminal-split-horizontal")
                     .flex_none()
+                    .ghost_sm_compact()
+                    .label("↔")
+                    .disabled(!can_split)
+                    .tooltip(tr!("terminal.split_horizontal"))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace_store.update(cx, |store, cx| {
-                            store.close_terminal_panel_for(
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.split_terminal_for(
                                 this.session_id.clone().unwrap_or_default(),
-                                cx,
+                                TerminalSplitDirection::Horizontal,
                             )
                         });
                     })),
-                );
+                Button::new("terminal-split-vertical")
+                    .flex_none()
+                    .ghost_sm_compact()
+                    .label("↕")
+                    .disabled(!can_split)
+                    .tooltip(tr!("terminal.split_vertical"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.split_terminal_for(
+                                this.session_id.clone().unwrap_or_default(),
+                                TerminalSplitDirection::Vertical,
+                            )
+                        });
+                    })),
+                Button::new("terminal-new")
+                    .flex_none()
+                    .ghost_sm_compact()
+                    .label("+")
+                    .disabled(at_limit)
+                    .tooltip(new_tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.workspace_store.update(cx, |store, _cx| {
+                            store.new_terminal_for(this.session_id.clone().unwrap_or_default())
+                        });
+                    })),
+                material::toolbar_icon_button(
+                    "terminal-close-drawer",
+                    IconName::Close,
+                    tr!("terminal.close"),
+                    false,
+                )
+                .flex_none()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workspace_store.update(cx, |store, cx| {
+                        store.close_terminal_panel_for(
+                            this.session_id.clone().unwrap_or_default(),
+                            cx,
+                        )
+                    });
+                }))
+            );
         }
         header
     }

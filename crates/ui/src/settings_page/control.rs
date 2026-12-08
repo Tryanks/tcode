@@ -200,25 +200,25 @@ fn agent_pill(
         window,
         cx,
     );
-    div()
-        .id(id)
-        .relative()
-        .flex_none()
-        .pt(px(CROSS_OVERHANG))
-        .pr(px(CROSS_OVERHANG))
-        .mt(px(-CROSS_OVERHANG))
-        .mr(px(-CROSS_OVERHANG))
-        .on_hover(on_hover)
-        .child(pill)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .opacity(shown)
-                .child(cross),
-        )
-        .into_any_element()
+    kids!(
+        div()
+            .id(id)
+            .relative()
+            .flex_none()
+            .pt(px(CROSS_OVERHANG))
+            .pr(px(CROSS_OVERHANG))
+            .mt(px(-CROSS_OVERHANG))
+            .mr(px(-CROSS_OVERHANG))
+            .on_hover(on_hover),
+        pill,
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .opacity(shown)
+            .child(cross)
+    )
+    .into_any_element()
 }
 
 impl ControlSection {
@@ -322,21 +322,23 @@ impl SettingsPage {
             window,
             cx,
         );
-        let below = v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(self.control_agents_group(compact, window, cx))
-            .child(self.subagent_group(compact, cx))
-            .child(self.control_activity_group(compact, window, cx));
+        let below = kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            self.control_agents_group(compact, window, cx),
+            self.subagent_group(compact, cx),
+            self.control_activity_group(compact, window, cx)
+        );
 
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(
-                crate::material::group(cx)
-                    .child(enabled)
-                    .child(div().opacity(dim).child(machines))
-                    .child(visualize),
-            )
-            .child(below.opacity(dim))
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            kids!(
+                crate::material::group(cx),
+                enabled,
+                div().opacity(dim).child(machines),
+                visualize
+            ),
+            below.opacity(dim)
+        )
     }
 
     fn control_agents_group(
@@ -464,43 +466,37 @@ impl SettingsPage {
                         .into_any_element()
                 };
                 let selector = format!("control-agent-{}", choice.profile_id);
-                v_flex()
-                    .debug_selector(move || selector.clone())
-                    .w_full()
-                    .px(px(crate::material::CARD_INSET))
-                    .py(px(10.))
-                    .child(
-                        gpui_base::h_flex()
-                            .w_full()
-                            .gap_2()
-                            .items_center()
-                            .child(div().flex_none().text_body(compact, cx).child(glyph))
-                            .child(
-                                div()
-                                    .grow_min()
-                                    .text_body(compact, cx)
-                                    .child(fade_text(choice.name.clone())),
-                            )
-                            .child(self.control_agent_add(choice, every, set.clone(), cx)),
-                    )
-                    .child(listed)
-                    .into_any_element()
+                kids!(
+                    v_flex()
+                        .debug_selector(move || selector.clone())
+                        .w_full()
+                        .px(px(crate::material::CARD_INSET))
+                        .py(px(10.)),
+                    kids!(
+                        gpui_base::h_flex().w_full().gap_2().items_center(),
+                        div().flex_none().text_body(compact, cx).child(glyph),
+                        div()
+                            .grow_min()
+                            .text_body(compact, cx)
+                            .child(fade_text(choice.name.clone())),
+                        self.control_agent_add(choice, every, set.clone(), cx)
+                    ),
+                    listed
+                )
+                .into_any_element()
             })
             .collect();
-        v_flex()
-            .child(
-                gpui_base::h_flex()
-                    .items_center()
-                    .child(crate::material::group_caption(t!("agents.section"), cx))
-                    .child(reset),
-            )
-            .child(crate::material::grouped(rows, cx))
-            .child(crate::settings_rows::footnote(
-                t!("agents.footnote"),
-                compact,
-                cx,
-            ))
-            .into_any_element()
+        kids!(
+            v_flex(),
+            kids!(
+                gpui_base::h_flex().items_center(),
+                crate::material::group_caption(t!("agents.section"), cx),
+                reset
+            ),
+            crate::material::grouped(rows, cx),
+            crate::settings_rows::footnote(t!("agents.footnote"), compact, cx,)
+        )
+        .into_any_element()
     }
 
     fn control_agent_add(
@@ -567,7 +563,7 @@ impl SettingsPage {
                            next: AgentGrant| {
                     let (set, popover, profile_id) =
                         (set.clone(), popover.clone(), choice.profile_id.clone());
-                    crate::material::accessible_clickable(
+                    kids!(crate::material::accessible_clickable(
                         crate::material::menu_item_frame(
                             false,
                             crate::material::ItemFill::Hover,
@@ -584,21 +580,13 @@ impl SettingsPage {
                     .items_center()
                     .text_body(false, cx)
                     .cursor_pointer()
-                    .when(accent, |row| row.text_color(cx.theme().primary))
-                    .child(
-                        v_flex()
-                            .grow_min()
-                            .child(div().overflow_hidden().child(fade_text(label)))
-                            .children(detail.map(|detail| {
+                    .when(accent, |row| row.text_color(cx.theme().primary)), kids!(v_flex()
+                            .grow_min(), div().overflow_hidden().child(fade_text(label)), ..detail.map(|detail| {
                                 div()
                                     .overflow_hidden()
                                     .text_meta_mono(false, cx)
                                     .child(fade_text(detail))
-                            })),
-                    )
-                    .when(!then_close, |row| {
-                        row.child(crate::muted_icon(IconName::Plus, cx))
-                    })
+                            })), if !then_close => crate::muted_icon(IconName::Plus, cx))
                     .on_click(move |_, window, cx| {
                         set(&profile_id, Some(next.clone()), cx);
                         popover.update(cx, |state, cx| {
@@ -664,12 +652,11 @@ impl SettingsPage {
                         cx,
                     )
                 });
-                v_flex()
+                kids!(v_flex()
                     .w(crate::sizing::fit_viewport(
                         280.,
                         window.viewport_size().width,
-                    ))
-                    .children(search.as_ref().map(|search| {
+                    )), ..search.as_ref().map(|search| {
                         div()
                             .px_3()
                             .pt_2()
@@ -681,11 +668,7 @@ impl SettingsPage {
                                     .placeholder(t!("agents.search"))
                                     .appearance(false),
                             )
-                    }))
-                    .child(v_flex().p_1().gap_0p5().children(head))
-                    .child(crate::material::faded_hairline(cx))
-                    .child(
-                        v_flex()
+                    }), v_flex().p_1().gap_0p5().children(head), crate::material::faded_hairline(cx), kids!(v_flex()
                             .id("control-agent-add-list")
                             .max_h(crate::sizing::fit_viewport(
                                 260.,
@@ -693,10 +676,7 @@ impl SettingsPage {
                             ))
                             .overflow_y_scroll()
                             .p_1()
-                            .gap_0p5()
-                            .children(matching)
-                            .children(none),
-                    )
+                            .gap_0p5(), ..matching, ..none))
                     .into_any_element()
             })
             .into_any_element()
@@ -761,35 +741,28 @@ impl SettingsPage {
             cx,
             SettingsPatch::OrchestrateChildWorktrees,
         );
-        v_flex()
-            .child(crate::material::group_caption(t!("subagents.section"), cx))
-            .child(
-                crate::material::group(cx)
-                    .child(crate::settings_rows::row_frame(compact, cx).child(
-                        crate::settings_rows::row_labels(
-                            t!("subagents.child_approval.title"),
-                            None,
-                            None,
-                            compact,
-                            cx,
-                        ),
-                    ))
-                    .child(
-                        RadioList::new("child-approval")
-                            .compact(compact)
-                            .options(options),
-                    )
-                    .child(crate::material::row_hairline(
-                        px(crate::material::CARD_INSET),
+        kids!(
+            v_flex(),
+            crate::material::group_caption(t!("subagents.section"), cx),
+            kids!(
+                crate::material::group(cx),
+                crate::settings_rows::row_frame(compact, cx).child(
+                    crate::settings_rows::row_labels(
+                        t!("subagents.child_approval.title"),
+                        None,
+                        None,
+                        compact,
                         cx,
-                    ))
-                    .child(worktrees),
-            )
-            .child(crate::settings_rows::footnote(
-                t!("subagents.footnote"),
-                compact,
-                cx,
-            ))
+                    ),
+                ),
+                RadioList::new("child-approval")
+                    .compact(compact)
+                    .options(options),
+                crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                worktrees
+            ),
+            crate::settings_rows::footnote(t!("subagents.footnote"), compact, cx,)
+        )
     }
 
     fn control_activity_group(
@@ -823,23 +796,19 @@ impl SettingsPage {
                     .into_any_element()
             },
         );
-        v_flex()
-            .child(
-                gpui_base::h_flex()
-                    .w_full()
-                    .items_end()
-                    .child(crate::material::group_caption(t!("settings.activity"), cx).flex_1())
-                    .child(div().pb_1().child(refresh)),
-            )
-            .children(self.control_activity_filters(compact, cx))
-            .child(body)
-            .children(self.control_activity_more(cx))
-            .child(crate::settings_rows::footnote(
-                t!("settings.activity_footnote"),
-                compact,
-                cx,
-            ))
-            .into_any_element()
+        kids!(
+            v_flex(),
+            kids!(
+                gpui_base::h_flex().w_full().items_end(),
+                crate::material::group_caption(t!("settings.activity"), cx).flex_1(),
+                div().pb_1().child(refresh)
+            ),
+            ..self.control_activity_filters(compact, cx),
+            body,
+            ..self.control_activity_more(cx),
+            crate::settings_rows::footnote(t!("settings.activity_footnote"), compact, cx,)
+        )
+        .into_any_element()
     }
 
     fn control_activity_filters(
@@ -934,15 +903,13 @@ impl SettingsPage {
             cx,
         );
         Some(
-            crate::material::group(cx)
-                .mb_3()
-                .child(thread_row)
-                .child(crate::material::row_hairline(
-                    px(crate::material::CARD_INSET),
-                    cx,
-                ))
-                .child(kind_row)
-                .into_any_element(),
+            kids!(
+                crate::material::group(cx).mb_3(),
+                thread_row,
+                crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                kind_row
+            )
+            .into_any_element(),
         )
     }
 
@@ -1083,16 +1050,15 @@ impl SettingsPage {
                 },
             );
             groups.push(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        div()
-                            .pl(px(crate::material::CARD_INSET))
-                            .text_secondary(compact, cx)
-                            .child(fade_text(day.label())),
-                    )
-                    .child(crate::material::group(cx).child(list))
-                    .into_any_element(),
+                kids!(
+                    v_flex().gap_1(),
+                    div()
+                        .pl(px(crate::material::CARD_INSET))
+                        .text_secondary(compact, cx)
+                        .child(fade_text(day.label())),
+                    crate::material::group(cx).child(list)
+                )
+                .into_any_element(),
             );
         }
         vec![v_flex().gap_3().children(groups).into_any_element()]
@@ -1157,22 +1123,24 @@ fn activity_row(
             Some(detail) => format!("{by} · {detail}"),
             None => by,
         }));
-    let body = v_flex().grow_min().gap_0p5().child(first).child(second);
+    let body = kids!(v_flex().grow_min().gap_0p5(), first, second);
     let selector = format!("control-activity-row-{key}");
     if target_held {
         let thread_id = entry.target_thread_id.clone();
-        crate::material::accessible_clickable(
-            crate::material::group_row(cx),
-            ss!("control-activity-open-{key}"),
-            Role::Button,
-            SharedString::from(entry.target_title.clone()),
-            cx,
+        kids!(
+            crate::material::accessible_clickable(
+                crate::material::group_row(cx),
+                ss!("control-activity-open-{key}"),
+                Role::Button,
+                SharedString::from(entry.target_title.clone()),
+                cx,
+            )
+            .debug_selector(move || selector.clone())
+            .cursor_pointer()
+            .relative(),
+            crate::material::row_hover(px(0.), cx),
+            body
         )
-        .debug_selector(move || selector.clone())
-        .cursor_pointer()
-        .relative()
-        .child(crate::material::row_hover(px(0.), cx))
-        .child(body)
         .on_click(move |_, window, cx| open_thread(thread_id.clone(), window, cx))
         .into_any_element()
     } else {

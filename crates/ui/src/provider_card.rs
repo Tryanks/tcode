@@ -155,7 +155,7 @@ pub(crate) fn harness_row(
     });
     let store = store.clone();
     let toggled = harness.clone();
-    let body = crate::material::accessible_clickable(
+    let body = kids!(crate::material::accessible_clickable(
         h_flex(),
         ss!("harness-row-{key}"),
         gpui::Role::Button,
@@ -169,43 +169,23 @@ pub(crate) fn harness_row(
     .grow_min()
     .gap_3()
     .items_center()
-    .cursor_pointer()
-    .child(div().flex_none().text_body(false, cx).child(glyph))
-    .child(
-        v_flex()
+    .cursor_pointer(), div().flex_none().text_body(false, cx).child(glyph), kids!(v_flex()
             .grow_min()
-            .gap_0p5()
-            .child(
-                h_flex()
+            .gap_0p5(), kids!(h_flex()
                     .min_w_0()
                     .gap_2()
-                    .items_center()
-                    .child(
-                        div()
+                    .items_center(), div()
                             .clip_min()
                             .text_title(cx)
-                            .child(fade_text(name.clone())),
-                    )
-                    .children(version.map(|version| {
+                            .child(fade_text(name.clone())), ..version.map(|version| {
                         div()
                             .flex_none()
                             .text_meta_mono(false, cx)
                             .child(format!("v{}", version.trim_start_matches('v')))
-                    })),
-            )
-            .when(!line.is_empty(), |column| {
-                column.child(
-                    div()
+                    })), if !line.is_empty() => div()
                         .clip_min()
                         .text_secondary(false, cx)
-                        .child(fade_text(line)),
-                )
-            }),
-    )
-    .children(chip)
-    .when(update, |row| {
-        row.child(
-            div()
+                        .child(fade_text(line))), ..chip, if update => div()
                 .id(ss!("harness-update-{key}"))
                 .flex_none()
                 .child(
@@ -213,21 +193,19 @@ pub(crate) fn harness_row(
                         .path("icons/download.svg")
                         .text_color(cx.theme().info),
                 )
-                .with_text_tooltip(tr!("providers.update_title")),
-        )
-    })
+                .with_text_tooltip(tr!("providers.update_title")))
     .on_click(on_open);
-    crate::material::group_row(cx)
-        .child(body)
-        .child(
-            Switch::new(ss!("harness-enable-{key}"))
-                .checked(enabled)
-                .tooltip(tr!("providers.enable", name = name))
-                .on_click(move |checked: &bool, _, cx| {
-                    set_harness_enabled(&store, &toggled, *checked, cx)
-                }),
-        )
-        .into_any_element()
+    kids!(
+        crate::material::group_row(cx),
+        body,
+        Switch::new(ss!("harness-enable-{key}"))
+            .checked(enabled)
+            .tooltip(tr!("providers.enable", name = name))
+            .on_click(move |checked: &bool, _, cx| {
+                set_harness_enabled(&store, &toggled, *checked, cx)
+            })
+    )
+    .into_any_element()
 }
 
 pub fn provider_glyph(provider: ProviderKind) -> Icon {

@@ -49,9 +49,11 @@ pub fn settings_group(
     rows: Vec<AnyElement>,
     cx: &App,
 ) -> gpui::Div {
-    v_flex()
-        .child(crate::material::group_caption(caption, cx))
-        .child(crate::material::group(cx).children(rows))
+    kids!(
+        v_flex(),
+        crate::material::group_caption(caption, cx),
+        crate::material::group(cx).children(rows)
+    )
 }
 
 pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>, E: IntoElement>(
@@ -69,14 +71,12 @@ pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>, E: Into
 }
 
 pub fn hairlined(row: impl IntoElement, cx: &App) -> AnyElement {
-    v_flex()
-        .w_full()
-        .child(crate::material::row_hairline(
-            px(crate::material::CARD_INSET),
-            cx,
-        ))
-        .child(row)
-        .into_any_element()
+    kids!(
+        v_flex().w_full(),
+        crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+        row
+    )
+    .into_any_element()
 }
 
 pub fn footnote(text: impl Into<SharedString>, compact: bool, cx: &App) -> gpui::Div {
@@ -102,18 +102,15 @@ pub fn row_labels(
     compact: bool,
     cx: &App,
 ) -> gpui::Div {
-    v_flex()
-        .w_full()
-        .grow_min()
-        .gap_0p5()
-        .child(
-            h_flex()
-                .min_w_0()
-                .items_center()
-                .child(div().min_w_0().text_body(compact, cx).child(title.into()))
-                .children(reset.into()),
-        )
-        .children(description.map(|desc| crate::typography::secondary(desc, compact, cx)))
+    kids!(
+        v_flex().w_full().grow_min().gap_0p5(),
+        kids!(
+            h_flex().min_w_0().items_center(),
+            div().min_w_0().text_body(compact, cx).child(title.into()),
+            ..reset.into()
+        ),
+        ..description.map(|desc| crate::typography::secondary(desc, compact, cx))
+    )
 }
 
 pub fn reset_action(
@@ -231,9 +228,11 @@ impl FlipRow {
         control: impl IntoElement,
         cx: &App,
     ) -> gpui::Div {
-        self.frame(cx)
-            .child(self.part("labels", labels))
-            .child(self.part("control", control))
+        kids!(
+            self.frame(cx),
+            self.part("labels", labels),
+            self.part("control", control)
+        )
     }
 
     pub(crate) fn field(&self, field: impl IntoElement, cx: &App) -> gpui::Div {
@@ -386,38 +385,38 @@ impl RenderOnce for ToggleRow {
         let key_toggle = on_toggle.clone();
         let error = crate::motion::shown(ss!("{id}-error"), error, window, cx);
         let selector = id.clone();
-        crate::material::accessible_clickable(
-            crate::material::group_row(cx),
-            ss!("{id}-row"),
-            Role::Switch,
-            title.clone(),
-            cx,
-        )
-        .debug_selector(move || selector.to_string())
-        .track_focus(&focus)
-        .aria_toggled(if checked {
-            Toggled::True
-        } else {
-            Toggled::False
-        })
-        .when(!disabled, |row| {
-            row.cursor_pointer()
-                .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
-                    if !row_focus.is_focused(window) {
-                        return;
-                    }
-                    if event.keystroke.key == "space"
-                        && !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                    {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        key_toggle(&!checked, window, cx);
-                    }
-                })
-                .on_click(move |_, window, cx| on_toggle(&!checked, window, cx))
-        })
-        .child(
+        kids!(
+            crate::material::accessible_clickable(
+                crate::material::group_row(cx),
+                ss!("{id}-row"),
+                Role::Switch,
+                title.clone(),
+                cx,
+            )
+            .debug_selector(move || selector.to_string())
+            .track_focus(&focus)
+            .aria_toggled(if checked {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                        if !row_focus.is_focused(window) {
+                            return;
+                        }
+                        if event.keystroke.key == "space"
+                            && !event.is_held
+                            && !event.keystroke.modifiers.modified()
+                        {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            key_toggle(&!checked, window, cx);
+                        }
+                    })
+                    .on_click(move |_, window, cx| on_toggle(&!checked, window, cx))
+            }),
             row_labels(title, description, reset, compact, cx).children(error.map(|error| {
                 error.fold(
                     div()
@@ -426,9 +425,9 @@ impl RenderOnce for ToggleRow {
                         .child(error.value.clone()),
                 )
             })),
+            ..accessory.map(|accessory| div().flex_none().child(accessory)),
+            Switch::new(id).checked(checked).disabled(disabled)
         )
-        .children(accessory.map(|accessory| div().flex_none().child(accessory)))
-        .child(Switch::new(id).checked(checked).disabled(disabled))
     }
 }
 
@@ -436,15 +435,15 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
     Button::new(id)
         .debug_selector(move || id.to_string())
         .ghost_outline_compact()
-        .child(
+        .child(kids!(
             h_flex()
                 .w(px(160.))
                 .items_center()
                 .justify_between()
-                .gap_2()
-                .child(fade_flex(label.into()))
-                .child(crate::muted_icon(IconName::ChevronDown, cx)),
-        )
+                .gap_2(),
+            fade_flex(label.into()),
+            crate::muted_icon(IconName::ChevronDown, cx)
+        ))
 }
 
 const SELECT_MENU_MAX_HEIGHT: f32 = 360.;
@@ -570,13 +569,11 @@ pub(crate) fn select_menu<T: Clone + 'static>(
                     .text_body(compact, cx)
                     .cursor_pointer();
                     let item = if let Some(description) = option.description {
-                        item.items_start().child(
-                            v_flex()
-                                .flex_1()
-                                .gap_0p5()
-                                .child(div().child(label))
-                                .child(crate::typography::secondary(description, compact, cx)),
-                        )
+                        item.items_start().child(kids!(
+                            v_flex().flex_1().gap_0p5(),
+                            div().child(label),
+                            crate::typography::secondary(description, compact, cx)
+                        ))
                     } else {
                         item.child(div().flex_1().child(label))
                     };

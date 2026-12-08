@@ -141,35 +141,29 @@ impl RenderOnce for EditMenu {
                 let button = button.into_any_element();
                 #[cfg(target_os = "ios")]
                 let button = if native_paste {
-                    div()
-                        .relative()
-                        .flex()
-                        .child(button)
-                        .child(
-                            canvas(
-                                |_, _, _| (),
-                                move |bounds, _, _, _| {
-                                    gpui_ios::set_paste_control(Some(gpui_ios::PasteControl {
-                                        bounds,
-                                        foreground,
-                                        background,
-                                        corner_radius: inner_radius,
-                                    }))
-                                },
-                            )
-                            .fill_abs(),
+                    kids!(
+                        div().relative().flex(),
+                        button,
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, _, _| {
+                                gpui_ios::set_paste_control(Some(gpui_ios::PasteControl {
+                                    bounds,
+                                    foreground,
+                                    background,
+                                    corner_radius: inner_radius,
+                                }))
+                            },
                         )
-                        .into_any_element()
+                        .fill_abs()
+                    )
+                    .into_any_element()
                 } else {
                     button
                 };
-                h_flex()
+                kids!(h_flex()
                     .h_full()
-                    .items_stretch()
-                    .when(ix > 0, |item| {
-                        item.child(div().flex_shrink_0().w(px(1.)).bg(hairline))
-                    })
-                    .child(button)
+                    .items_stretch(), if ix > 0 => div().flex_shrink_0().w(px(1.)).bg(hairline), button)
                     .into_any_element()
             },
         );
@@ -179,23 +173,17 @@ impl RenderOnce for EditMenu {
                 .boundary(window.fully_visible_bounds())
                 .offset(GAP)
                 .occlude()
-                .child(
-                    div()
+                .child(kids!(div()
                         .relative()
                         .opacity(progress)
-                        .top(crate::motion::lift(progress))
-                        .child(
-                            items.render(
+                        .top(crate::motion::lift(progress)), items.render(
                                 material::overlay_contour(
                                     h_flex().relative().items_stretch().overflow_hidden(),
                                     cx,
                                 )
                                 .rounded(radius)
                                 .dbg("edit-menu"),
-                            ),
-                        )
-                        .when(!self.open, |menu| menu.child(crate::motion::shield())),
-                ),
+                            ), if !self.open => crate::motion::shield())),
         )
         .with_priority(gpui_base::POPUP_PRIORITY)
         .into_any_element()

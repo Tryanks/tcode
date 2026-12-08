@@ -262,9 +262,7 @@ pub(super) fn reflowing_field_row(
 ) -> AnyElement {
     let row = crate::settings_rows::flip_row_in(motion, id, compact, window, cx);
     let field = field(&row, cx);
-    let layout = field_row(compact, cx)
-        .child(labels)
-        .child(row.part("field", field));
+    let layout = kids!(field_row(compact, cx), labels, row.part("field", field));
     row.render(layout)
 }
 
@@ -483,12 +481,12 @@ impl Render for HostingPanel {
         let gap = crate::material::section_gap(cx);
         let access = crate::motion::shown_if("remote-access-gap", hosting, window, cx)
             .map(|shown| shown.fold(div().h(gap)));
-        v_flex()
-            .full_min()
-            .dbg("hosting-settings")
-            .child(self.render_machine(compact, window, cx))
-            .children(access)
-            .child(self.access.clone())
+        kids!(
+            v_flex().full_min().dbg("hosting-settings"),
+            self.render_machine(compact, window, cx),
+            ..access,
+            self.access.clone()
+        )
     }
 }
 

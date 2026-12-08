@@ -24,18 +24,11 @@ impl SettingsPage {
         ))) {
             device.push(self.system_notifications_row(cx));
         }
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(crate::settings_rows::settings_group(
-                t!("appearance_section"),
-                appearance,
-                cx,
-            ))
-            .child(crate::settings_rows::settings_group(
-                t!("device_section"),
-                device,
-                cx,
-            ))
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            crate::settings_rows::settings_group(t!("appearance_section"), appearance, cx,),
+            crate::settings_rows::settings_group(t!("device_section"), device, cx,)
+        )
     }
 
     pub(super) fn render_maintenance(
@@ -61,20 +54,17 @@ impl SettingsPage {
         let migration = self.store.read(cx).storage_migration().cloned();
         let migration = crate::motion::shown("storage-migration", migration, window, cx)
             .map(|shown| shown.fold(self.storage_migration_group(&shown.value, cx)));
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .children(migration)
-            .children(self.disk_usage_groups(window, cx))
-            .child(crate::settings_rows::settings_group(
-                t!("performance_section"),
-                performance,
-                cx,
-            ))
-            .child(crate::settings_rows::settings_group(
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            ..migration,
+            ..self.disk_usage_groups(window, cx),
+            crate::settings_rows::settings_group(t!("performance_section"), performance, cx,),
+            crate::settings_rows::settings_group(
                 t!("reset_section"),
                 vec![self.restore_all_row(cx)],
                 cx,
-            ))
+            )
+        )
     }
 
     pub(super) fn storage_migration_group(
@@ -84,37 +74,24 @@ impl SettingsPage {
     ) -> gpui::Div {
         let compact = self.window_state.read(cx).compact;
         let percent = 100. * migration.moved as f32 / migration.total.max(1) as f32;
-        let row = crate::material::group_row_stacked(cx)
-            .dbg("storage-migration")
-            .child(
-                gpui_base::h_flex()
-                    .w_full()
-                    .items_start()
-                    .justify_between()
-                    .gap_3()
-                    .child(crate::typography::caption(
-                        fade_text(t!("storage_migration.title")),
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_meta_mono(compact, cx)
-                            .child(format!("{}%", percent.floor() as u32)),
-                    ),
-            )
-            .child(
-                crate::widgets::progress::Progress::new("storage-migration-progress")
-                    .small()
-                    .value(percent),
-            )
-            .when(migration.waiting_for_space, |row| {
-                row.child(crate::typography::secondary(
-                    t!("storage_migration.waiting_for_space"),
-                    compact,
+        let row = kids!(crate::material::group_row_stacked(cx)
+        .dbg("storage-migration"), kids!(gpui_base::h_flex()
+                .w_full()
+                .items_start()
+                .justify_between()
+                .gap_3(), crate::typography::caption(
+                    fade_text(t!("storage_migration.title")),
                     cx,
-                ))
-            });
+                ), div()
+                        .flex_none()
+                        .text_meta_mono(compact, cx)
+                        .child(format!("{}%", percent.floor() as u32))), crate::widgets::progress::Progress::new("storage-migration-progress")
+                .small()
+                .value(percent), if migration.waiting_for_space => crate::typography::secondary(
+                t!("storage_migration.waiting_for_space"),
+                compact,
+                cx,
+            ));
         crate::settings_rows::settings_group(
             t!("storage_migration.section"),
             vec![row.into_any_element()],
@@ -261,24 +238,15 @@ impl SettingsPage {
             )
             .content(move |_, _, cx| {
                 let release_url = release_url.clone();
-                v_flex()
-                    .w(px(320.))
-                    .gap_2()
-                    .child(crate::typography::title(
-                        tr!("providers.tcode_update_title"),
-                        cx,
-                    ))
-                    .child(crate::typography::secondary(
-                        tr!("providers.tcode_update_message"),
-                        false,
-                        cx,
-                    ))
-                    .child(
-                        Button::new("view-tcode-release")
-                            .primary_sm()
-                            .label(tr!("providers.view_release"))
-                            .on_click(move |_, _, cx| cx.open_url(&release_url)),
-                    )
+                kids!(
+                    v_flex().w(px(320.)).gap_2(),
+                    crate::typography::title(tr!("providers.tcode_update_title"), cx,),
+                    crate::typography::secondary(tr!("providers.tcode_update_message"), false, cx,),
+                    Button::new("view-tcode-release")
+                        .primary_sm()
+                        .label(tr!("providers.view_release"))
+                        .on_click(move |_, _, cx| cx.open_url(&release_url))
+                )
             })
     }
 }

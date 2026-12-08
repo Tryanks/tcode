@@ -1103,17 +1103,17 @@ impl SettingsPage {
             false,
             Default::default(),
         );
-        window_drag_area(
-            "settings-header-drag",
-            crate::settings_rows::content_header(
-                crate::material::bar("settings-header", crate::material::Bar::Strip, false, cx),
+        kids!(
+            window_drag_area(
+                "settings-header-drag",
+                crate::settings_rows::content_header(
+                    crate::material::bar("settings-header", crate::material::Bar::Strip, false, cx),
+                    cx,
+                )
+                .when(hosts_caption, |strip| strip.relative()),
+                window,
                 cx,
-            )
-            .when(hosts_caption, |strip| strip.relative()),
-            window,
-            cx,
-        )
-        .child(
+            ),
             crate::settings_rows::content_header_column()
                 .when(hosts_caption, |column| {
                     column.pr(px(window_caption::CAPTION_CLUSTER_WIDTH))
@@ -1122,15 +1122,15 @@ impl SettingsPage {
                     tr!("settings.title"),
                     cx,
                 ))),
+            ..hosts_caption.then(|| {
+                div()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .child(window_caption::caption_controls(window, cx))
+            })
         )
-        .children(hosts_caption.then(|| {
-            div()
-                .absolute()
-                .top_0()
-                .right_0()
-                .h_full()
-                .child(window_caption::caption_controls(window, cx))
-        }))
         .into_any_element()
     }
 
@@ -1343,17 +1343,15 @@ impl SettingsPage {
             cx,
             SettingsPatch::RemoveAgentCreditsOnMerge,
         );
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(self.source_control_panel.clone())
-            .child(
-                v_flex()
-                    .child(crate::material::group_caption(
-                        tr!("source_control.merge_section"),
-                        cx,
-                    ))
-                    .child(crate::material::group(cx).child(row)),
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            self.source_control_panel.clone(),
+            kids!(
+                v_flex(),
+                crate::material::group_caption(tr!("source_control.merge_section"), cx,),
+                crate::material::group(cx).child(row)
             )
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1513,11 +1511,10 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        gpui_base::h_flex()
-            .size_full()
-            .fg(cx)
-            .child(self.render_nav(window, cx))
-            .child(
+        kids!(
+            gpui_base::h_flex().size_full().fg(cx),
+            self.render_nav(window, cx),
+            kids!(
                 crate::window_seam::inset_from_seam(
                     v_flex()
                         .grow_min()
@@ -1531,11 +1528,12 @@ impl Render for SettingsPage {
                     },
                     window,
                     cx,
-                )
-                .child(self.render_header(window, cx))
-                .child(self.render_content(window, cx)),
+                ),
+                self.render_header(window, cx),
+                self.render_content(window, cx)
             )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 }
 

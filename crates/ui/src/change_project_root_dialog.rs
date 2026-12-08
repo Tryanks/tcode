@@ -213,64 +213,41 @@ impl Render for ChangeProjectRootDialog {
             .read(cx)
             .remote_host_name()
             .map(|host| tr_s!("sidebar.host_path_hint", host = host));
-        v_flex()
-            .gap_4()
-            .child(crate::typography::secondary(
+        kids!(v_flex()
+            .gap_4(), crate::typography::secondary(
                 tr!("sidebar.change_project_root_description"),
                 false,
                 cx,
-            ))
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(crate::typography::secondary(
+            ), kids!(v_flex()
+                    .gap_1(), crate::typography::secondary(
                         tr!(
                             "sidebar.change_project_root_current",
                             path = self.current_root.to_string_lossy().into_owned()
                         ),
                         false,
                         cx,
-                    ))
-                    .child(
-                        h_flex()
+                    ), kids!(h_flex()
                             .w_full()
-                            .gap_2()
-                            .child(Input::new(&self.path_input).flex_1())
-                            .when(can_browse, |row| {
-                                row.child(
-                                    Button::new("browse-project-root")
+                            .gap_2(), Input::new(&self.path_input).flex_1(), if can_browse => Button::new("browse-project-root")
                                         .label(tr!("sidebar.browse"))
                                         .on_click(cx.listener(|dialog, _, window, cx| {
                                             dialog.browse(window, cx);
-                                        })),
-                                )
-                            }),
-                    )
+                                        }))))
                     .when_some(path_hint, |column, hint| {
                         column.child(crate::typography::secondary(hint, false, cx))
-                    }),
-            )
-            .child(
-                v_flex()
-                    .gap_1()
-                    .child(
-                        Checkbox::new("move-project-files")
+                    }), kids!(v_flex()
+                    .gap_1(), Checkbox::new("move-project-files")
                             .checked(self.move_files)
                             .disabled(self.busy)
                             .label(tr!("sidebar.change_project_root_move"))
                             .on_click(cx.listener(|dialog, checked: &bool, _window, cx| {
                                 dialog.move_files = *checked;
                                 cx.notify();
-                            })),
-                    )
-                    .child(crate::typography::secondary(
+                            })), crate::typography::secondary(
                         tr!("sidebar.change_project_root_move_help"),
                         false,
                         cx,
-                    )),
-            )
-            .children(
-                crate::motion::shown_if("change-project-root-working", self.busy, window, cx).map(
+                    )), ..crate::motion::shown_if("change-project-root-working", self.busy, window, cx).map(
                     |working| {
                         working.fold(crate::typography::secondary(
                             tr!("sidebar.change_project_root_working"),
@@ -278,9 +255,7 @@ impl Render for ChangeProjectRootDialog {
                             cx,
                         ))
                     },
-                ),
-            )
-            .children(crate::material::shown_error(
+                ), ..crate::material::shown_error(
                 "change-project-root-error",
                 self.error.clone(),
                 window,

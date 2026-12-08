@@ -188,18 +188,15 @@ pub(super) fn body(
         cx,
         |shot, _, cx| {
             let ago = shot.ago(store.read(cx).host_now_secs(cx));
-            h_flex()
-                .w_full()
-                .gap_sm(cx)
-                .text_secondary(false, cx)
-                .child(
-                    div()
-                        .grow_clip()
-                        .fg(cx)
-                        .children(shot.label().map(crate::widgets::fade_text)),
-                )
-                .children(ago.map(|ago| div().flex_none().text_color(muted).child(fade_text(ago))))
-                .into_any_element()
+            kids!(
+                h_flex().w_full().gap_sm(cx).text_secondary(false, cx),
+                div()
+                    .grow_clip()
+                    .fg(cx)
+                    .children(shot.label().map(crate::widgets::fade_text)),
+                ..ago.map(|ago| div().flex_none().text_color(muted).child(fade_text(ago)))
+            )
+            .into_any_element()
         },
     );
 
@@ -274,51 +271,43 @@ pub(super) fn body(
             );
             fold.fold_across_gap(
                 cx.theme().tokens.spacing.sm,
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .items_center()
-                    .child(
-                        Button::new("rail-screen-earlier")
-                            .motion(&rail.motion)
-                            .ghost_xs()
-                            .icon(IconName::ChevronLeft)
-                            .disabled(position == 0)
-                            .tooltip(tr!("chat.screen_earlier"))
-                            .on_click(cx.listener(|rail, _, _, cx| {
-                                rail.screen.step(-1);
-                                cx.notify();
-                            })),
-                    )
-                    .child(count)
-                    .child(
-                        Button::new("rail-screen-later")
-                            .motion(&rail.motion)
-                            .ghost_xs()
-                            .icon(IconName::ChevronRight)
-                            .disabled(position + 1 >= total)
-                            .tooltip(tr!("chat.screen_later"))
-                            .on_click(cx.listener(|rail, _, _, cx| {
-                                rail.screen.step(1);
-                                cx.notify();
-                            })),
-                    ),
+                kids!(
+                    h_flex().flex_none().gap_1().items_center(),
+                    Button::new("rail-screen-earlier")
+                        .motion(&rail.motion)
+                        .ghost_xs()
+                        .icon(IconName::ChevronLeft)
+                        .disabled(position == 0)
+                        .tooltip(tr!("chat.screen_earlier"))
+                        .on_click(cx.listener(|rail, _, _, cx| {
+                            rail.screen.step(-1);
+                            cx.notify();
+                        })),
+                    count,
+                    Button::new("rail-screen-later")
+                        .motion(&rail.motion)
+                        .ghost_xs()
+                        .icon(IconName::ChevronRight)
+                        .disabled(position + 1 >= total)
+                        .tooltip(tr!("chat.screen_later"))
+                        .on_click(cx.listener(|rail, _, _, cx| {
+                            rail.screen.step(1);
+                            cx.notify();
+                        }))
+                ),
             )
         });
 
     Some(
-        v_flex()
-            .w_full()
-            .gap_sm(cx)
-            .child(h_flex().w_full().justify_center().child(picture))
-            .child(
-                h_flex()
-                    .w(px(full))
-                    .gap_sm(cx)
-                    .items_center()
-                    .child(div().grow_clip().child(caption))
-                    .children(stepper),
+        kids!(
+            v_flex().w_full().gap_sm(cx),
+            h_flex().w_full().justify_center().child(picture),
+            kids!(
+                h_flex().w(px(full)).gap_sm(cx).items_center(),
+                div().grow_clip().child(caption),
+                ..stepper
             )
-            .into_any_element(),
+        )
+        .into_any_element(),
     )
 }

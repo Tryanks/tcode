@@ -321,19 +321,17 @@ impl SessionsSidebar {
             self.pin_glyph(meta, state, window, cx)
                 .map(IntoElement::into_any_element)
         };
-        let line_one = sized_text(h_flex(), scale.small)
+        let line_one = kids!(kids!(sized_text(h_flex(), scale.small)
             .full_min()
             .h(scale.first_line)
             .items_center()
             .gap(scale.gap)
-            .text_color(muted)
-            .children(artwork.map(|artwork| {
+            .text_color(muted), ..artwork.map(|artwork| {
                 div()
                     .flex_none()
                     .when(shows.settled, |artwork| artwork.opacity(SETTLED_ARTWORK))
                     .child(artwork)
-            }))
-            .children(shows.project.clone().map(|project| {
+            }), ..shows.project.clone().map(|project| {
                 div()
                     .flex_initial()
                     .clip_min()
@@ -342,8 +340,7 @@ impl SessionsSidebar {
                         label.debug_selector(move || format!("compact-project-{project}"))
                     })
                     .child(fade_text(project))
-            }))
-            .children(shows.host.clone().map(|host| {
+            }), ..shows.host.clone().map(|host| {
                 div()
                     .debug_selector({
                         let name = name.clone();
@@ -354,9 +351,7 @@ impl SessionsSidebar {
                     .overflow_hidden()
                     .child(fade_text(host))
             }))
-            .spacer()
-            .children(Self::follow_up_glyph(meta, name, window, cx))
-            .children(if compact {
+            .spacer(), ..Self::follow_up_glyph(meta, name, window, cx), ..if compact {
                 crate::pull_requests::badge(&meta.pull_requests, true, cx)
             } else {
                 Self::pr_badge(
@@ -370,20 +365,14 @@ impl SessionsSidebar {
                     window,
                     cx,
                 )
-            })
-            .when(shows.worktree, |line| {
-                line.child(
-                    Icon::empty()
+            }, if shows.worktree => Icon::empty()
                         .path("icons/git-branch.svg")
                         .flex_none()
-                        .text_color(muted),
-                )
-            })
-            .children(pin)
-            .when(!compact, |line| {
-                line.children(self.pane_glyph(state, window, cx))
-            })
-            .child(time);
+                        .text_color(muted), ..pin)
+        .when(!compact, |line| {
+            line.children(self.pane_glyph(state, window, cx))
+        })
+        .child(time);
 
         let line_two = if let Some(input) = &state.renaming {
             self.rename_input(input, cx).into_any_element()
@@ -474,14 +463,16 @@ impl SessionsSidebar {
             window,
             cx,
             |(who, color), _, _| {
-                h_flex()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .pr(STATUS_GAP)
-                    .text_color(*color)
-                    .child(div().flex_none().child("·"))
-                    .child(fade_box(who.clone()))
-                    .into_any_element()
+                kids!(
+                    h_flex()
+                        .min_w_0()
+                        .gap(px(4.))
+                        .pr(STATUS_GAP)
+                        .text_color(*color),
+                    div().flex_none().child("·"),
+                    fade_box(who.clone())
+                )
+                .into_any_element()
             },
         );
         let model = crate::motion::cross_fade(
@@ -500,49 +491,47 @@ impl SessionsSidebar {
         .map(|shown| {
             shown.fold_across_gap(px(4.), Spinner::new().with_size(scale.glyph).color(muted))
         });
-        let line_three = sized_text(h_flex(), scale.small)
-            .id(ss!("thread-status-{name}"))
-            .full_min()
-            .items_center()
-            .when(status.is_some(), |line| {
-                line.when_some(keeps, |line, keeps| line.with_text_tooltip(keeps))
-                    .when(failed, |line| {
-                        line.with_text_tooltip(tr!("sidebar.failed_tooltip"))
-                    })
-            })
-            .children(lamp)
-            .children(verb)
-            .children(who)
-            .child(
+        let line_three = kids!(
+            sized_text(h_flex(), scale.small)
+                .id(ss!("thread-status-{name}"))
+                .full_min()
+                .items_center()
+                .when(status.is_some(), |line| {
+                    line.when_some(keeps, |line, keeps| line.with_text_tooltip(keeps))
+                        .when(failed, |line| {
+                            line.with_text_tooltip(tr!("sidebar.failed_tooltip"))
+                        })
+                }),
+            ..lamp,
+            ..verb,
+            ..who,
+            kids!(
                 h_flex()
                     .flex_auto()
                     .min_w_0()
                     .items_center()
                     .gap(px(4.))
-                    .text_color(muted)
-                    .child(
-                        crate::provider_card::provider_glyph(provider)
-                            .flex_none()
-                            .size(scale.glyph)
-                            .text_color(color),
-                    )
-                    .children(spinner)
-                    .child(
-                        div()
-                            .flex_auto()
-                            .clip_min()
-                            .debug_selector({
-                                let name = name.clone();
-                                move || format!("row-model-{name}")
-                            })
-                            .child(model),
-                    ),
-            );
-        v_flex()
-            .full_min()
-            .gap(scale.gap)
-            .child(line_one)
-            .child(line_two)
-            .child(line_three)
+                    .text_color(muted),
+                crate::provider_card::provider_glyph(provider)
+                    .flex_none()
+                    .size(scale.glyph)
+                    .text_color(color),
+                ..spinner,
+                div()
+                    .flex_auto()
+                    .clip_min()
+                    .debug_selector({
+                        let name = name.clone();
+                        move || format!("row-model-{name}")
+                    })
+                    .child(model)
+            )
+        );
+        kids!(
+            v_flex().full_min().gap(scale.gap),
+            line_one,
+            line_two,
+            line_three
+        )
     }
 }

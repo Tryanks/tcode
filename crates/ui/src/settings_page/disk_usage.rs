@@ -23,25 +23,26 @@ impl SettingsPage {
                     cx,
                 ));
             return vec![
-                v_flex()
-                    .child(self.disk_usage_header(true, None, compact, cx))
-                    .child(card)
-                    .into_any_element(),
+                kids!(
+                    v_flex(),
+                    self.disk_usage_header(true, None, compact, cx),
+                    card
+                )
+                .into_any_element(),
             ];
         };
         let mut groups = vec![
-            v_flex()
-                .child(self.disk_usage_header(state.measuring, Some(&usage), compact, cx))
-                .child(crate::material::grouped(
-                    vec![self.tcode_usage(&usage, compact, cx)],
-                    cx,
-                ))
-                .child(crate::settings_rows::footnote(
+            kids!(
+                v_flex(),
+                self.disk_usage_header(state.measuring, Some(&usage), compact, cx),
+                crate::material::grouped(vec![self.tcode_usage(&usage, compact, cx)], cx,),
+                crate::settings_rows::footnote(
                     tr_s!("settings.disk_usage.caption", dir = usage.tcode.dir.clone()),
                     compact,
                     cx,
-                ))
-                .into_any_element(),
+                )
+            )
+            .into_any_element(),
         ];
         if !usage.providers.is_empty() {
             let rows = usage
@@ -50,13 +51,15 @@ impl SettingsPage {
                 .map(|provider| self.provider_usage(provider, compact, window, cx))
                 .collect();
             groups.push(
-                v_flex()
-                    .child(crate::material::group_caption(
+                kids!(
+                    v_flex(),
+                    crate::material::group_caption(
                         tr!("settings.disk_usage.providers_section"),
                         cx,
-                    ))
-                    .child(crate::material::grouped(rows, cx))
-                    .into_any_element(),
+                    ),
+                    crate::material::grouped(rows, cx)
+                )
+                .into_any_element(),
             );
         }
         groups
@@ -71,11 +74,11 @@ impl SettingsPage {
     ) -> gpui::Div {
         let status = usage.map(|usage| {
             if measuring {
-                h_flex()
-                    .gap_1()
-                    .dbg("disk-usage-remeasuring")
-                    .child(crate::widgets::spinner::Spinner::new().xsmall())
-                    .child(fade_text(tr!("settings.disk_usage.measuring")))
+                kids!(
+                    h_flex().gap_1().dbg("disk-usage-remeasuring"),
+                    crate::widgets::spinner::Spinner::new().xsmall(),
+                    fade_text(tr!("settings.disk_usage.measuring"))
+                )
             } else {
                 let ago = humanize_ago(
                     self.store
@@ -86,31 +89,25 @@ impl SettingsPage {
                 h_flex().child(fade_text(tr!("settings.disk_usage.measured", ago = ago)))
             }
         });
-        h_flex()
-            .w_full()
-            .items_end()
-            .justify_between()
-            .gap_3()
-            .pb(cx.theme().tokens.spacing.sm)
-            .child(crate::material::group_caption(tr!("settings.disk_usage.section"), cx).pb_0())
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .text_secondary(compact, cx)
-                    .children(status)
-                    .when(usage.is_some(), |row| {
-                        row.child(
-                            Button::new("disk-usage-measure-again")
-                                .ghost_xs()
-                                .label(tr!("settings.disk_usage.measure_again"))
-                                .disabled(measuring)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.store.update(cx, |store, _| store.measure_disk_usage());
-                                })),
-                        )
-                    }),
-            )
+        kids!(
+            h_flex()
+                .w_full()
+                .items_end()
+                .justify_between()
+                .gap_3()
+                .pb(cx.theme().tokens.spacing.sm),
+            crate::material::group_caption(tr!("settings.disk_usage.section"), cx).pb_0(),
+            kids!(h_flex()
+            .items_center()
+            .gap_2()
+            .text_secondary(compact, cx), ..status, if usage.is_some() => Button::new("disk-usage-measure-again")
+                        .ghost_xs()
+                        .label(tr!("settings.disk_usage.measure_again"))
+                        .disabled(measuring)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.store.update(cx, |store, _| store.measure_disk_usage());
+                        })))
+        )
     }
 
     fn tcode_usage(&self, usage: &DiskUsage, compact: bool, cx: &App) -> AnyElement {
@@ -168,28 +165,31 @@ impl SettingsPage {
                 .gap_x_4()
                 .gap_y_1()
                 .children(parts.into_iter().map(|(key, label, bytes, color)| {
-                    h_flex()
-                        .debug_selector(move || format!("disk-usage-tcode-{key}"))
-                        .gap_1p5()
-                        .items_center()
-                        .text_secondary(compact, cx)
-                        .child(div().flex_none().size(px(KEY)).rounded_full().bg(color))
-                        .child(fade_text(format!("{label} {}", format_size(bytes))))
+                    kids!(
+                        h_flex()
+                            .debug_selector(move || format!("disk-usage-tcode-{key}"))
+                            .gap_1p5()
+                            .items_center()
+                            .text_secondary(compact, cx),
+                        div().flex_none().size(px(KEY)).rounded_full().bg(color),
+                        fade_text(format!("{label} {}", format_size(bytes)))
+                    )
                 }));
-        crate::material::group_row_stacked(cx)
-            .dbg("disk-usage-tcode")
-            .child(
+        kids!(
+            crate::material::group_row_stacked(cx).dbg("disk-usage-tcode"),
+            kids!(
                 h_flex()
                     .w_full()
                     .justify_between()
                     .gap_3()
-                    .text_body(compact, cx)
-                    .child(fade_text(tr!("settings.disk_usage.tcode")))
-                    .child(div().flex_none().child(format_size(total))),
-            )
-            .child(bar)
-            .child(legend)
-            .into_any_element()
+                    .text_body(compact, cx),
+                fade_text(tr!("settings.disk_usage.tcode")),
+                div().flex_none().child(format_size(total))
+            ),
+            bar,
+            legend
+        )
+        .into_any_element()
     }
 
     fn provider_usage(
@@ -213,11 +213,9 @@ impl SettingsPage {
         let open = unfolds && self.disk_usage_open.contains(&kind);
         let key = tcode_core::settings::provider_key(kind);
         let name = kind.display_name();
-        let header = h_flex()
-            .w_full()
-            .gap_3()
-            .items_center()
-            .child(div().flex_none().w(px(16.)).when(unfolds, |slot| {
+        let header = kids!(
+            h_flex().w_full().gap_3().items_center(),
+            div().flex_none().w(px(16.)).when(unfolds, |slot| {
                 slot.child(
                     crate::widgets::Chevron::owned_icon(
                         &self.motion,
@@ -228,20 +226,13 @@ impl SettingsPage {
                     )
                     .muted_fg(cx),
                 )
-            }))
-            .child(crate::settings_rows::row_labels(
-                name,
-                Some(detail.into()),
-                None,
-                compact,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_none()
-                    .text_body(compact, cx)
-                    .child(format_size(provider.bytes)),
-            );
+            }),
+            crate::settings_rows::row_labels(name, Some(detail.into()), None, compact, cx,),
+            div()
+                .flex_none()
+                .text_body(compact, cx)
+                .child(format_size(provider.bytes))
+        );
         let header = if unfolds {
             crate::material::accessible_clickable(
                 header,
@@ -282,36 +273,36 @@ impl SettingsPage {
             .w_full()
             .pt(spacing)
             .children(lines.into_iter().map(|(label, detail, bytes)| {
-                h_flex()
-                    .w_full()
-                    .gap_3()
-                    .py_1()
-                    .pl(px(16.) + cx.theme().tokens.spacing.md)
-                    .items_center()
-                    .child(crate::settings_rows::row_labels(
+                kids!(
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .py_1()
+                        .pl(px(16.) + cx.theme().tokens.spacing.md)
+                        .items_center(),
+                    crate::settings_rows::row_labels(
                         label,
                         detail.map(SharedString::from),
                         None,
                         compact,
                         cx,
-                    ))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_secondary(compact, cx)
-                            .child(format_size(bytes)),
-                    )
+                    ),
+                    div()
+                        .flex_none()
+                        .text_secondary(compact, cx)
+                        .child(format_size(bytes))
+                )
             }));
-        crate::material::group_row_stacked(cx)
-            .debug_selector(move || format!("disk-usage-provider-{key}"))
-            .child(header)
-            .child(
-                crate::widgets::Collapsible::new(ss!("disk-usage-fold-{key}"), open)
-                    .motion(&self.motion)
-                    .w_full()
-                    .content(lines),
-            )
-            .into_any_element()
+        kids!(
+            crate::material::group_row_stacked(cx)
+                .debug_selector(move || format!("disk-usage-provider-{key}")),
+            header,
+            crate::widgets::Collapsible::new(ss!("disk-usage-fold-{key}"), open)
+                .motion(&self.motion)
+                .w_full()
+                .content(lines)
+        )
+        .into_any_element()
     }
 }
 

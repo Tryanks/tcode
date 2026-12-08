@@ -434,7 +434,7 @@ fn render_menu_row(
         primary = row.primary.clone(),
         secondary = row.secondary.clone()
     );
-    crate::material::menu_item_frame(
+    kids!(crate::material::menu_item_frame(
         compact,
         crate::material::ItemFill::highlight(is_active, cx.theme().list_active),
         cx,
@@ -449,17 +449,10 @@ fn render_menu_row(
     .w_full()
     .items_center()
     .text_body(compact, cx)
-    .cursor_pointer()
-    .child(icon.text_color(muted))
-    .child(div().flex_none().child(fade_text(row.primary.clone())))
-    .when(!row.secondary.is_empty(), |this| {
-        this.child(
-            div()
+    .cursor_pointer(), icon.text_color(muted), div().flex_none().child(fade_text(row.primary.clone())), if !row.secondary.is_empty() => div()
                 .grow_clip()
                 .text_color(muted)
-                .child(fade_text(row.secondary.clone())),
-        )
-    })
+                .child(fade_text(row.secondary.clone())))
     .on_mouse_move(cx.listener(move |this, _, _, cx| {
         if this.menu_highlight != index {
             this.menu_highlight = index;

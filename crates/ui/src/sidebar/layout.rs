@@ -78,23 +78,19 @@ impl SessionsSidebar {
         )
         .grow_min_h()
         .pb_2();
-        let thread_list = v_flex()
-            .id("grouped-thread-list")
-            .grow_min_h()
-            .relative()
-            .child(crate::scroll::page_viewport(
-                "grouped-thread-bounce",
+        let thread_list = kids!(v_flex()
+        .id("grouped-thread-list")
+        .grow_min_h()
+        .relative(), crate::scroll::page_viewport(
+            "grouped-thread-bounce",
+            &self.grouped_list_state,
+            thread_list,
+        ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                "grouped-thread-scrollbar",
                 &self.grouped_list_state,
-                thread_list,
+                crate::material::selectable_row_height(false),
             ))
-            .when(!window.is_inspector_picking(cx), |list| {
-                list.child(thread_list_scrollbar(
-                    "grouped-thread-scrollbar",
-                    &self.grouped_list_state,
-                    crate::material::selectable_row_height(false),
-                ))
-            })
-            .into_any_element();
+        .into_any_element();
         (
             self.render_projects_header(lead, cx).into_any_element(),
             thread_list,
@@ -275,30 +271,26 @@ impl SessionsSidebar {
         .into_any_element();
         (
             self.render_flat_header(window, cx).into_any_element(),
-            v_flex()
-                .id("flat-thread-list")
-                .grow_min_h()
-                .relative()
-                .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
-                .on_drag_move(
-                    cx.listener(|this, event: &gpui::DragMoveEvent<AnyDrag>, _, cx| {
-                        this.drag_left_list(event, cx);
-                        this.drag_auto_scroll(event, cx)
-                    }),
-                )
-                .child(crate::scroll::page_viewport(
-                    "flat-thread-bounce",
+            kids!(v_flex()
+            .id("flat-thread-list")
+            .grow_min_h()
+            .relative()
+            .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
+            .on_drag_move(
+                cx.listener(|this, event: &gpui::DragMoveEvent<AnyDrag>, _, cx| {
+                    this.drag_left_list(event, cx);
+                    this.drag_auto_scroll(event, cx)
+                }),
+            ), crate::scroll::page_viewport(
+                "flat-thread-bounce",
+                &self.flat_list_state,
+                thread_list,
+            ), if !window.is_inspector_picking(cx) => thread_list_scrollbar(
+                    "flat-thread-scrollbar",
                     &self.flat_list_state,
-                    thread_list,
+                    FLAT_ROW_HEIGHT,
                 ))
-                .when(!window.is_inspector_picking(cx), |list| {
-                    list.child(thread_list_scrollbar(
-                        "flat-thread-scrollbar",
-                        &self.flat_list_state,
-                        FLAT_ROW_HEIGHT,
-                    ))
-                })
-                .into_any_element(),
+            .into_any_element(),
         )
     }
 

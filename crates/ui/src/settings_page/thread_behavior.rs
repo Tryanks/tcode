@@ -139,30 +139,22 @@ impl SettingsPage {
         }
         let projects = self.project_rows(&settings, cx);
         let compact = self.window_state.read(cx).compact;
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(crate::settings_rows::settings_group(
-                t!("threads_section"),
-                threads,
+        kids!(v_flex()
+        .gap(crate::material::section_gap(cx)), crate::settings_rows::settings_group(
+            t!("threads_section"),
+            threads,
+            cx,
+        ), crate::settings_rows::settings_group(t!("settling_section"), settling, cx).child(
+                crate::settings_rows::footnote(t!("auto_settle.footnote"), compact, cx),
+            ), crate::settings_rows::settings_group(
+            t!("panels_section"),
+            panels,
+            cx,
+        ), if can_manage_host => crate::settings_rows::settings_group(
+                t!("projects_section"),
+                projects,
                 cx,
             ))
-            .child(
-                crate::settings_rows::settings_group(t!("settling_section"), settling, cx).child(
-                    crate::settings_rows::footnote(t!("auto_settle.footnote"), compact, cx),
-                ),
-            )
-            .child(crate::settings_rows::settings_group(
-                t!("panels_section"),
-                panels,
-                cx,
-            ))
-            .when(can_manage_host, |page| {
-                page.child(crate::settings_rows::settings_group(
-                    t!("projects_section"),
-                    projects,
-                    cx,
-                ))
-            })
     }
 
     fn project_rows(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -487,27 +479,29 @@ impl SettingsPage {
                     |_, project, _, cx| {
                         let summary = summary(project);
                         let edit = project.clone();
-                        crate::material::accessible_clickable(
-                            crate::material::group_row(cx),
-                            ss!("project-rules-{}", project.id),
-                            Role::Button,
-                            SharedString::from(project.name.clone()),
-                            cx,
+                        kids!(
+                            crate::material::accessible_clickable(
+                                crate::material::group_row(cx),
+                                ss!("project-rules-{}", project.id),
+                                Role::Button,
+                                SharedString::from(project.name.clone()),
+                                cx,
+                            )
+                            .cursor_pointer()
+                            .relative()
+                            .child(crate::material::row_hover(gpui::px(0.), cx))
+                            .text_body(true, cx),
+                            crate::project_icon::artwork(
+                                self.store.read(cx).image_host(),
+                                project,
+                                16.,
+                            ),
+                            fade_flex(project.name.clone()),
+                            ..summary.map(|summary| {
+                                crate::typography::secondary(fade_text(summary), true, cx)
+                            }),
+                            crate::muted_icon(IconName::ChevronRight, cx)
                         )
-                        .cursor_pointer()
-                        .relative()
-                        .child(crate::material::row_hover(gpui::px(0.), cx))
-                        .text_body(true, cx)
-                        .child(crate::project_icon::artwork(
-                            self.store.read(cx).image_host(),
-                            project,
-                            16.,
-                        ))
-                        .child(fade_flex(project.name.clone()))
-                        .children(summary.map(|summary| {
-                            crate::typography::secondary(fade_text(summary), true, cx)
-                        }))
-                        .child(crate::muted_icon(IconName::ChevronRight, cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_project_rules(edit.clone(), window, cx)
                         }))
@@ -570,43 +564,36 @@ impl SettingsPage {
                     |_, (project, summary), _, cx| {
                         let edit = project.clone();
                         let id = project.id.clone();
-                        crate::material::group_row(cx)
-                            .text_body(false, cx)
-                            .child(crate::project_icon::artwork(
+                        kids!(
+                            crate::material::group_row(cx).text_body(false, cx),
+                            crate::project_icon::artwork(
                                 self.store.read(cx).image_host(),
                                 project,
                                 16.,
-                            ))
-                            .child(div().flex_1().child(fade_text(project.name.clone())))
-                            .child(crate::typography::secondary(
-                                fade_text(summary.clone()),
-                                false,
-                                cx,
-                            ))
-                            .child(
-                                Button::new(ss!("edit-rules-{id}"))
-                                    .ghost_xs()
-                                    .label(t!("auto_settle.edit"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.edit_project_rules(edit.clone(), window, cx)
-                                    })),
-                            )
-                            .child(
-                                Button::new(ss!("remove-rules-{id}"))
-                                    .ghost_xs()
-                                    .icon(IconName::Close)
-                                    .tooltip(t!("auto_settle.remove_override"))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.patch(
-                                            SettingsPatch::ProjectSettlement {
-                                                project_id: id.clone(),
-                                                value: None,
-                                            },
-                                            cx,
-                                        )
-                                    })),
-                            )
-                            .into_any_element()
+                            ),
+                            div().flex_1().child(fade_text(project.name.clone())),
+                            crate::typography::secondary(fade_text(summary.clone()), false, cx,),
+                            Button::new(ss!("edit-rules-{id}"))
+                                .ghost_xs()
+                                .label(t!("auto_settle.edit"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.edit_project_rules(edit.clone(), window, cx)
+                                })),
+                            Button::new(ss!("remove-rules-{id}"))
+                                .ghost_xs()
+                                .icon(IconName::Close)
+                                .tooltip(t!("auto_settle.remove_override"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.patch(
+                                        SettingsPatch::ProjectSettlement {
+                                            project_id: id.clone(),
+                                            value: None,
+                                        },
+                                        cx,
+                                    )
+                                }))
+                        )
+                        .into_any_element()
                     },
                 );
                 form.push(list.render(v_flex().w_full()));
@@ -797,14 +784,10 @@ impl Render for ProjectRulesEditor {
             Some(false) => 2,
         };
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let mut content = v_flex()
-            .gap_3()
-            .child(crate::typography::body(
-                t!("auto_settle.title"),
-                compact,
-                cx,
-            ))
-            .child(rule_selector(
+        let mut content = kids!(
+            v_flex().gap_3(),
+            crate::typography::body(t!("auto_settle.title"), compact, cx,),
+            rule_selector(
                 "project-auto-settle",
                 t!("auto_settle.title").into(),
                 days_choices,
@@ -813,7 +796,8 @@ impl Render for ProjectRulesEditor {
                 &self.motion,
                 window,
                 cx,
-            ));
+            )
+        );
         content = content.child(
             crate::widgets::Collapsible::new(
                 "project-auto-settle-days-fold",
@@ -821,16 +805,12 @@ impl Render for ProjectRulesEditor {
             )
             .motion(&self.motion)
             .w_full()
-            .content(
-                v_flex()
-                    .w_full()
-                    .gap_3()
-                    .child(crate::typography::caption(t!("auto_settle.days"), cx))
-                    .child(
-                        crate::widgets::input::NumberInput::new(&self.days)
-                            .accessibility_label(t!("auto_settle.days")),
-                    ),
-            ),
+            .content(kids!(
+                v_flex().w_full().gap_3(),
+                crate::typography::caption(t!("auto_settle.days"), cx),
+                crate::widgets::input::NumberInput::new(&self.days)
+                    .accessibility_label(t!("auto_settle.days"))
+            )),
         );
         let merge = rule_selector(
             "project-auto-settle-merge",
@@ -861,13 +841,11 @@ impl Render for ProjectRulesEditor {
                     .into_any_element(),
             )
         });
-        content
-            .child(crate::typography::body(
-                t!("auto_settle.on_merge"),
-                compact,
-                cx,
-            ))
-            .child(v_flex().w_full().child(merge).child(save.render(layers)))
+        kids!(
+            content,
+            crate::typography::body(t!("auto_settle.on_merge"), compact, cx,),
+            kids!(v_flex().w_full(), merge, save.render(layers))
+        )
     }
 }
 
@@ -925,7 +903,7 @@ fn rule_list<T: Clone + 'static>(
                     window,
                     cx,
                 );
-                crate::material::accessible_clickable(
+                kids!(crate::material::accessible_clickable(
                     crate::material::group_row(cx),
                     (ss!("{id}-choice"), index),
                     Role::Button,
@@ -936,15 +914,9 @@ fn rule_list<T: Clone + 'static>(
                 .cursor_pointer()
                 .relative()
                 .child(crate::material::row_hover(gpui::px(0.), cx))
-                .text_body(true, cx)
-                .child(div().flex_1().child(fade_text(label)))
-                .when(mark > 0., |row| {
-                    row.child(
-                        Icon::new(IconName::Check)
+                .text_body(true, cx), div().flex_1().child(fade_text(label)), if mark > 0. => Icon::new(IconName::Check)
                             .text_color(cx.theme().primary)
-                            .opacity(mark),
-                    )
-                })
+                            .opacity(mark))
                 .on_click(move |_, _, cx| {
                     editor.update(cx, |editor, cx| {
                         pick(editor, value.clone());
@@ -973,15 +945,15 @@ fn rule_dropdown<T: Clone + 'static>(
         .unwrap_or_default();
     let trigger = Button::new(ss!("{id}-choice"))
         .ghost_outline_compact()
-        .child(
+        .child(kids!(
             gpui_base::h_flex()
                 .w_full()
                 .items_center()
                 .justify_between()
-                .gap_2()
-                .child(fade_text(trigger_label))
-                .child(crate::muted_icon(IconName::ChevronDown, cx)),
-        );
+                .gap_2(),
+            fade_text(trigger_label),
+            crate::muted_icon(IconName::ChevronDown, cx)
+        ));
     let options = choices
         .into_iter()
         .enumerate()

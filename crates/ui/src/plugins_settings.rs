@@ -480,23 +480,20 @@ impl PluginsSettingsPanel {
                     escape(false, cx);
                     true
                 })
-                .footer(
-                    DialogActions::new()
-                        .flex_wrap()
-                        .child(
-                            Button::new_dbg("plugin-challenge-decline")
-                                .label(decline_label.into_owned())
-                                .on_click(move |_, window, cx| {
-                                    decline(false, cx);
-                                    window.close_dialog(cx);
-                                }),
-                        )
-                        .child(if danger {
-                            accept_button.danger()
-                        } else {
-                            accept_button.primary()
+                .footer(kids!(
+                    DialogActions::new().flex_wrap(),
+                    Button::new_dbg("plugin-challenge-decline")
+                        .label(decline_label.into_owned())
+                        .on_click(move |_, window, cx| {
+                            decline(false, cx);
+                            window.close_dialog(cx);
                         }),
-                )
+                    (if danger {
+                        accept_button.danger()
+                    } else {
+                        accept_button.primary()
+                    })
+                ))
         });
     }
 
@@ -550,18 +547,12 @@ impl PluginsSettingsPanel {
                     let here = panel.read(cx).package_in_project;
                     let toggle = panel.clone();
                     content.child(
-                        v_flex()
+                        kids!(v_flex()
                             .w_full()
-                            .gap_1p5()
-                            .child(crate::typography::caption(
+                            .gap_1p5(), crate::typography::caption(
                                 tr!("providers.plugins.marketplace_source"),
                                 cx,
-                            ))
-                            .child(Input::new(&field))
-                            .child(crate::typography::secondary(help.clone(), false, cx))
-                            .when(in_project.is_some(), |column| {
-                                column.child(
-                                    Checkbox::new("plugin-package-in-project")
+                            ), Input::new(&field), crate::typography::secondary(help.clone(), false, cx), if in_project.is_some() => Checkbox::new("plugin-package-in-project")
                                         .label(tr!("providers.plugins.package_in_project"))
                                         .checked(here)
                                         .on_click(move |checked, _, cx| {
@@ -570,16 +561,10 @@ impl PluginsSettingsPanel {
                                                 panel.package_in_project = checked;
                                                 cx.notify();
                                             });
-                                        }),
-                                )
-                            })
-                            .child(
-                                div()
+                                        }), div()
                                     .pt_2()
                                     .text_caption(cx)
-                                    .child(tr!("providers.plugins.add_to_accounts")),
-                            )
-                            .children(accounts.iter().map(|account| {
+                                    .child(tr!("providers.plugins.add_to_accounts")), ..accounts.iter().map(|account| {
                                 let id = account.id.clone();
                                 let panel = panel.clone();
                                 let selector = format!("plugin-marketplace-account-{id}");
@@ -811,6 +796,7 @@ mod parts;
 mod project;
 mod rows;
 use parts::*;
+use rows::RowCtx;
 
 #[cfg(test)]
 mod tests;

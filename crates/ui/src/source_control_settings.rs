@@ -223,17 +223,16 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
         None => tr!("source_control.connected_as", login = AT),
     };
     let (before, after) = sentence.split_once(AT).unwrap_or((&sentence, ""));
-    h_flex()
-        .flex_wrap()
-        .child(fade_text(before.to_owned()))
-        .child(
-            div()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .fg(cx)
-                .child(fade_text(format!("@{login}"))),
-        )
-        .child(fade_text(after.to_owned()))
-        .into_any_element()
+    kids!(
+        h_flex().flex_wrap(),
+        fade_text(before.to_owned()),
+        div()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .fg(cx)
+            .child(fade_text(format!("@{login}"))),
+        fade_text(after.to_owned())
+    )
+    .into_any_element()
 }
 
 pub(crate) fn source_label(source: &CredentialSource) -> String {
@@ -292,21 +291,21 @@ pub(crate) fn status_line(platform: &Platform, compact: bool, cx: &App) -> gpui:
         platform.host,
         standing.key()
     );
-    h_flex()
-        .min_w_0()
-        .gap_1p5()
-        .items_center()
-        .text_secondary(compact, cx)
-        .debug_selector(move || selector)
-        .children(dot(&standing, cx))
-        .child(
-            div()
-                .flex_none()
-                .text_color(standing.color(cx))
-                .child(status_text(&standing, cx)),
-        )
-        .child(div().flex_none().child("·"))
-        .child(fade_box(detail))
+    kids!(
+        h_flex()
+            .min_w_0()
+            .gap_1p5()
+            .items_center()
+            .text_secondary(compact, cx)
+            .debug_selector(move || selector),
+        ..dot(&standing, cx),
+        div()
+            .flex_none()
+            .text_color(standing.color(cx))
+            .child(status_text(&standing, cx)),
+        div().flex_none().child("·"),
+        fade_box(detail)
+    )
 }
 
 pub(crate) struct ManageHost(pub String);
@@ -399,42 +398,40 @@ impl SourceControlPanel {
             }
         };
         let row_host = host.clone();
-        crate::material::accessible_clickable(
-            crate::material::group_row(cx),
-            ss!("source-control-row-{host}"),
-            Role::Button,
-            host.clone(),
-            cx,
+        kids!(
+            crate::material::accessible_clickable(
+                crate::material::group_row(cx),
+                ss!("source-control-row-{host}"),
+                Role::Button,
+                host.clone(),
+                cx,
+            )
+            .debug_selector({
+                let selector = format!("source-control-row-{host}");
+                move || selector
+            })
+            .relative()
+            .cursor_pointer()
+            .child(crate::material::row_hover(px(0.), cx))
+            .on_click(move |_, window, cx| open(&row_host, window, cx)),
+            kids!(
+                h_flex()
+                    .grow_min()
+                    .gap_3()
+                    .items_center()
+                    .when(paused, |row| row.opacity(0.6)),
+                mark(platform.kind).flex_none().fg(cx),
+                kids!(
+                    v_flex().grow_min().gap_0p5(),
+                    div()
+                        .text_body(compact, cx)
+                        .overflow_hidden()
+                        .child(fade_text(host.clone())),
+                    status_line(platform, compact, cx)
+                )
+            ),
+            div().flex_none().child(trailing)
         )
-        .debug_selector({
-            let selector = format!("source-control-row-{host}");
-            move || selector
-        })
-        .relative()
-        .cursor_pointer()
-        .child(crate::material::row_hover(px(0.), cx))
-        .on_click(move |_, window, cx| open(&row_host, window, cx))
-        .child(
-            h_flex()
-                .grow_min()
-                .gap_3()
-                .items_center()
-                .when(paused, |row| row.opacity(0.6))
-                .child(mark(platform.kind).flex_none().fg(cx))
-                .child(
-                    v_flex()
-                        .grow_min()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_body(compact, cx)
-                                .overflow_hidden()
-                                .child(fade_text(host.clone())),
-                        )
-                        .child(status_line(platform, compact, cx)),
-                ),
-        )
-        .child(div().flex_none().child(trailing))
         .into_any_element()
     }
 
@@ -442,22 +439,24 @@ impl SourceControlPanel {
         let compact = self.window_state.read(cx).compact;
         let store = self.store.clone();
         let label = tr_s!("source_control.add_host_menu");
-        crate::material::accessible_clickable(
-            crate::material::group_row(cx),
-            "source-control-add-host",
-            Role::Button,
-            label.clone(),
-            cx,
+        kids!(
+            crate::material::accessible_clickable(
+                crate::material::group_row(cx),
+                "source-control-add-host",
+                Role::Button,
+                label.clone(),
+                cx,
+            )
+            .dbg("source-control-add-host")
+            .relative()
+            .cursor_pointer()
+            .child(crate::material::row_hover(px(0.), cx))
+            .on_click(move |_, window, cx| add::open(store.clone(), listed.clone(), window, cx))
+            .text_body(compact, cx)
+            .text_color(cx.theme().link),
+            Icon::new(IconName::Plus).flex_none(),
+            fade_text(label)
         )
-        .dbg("source-control-add-host")
-        .relative()
-        .cursor_pointer()
-        .child(crate::material::row_hover(px(0.), cx))
-        .on_click(move |_, window, cx| add::open(store.clone(), listed.clone(), window, cx))
-        .text_body(compact, cx)
-        .text_color(cx.theme().link)
-        .child(Icon::new(IconName::Plus).flex_none())
-        .child(fade_text(label))
         .into_any_element()
     }
 }
@@ -487,34 +486,21 @@ impl Render for SourceControlPanel {
             |_, platform, _, cx| self.row(platform, cx),
         );
         let add = self.add_row(names, cx);
-        v_flex()
-            .gap(crate::material::section_gap(cx))
-            .child(crate::typography::secondary(
-                tr!("source_control.description"),
-                compact,
-                cx,
-            ))
-            .child(
-                v_flex()
-                    .child(crate::material::group_caption(
-                        tr!("settings.hosts_section"),
-                        cx,
-                    ))
-                    .child(
-                        crate::material::group(cx)
-                            .child(rows)
-                            .child(crate::material::row_hairline(
-                                px(crate::material::CARD_INSET),
-                                cx,
-                            ))
-                            .child(add),
-                    )
-                    .child(crate::settings_rows::footnote(
-                        tr_s!("source_control.detection_note"),
-                        compact,
-                        cx,
-                    )),
+        kids!(
+            v_flex().gap(crate::material::section_gap(cx)),
+            crate::typography::secondary(tr!("source_control.description"), compact, cx,),
+            kids!(
+                v_flex(),
+                crate::material::group_caption(tr!("settings.hosts_section"), cx,),
+                kids!(
+                    crate::material::group(cx),
+                    rows,
+                    crate::material::row_hairline(px(crate::material::CARD_INSET), cx,),
+                    add
+                ),
+                crate::settings_rows::footnote(tr_s!("source_control.detection_note"), compact, cx,)
             )
+        )
     }
 }
 

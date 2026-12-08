@@ -53,11 +53,9 @@ pub(crate) fn error_card(
             retry_at,
             on_retry,
             on_cancel,
-        } => h_flex()
+        } => kids!(h_flex()
             .gap_2()
-            .items_center()
-            .child(
-                Button::new(ss!("retry-turn:{id}"))
+            .items_center(), Button::new(ss!("retry-turn:{id}"))
                     .motion(motion)
                     .outline()
                     .xsmall()
@@ -73,17 +71,11 @@ pub(crate) fn error_card(
                             )),
                         None => button.label(tr!("chat.capacity_retry.retry")),
                     })
-                    .on_click(on_retry),
-            )
-            .when(retry_at.is_some(), |row| {
-                row.child(
-                    Button::new(ss!("cancel-retry:{id}"))
+                    .on_click(on_retry), if retry_at.is_some() => Button::new(ss!("cancel-retry:{id}"))
                         .motion(motion)
                         .ghost_xs()
                         .label(tr!("chat.limit_resume.cancel"))
-                        .on_click(on_cancel),
-                )
-            })
+                        .on_click(on_cancel))
             .into_any_element(),
         LimitResume::Offer { on_schedule } => h_flex()
             .gap_2()
@@ -133,34 +125,32 @@ pub(crate) fn error_card(
             .into_any_element(),
     });
     let theme = cx.theme();
-    let header = event_card::header(true, cx)
-        .child(event_card::tinted_tile(
-            IconName::TriangleAlert,
-            theme.danger_foreground,
-            cx,
-        ))
-        .child(event_card::header_text(tr_s!("chat.error_label"), None, cx))
-        .child(copy);
+    let header = kids!(
+        event_card::header(true, cx),
+        event_card::tinted_tile(IconName::TriangleAlert, theme.danger_foreground, cx,),
+        event_card::header_text(tr_s!("chat.error_label"), None, cx),
+        copy
+    );
     let id_selector = id.to_owned();
-    event_card::event_card(CardTone::Danger, cx)
-        .debug_selector(move || format!("error-card-{id_selector}"))
-        .child(header)
-        .child(
-            event_card::section(cx).child(
-                div()
-                    .w_full()
-                    .text_body(false, cx)
-                    .text_color(theme.danger_foreground)
-                    .whitespace_normal()
-                    .child(message.to_string()),
-            ),
+    kids!(
+        event_card::event_card(CardTone::Danger, cx)
+            .debug_selector(move || format!("error-card-{id_selector}")),
+        header,
+        event_card::section(cx).child(
+            div()
+                .w_full()
+                .text_body(false, cx)
+                .text_color(theme.danger_foreground)
+                .whitespace_normal()
+                .child(message.to_string()),
         )
-        .when_some(resume_row, |card, row| {
-            card.child(event_card::footer(cx).child(row))
-        })
-        .context_menu({
-            let message = message.to_string();
-            move |menu, _, _| menu.menu(tr_s!("chat.copy_error"), CopyText(message.clone()))
-        })
-        .into_any_element()
+    )
+    .when_some(resume_row, |card, row| {
+        card.child(event_card::footer(cx).child(row))
+    })
+    .context_menu({
+        let message = message.to_string();
+        move |menu, _, _| menu.menu(tr_s!("chat.copy_error"), CopyText(message.clone()))
+    })
+    .into_any_element()
 }

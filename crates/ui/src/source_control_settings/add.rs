@@ -99,40 +99,39 @@ impl AddHost {
         let checked = kind == self.kind;
         let id = ss!("source-control-kind-{}", slug(kind));
         let selector = id.to_string();
-        Radio::new(id)
-            .debug_selector(move || selector)
-            .checked(checked)
-            .set_position(index + 1, HostKind::ALL.len())
-            .accessibility_label(kind.terms().name)
-            .flex()
-            .flex_col()
-            .gap_0p5()
-            .p_2()
-            .rounded(crate::material::radius_input(cx))
-            .border_1()
-            .border_color(if checked { theme.primary } else { theme.border })
-            .when(checked, |tile| tile.bg(theme.primary.opacity(0.1)))
-            .cursor_pointer()
-            .on_change({
-                let add = cx.entity().downgrade();
-                move |_, _, window, cx| {
-                    let _ = add.update(cx, |add, cx| add.choose(kind, window, cx));
-                }
-            })
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .text_body(false, cx)
-                    .child(mark(kind).flex_none())
-                    .child(fade_text(kind.terms().name)),
-            )
-            .child(crate::typography::secondary(
+        kids!(
+            Radio::new(id)
+                .debug_selector(move || selector)
+                .checked(checked)
+                .set_position(index + 1, HostKind::ALL.len())
+                .accessibility_label(kind.terms().name)
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .p_2()
+                .rounded(crate::material::radius_input(cx))
+                .border_1()
+                .border_color(if checked { theme.primary } else { theme.border })
+                .when(checked, |tile| tile.bg(theme.primary.opacity(0.1)))
+                .cursor_pointer()
+                .on_change({
+                    let add = cx.entity().downgrade();
+                    move |_, _, window, cx| {
+                        let _ = add.update(cx, |add, cx| add.choose(kind, window, cx));
+                    }
+                }),
+            kids!(
+                h_flex().gap_1p5().items_center().text_body(false, cx),
+                mark(kind).flex_none(),
+                fade_text(kind.terms().name)
+            ),
+            crate::typography::secondary(
                 tr!(&format!("source_control.cover_{}", slug(kind))),
                 false,
                 cx,
-            ))
-            .into_any_element()
+            )
+        )
+        .into_any_element()
     }
 }
 
@@ -152,61 +151,50 @@ impl Render for AddHost {
             .map(|(index, kind)| self.tile(index, kind, cx))
             .collect();
         let label = |text: SharedString| crate::typography::caption(fade_text(text), cx);
-        div().w_full().child(
-            v_flex()
+        div().w_full().child(kids!(
+            v_flex().gap_2(),
+            label(tr!("source_control.kind_label").into()),
+            RadioGroup::new("source-control-kinds")
+                .aria_label(tr!("source_control.kind_label"))
+                .grid()
+                .grid_cols(if compact { 2 } else { 3 })
                 .gap_2()
-                .child(label(tr!("source_control.kind_label").into()))
-                .child(
-                    RadioGroup::new("source-control-kinds")
-                        .aria_label(tr!("source_control.kind_label"))
-                        .grid()
-                        .grid_cols(if compact { 2 } else { 3 })
-                        .gap_2()
-                        .children(tiles),
-                )
-                .child(
-                    div().pt_1().child(label(
-                        if kind.organizations() {
-                            tr!("source_control.organization_label")
-                        } else {
-                            tr!("source_control.host_label")
-                        }
-                        .into_owned()
-                        .into(),
-                    )),
-                )
-                .child(
-                    div()
-                        .dbg("source-control-address")
-                        .child(Input::new(&self.input).disabled(kind.fixed_host().is_some())),
-                )
-                .child(
-                    div()
-                        .text_secondary(compact, cx)
-                        .flex()
-                        .flex_wrap()
-                        .children(
-                            tr!(&format!("source_control.note_{}", slug(kind)))
-                                .split_inclusive([' ', '。'])
-                                .map(|word| {
-                                    div()
-                                        .min_w_0()
-                                        .when(word.is_ascii() || word.contains('.'), |fragment| {
-                                            fragment.whitespace_nowrap()
-                                        })
-                                        .child(word.to_owned())
-                                }),
-                        ),
-                )
-                .child(
-                    div()
-                        .min_h(theme.tokens.typography.xs.line_height)
-                        .text_token(&theme.tokens.typography.xs)
-                        .text_color(theme.danger)
-                        .dbg("source-control-add-error")
-                        .children(error.map(|error| error.fade(div().child(error.value.clone())))),
+                .children(tiles),
+            div().pt_1().child(label(
+                if kind.organizations() {
+                    tr!("source_control.organization_label")
+                } else {
+                    tr!("source_control.host_label")
+                }
+                .into_owned()
+                .into(),
+            )),
+            div()
+                .dbg("source-control-address")
+                .child(Input::new(&self.input).disabled(kind.fixed_host().is_some())),
+            div()
+                .text_secondary(compact, cx)
+                .flex()
+                .flex_wrap()
+                .children(
+                    tr!(&format!("source_control.note_{}", slug(kind)))
+                        .split_inclusive([' ', '。'])
+                        .map(|word| {
+                            div()
+                                .min_w_0()
+                                .when(word.is_ascii() || word.contains('.'), |fragment| {
+                                    fragment.whitespace_nowrap()
+                                })
+                                .child(word.to_owned())
+                        }),
                 ),
-        )
+            div()
+                .min_h(theme.tokens.typography.xs.line_height)
+                .text_token(&theme.tokens.typography.xs)
+                .text_color(theme.danger)
+                .dbg("source-control-add-error")
+                .children(error.map(|error| error.fade(div().child(error.value.clone()))))
+        ))
     }
 }
 
@@ -256,22 +244,20 @@ pub(super) fn open(
         }
         let confirm = add.clone();
         dialog.title(tr_s!("source_control.add_host")).footer(
-            DialogActions::new()
-                .child(
-                    Button::new_dbg("source-control-add-cancel")
-                        .outline_sm()
-                        .label(tr!("settings.cancel"))
-                        .on_click(|_, window, cx| window.close_dialog(cx)),
-                )
-                .child(
-                    Button::new_dbg("source-control-add-confirm")
-                        .primary_sm()
-                        .label(tr!("source_control.continue"))
-                        .on_click(move |_, window, cx| {
-                            confirm.update(cx, |add, cx| add.add(window, cx))
-                        }),
-                )
-                .into_any_element(),
+            kids!(
+                DialogActions::new(),
+                Button::new_dbg("source-control-add-cancel")
+                    .outline_sm()
+                    .label(tr!("settings.cancel"))
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                Button::new_dbg("source-control-add-confirm")
+                    .primary_sm()
+                    .label(tr!("source_control.continue"))
+                    .on_click(move |_, window, cx| {
+                        confirm.update(cx, |add, cx| add.add(window, cx))
+                    })
+            )
+            .into_any_element(),
         )
     });
     focus.update(cx, |input, cx| input.focus(window, cx));

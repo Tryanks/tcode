@@ -39,37 +39,31 @@ impl Composer {
             .motion
             .shown(self.motion_key("force-terminate"), harness, window, cx)?;
         let harness = shown.value.clone();
-        let row = h_flex()
-            .w_full()
-            .px_2()
-            .gap_1()
-            .items_center()
-            .child(
-                div()
-                    .grow_min()
-                    .text_secondary(self.compact, cx)
-                    .child(tr!("composer.stop_unanswered", harness = harness.as_str())),
-            )
-            .child(
-                Button::new("force-terminate")
-                    .motion(&self.button_motion())
-                    .dbg("force-terminate")
-                    .danger()
-                    .xsmall()
-                    .touch(self.compact)
-                    .label(tr!("composer.force_terminate"))
-                    .disabled(!self.interactive(cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let session_id = this.session_id.clone().unwrap_or_default();
-                        confirm_force_terminate(
-                            &this.workspace_store,
-                            session_id,
-                            harness.clone(),
-                            window,
-                            cx,
-                        )
-                    })),
-            );
+        let row = kids!(
+            h_flex().w_full().px_2().gap_1().items_center(),
+            div()
+                .grow_min()
+                .text_secondary(self.compact, cx)
+                .child(tr!("composer.stop_unanswered", harness = harness.as_str())),
+            Button::new("force-terminate")
+                .motion(&self.button_motion())
+                .dbg("force-terminate")
+                .danger()
+                .xsmall()
+                .touch(self.compact)
+                .label(tr!("composer.force_terminate"))
+                .disabled(!self.interactive(cx))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let session_id = this.session_id.clone().unwrap_or_default();
+                    confirm_force_terminate(
+                        &this.workspace_store,
+                        session_id,
+                        harness.clone(),
+                        window,
+                        cx,
+                    )
+                }))
+        );
         Some(super::super::column_fold(&shown, row))
     }
 }

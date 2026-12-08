@@ -150,7 +150,7 @@ pub(crate) fn dialog(
         .sheet()
         .title(ts!("title"))
         .content(move |content, _, _| content.children(body.take()))
-        .footer(DialogActions::new().child(cancel).children(confirm))
+        .footer(kids!(DialogActions::new(), cancel, ..confirm))
         .on_close(move |_, window, cx| closed(window, cx))
 }
 
@@ -169,25 +169,24 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
                 group.child(choice_row(mode, checked, index, count, select, compact, cx))
             },
         );
-        v_flex()
-            .gap_1()
-            .child(crate::typography::caption(fade_text(t!("restore")), cx))
-            .child(group)
-            .into_any_element()
+        kids!(
+            v_flex().gap_1(),
+            crate::typography::caption(fade_text(t!("restore")), cx),
+            group
+        )
+        .into_any_element()
     });
     let choices = choices.or_else(|| {
         let mode = panel.selected;
         Some(
-            h_flex()
-                .gap_1()
-                .debug_selector(move || format!("rewind-option-{mode:?}"))
-                .child(crate::typography::caption(fade_text(t!("restore")), cx))
-                .child(crate::typography::secondary(
-                    fade_text(mode_label(mode)),
-                    compact,
-                    cx,
-                ))
-                .into_any_element(),
+            kids!(
+                h_flex()
+                    .gap_1()
+                    .debug_selector(move || format!("rewind-option-{mode:?}")),
+                crate::typography::caption(fade_text(t!("restore")), cx),
+                crate::typography::secondary(fade_text(mode_label(mode)), compact, cx,)
+            )
+            .into_any_element(),
         )
     });
     let preview = panel
@@ -221,19 +220,16 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             .includes_conversation()
             .then(|| ts!("summary.prompt_back")),
     ];
-    v_flex()
-        .id_dbg("rewind-panel")
-        .w_full()
-        .gap_3()
-        .child(div().w_full().text_body(compact, cx).child(summary(&panel)))
-        .children(choices)
-        .children(preview)
-        .child(
-            v_flex()
-                .gap_1()
-                .children(notes.into_iter().flatten().map(note)),
-        )
-        .into_any_element()
+    kids!(
+        v_flex().id_dbg("rewind-panel").w_full().gap_3(),
+        div().w_full().text_body(compact, cx).child(summary(&panel)),
+        ..choices,
+        ..preview,
+        v_flex()
+            .gap_1()
+            .children(notes.into_iter().flatten().map(note))
+    )
+    .into_any_element()
 }
 
 fn choice_row(
@@ -276,33 +272,32 @@ fn choice_row(
         .px_2()
         .py(if compact { px(8.) } else { px(4.) })
         .hover(|row| row.bg(cx.theme().muted))
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .text_body(compact, cx)
-                .child(indicator)
-                .child(fade_text(mode_label(mode))),
-        )
+        .child(kids!(
+            h_flex().gap_2().items_center().text_body(compact, cx),
+            indicator,
+            fade_text(mode_label(mode))
+        ))
 }
 
 fn line_counts(insertions: Option<u64>, deletions: Option<u64>, cx: &App) -> Option<AnyElement> {
     (insertions.is_some() || deletions.is_some()).then(|| {
-        h_flex()
-            .gap_1()
-            .flex_none()
-            .text_token(&cx.theme().tokens.typography.xs)
-            .children(insertions.map(|count| {
+        kids!(
+            h_flex()
+                .gap_1()
+                .flex_none()
+                .text_token(&cx.theme().tokens.typography.xs),
+            ..insertions.map(|count| {
                 div()
                     .text_color(cx.theme().success)
                     .child(format!("+{count}"))
-            }))
-            .children(deletions.map(|count| {
+            }),
+            ..deletions.map(|count| {
                 div()
                     .text_color(cx.theme().danger)
                     .child(format!("−{count}"))
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     })
 }
 
@@ -342,15 +337,17 @@ fn preview_block(
     let xs = &cx.theme().tokens.typography.xs;
     let mono = cx.theme().mono_font_family.clone();
     match preview {
-        PreviewState::Checking => h_flex()
-            .gap_2()
-            .items_center()
-            .dbg("rewind-preview-checking")
-            .text_token(xs)
-            .text_color(muted)
-            .child(crate::widgets::Spinner::new().xsmall().color(muted))
-            .child(fade_text(t!("preview.checking")))
-            .into_any_element(),
+        PreviewState::Checking => kids!(
+            h_flex()
+                .gap_2()
+                .items_center()
+                .dbg("rewind-preview-checking")
+                .text_token(xs)
+                .text_color(muted),
+            crate::widgets::Spinner::new().xsmall().color(muted),
+            fade_text(t!("preview.checking"))
+        )
+        .into_any_element(),
         PreviewState::Refused(failure) => div()
             .text_token(xs)
             .text_color(cx.theme().warning)
@@ -380,20 +377,22 @@ fn preview_block(
                         let toggle = actions.toggle_files.clone();
                         move |_, window, cx| toggle(window, cx)
                     });
-                h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .dbg("rewind-preview-files")
-                    .text_token(xs)
-                    .child(fade_text(counted(
+                kids!(
+                    h_flex()
+                        .w_full()
+                        .gap_2()
+                        .items_center()
+                        .dbg("rewind-preview-files")
+                        .text_token(xs),
+                    fade_text(counted(
                         "rewind.preview.files_one",
                         "rewind.preview.files",
                         files.files.len(),
-                    )))
-                    .children(line_counts(files.insertions, files.deletions, cx))
-                    .spacer()
-                    .child(toggle)
+                    )),
+                    ..line_counts(files.insertions, files.deletions, cx)
+                )
+                .spacer()
+                .child(toggle)
             });
             let list = (expanded && !files.files.is_empty()).then(|| {
                 path_list(
@@ -401,82 +400,73 @@ fn preview_block(
                         .files
                         .iter()
                         .map(|file| {
-                            h_flex()
-                                .w_full()
-                                .gap_2()
-                                .text_token(xs)
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .flex_1()
-                                        .overflow_hidden()
-                                        .font_family(mono.clone())
-                                        .text_color(muted)
-                                        .child(fade_text(file.path.clone())),
-                                )
-                                .children(line_counts(file.insertions, file.deletions, cx))
-                                .into_any_element()
+                            kids!(
+                                h_flex().w_full().gap_2().text_token(xs),
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .overflow_hidden()
+                                    .font_family(mono.clone())
+                                    .text_color(muted)
+                                    .child(fade_text(file.path.clone())),
+                                ..line_counts(file.insertions, file.deletions, cx)
+                            )
+                            .into_any_element()
                         })
                         .collect(),
                     "rewind-preview-file-list",
                 )
             });
-            let conflicts =
-                (!preview.conflicts.is_empty()).then(|| {
-                    v_flex()
-                        .w_full()
-                        .gap_0p5()
-                        .dbg("rewind-preview-conflicts")
-                        .child(div().text_token(xs).text_color(cx.theme().warning).child(
-                            fade_text(counted(
-                                "rewind.preview.conflicts_one",
-                                "rewind.preview.conflicts",
-                                preview.conflicts.len(),
-                            )),
-                        ))
-                        .child(path_list(
-                            preview
-                                .conflicts
-                                .iter()
-                                .map(|conflict| {
-                                    h_flex()
-                                        .w_full()
-                                        .gap_2()
-                                        .text_token(xs)
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .flex_1()
-                                                .overflow_hidden()
-                                                .font_family(mono.clone())
-                                                .child(fade_text(conflict.path.clone())),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_none()
-                                                .text_color(muted)
-                                                .child(fade_text(conflict_label(conflict.kind))),
-                                        )
-                                        .into_any_element()
-                                })
-                                .collect(),
-                            "rewind-preview-conflict-list",
-                        ))
-                });
+            let conflicts = (!preview.conflicts.is_empty()).then(|| {
+                kids!(
+                    v_flex().w_full().gap_0p5().dbg("rewind-preview-conflicts"),
+                    div()
+                        .text_token(xs)
+                        .text_color(cx.theme().warning)
+                        .child(fade_text(counted(
+                            "rewind.preview.conflicts_one",
+                            "rewind.preview.conflicts",
+                            preview.conflicts.len(),
+                        )),),
+                    path_list(
+                        preview
+                            .conflicts
+                            .iter()
+                            .map(|conflict| {
+                                kids!(
+                                    h_flex().w_full().gap_2().text_token(xs),
+                                    div()
+                                        .min_w_0()
+                                        .flex_1()
+                                        .overflow_hidden()
+                                        .font_family(mono.clone())
+                                        .child(fade_text(conflict.path.clone())),
+                                    div()
+                                        .flex_none()
+                                        .text_color(muted)
+                                        .child(fade_text(conflict_label(conflict.kind)))
+                                )
+                                .into_any_element()
+                            })
+                            .collect(),
+                        "rewind-preview-conflict-list",
+                    )
+                )
+            });
             let skipped = (files.skipped_links > 0).then(|| {
                 div()
                     .text_token(xs)
                     .text_color(muted)
                     .child(t!("preview.skipped_links", count = files.skipped_links))
             });
-            v_flex()
-                .w_full()
-                .gap_1()
-                .children(summary)
-                .children(list)
-                .children(conflicts)
-                .children(skipped)
-                .into_any_element()
+            kids!(
+                v_flex().w_full().gap_1(),
+                ..summary,
+                ..list,
+                ..conflicts,
+                ..skipped
+            )
+            .into_any_element()
         }
     }
 }
@@ -570,13 +560,12 @@ pub(crate) fn rewound_divider(
         };
         let undo = undo.as_ref().map(|undo| match undo {
             DividerUndo::Available(on_undo) => undo_button(on_undo),
-            DividerUndo::Failed(failure, on_undo) => h_flex()
-                .min_w_0()
-                .gap_2()
-                .items_center()
-                .child(super::notices::rewind_failure(&key, failure.clone(), cx))
-                .children(on_undo.as_ref().map(undo_button))
-                .into_any_element(),
+            DividerUndo::Failed(failure, on_undo) => kids!(
+                h_flex().min_w_0().gap_2().items_center(),
+                super::notices::rewind_failure(&key, failure.clone(), cx),
+                ..on_undo.as_ref().map(undo_button)
+            )
+            .into_any_element(),
             DividerUndo::OpenBranch(on_open) => Button::new(ss!("rewound-open-branch-{key}"))
                 .text()
                 .xsmall()
@@ -596,33 +585,34 @@ pub(crate) fn rewound_divider(
                 .child(fade_text(t!("undoing")))
                 .into_any_element(),
         });
-        let row = h_flex()
-            .id(ss!("rewound-{key}"))
-            .debug_selector({
-                let selector = format!("rewound-{key}");
-                move || selector
-            })
-            .w_full()
-            .items_center()
-            .justify_center()
-            .gap_1p5()
-            .child(
+        let row = kids!(
+            h_flex()
+                .id(ss!("rewound-{key}"))
+                .debug_selector({
+                    let selector = format!("rewound-{key}");
+                    move || selector
+                })
+                .w_full()
+                .items_center()
+                .justify_center()
+                .gap_1p5(),
+            div()
+                .flex_none()
+                .text_token(&cx.theme().tokens.typography.xs)
+                .text_color(tint)
+                .child(Icon::new(IconName::Undo2)),
+            label_element
+        )
+        .when_some(undo, |row, undo| {
+            kids!(
+                row,
                 div()
-                    .flex_none()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(tint)
-                    .child(Icon::new(IconName::Undo2)),
+                    .muted_fg(cx)
+                    .child("·"),
+                undo
             )
-            .child(label_element)
-            .when_some(undo, |row, undo| {
-                row.child(
-                    div()
-                        .text_token(&cx.theme().tokens.typography.xs)
-                        .muted_fg(cx)
-                        .child("·"),
-                )
-                .child(undo)
-            });
+        });
         let body = motion.fold_if(
             format!("rewound-fold-{key}"),
             expanded,
@@ -630,12 +620,7 @@ pub(crate) fn rewound_divider(
             cx,
             |_, cx| removed_turns(&key, &rewound, &harness, cx),
         );
-        v_flex()
-            .w_full()
-            .gap_1()
-            .child(row)
-            .children(body)
-            .into_any_element()
+        kids!(v_flex().w_full().gap_1(), row, ..body).into_any_element()
     })
     .into_any_element()
 }
@@ -661,17 +646,15 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
         }
     };
     let said = |who: String, text: &str| {
-        v_flex()
-            .w_full()
-            .gap_0p5()
-            .child(
-                div()
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(muted)
-                    .child(who),
-            )
-            .child(div().w_full().text_body(false, cx).child(text.to_owned()))
-            .into_any_element()
+        kids!(
+            v_flex().w_full().gap_0p5(),
+            div()
+                .text_token(&cx.theme().tokens.typography.xs)
+                .text_color(muted)
+                .child(who),
+            div().w_full().text_body(false, cx).child(text.to_owned())
+        )
+        .into_any_element()
     };
     for entry in &rewound.removed {
         match &entry.content {

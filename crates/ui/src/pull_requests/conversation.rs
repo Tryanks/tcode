@@ -658,17 +658,12 @@ impl PullRequestView {
         let hover = self
             .page()
             .map(|page| page.conversation_view.hover.on_hover(head.clone()));
-        h_flex()
+        kids!(kids!(h_flex()
             .id(head)
             .when_some(hover, |head, hover| head.on_hover(hover))
             .gap_2()
             .items_center()
-            .text_secondary(self.compact(cx), cx)
-            .child(avatar)
-            .child(div().font_medium().fg(cx).child(fade_text(login)))
-            .children(action)
-            .child(
-                div()
+            .text_secondary(self.compact(cx), cx), avatar, div().font_medium().fg(cx).child(fade_text(login)), ..action, div()
                     .id(ss!("pr-ago-{}", comment.id))
                     .text_color(muted)
                     .children(
@@ -684,14 +679,8 @@ impl PullRequestView {
                             })
                             .unwrap_or_default();
                         Tooltip::new(local)
-                    }),
-            )
-            .when(comment.edited_at.is_some(), |head| {
-                head.child(div().child(fade_text(t!("conversation.edited"))))
-            })
-            .spacer()
-            .children(add_reaction)
-            .child({
+                    }), if comment.edited_at.is_some() => div().child(fade_text(t!("conversation.edited"))))
+            .spacer(), ..add_reaction, {
                 let host_name = self.host_name(cx);
                 Button::new(ss!("pr-comment-menu-{}", comment.id))
                     .ghost_xs()
@@ -914,23 +903,27 @@ impl PullRequestView {
             name = tr!(reaction_name(reaction.content)).into_owned(),
             count = reaction.count
         );
-        let chip = reaction_chip(
-            ss!("pr-reaction-chip-{}-{:?}", comment_id, reaction.content),
-            label,
-            own,
-            cx,
-        )
-        .aria_toggled(if own {
-            gpui::Toggled::True
-        } else {
-            gpui::Toggled::False
-        })
-        .child(fade_text(reaction_emoji(reaction.content)))
-        .child({
-            let id = ss!("pr-reaction-count-{}-{:?}", comment_id, reaction.content);
-            let count = reaction.count.to_string();
-            crate::motion::sampled_cross_fade(id, count, |count, _, _| div().child(count.clone()))
-        });
+        let chip = kids!(
+            reaction_chip(
+                ss!("pr-reaction-chip-{}-{:?}", comment_id, reaction.content),
+                label,
+                own,
+                cx,
+            )
+            .aria_toggled(if own {
+                gpui::Toggled::True
+            } else {
+                gpui::Toggled::False
+            }),
+            fade_text(reaction_emoji(reaction.content)),
+            {
+                let id = ss!("pr-reaction-count-{}-{:?}", comment_id, reaction.content);
+                let count = reaction.count.to_string();
+                crate::motion::sampled_cross_fade(id, count, |count, _, _| {
+                    div().child(count.clone())
+                })
+            }
+        );
         if interactive {
             let (view, id, content) = (view.clone(), comment_id.to_owned(), reaction.content);
             chip.on_click(move |_, window, cx| {
@@ -958,50 +951,41 @@ impl PullRequestView {
         let long = clamp && body.lines().count() > 16;
         let id = comment.id.clone();
         Some(
-            v_flex()
-                .min_w_0()
-                .text_body(self.compact(cx), cx)
-                .child(
-                    div()
-                        .min_w_0()
-                        .when(long && !expanded, |body| {
-                            body.max_h(px(320.)).overflow_hidden()
-                        })
-                        .child(
-                            MarkdownView::new(&state)
-                                .compact_headings(true)
-                                .selectable(true),
-                        ),
-                )
-                .when(long, |body| {
-                    body.child(
-                        div().pt_1().child(
-                            Button::new(ss!("pr-comment-more-{id}"))
-                                .ghost_xs()
-                                .label(if expanded {
-                                    t!("conversation.show_less")
-                                } else {
-                                    t!("conversation.show_full")
-                                })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.toggle_expanded(&id, cx);
-                                })),
-                        ),
-                    )
-                })
-                .into_any_element(),
+            kids!(v_flex()
+            .min_w_0()
+            .text_body(self.compact(cx), cx), div()
+                    .min_w_0()
+                    .when(long && !expanded, |body| {
+                        body.max_h(px(320.)).overflow_hidden()
+                    })
+                    .child(
+                        MarkdownView::new(&state)
+                            .compact_headings(true)
+                            .selectable(true),
+                    ), if long => div().pt_1().child(
+                        Button::new(ss!("pr-comment-more-{id}"))
+                            .ghost_xs()
+                            .label(if expanded {
+                                t!("conversation.show_less")
+                            } else {
+                                t!("conversation.show_full")
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_expanded(&id, cx);
+                            })),
+                    ))
+            .into_any_element(),
         )
     }
 
     fn toggle_expanded(&mut self, id: &str, cx: &mut Context<Self>) {
-        if let Some(page) = self.page_mut() {
+        self.edit_page(cx, |page| {
             let view = &mut page.conversation_view;
             if !view.expanded.remove(id) {
                 view.expanded.insert(id.to_owned());
             }
             view.list.remeasure();
-        }
-        cx.notify();
+        });
     }
 
     fn comment_card(
@@ -1024,13 +1008,12 @@ impl PullRequestView {
                     "pull_requests.conversation.reviewed"
                 }
             };
-            h_flex()
-                .gap_1()
-                .items_center()
-                .text_color(color)
-                .child(Icon::new(icon))
-                .child(fade_text(tr!(label)))
-                .into_any_element()
+            kids!(
+                h_flex().gap_1().items_center().text_color(color),
+                Icon::new(icon),
+                fade_text(tr!(label))
+            )
+            .into_any_element()
         });
         let action = verdict.or_else(|| {
             Some(
@@ -1066,24 +1049,16 @@ impl PullRequestView {
         let text = self.body(comment, true, cx);
         let empty_description = description && editing.is_none() && text.is_none();
         let body = fade_on_edit(&comment.id, editing, text);
-        v_flex()
+        kids!(v_flex()
             .full_min()
             .py_2()
             .gap_1()
             .border_b_1()
-            .border_color(cx.theme().border)
-            .child(head)
-            .children(body)
-            .when(empty_description, |card| {
-                card.child(
-                    div()
+            .border_color(cx.theme().border), head, ..body, if empty_description => div()
                         .text_body(compact, cx)
                         .text_color(muted)
-                        .child(t!("conversation.no_description")),
-                )
-            })
-            .children(self.reactions(comment, cx))
-            .into_any_element()
+                        .child(t!("conversation.no_description")), ..self.reactions(comment, cx))
+        .into_any_element()
     }
 
     fn read_replies(&mut self, thread: &PullRequestReviewThread, cx: &mut Context<Self>) {
@@ -1174,45 +1149,45 @@ impl PullRequestView {
             let id = ss!("pr-thread-{}-{inline}-{label}", thread.id);
             crate::motion::sampled_fade_if(id, shown, |_, _| chip)
         };
-        let head = material::card_header_row(cx)
-            .text_secondary(compact, cx)
-            .font_family(cx.theme().font_family.clone())
-            .when(!inline, |head| {
-                head.child(Icon::new(IconName::File)).child(
-                    div()
-                        .clip_min()
-                        .text_meta_mono(compact, cx)
-                        .fg(cx)
-                        .child(fade_text(match thread.anchor.as_ref() {
-                            Some(anchor) if anchor.start_line != anchor.end_line => {
-                                format!("{}:{}–{}", thread.path, anchor.start_line, anchor.end_line)
-                            }
-                            Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
-                            None => thread.path.clone(),
-                        })),
-                )
-            })
-            .when(inline, |head| {
-                head.children(lines.clone().map(crate::widgets::fade_text))
-            })
-            .child(chip(
-                "pull_requests.conversation.outdated",
-                thread.outdated,
-                cx,
-            ))
-            .child(chip(
-                "pull_requests.conversation.resolved",
-                thread.resolved,
-                cx,
-            ))
-            .child(fade_text(tr!(
-                if count == 1 {
-                    "pull_requests.conversation.comment_count_one"
-                } else {
-                    "pull_requests.conversation.comment_count"
-                },
-                count = count
-            )))
+        let head =
+            kids!(
+                material::card_header_row(cx)
+                    .text_secondary(compact, cx)
+                    .font_family(cx.theme().font_family.clone())
+                    .when(!inline, |head| {
+                        kids!(
+                            head,
+                            Icon::new(IconName::File),
+                            div()
+                                .clip_min()
+                                .text_meta_mono(compact, cx)
+                                .fg(cx)
+                                .child(fade_text(match thread.anchor.as_ref() {
+                                    Some(anchor) if anchor.start_line != anchor.end_line => {
+                                        format!(
+                                            "{}:{}–{}",
+                                            thread.path, anchor.start_line, anchor.end_line
+                                        )
+                                    }
+                                    Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
+                                    None => thread.path.clone(),
+                                }))
+                        )
+                    })
+                    .when(inline, |head| {
+                        head.children(lines.clone().map(crate::widgets::fade_text))
+                    }),
+                chip("pull_requests.conversation.outdated", thread.outdated, cx,),
+                chip("pull_requests.conversation.resolved", thread.resolved, cx,),
+                fade_text(tr!(
+                    if count == 1 {
+                        "pull_requests.conversation.comment_count_one"
+                    } else {
+                        "pull_requests.conversation.comment_count"
+                    },
+                    count = count
+                ))
+            )
             .spacer()
             .when(inline, |head| {
                 let id = id.clone();
@@ -1250,15 +1225,16 @@ impl PullRequestView {
         } else {
             head.id(head_id).into_any_element()
         };
-        let mut card = material::card(cx)
-            .min_w_full()
-            .my_1()
-            .px_0()
-            .pt_0()
-            .when(collapsed, |card| card.pb_0())
-            .relative()
-            .font_family(cx.theme().font_family.clone())
-            .child({
+        let mut card = kids!(
+            material::card(cx)
+                .min_w_full()
+                .my_1()
+                .px_0()
+                .pt_0()
+                .when(collapsed, |card| card.pb_0())
+                .relative()
+                .font_family(cx.theme().font_family.clone()),
+            {
                 let rail_id = ss!("pr-thread-rail-{}-{inline}", thread.id);
                 crate::motion::Sampled::new(move |window, cx| {
                     let rail = crate::motion::step(rail_id, rail, window, cx);
@@ -1272,8 +1248,9 @@ impl PullRequestView {
                         .bg(rail)
                         .into_any_element()
                 })
-            })
-            .child(head);
+            },
+            head
+        );
         if collapsed {
             if !inline && self.can_resolve(thread) && self.writable(cx) {
                 let place = thread.path.clone();
@@ -1330,14 +1307,12 @@ impl PullRequestView {
                 .then(|| self.editing_body(&Slot::Edit(comment.id.clone()), cx))
                 .flatten();
             let body = fade_on_edit(&comment.id, editing, self.body(&comment, inline, cx));
-            card = card.child(
-                v_flex()
-                    .px(px(material::CARD_INSET))
-                    .gap_1()
-                    .child(head)
-                    .children(body)
-                    .children(self.reactions(&comment, cx)),
-            );
+            card = card.child(kids!(
+                v_flex().px(px(material::CARD_INSET)).gap_1(),
+                head,
+                ..body,
+                ..self.reactions(&comment, cx)
+            ));
         }
         if inline {
             return card.into_any_element();
@@ -1663,21 +1638,20 @@ impl PullRequestView {
             Item::Notice => {
                 let url = self.url(cx);
                 let host_name = self.host_name(cx);
-                h_flex()
-                    .my_2()
-                    .gap_2()
-                    .items_center()
-                    .child(div().flex_1().child(crate::diff::list::render_notice(
+                kids!(
+                    h_flex().my_2().gap_2().items_center(),
+                    div().flex_1().child(crate::diff::list::render_notice(
                         ts!("conversation.capped_unknown"),
                         cx,
-                    )))
-                    .children(url.map(|url| {
+                    )),
+                    ..url.map(|url| {
                         Button::new("pr-capped-open")
                             .ghost_xs()
                             .label(t!("open_on_host", host_name = &host_name))
                             .on_click(move |_, _, cx| cx.open_url(&url))
-                    }))
-                    .into_any_element()
+                    })
+                )
+                .into_any_element()
             }
             Item::Meta => match self.meta_block(cx) {
                 Some(block) => block,
@@ -1709,14 +1683,16 @@ impl PullRequestView {
                         t!("conversation.closed", ago = ago),
                     ),
                 };
-                h_flex()
-                    .py_2()
-                    .gap_2()
-                    .items_center()
-                    .text_secondary(self.compact(cx), cx)
-                    .child(Icon::new(icon))
-                    .child(fade_text(label))
-                    .into_any_element()
+                kids!(
+                    h_flex()
+                        .py_2()
+                        .gap_2()
+                        .items_center()
+                        .text_secondary(self.compact(cx), cx),
+                    Icon::new(icon),
+                    fade_text(label)
+                )
+                .into_any_element()
             }
         };
         let compact = self.compact(cx);
@@ -1771,11 +1747,12 @@ impl PullRequestView {
             && conversation.threads.is_empty();
         if empty {
             let compact = self.compact(cx);
-            return v_flex()
-                .id("pr-conversation-empty")
-                .size_full()
-                .overflow_y_scroll()
-                .children(self.meta_block(cx).map(|block| {
+            return kids!(
+                v_flex()
+                    .id("pr-conversation-empty")
+                    .size_full()
+                    .overflow_y_scroll(),
+                ..self.meta_block(cx).map(|block| {
                     div()
                         .px(if compact {
                             px(material::COMPACT_PAGE_INSET)
@@ -1783,27 +1760,24 @@ impl PullRequestView {
                             cx.theme().tokens.spacing.sm
                         })
                         .child(block)
-                }))
-                .child(
-                    material::empty_state(
-                        Icon::new(IconName::MessageSquare),
-                        ts!("conversation.empty_title"),
-                        String::new(),
-                        cx,
-                    )
-                    .flex_1(),
+                }),
+                material::empty_state(
+                    Icon::new(IconName::MessageSquare),
+                    ts!("conversation.empty_title"),
+                    String::new(),
+                    cx,
                 )
-                .child(
-                    div()
-                        .px(if compact {
-                            px(material::COMPACT_PAGE_INSET)
-                        } else {
-                            cx.theme().tokens.spacing.sm
-                        })
-                        .child(self.composer(cx)),
-                )
-                .autoscroll_target()
-                .into_any_element();
+                .flex_1(),
+                div()
+                    .px(if compact {
+                        px(material::COMPACT_PAGE_INSET)
+                    } else {
+                        cx.theme().tokens.spacing.sm
+                    })
+                    .child(self.composer(cx))
+            )
+            .autoscroll_target()
+            .into_any_element();
         }
         let items = self.items(cx);
         let pending = self.pending_count(cx);
@@ -1905,22 +1879,24 @@ fn media_stand_in(
             .on_click(move |_, _, cx| cx.open_url(&url))
     };
     let unavailable = |text: String, cx: &App| {
-        material::card(cx)
-            .flex_row()
-            .w_full()
-            .items_center()
-            .text_secondary(false, cx)
-            .child(Icon::new(IconName::ImageOff))
-            .child(fade_flex(if title.trim().is_empty() {
+        kids!(
+            material::card(cx)
+                .flex_row()
+                .w_full()
+                .items_center()
+                .text_secondary(false, cx),
+            Icon::new(IconName::ImageOff),
+            fade_flex(if title.trim().is_empty() {
                 text
             } else {
                 format!("{text} · {title}")
-            }))
-            .child(open(
+            }),
+            open(
                 ts!("open_on_host", host_name = host_name).into(),
                 url.to_owned(),
-            ))
-            .into_any_element()
+            )
+        )
+        .into_any_element()
     };
     match state {
         MediaState::Ready => None,
@@ -1969,32 +1945,30 @@ fn media_stand_in(
             };
             Some((
                 false,
-                material::card_secondary(cx)
-                    .flex_row()
-                    .w_full()
-                    .items_center()
-                    .text_body(false, cx)
-                    .child(
-                        Icon::new(if audio {
-                            IconName::Music
-                        } else {
-                            IconName::Film
+                kids!(
+                    material::card_secondary(cx)
+                        .flex_row()
+                        .w_full()
+                        .items_center()
+                        .text_body(false, cx),
+                    Icon::new(if audio {
+                        IconName::Music
+                    } else {
+                        IconName::Film
+                    })
+                    .text_color(muted),
+                    fade_flex(name),
+                    Button::new(ss!("pr-media-external-{url}"))
+                        .outline()
+                        .xsmall()
+                        .icon(IconName::ExternalLink)
+                        .label(t!("media.open_in_browser"))
+                        .on_click({
+                            let url = url.to_owned();
+                            move |_, _, cx| cx.open_url(&url)
                         })
-                        .text_color(muted),
-                    )
-                    .child(fade_flex(name))
-                    .child(
-                        Button::new(ss!("pr-media-external-{url}"))
-                            .outline()
-                            .xsmall()
-                            .icon(IconName::ExternalLink)
-                            .label(t!("media.open_in_browser"))
-                            .on_click({
-                                let url = url.to_owned();
-                                move |_, _, cx| cx.open_url(&url)
-                            }),
-                    )
-                    .into_any_element(),
+                )
+                .into_any_element(),
             ))
         }
     }
@@ -2044,11 +2018,10 @@ pub(super) fn avatar_image(
                 .into_any_element()
         })
     });
-    div()
-        .relative()
-        .flex_none()
-        .size(px(size))
-        .child(fallback)
-        .children(image)
-        .into_any_element()
+    kids!(
+        div().relative().flex_none().size(px(size)),
+        fallback,
+        ..image
+    )
+    .into_any_element()
 }

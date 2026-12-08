@@ -195,57 +195,46 @@ impl Render for ProviderLoginDialog {
                     .child(crate::typography::secondary(t!("instructions"), false, cx))
                     .when_some(url, |body, url| {
                         let copy = url.clone();
-                        body.child(
-                            h_flex()
-                                .gap_2()
-                                .child(
-                                    Button::new("provider-login-open")
-                                        .label(t!("open_browser"))
-                                        .click_url(url),
-                                )
-                                .child(
-                                    Button::new("provider-login-copy")
-                                        .ghost()
-                                        .label(t!("copy_link"))
-                                        .click_copy(copy),
-                                ),
-                        )
-                    })
-                    .child(
-                        v_flex()
-                            .gap_1p5()
-                            .child(crate::fade_caption(t!("code"), cx))
-                            .child(Input::new(&self.code)),
-                    )
-            }
-            Shown::Device(url, code) => v_flex()
-                .gap_4()
-                .child(crate::fade_secondary(t!("device_instructions"), false, cx))
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            div()
-                                .dbg("provider-login-device-code")
-                                .text_title(cx)
-                                .text_code(cx)
-                                .child(code.clone()),
-                        )
-                        .child(
-                            Button::new("provider-login-copy-code")
+                        body.child(kids!(
+                            h_flex().gap_2(),
+                            Button::new("provider-login-open")
+                                .label(t!("open_browser"))
+                                .click_url(url),
+                            Button::new("provider-login-copy")
                                 .ghost()
-                                .label(t!("copy_code"))
-                                .click_copy(code),
-                        ),
+                                .label(t!("copy_link"))
+                                .click_copy(copy)
+                        ))
+                    })
+                    .child(kids!(
+                        v_flex().gap_1p5(),
+                        crate::fade_caption(t!("code"), cx),
+                        Input::new(&self.code)
+                    ))
+            }
+            Shown::Device(url, code) => kids!(
+                v_flex().gap_4(),
+                crate::fade_secondary(t!("device_instructions"), false, cx),
+                kids!(
+                    h_flex().gap_2().items_center(),
+                    div()
+                        .dbg("provider-login-device-code")
+                        .text_title(cx)
+                        .text_code(cx)
+                        .child(code.clone()),
+                    Button::new("provider-login-copy-code")
+                        .ghost()
+                        .label(t!("copy_code"))
+                        .click_copy(code)
                 )
-                .when_some(url, |body, url| {
-                    body.child(
-                        Button::new("provider-login-open")
-                            .label(t!("open_browser"))
-                            .click_url(url),
-                    )
-                }),
+            )
+            .when_some(url, |body, url| {
+                body.child(
+                    Button::new("provider-login-open")
+                        .label(t!("open_browser"))
+                        .click_url(url),
+                )
+            }),
             Shown::Failed(message) => {
                 actions = actions.child(
                     Button::new("provider-login-retry")
@@ -263,6 +252,6 @@ impl Render for ProviderLoginDialog {
                 })
             }
         };
-        v_flex().gap_4().child(body).child(actions)
+        kids!(v_flex().gap_4(), body, actions)
     }
 }

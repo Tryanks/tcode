@@ -856,22 +856,16 @@ fn link_block(
         )
         .zip(regenerate.clone())
         .map(|(fix, regenerate)| fix.fade(regenerate_button(regenerate).primary()));
-        shown.fold(
-            h_flex()
-                .w_full()
-                .gap_3()
-                .items_center()
-                .flex_wrap()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(160.))
-                        .text_secondary(compact, cx)
-                        .text_color(color)
-                        .child(shown.value.clone()),
-                )
-                .children(fix),
-        )
+        shown.fold(kids!(
+            h_flex().w_full().gap_3().items_center().flex_wrap(),
+            div()
+                .flex_1()
+                .min_w(px(160.))
+                .text_secondary(compact, cx)
+                .text_color(color)
+                .child(shown.value.clone()),
+            ..fix
+        ))
     });
     let qr = crate::motion::shown(id("qr"), space.link.clone(), window, cx).map(|shown| {
         let link = shown.value.clone();
@@ -893,22 +887,16 @@ fn link_block(
             .when_some(regenerate.clone(), |actions, regenerate| {
                 actions.child(regenerate_button(regenerate).ghost().outline())
             });
-        let text = v_flex()
+        let text = kids!(v_flex()
             .flex_1()
             .min_w_0()
-            .gap_3()
-            .child(crate::typography::secondary(description, compact, cx))
-            .when(has_actions, |text| text.child(actions));
+            .gap_3(), crate::typography::secondary(description, compact, cx), if has_actions => actions);
         shown.fold(
             super::qr::beside_qr(id("qr-code"), reflow, text, &link, compact, window, cx)
                 .debug_selector(|| "space-link".into()),
         )
     });
-    v_flex()
-        .w_full()
-        .children(reason)
-        .children(qr)
-        .into_any_element()
+    kids!(v_flex().w_full(), ..reason, ..qr).into_any_element()
 }
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -1056,38 +1044,35 @@ mod section {
                 window,
                 cx,
             );
-            crate::material::accessible_clickable(
-                group_row(cx),
-                ss!("space-row-{id}"),
-                gpui::Role::Button,
-                space.name.clone(),
-                cx,
+            kids!(
+                crate::material::accessible_clickable(
+                    group_row(cx),
+                    ss!("space-row-{id}"),
+                    gpui::Role::Button,
+                    space.name.clone(),
+                    cx,
+                )
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("space-row-{id}")
+                })
+                .cursor_pointer()
+                .bg(fill)
+                .on_hover(on_hover)
+                .on_click(cx.listener(move |section, _, window, cx| {
+                    section.open(id.clone(), window, cx);
+                })),
+                kids!(
+                    v_flex().flex_1().min_w_0().gap_0p5(),
+                    div()
+                        .text_body(compact, cx)
+                        .overflow_hidden()
+                        .child(fade_text(space.name.clone())),
+                    crate::typography::secondary(summary(space), compact, cx)
+                ),
+                ..status,
+                Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground)
             )
-            .debug_selector({
-                let id = id.clone();
-                move || format!("space-row-{id}")
-            })
-            .cursor_pointer()
-            .bg(fill)
-            .on_hover(on_hover)
-            .on_click(cx.listener(move |section, _, window, cx| {
-                section.open(id.clone(), window, cx);
-            }))
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .text_body(compact, cx)
-                            .overflow_hidden()
-                            .child(fade_text(space.name.clone())),
-                    )
-                    .child(crate::typography::secondary(summary(space), compact, cx)),
-            )
-            .children(status)
-            .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
             .into_any_element()
         }
     }
@@ -1150,18 +1135,13 @@ mod section {
                             .into_any_element(),
                     },
                 );
-            v_flex()
-                .w_full()
-                .debug_selector(|| "spaces-section".into())
-                .child(group_caption(t!("section"), cx))
-                .child(crate::material::group(cx).child(rows))
-                .child(super::super::footnote_with_docs(
-                    t!("intro"),
-                    "shared-spaces",
-                    compact,
-                    cx,
-                ))
-                .into_any_element()
+            kids!(
+                v_flex().w_full().debug_selector(|| "spaces-section".into()),
+                group_caption(t!("section"), cx),
+                crate::material::group(cx).child(rows),
+                super::super::footnote_with_docs(t!("intro"), "shared-spaces", compact, cx,)
+            )
+            .into_any_element()
         }
     }
 
@@ -1257,23 +1237,21 @@ mod section {
                     };
                     let action = set(chosen);
                     agent_rows.push(
-                        row_frame(compact, cx)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_secondary(compact, cx)
-                                    .child(tr!("space_policy.agents.every")),
-                            )
-                            .child(
-                                Button::new(ss!("space-agents-choose-{space_id}"))
-                                    .ghost_outline_compact()
-                                    .label(tr!("space_policy.agents.choose"))
-                                    .on_click(move |_, window, cx| {
-                                        window.dispatch_action(Box::new(action.clone()), cx)
-                                    }),
-                            )
-                            .into_any_element(),
+                        kids!(
+                            row_frame(compact, cx),
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_secondary(compact, cx)
+                                .child(tr!("space_policy.agents.every")),
+                            Button::new(ss!("space-agents-choose-{space_id}"))
+                                .ghost_outline_compact()
+                                .label(tr!("space_policy.agents.choose"))
+                                .on_click(move |_, window, cx| {
+                                    window.dispatch_action(Box::new(action.clone()), cx)
+                                })
+                        )
+                        .into_any_element(),
                     );
                 }
                 AgentScope::Only(grants) => {
@@ -1451,25 +1429,25 @@ mod section {
                     )
                 })
                 .collect();
-            let approval_row = row_frame(compact, cx)
-                .child(
-                    v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().child(fade_text(tr!("space_policy.approval.title"))))
-                        .child(crate::typography::secondary(
-                            tr!(&approval_key(policy.approval, "_description")),
-                            compact,
-                            cx,
-                        )),
-                )
-                .child(checked_menu(
+            let approval_row = kids!(
+                row_frame(compact, cx),
+                kids!(
+                    v_flex().flex_1().min_w_0(),
+                    div().child(fade_text(tr!("space_policy.approval.title"))),
+                    crate::typography::secondary(
+                        tr!(&approval_key(policy.approval, "_description")),
+                        compact,
+                        cx,
+                    )
+                ),
+                checked_menu(
                     Button::new(ss!("space-approval-{space_id}"))
                         .ghost_outline_compact()
                         .label(tr!(&approval_key(policy.approval, ""))),
                     items,
-                ))
-                .into_any_element();
+                )
+            )
+            .into_any_element();
 
             type Field = fn(&mut SpacePolicy) -> &mut bool;
             let switches: [(&str, &str, Field); 5] = [
@@ -1503,25 +1481,13 @@ mod section {
                 })
                 .collect();
 
-            v_flex()
-                .w_full()
-                .gap(crate::material::section_gap(cx))
-                .child(settings_group(
-                    tr!("space_policy.agents.title"),
-                    agent_rows,
-                    cx,
-                ))
-                .child(settings_group(
-                    tr!("space_policy.approval.section"),
-                    vec![approval_row],
-                    cx,
-                ))
-                .child(settings_group(
-                    tr!("space_policy.reach.title"),
-                    switch_rows,
-                    cx,
-                ))
-                .into_any_element()
+            kids!(
+                v_flex().w_full().gap(crate::material::section_gap(cx)),
+                settings_group(tr!("space_policy.agents.title"), agent_rows, cx,),
+                settings_group(tr!("space_policy.approval.section"), vec![approval_row], cx,),
+                settings_group(tr!("space_policy.reach.title"), switch_rows, cx,)
+            )
+            .into_any_element()
         }
 
         fn on_move_member(
@@ -1572,9 +1538,10 @@ mod section {
                 window,
                 cx,
             );
-            crate::material::section(None, cx)
-                .child(link)
-                .child(crate::material::group(cx).child(ToggleRow::new(
+            kids!(
+                crate::material::section(None, cx),
+                link,
+                crate::material::group(cx).child(ToggleRow::new(
                     ss!("space-link-enabled-{id}"),
                     t!("link.enabled"),
                     space.link_enabled,
@@ -1589,8 +1556,9 @@ mod section {
                             cx,
                         );
                     }),
-                )))
-                .into_any_element()
+                ))
+            )
+            .into_any_element()
         }
 
         fn projects_section(
@@ -1713,13 +1681,13 @@ mod section {
                     }
                     menu
                 });
-            crate::material::section(Some(t!("projects.title").into()), cx)
-                .child(shared.render(v_flex().w_full().mb(gpui::rems(-0.5))))
-                .child(h_flex().child(add))
-                .child(
-                    crate::material::group(cx).child(self.hidden_from_threads_row(space, compact)),
-                )
-                .into_any_element()
+            kids!(
+                crate::material::section(Some(t!("projects.title").into()), cx),
+                shared.render(v_flex().w_full().mb(gpui::rems(-0.5))),
+                h_flex().child(add),
+                crate::material::group(cx).child(self.hidden_from_threads_row(space, compact))
+            )
+            .into_any_element()
         }
 
         fn hidden_from_threads_row(&self, space: &SpaceInfo, compact: bool) -> impl IntoElement {
@@ -1809,37 +1777,35 @@ mod section {
                     });
                     let space_name = space.name.clone();
                     let (member_id, member_name) = (member.id.clone(), member.name.clone());
-                    let controls = h_flex()
-                        .gap_2()
-                        .items_center()
-                        .when(compact, |controls| controls.w_full())
-                        .child(
-                            div()
-                                .flex_none()
-                                .when(compact, |status| status.flex_1())
-                                .child(path),
-                        )
-                        .children(move_to)
-                        .child(
-                            Button::new(ss!("member-remove-{}", member.id))
-                                .debug_selector({
-                                    let id = member.id.clone();
-                                    move || format!("member-remove-{id}")
-                                })
-                                .ghost_compact()
-                                .danger()
-                                .label(t!("members.remove"))
-                                .on_click(cx.listener(move |dialog, _, window, cx| {
-                                    open_remove_member(
-                                        dialog.spaces.clone(),
-                                        space_name.clone(),
-                                        member_id.clone(),
-                                        member_name.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })),
-                        );
+                    let controls = kids!(
+                        h_flex()
+                            .gap_2()
+                            .items_center()
+                            .when(compact, |controls| controls.w_full()),
+                        div()
+                            .flex_none()
+                            .when(compact, |status| status.flex_1())
+                            .child(path),
+                        ..move_to,
+                        Button::new(ss!("member-remove-{}", member.id))
+                            .debug_selector({
+                                let id = member.id.clone();
+                                move || format!("member-remove-{id}")
+                            })
+                            .ghost_compact()
+                            .danger()
+                            .label(t!("members.remove"))
+                            .on_click(cx.listener(move |dialog, _, window, cx| {
+                                open_remove_member(
+                                    dialog.spaces.clone(),
+                                    space_name.clone(),
+                                    member_id.clone(),
+                                    member_name.clone(),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                    );
                     let name = div()
                         .flex_1()
                         .min_w_0()
@@ -1849,10 +1815,12 @@ mod section {
                             &member.name,
                             member.platform.as_deref(),
                         )));
-                    row_frame(compact, cx)
-                        .child(name)
-                        .child(reflow.part(format!("controls-{}", member.id), controls))
-                        .into_any_element()
+                    kids!(
+                        row_frame(compact, cx),
+                        name,
+                        reflow.part(format!("controls-{}", member.id), controls)
+                    )
+                    .into_any_element()
                 },
             );
             crate::material::section(Some(t!("members.title").into()), cx)
@@ -1883,23 +1851,16 @@ mod section {
                 Self::on_toggle_share, Self::on_move_member, Self::on_set_policy,
                 Self::on_set_hidden_from_threads
             )
-            .child(
+            .child(kids!(
                 v_flex()
                     .w_full()
                     .gap(crate::material::section_gap(cx))
-                    .debug_selector(|| "space-detail".into())
-                    .child(self.link_section(&space, refusing.as_deref(), compact, window, cx))
-                    .child(self.projects_section(
-                        &space,
-                        projects.as_deref(),
-                        &machine,
-                        compact,
-                        window,
-                        cx,
-                    ))
-                    .child(self.members_section(&space, &others, compact, window, cx))
-                    .child(self.permissions_section(&space, &agents, &machine, compact, cx)),
-            )
+                    .debug_selector(|| "space-detail".into()),
+                self.link_section(&space, refusing.as_deref(), compact, window, cx),
+                self.projects_section(&space, projects.as_deref(), &machine, compact, window, cx,),
+                self.members_section(&space, &others, compact, window, cx),
+                self.permissions_section(&space, &agents, &machine, compact, cx)
+            ))
             .into_any_element()
         }
     }
@@ -2044,28 +2005,22 @@ mod section {
                 ))
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
+                    content.child(kids!(
                         v_flex()
                             .gap_3()
-                            .debug_selector(|| "spaces-remove-member".into())
-                            .child(crate::typography::secondary(
-                                description.clone(),
-                                compact,
-                                cx,
-                            ))
-                            .child(
-                                Checkbox::new("spaces-remove-regenerate")
-                                    .label(t!("members.regenerate"))
-                                    .checked(checked)
-                                    .on_click({
-                                        let toggle = toggle.clone();
-                                        move |checked: &bool, window, _| {
-                                            toggle.set(*checked);
-                                            window.refresh();
-                                        }
-                                    }),
-                            ),
-                    )
+                            .debug_selector(|| "spaces-remove-member".into()),
+                        crate::typography::secondary(description.clone(), compact, cx,),
+                        Checkbox::new("spaces-remove-regenerate")
+                            .label(t!("members.regenerate"))
+                            .checked(checked)
+                            .on_click({
+                                let toggle = toggle.clone();
+                                move |checked: &bool, window, _| {
+                                    toggle.set(*checked);
+                                    window.refresh();
+                                }
+                            })
+                    ))
                 })
                 .footer(DialogActions::cancel_primary(
                     "spaces-remove-cancel",
@@ -2086,19 +2041,21 @@ mod section {
     }
 
     pub(crate) fn member_badge(name: &str, cx: &App) -> AnyElement {
-        h_flex()
-            .flex_none()
-            .max_w(px(160.))
-            .gap(cx.theme().tokens.spacing.xs)
-            .px(cx.theme().tokens.spacing.sm)
-            .py(px(1.))
-            .items_center()
-            .rounded(crate::material::radius_chip(cx))
-            .bg(cx.theme().muted)
-            .text_caption(cx)
-            .child(Icon::empty().path("icons/users.svg"))
-            .child(fade_box(name.to_owned()))
-            .into_any_element()
+        kids!(
+            h_flex()
+                .flex_none()
+                .max_w(px(160.))
+                .gap(cx.theme().tokens.spacing.xs)
+                .px(cx.theme().tokens.spacing.sm)
+                .py(px(1.))
+                .items_center()
+                .rounded(crate::material::radius_chip(cx))
+                .bg(cx.theme().muted)
+                .text_caption(cx),
+            Icon::empty().path("icons/users.svg"),
+            fade_box(name.to_owned())
+        )
+        .into_any_element()
     }
 }
 
@@ -2203,25 +2160,24 @@ mod machines {
                 },
             )
             .render(h_flex().flex_none().items_center());
-            let line = crate::material::group_row(cx)
-                .debug_selector({
+            let line = kids!(
+                crate::material::group_row(cx).debug_selector({
                     let id = id.clone();
                     move || format!("machine-space-{id}")
-                })
-                .child(
+                }),
+                kids!(
                     v_flex()
                         .flex_1()
                         .min_w_0()
-                        .gap(cx.theme().tokens.spacing.xxs)
-                        .child(
-                            div()
-                                .text_title(cx)
-                                .overflow_hidden()
-                                .child(fade_text(space.name.clone())),
-                        )
-                        .child(status),
-                )
-                .child(controls);
+                        .gap(cx.theme().tokens.spacing.xxs),
+                    div()
+                        .text_title(cx)
+                        .overflow_hidden()
+                        .child(fade_text(space.name.clone())),
+                    status
+                ),
+                controls
+            );
             let qr = crate::motion::shown_if(ss!("machine-space-qr-{id}"), open, window, cx).map(
                 |shown| {
                     shown.fold(
@@ -2247,13 +2203,7 @@ mod machines {
                     )
                 },
             );
-            rows.push(
-                v_flex()
-                    .w_full()
-                    .child(line)
-                    .children(qr)
-                    .into_any_element(),
-            );
+            rows.push(kids!(v_flex().w_full(), line, ..qr).into_any_element());
         }
         Some(
             crate::settings_rows::settings_group(t!("machines.section"), rows, cx)

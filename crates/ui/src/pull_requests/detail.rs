@@ -286,6 +286,17 @@ impl PullRequestView {
         Some(self.pages.entry(current).or_default())
     }
 
+    pub(super) fn edit_page(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut PullRequestPage),
+    ) {
+        if let Some(page) = self.page_mut() {
+            edit(page);
+        }
+        cx.notify();
+    }
+
     pub(super) fn link(&self, cx: &App) -> Option<ThreadPullRequestLink> {
         let (session, key) = self.current.as_ref()?;
         self.store
@@ -343,10 +354,7 @@ impl PullRequestView {
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        if let Some(page) = self.page_mut() {
-            page.tab = Some(tab);
-        }
-        cx.notify();
+        self.edit_page(cx, |page| page.tab = Some(tab));
     }
 
     pub(super) fn read<T: 'static>(
@@ -613,10 +621,7 @@ impl PullRequestView {
         if self.current.as_ref().map(|(_, key)| key) != Some(&action.key) {
             return;
         }
-        if let Some(page) = self.page_mut() {
-            page.merge_method = Some(action.method);
-        }
-        cx.notify();
+        self.edit_page(cx, |page| page.merge_method = Some(action.method));
     }
 
     fn ensure_reads(&mut self, cx: &mut Context<Self>) {
@@ -800,80 +805,67 @@ impl PullRequestView {
                     .unwrap_or_else(|| key.repository.clone())
             });
         let muted = cx.theme().muted_foreground;
-        let mut line_two = h_flex()
-            .flex_wrap()
-            .gap_x(cx.theme().tokens.spacing.sm)
-            .gap_y(cx.theme().tokens.spacing.xxs)
-            .items_center()
-            .text_secondary(compact, cx)
-            .child(
-                div()
-                    .id("pr-detail-number")
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(format!("#{}", key.number))
-                    .with_tooltip({
-                        let label = super::number_tooltip(
-                            link.as_ref(),
-                            self.store.read(cx).host_now_secs(cx),
-                        );
-                        move |_, _| Tooltip::new(label.clone())
-                    }),
-            )
-            .child(material::semantic_chip(
-                tr!(state_label),
-                color.opacity(0.1),
-                color,
-                cx,
-            ));
+        let mut line_two = kids!(
+            h_flex()
+                .flex_wrap()
+                .gap_x(cx.theme().tokens.spacing.sm)
+                .gap_y(cx.theme().tokens.spacing.xxs)
+                .items_center()
+                .text_secondary(compact, cx),
+            div()
+                .id("pr-detail-number")
+                .font_family(cx.theme().mono_font_family.clone())
+                .child(format!("#{}", key.number))
+                .with_tooltip({
+                    let label =
+                        super::number_tooltip(link.as_ref(), self.store.read(cx).host_now_secs(cx));
+                    move |_, _| Tooltip::new(label.clone())
+                }),
+            material::semantic_chip(tr!(state_label), color.opacity(0.1), color, cx,)
+        );
         if let Some(synced) = &synced {
             let snapshot = &synced.value;
             if let Some(author) = &snapshot.author {
-                line_two = line_two.child(
-                    synced.fade(
-                        h_flex()
-                            .gap_1()
-                            .items_center()
-                            .child(self.avatar(
-                                &author.login,
-                                self.author_avatar(&author.login).as_deref(),
-                                16.,
-                                cx,
-                            ))
-                            .child(fade_text(author.login.clone())),
+                line_two = line_two.child(synced.fade(kids!(
+                    h_flex().gap_1().items_center(),
+                    self.avatar(
+                        &author.login,
+                        self.author_avatar(&author.login).as_deref(),
+                        16.,
+                        cx,
                     ),
-                );
+                    fade_text(author.login.clone())
+                )));
             }
             let (base, head) = (snapshot.base_branch.clone(), snapshot.head_branch.clone());
-            line_two = line_two
-                .child(
-                    synced.fade(
-                        div()
-                            .id("pr-detail-branches")
-                            .min_w_0()
-                            .max_w(px(320.))
-                            .overflow_hidden()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .child(fade_text(format!("{base} ← {head}")))
-                            .with_text_tooltip(t!(
-                                "detail.merging_into",
-                                head = head.clone(),
-                                base = base.clone()
-                            )),
-                    ),
-                )
-                .children(
-                    [
-                        (&snapshot.updated_at, "pull_requests.detail.updated"),
-                        (&snapshot.merged_at, "pull_requests.conversation.merged"),
-                        (&snapshot.closed_at, "pull_requests.conversation.closed"),
-                    ]
-                    .into_iter()
-                    .find_map(|(at, key)| {
-                        let host_now = self.store.read(cx).host_now_secs(cx);
-                        Some((ago_rfc3339(at.as_deref()?, host_now)?, key))
-                    })
-                    .map(|(ago, key)| synced.fade(fade_text(tr!(key, ago = ago)))),
-                );
+            line_two = kids!(
+                line_two,
+                synced.fade(
+                    div()
+                        .id("pr-detail-branches")
+                        .min_w_0()
+                        .max_w(px(320.))
+                        .overflow_hidden()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .child(fade_text(format!("{base} ← {head}")))
+                        .with_text_tooltip(t!(
+                            "detail.merging_into",
+                            head = head.clone(),
+                            base = base.clone()
+                        )),
+                ),
+                ..[
+                    (&snapshot.updated_at, "pull_requests.detail.updated"),
+                    (&snapshot.merged_at, "pull_requests.conversation.merged"),
+                    (&snapshot.closed_at, "pull_requests.conversation.closed"),
+                ]
+                .into_iter()
+                .find_map(|(at, key)| {
+                    let host_now = self.store.read(cx).host_now_secs(cx);
+                    Some((ago_rfc3339(at.as_deref()?, host_now)?, key))
+                })
+                .map(|(ago, key)| synced.fade(fade_text(tr!(key, ago = ago))))
+            );
         }
         let mut chips = h_flex()
             .gap_sm(cx)
@@ -891,27 +883,18 @@ impl PullRequestView {
                     label: String,
                     window: &mut Window,
                     cx: &mut App| {
-            h_flex()
-                .flex_none()
-                .gap_1()
-                .items_center()
-                .child(crate::motion::status_icon(
-                    id(&format!("{part}-icon")),
-                    icon,
-                    color,
-                    window,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .whitespace_nowrap()
-                        .child(crate::motion::cross_fade_text(
-                            id(&format!("{part}-label")),
-                            label,
-                            window,
-                            cx,
-                        )),
-                )
+            kids!(
+                h_flex().flex_none().gap_1().items_center(),
+                crate::motion::status_icon(id(&format!("{part}-icon")), icon, color, window, cx,),
+                div()
+                    .whitespace_nowrap()
+                    .child(crate::motion::cross_fade_text(
+                        id(&format!("{part}-label")),
+                        label,
+                        window,
+                        cx,
+                    ))
+            )
         };
         macro_rules! push_chip {
             ($part:literal, $shown:expr, $icon:expr, $color:expr, $label:expr) => {
@@ -1011,54 +994,49 @@ impl PullRequestView {
             _ => None,
         };
         let condition = crate::motion::shown(id("condition"), condition, window, cx);
-        v_flex()
-            .flex_none()
-            .px(if compact {
-                px(material::COMPACT_PAGE_INSET)
-            } else {
-                cx.theme().tokens.spacing.sm
-            })
-            .pt_2()
-            .pb_2()
-            .gap_xs(cx)
-            .child(
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(
-                        div()
-                            .pt(cx.theme().tokens.spacing.xs)
-                            .text_title(cx)
-                            .child(glyph),
-                    )
-                    .child(self.title_line(title, snapshot.is_some(), window, cx)),
-            )
-            .child(line_two)
-            .when_some(chip_row.filter(|_| drawn), |header, chip_row| {
-                header.child(chip_row.fold(if compact {
-                    h_flex()
-                        .id("pr-detail-chips")
-                        .w_full()
-                        .overflow_x_scroll_area()
-                        .track_scroll(&self.chips_scroll)
-                        .edge_fades(material::content_surface(cx), px(0.))
-                        .child(chips.flex_none())
-                        .into_any_element()
+        kids!(
+            v_flex()
+                .flex_none()
+                .px(if compact {
+                    px(material::COMPACT_PAGE_INSET)
                 } else {
-                    chips.flex_wrap().into_any_element()
-                }))
-            })
-            .children(condition.map(|condition| {
-                condition.fold(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .text_secondary(compact, cx)
-                        .child(Icon::new(IconName::Unlink))
-                        .child(fade_text(tr!(condition.value))),
-                )
+                    cx.theme().tokens.spacing.sm
+                })
+                .pt_2()
+                .pb_2()
+                .gap_xs(cx),
+            kids!(
+                h_flex().items_start().gap_2(),
+                div()
+                    .pt(cx.theme().tokens.spacing.xs)
+                    .text_title(cx)
+                    .child(glyph),
+                self.title_line(title, snapshot.is_some(), window, cx)
+            ),
+            line_two
+        )
+        .when_some(chip_row.filter(|_| drawn), |header, chip_row| {
+            header.child(chip_row.fold(if compact {
+                h_flex()
+                    .id("pr-detail-chips")
+                    .w_full()
+                    .overflow_x_scroll_area()
+                    .track_scroll(&self.chips_scroll)
+                    .edge_fades(material::content_surface(cx), px(0.))
+                    .child(chips.flex_none())
+                    .into_any_element()
+            } else {
+                chips.flex_wrap().into_any_element()
             }))
-            .into_any_element()
+        })
+        .children(condition.map(|condition| {
+            condition.fold(kids!(
+                h_flex().gap_1().items_center().text_secondary(compact, cx),
+                Icon::new(IconName::Unlink),
+                fade_text(tr!(condition.value))
+            ))
+        }))
+        .into_any_element()
     }
 
     fn behind(
@@ -1194,42 +1172,36 @@ impl PullRequestView {
         if let Some((input, _)) = editing.filter(|_| !compact) {
             let saving = self.busy("title");
             let blank = input.read(cx).value().trim().is_empty();
-            return h_flex()
-                .relative()
-                .grow_min()
-                .gap_2()
-                .items_center()
-                .when(editor < 1., |row| {
-                    row.child(plain(cx).fill_abs().opacity(1. - editor))
-                })
-                .on_action(
-                    cx.listener(|this, _: &gpui_base::actions::Cancel, _, cx| {
+            return kids!(
+                h_flex()
+                    .relative()
+                    .grow_min()
+                    .gap_2()
+                    .items_center()
+                    .when(editor < 1., |row| {
+                        row.child(plain(cx).fill_abs().opacity(1. - editor))
+                    })
+                    .on_action(cx.listener(|this, _: &gpui_base::actions::Cancel, _, cx| {
                         this.cancel_title(cx)
-                    }),
-                )
-                .child(
-                    div()
-                        .grow_min()
-                        .text_title(cx)
-                        .opacity(editor)
-                        .child(Input::new(input).disabled(saving)),
-                )
-                .child(
-                    Button::new("pr-title-cancel")
-                        .ghost_xs()
-                        .disabled(saving)
-                        .label(t!("compose.cancel"))
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel_title(cx))),
-                )
-                .child(
-                    Button::new("pr-title-save")
-                        .primary_xs()
-                        .loading(saving)
-                        .disabled(blank)
-                        .label(t!("compose.save"))
-                        .on_click(cx.listener(|this, _, window, cx| this.save_title(window, cx))),
-                )
-                .into_any_element();
+                    }),),
+                div()
+                    .grow_min()
+                    .text_title(cx)
+                    .opacity(editor)
+                    .child(Input::new(input).disabled(saving)),
+                Button::new("pr-title-cancel")
+                    .ghost_xs()
+                    .disabled(saving)
+                    .label(t!("compose.cancel"))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_title(cx))),
+                Button::new("pr-title-save")
+                    .primary_xs()
+                    .loading(saving)
+                    .disabled(blank)
+                    .label(t!("compose.save"))
+                    .on_click(cx.listener(|this, _, window, cx| this.save_title(window, cx)))
+            )
+            .into_any_element();
         }
         let text = div()
             .grow_min()
@@ -1275,22 +1247,24 @@ impl PullRequestView {
                 )
                 .into_any_element()
         };
-        h_flex()
-            .id("pr-header-title")
-            .grow_min()
-            .gap_1()
-            .items_start()
-            .on_hover(crate::motion::pointer_hover(move |is_hovered, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    if *hovered != *is_hovered {
-                        *hovered = *is_hovered;
-                        cx.notify();
-                    }
-                })
-            }))
-            .child(text)
-            .child(affordance)
-            .into_any_element()
+        kids!(
+            h_flex()
+                .id("pr-header-title")
+                .grow_min()
+                .gap_1()
+                .items_start()
+                .on_hover(crate::motion::pointer_hover(move |is_hovered, _, cx| {
+                    hovered.update(cx, |hovered, cx| {
+                        if *hovered != *is_hovered {
+                            *hovered = *is_hovered;
+                            cx.notify();
+                        }
+                    })
+                })),
+            text,
+            affordance
+        )
+        .into_any_element()
     }
 
     fn title_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1314,21 +1288,17 @@ impl PullRequestView {
                 };
                 let saving = this.busy("title");
                 let blank = input.read(cx).value().trim().is_empty();
-                v_flex()
+                kids!(v_flex()
                     .w_full()
                     .p_3()
-                    .gap_3()
-                    .child(Input::new(input).disabled(saving))
-                    .child(
-                        h_flex().justify_end().child(
+                    .gap_3(), Input::new(input).disabled(saving), h_flex().justify_end().child(
                             Button::new("pr-title-sheet-save")
                                 .primary_sm()
                                 .loading(saving)
                                 .disabled(blank)
                                 .label(t!("compose.save"))
                                 .on_click(update_win_cb!(view => |view, window, cx| view.save_title(window, cx))),
-                        ),
-                    )
+                        ))
                     .into_any_element()
             })
             .into_any_element()
@@ -1439,28 +1409,30 @@ impl PullRequestView {
         let url = self.url(cx);
         let store = self.store.clone();
         let session = self.current.as_ref().map(|(session, _)| session.clone());
-        material::bar_divider_below(
-            material::bar("pr-detail-sub-bar", material::Bar::Toolbar, false, cx),
-            cx,
+        kids!(
+            material::bar_divider_below(
+                material::bar("pr-detail-sub-bar", material::Bar::Toolbar, false, cx),
+                cx,
+            )
+            .items_center()
+            .child(
+                Button::new("pr-detail-back")
+                    .ghost_sm()
+                    .icon(IconName::ChevronLeft)
+                    .label(t!("detail.back"))
+                    .tooltip(t!("detail.back_tooltip"))
+                    .on_click(move |_, _, cx| {
+                        if let Some(session) = &session {
+                            store.update(cx, |store, cx| {
+                                store.set_open_pull_request(session, None, cx)
+                            });
+                        }
+                    }),
+            )
+            .spacer(),
+            ..self.primary(false, window, cx),
+            self.refresh_button(refreshing, false, cx)
         )
-        .items_center()
-        .child(
-            Button::new("pr-detail-back")
-                .ghost_sm()
-                .icon(IconName::ChevronLeft)
-                .label(t!("detail.back"))
-                .tooltip(t!("detail.back_tooltip"))
-                .on_click(move |_, _, cx| {
-                    if let Some(session) = &session {
-                        store.update(cx, |store, cx| {
-                            store.set_open_pull_request(session, None, cx)
-                        });
-                    }
-                }),
-        )
-        .spacer()
-        .children(self.primary(false, window, cx))
-        .child(self.refresh_button(refreshing, false, cx))
         .when_some(url, |bar, url| {
             bar.child(
                 Button::new("pr-detail-open")
@@ -1568,21 +1540,15 @@ impl PullRequestView {
                 window,
                 cx,
             );
-            div()
+            kids!(div()
                 .relative()
-                .flex_none()
-                .child(div().opacity(1. - spin).child(button))
-                .when(spin > 0., |slot| {
-                    slot.child(
-                        div()
+                .flex_none(), div().opacity(1. - spin).child(button), if spin > 0. => div()
                             .fill_abs()
                             .center()
                             .opacity(spin)
                             .when(refreshing, |spinner| spinner.occlude())
-                            .child(crate::widgets::spinner::Spinner::new().small()),
-                    )
-                })
-                .into_any_element()
+                            .child(crate::widgets::spinner::Spinner::new().small()))
+            .into_any_element()
         })
         .into_any_element()
     }
@@ -1721,20 +1687,23 @@ impl PullRequestView {
         );
         if compact {
             let spacing = &cx.theme().tokens.spacing;
-            h_flex()
-                .flex_none()
-                .py(spacing.sm)
-                .px(px(material::COMPACT_PAGE_INSET))
-                .gap(spacing.sm)
-                .child(switch)
-                .children(stats)
-                .into_any_element()
+            kids!(
+                h_flex()
+                    .flex_none()
+                    .py(spacing.sm)
+                    .px(px(material::COMPACT_PAGE_INSET))
+                    .gap(spacing.sm),
+                switch,
+                ..stats
+            )
+            .into_any_element()
         } else {
-            material::bar("pr-view-bar", material::Bar::Toolbar, false, cx)
-                .items_center()
-                .child(switch)
-                .children(stats)
-                .into_any_element()
+            kids!(
+                material::bar("pr-view-bar", material::Bar::Toolbar, false, cx).items_center(),
+                switch,
+                ..stats
+            )
+            .into_any_element()
         }
     }
 
@@ -1769,16 +1738,14 @@ impl PullRequestView {
             let text = kept.value.clone();
             div()
                 .px(inset)
-                .child(
-                    kept.fold(
+                .child(kept.fold(kids!(
                         material::card(cx)
                             .flex_row()
                             .items_center()
-                            .text_token(&cx.theme().tokens.typography.xs)
-                            .child(div().grow_min().child(text))
-                            .children(action),
-                    ),
-                )
+                            .text_token(&cx.theme().tokens.typography.xs),
+                        div().grow_min().child(text),
+                        ..action
+                    )))
                 .into_any_element()
         };
         let credential = errors
@@ -1980,45 +1947,36 @@ impl PullRequestView {
                     ts!("detail.unavailable_desc"),
                     cx,
                 )
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("pr-unavailable-retry")
-                                .outline_sm()
-                                .label(t!("detail.retry"))
-                                .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                        )
-                        .children(url.map(|url| {
-                            Button::new("pr-unavailable-open")
-                                .ghost_sm()
-                                .label(t!("open_on_host", host_name = self.host_name(cx)))
-                                .on_click(move |_, _, cx| cx.open_url(&url))
-                        })),
-                )
+                .child(kids!(
+                    h_flex().gap_2(),
+                    Button::new("pr-unavailable-retry")
+                        .outline_sm()
+                        .label(t!("detail.retry"))
+                        .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    ..url.map(|url| {
+                        Button::new("pr-unavailable-open")
+                            .ghost_sm()
+                            .label(t!("open_on_host", host_name = self.host_name(cx)))
+                            .on_click(move |_, _, cx| cx.open_url(&url))
+                    })
+                ))
                 .into_any_element()
             }
             _ => div()
                 .p(cx.theme().tokens.spacing.md)
-                .child(
+                .child(kids!(
                     material::notice(cx.theme().danger, cx)
                         .flex_col()
-                        .items_start()
-                        .child(crate::typography::title(title, cx))
-                        .child(crate::typography::secondary(
-                            reason(error),
-                            self.compact(cx),
-                            cx,
-                        ))
-                        .child(
-                            div().child(
-                                Button::new("pr-failure-retry")
-                                    .outline_xs()
-                                    .label(t!("detail.retry"))
-                                    .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
-                            ),
-                        ),
-                )
+                        .items_start(),
+                    crate::typography::title(title, cx),
+                    crate::typography::secondary(reason(error), self.compact(cx), cx,),
+                    div().child(
+                        Button::new("pr-failure-retry")
+                            .outline_xs()
+                            .label(t!("detail.retry"))
+                            .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
+                    )
+                ))
                 .into_any_element(),
         }
     }
@@ -2075,19 +2033,19 @@ impl Render for PullRequestView {
         let page = self
             .motion
             .entered("page", key_id(self.current.as_ref()), window, cx);
-        on_actions!(
+        kids!(
+            kids!(on_actions!(
             v_flex().size_full().opacity(page).min_w_0(), cx =>
             Self::change_link, Self::change_watch, Self::on_selection_menu,
             Self::on_comment_menu, Self::run_lifecycle, Self::choose_merge_method
+        ), if !compact => self.sub_bar(window, cx), self.header(window, cx))
+            .when(compact, |view| {
+                view.children(self.primary(true, window, cx))
+            }),
+            ..self.notices(window, cx),
+            self.switch(window, cx),
+            fade.render(layers).grow_min_h()
         )
-        .when(!compact, |view| view.child(self.sub_bar(window, cx)))
-        .child(self.header(window, cx))
-        .when(compact, |view| {
-            view.children(self.primary(true, window, cx))
-        })
-        .children(self.notices(window, cx))
-        .child(self.switch(window, cx))
-        .child(fade.render(layers).grow_min_h())
         .into_any_element()
     }
 }

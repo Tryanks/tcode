@@ -255,23 +255,17 @@ fn confirm_and_open(
                 let line =
                     |text: gpui::SharedString| crate::typography::secondary(text, compact, cx);
                 content.child(
-                    v_flex()
+                    kids!(v_flex()
                         .gap_3()
-                        .dbg("remote-zed-note")
-                        .child(line(
+                        .dbg("remote-zed-note"), line(
                             tr_s!("editor.zed.remote_channel", machine = machine_name.clone())
                                 .into(),
-                        ))
-                        .child(line(
+                        ), line(
                             tr_s!("editor.zed.remote_server", machine = machine_name.clone())
                                 .into(),
-                        ))
-                        .child(line(tr!("editor.zed.remote_only_zed").into()))
-                        .children(settings_file.clone().map(|file| {
+                        ), line(tr!("editor.zed.remote_only_zed").into()), ..settings_file.clone().map(|file| {
                             line(tr_s!("editor.zed.remote_settings", file = file).into())
-                        }))
-                        .child(
-                            crate::widgets::checkbox::Checkbox::new("remote-zed-note-dismiss")
+                        }), crate::widgets::checkbox::Checkbox::new("remote-zed-note-dismiss")
                                 .label(tr!("editor.zed.remote_dont_show"))
                                 .checked(checked)
                                 .on_click({
@@ -280,8 +274,7 @@ fn confirm_and_open(
                                         toggle.set(*checked);
                                         window.refresh();
                                     }
-                                }),
-                        ),
+                                })),
                 )
             })
             .footer(DialogActions::cancel_primary(
@@ -407,12 +400,13 @@ fn open_input_dialog(
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
                     content.child(match &body {
-                        Some((selector, extra)) => v_flex()
-                            .gap_3()
-                            .when_some(*selector, |col, s| col.debug_selector(move || s.into()))
-                            .child(Input::new(&input))
-                            .child(extra(compact, cx))
-                            .into_any_element(),
+                        Some((selector, extra)) => kids!(
+                            v_flex().gap_3().when_some(*selector, |col, s| col
+                                .debug_selector(move || s.into())),
+                            Input::new(&input),
+                            extra(compact, cx)
+                        )
+                        .into_any_element(),
                         None => Input::new(&input).into_any_element(),
                     })
                 }),
@@ -433,16 +427,14 @@ fn secondary_line(text: impl Into<SharedString>, compact: bool, cx: &App) -> Any
 }
 
 fn entry_body(title: SharedString, lines: Vec<AnyElement>, cx: &App) -> gpui::Div {
-    v_flex()
-        .grow_min()
-        .gap_xxs(cx)
-        .child(
-            div()
-                .text_title(cx)
-                .overflow_hidden()
-                .child(fade_text(title)),
-        )
-        .children(lines)
+    kids!(
+        v_flex().grow_min().gap_xxs(cx),
+        div()
+            .text_title(cx)
+            .overflow_hidden()
+            .child(fade_text(title)),
+        ..lines
+    )
 }
 
 fn submit_actions(
@@ -713,46 +705,39 @@ impl RemotePanel {
                 });
             let actions =
                 crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
-                    shown.fade(
-                        h_flex()
-                            .gap_2()
-                            .child(
-                                Button::new_dbg("hosts-local-retry")
-                                    .primary()
-                                    .compact()
-                                    .label(tr!("hosts.local.retry"))
-                                    .on_click(|_, window, cx| {
-                                        let request = cx.global::<ClientAttachment>().requester();
-                                        request(
-                                            HostRequest::Open(AttachmentTarget::Local),
-                                            window,
-                                            cx,
-                                        );
-                                    }),
-                            )
-                            .child(
-                                Button::new("hosts-local-quit")
-                                    .compact()
-                                    .label(tr!("quit.confirm"))
-                                    .on_click(|_, window, cx| {
-                                        window.dispatch_action(Box::new(crate::shell::Quit), cx);
-                                    }),
-                            ),
-                    )
+                    shown.fade(kids!(
+                        h_flex().gap_2(),
+                        Button::new_dbg("hosts-local-retry")
+                            .primary()
+                            .compact()
+                            .label(tr!("hosts.local.retry"))
+                            .on_click(|_, window, cx| {
+                                let request = cx.global::<ClientAttachment>().requester();
+                                request(HostRequest::Open(AttachmentTarget::Local), window, cx);
+                            }),
+                        Button::new("hosts-local-quit")
+                            .compact()
+                            .label(tr!("quit.confirm"))
+                            .on_click(|_, window, cx| {
+                                window.dispatch_action(Box::new(crate::shell::Quit), cx);
+                            })
+                    ))
                 });
-            group_entry(
-                "hosts-local",
-                tr!("hosts.this_computer").into(),
-                compact,
-                cx,
+            kids!(
+                group_entry(
+                    "hosts-local",
+                    tr!("hosts.this_computer").into(),
+                    compact,
+                    cx,
+                ),
+                entry_body(
+                    tr!("hosts.this_computer").into(),
+                    failure.into_iter().collect(),
+                    cx,
+                ),
+                ..current,
+                ..actions
             )
-            .child(entry_body(
-                tr!("hosts.this_computer").into(),
-                failure.into_iter().collect(),
-                cx,
-            ))
-            .children(current)
-            .children(actions)
             .when(!failed, |row| {
                 row.on_click(|_, window, cx| {
                     let request = cx.global::<ClientAttachment>().requester();
@@ -785,19 +770,17 @@ impl RemotePanel {
         .map(|shown| shown.fade(Self::current_glyph(cx)));
         let open_id = group.id.to_owned();
         let selector = format!("host-group-{}", group.id);
-        group_entry(
-            SharedString::from(selector.clone()),
-            group.name.clone(),
-            compact,
-            cx,
+        kids!(
+            group_entry(
+                SharedString::from(selector.clone()),
+                group.name.clone(),
+                compact,
+                cx,
+            )
+            .debug_selector(move || selector.clone()),
+            entry_body(group.name, vec![secondary_line(subtitle, compact, cx)], cx,),
+            ..current
         )
-        .debug_selector(move || selector.clone())
-        .child(entry_body(
-            group.name,
-            vec![secondary_line(subtitle, compact, cx)],
-            cx,
-        ))
-        .children(current)
         .on_click(move |_, window, cx| {
             let request = cx.global::<ClientAttachment>().requester();
             request(HostRequest::OpenGroup(open_id.clone()), window, cx);
@@ -880,28 +863,30 @@ impl RemotePanel {
             lines.push(secondary_line(tr!("hosts.hidden_in_group"), compact, cx));
         }
         lines.extend(reason);
-        let row = group_entry(ss!("host-{}", host.host_id), name.clone(), compact, cx)
-            .debug_selector(|| format!("host-{}", host.host_id))
-            .child(entry_body(name.clone(), lines, cx))
-            .children(status)
-            .children(repair)
-            .when(!needs_pairing, |row| {
-                row.on_click(move |_, window, cx| {
-                    let request = cx.global::<ClientAttachment>().requester();
-                    request(
-                        HostRequest::Open(AttachmentTarget::Remote(Box::new(connect_host.clone()))),
-                        window,
-                        cx,
-                    );
-                })
+        let row = kids!(
+            group_entry(ss!("host-{}", host.host_id), name.clone(), compact, cx)
+                .debug_selector(|| format!("host-{}", host.host_id)),
+            entry_body(name.clone(), lines, cx),
+            ..status,
+            ..repair
+        )
+        .when(!needs_pairing, |row| {
+            row.on_click(move |_, window, cx| {
+                let request = cx.global::<ClientAttachment>().requester();
+                request(
+                    HostRequest::Open(AttachmentTarget::Remote(Box::new(connect_host.clone()))),
+                    window,
+                    cx,
+                );
             })
-            .child(self.host_menu(
-                host,
-                current,
-                hidden_in_group,
-                self.labels(host, local_group, cx),
-                cx,
-            ));
+        })
+        .child(self.host_menu(
+            host,
+            current,
+            hidden_in_group,
+            self.labels(host, local_group, cx),
+            cx,
+        ));
         row.into_any_element()
     }
 
@@ -1233,30 +1218,21 @@ impl RemotePanel {
             } else {
                 tr!("hosts.invite.disabled")
             };
-            shown.fold(
-                crate::settings_rows::row_frame(compact, cx)
-                    .child(crate::settings_rows::row_labels(
-                        note, None, None, compact, cx,
-                    ))
-                    .child(
-                        Button::new_dbg("hosts-remote-settings")
-                            .ghost_outline_compact()
-                            .label(tr!("hosts.invite.open_settings"))
-                            .on_click(cx.listener(|panel, _, _, cx| {
-                                panel.window_state.update(cx, |state, cx| {
-                                    state.pending_settings_section = Some("remote".into());
-                                    state.open_settings(cx);
-                                });
-                            })),
-                    ),
-            )
+            shown.fold(kids!(
+                crate::settings_rows::row_frame(compact, cx),
+                crate::settings_rows::row_labels(note, None, None, compact, cx,),
+                Button::new_dbg("hosts-remote-settings")
+                    .ghost_outline_compact()
+                    .label(tr!("hosts.invite.open_settings"))
+                    .on_click(cx.listener(|panel, _, _, cx| {
+                        panel.window_state.update(cx, |state, cx| {
+                            state.pending_settings_section = Some("remote".into());
+                            state.open_settings(cx);
+                        });
+                    }))
+            ))
         });
-        v_flex()
-            .w_full()
-            .children(live)
-            .children(expired)
-            .children(note)
-            .into_any_element()
+        kids!(v_flex().w_full(), ..live, ..expired, ..note).into_any_element()
     }
 
     #[cfg(feature = "remote-hosting")]
@@ -1292,16 +1268,15 @@ impl RemotePanel {
     ) -> AnyElement {
         let scannable = self.client(cx).supports_qr();
         let entry = |id: &'static str, title: SharedString, cx: &mut Context<Self>| {
-            group_entry(id, title.clone(), compact, cx)
-                .debug_selector(move || id.into())
-                .child(
-                    div()
-                        .grow_min()
-                        .text_body(compact, cx)
-                        .overflow_hidden()
-                        .child(fade_text(title)),
-                )
-                .child(Icon::new(IconName::ChevronRight).flex_none().muted_fg(cx))
+            kids!(
+                group_entry(id, title.clone(), compact, cx).debug_selector(move || id.into()),
+                div()
+                    .grow_min()
+                    .text_body(compact, cx)
+                    .overflow_hidden()
+                    .child(fade_text(title)),
+                Icon::new(IconName::ChevronRight).flex_none().muted_fg(cx)
+            )
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         if scannable {
@@ -1338,19 +1313,19 @@ impl RemotePanel {
         let busy =
             crate::motion::shown_if("hosts-pairing", self.form.busy, window, cx).map(|shown| {
                 shown.fold(frame(
-                    h_flex()
-                        .w_full()
-                        .gap_2()
-                        .items_center()
-                        .text_secondary(compact, cx)
-                        .dbg("hosts-pairing")
-                        .child(crate::widgets::spinner::Spinner::new())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .child(fade_text(tr!("hosts.pair.connecting"))),
-                        )
-                        .into_any_element(),
+                    kids!(
+                        h_flex()
+                            .w_full()
+                            .gap_2()
+                            .items_center()
+                            .text_secondary(compact, cx)
+                            .dbg("hosts-pairing"),
+                        crate::widgets::spinner::Spinner::new(),
+                        div()
+                            .min_w_0()
+                            .child(fade_text(tr!("hosts.pair.connecting")))
+                    )
+                    .into_any_element(),
                     cx,
                 ))
             });
@@ -1414,33 +1389,19 @@ impl RemotePanel {
         let busy = self.form.busy;
         Some(
             shown.fold(frame(
-                v_flex()
+                kids!(v_flex()
                     .w_full()
-                    .dbg("hosts-pair-address")
-                    .child(
-                        v_flex()
+                    .dbg("hosts-pair-address"), kids!(v_flex()
                             .w_full()
-                            .gap_1p5()
-                            .child(crate::typography::body(
+                            .gap_1p5(), crate::typography::body(
                                 tr!("hosts.pair.address"),
                                 compact,
                                 cx,
-                            ))
-                            .child(
-                                div()
+                            ), div()
                                     .text_secondary(compact, cx)
                                     .min_w_0()
-                                    .child(tr!("hosts.pair.address_description")),
-                            )
-                            .child(
-                                Input::new(&self.form.address)
-                                    .placeholder(tr!("hosts.pair.address_placeholder")),
-                            ),
-                    )
-                    .children(error)
-                    .when(retry, |column| {
-                        column.child(
-                            div().pt_1p5().child(
+                                    .child(tr!("hosts.pair.address_description")), Input::new(&self.form.address)
+                                    .placeholder(tr!("hosts.pair.address_placeholder"))), ..error, if retry => div().pt_1p5().child(
                                 Button::new("hosts-pair-retry")
                                     .primary()
                                     .when(compact, |button| button.w_full())
@@ -1452,9 +1413,7 @@ impl RemotePanel {
                                             panel.submit(window, cx)
                                         }),
                                     ),
-                            ),
-                        )
-                    })
+                            ))
                     .into_any_element(),
                 cx,
             )),
@@ -1491,25 +1450,24 @@ impl RemotePanel {
             .motion
             .reflow_in("hosts-pair", u64::from(compact), window, cx);
         if !compact {
-            let form = group_row_stacked(cx)
-                .child(crate::settings_rows::row_labels(
+            let form = kids!(
+                group_row_stacked(cx),
+                crate::settings_rows::row_labels(
                     tr!("hosts.pair.invitation"),
                     Some(tr!("hosts.pair.description").into()),
                     None,
                     false,
                     cx,
-                ))
-                .child(
-                    h_flex()
-                        .w_full()
-                        .gap_sm(cx)
-                        .items_center()
-                        .child(reflow.part("field", div().grow_min().child(field)))
-                        .children(scan.map(|scan| reflow.part("scan", scan)))
-                        .child(reflow.part("action", action)),
-                )
-                .children(self.attempt_status(compact, as_is, window, cx))
-                .children(self.address_prompt(false, compact, as_is, window, cx));
+                ),
+                kids!(
+                    h_flex().w_full().gap_sm(cx).items_center(),
+                    reflow.part("field", div().grow_min().child(field)),
+                    ..scan.map(|scan| reflow.part("scan", scan)),
+                    reflow.part("action", action)
+                ),
+                ..self.attempt_status(compact, as_is, window, cx),
+                ..self.address_prompt(false, compact, as_is, window, cx)
+            );
             let page = v_flex().child(
                 crate::material::group(cx)
                     .dbg("hosts-pair-form")
@@ -1517,27 +1475,21 @@ impl RemotePanel {
             );
             return reflow.render(self.page(page, &self.pair_scroll, window, cx));
         }
-        let body = v_flex()
-            .gap(section_gap(cx))
-            .child(
-                div()
-                    .text_secondary(compact, cx)
-                    .min_w_0()
-                    .child(tr!("hosts.pair.description")),
-            )
-            .child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(crate::typography::caption(
-                        fade_text(tr!("hosts.pair.invitation")),
-                        cx,
-                    ))
-                    .child(reflow.part("field", field)),
-            )
-            .children(self.attempt_status(compact, as_is, window, cx))
-            .children(self.address_prompt(false, compact, as_is, window, cx))
-            .children(scan.map(|scan| reflow.part("scan", scan.w_full())));
+        let body = kids!(
+            v_flex().gap(section_gap(cx)),
+            div()
+                .text_secondary(compact, cx)
+                .min_w_0()
+                .child(tr!("hosts.pair.description")),
+            kids!(
+                v_flex().w_full().gap_1p5(),
+                crate::typography::caption(fade_text(tr!("hosts.pair.invitation")), cx,),
+                reflow.part("field", field)
+            ),
+            ..self.attempt_status(compact, as_is, window, cx),
+            ..self.address_prompt(false, compact, as_is, window, cx),
+            ..scan.map(|scan| reflow.part("scan", scan.w_full()))
+        );
         let action = reflow.part("action", action.w_full());
         reflow.render(self.page_with_footer(body, action, window, cx))
     }
@@ -1583,20 +1535,19 @@ impl RemotePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        v_flex()
-            .size_full()
-            .child(self.page(body, &self.pair_scroll, window, cx))
-            .child(
-                h_flex().flex_none().w_full().justify_center().child(
-                    div()
-                        .w_full()
-                        .max_w(px(CONTENT_MAX_WIDTH))
-                        .px(px(COMPACT_PAGE_INSET))
-                        .pb(px(COMPACT_PAGE_INSET))
-                        .pt(cx.theme().tokens.spacing.sm)
-                        .child(action),
-                ),
+        kids!(
+            v_flex().size_full(),
+            self.page(body, &self.pair_scroll, window, cx),
+            h_flex().flex_none().w_full().justify_center().child(
+                div()
+                    .w_full()
+                    .max_w(px(CONTENT_MAX_WIDTH))
+                    .px(px(COMPACT_PAGE_INSET))
+                    .pb(px(COMPACT_PAGE_INSET))
+                    .pt(cx.theme().tokens.spacing.sm)
+                    .child(action),
             )
+        )
     }
 
     fn on_disconnect(

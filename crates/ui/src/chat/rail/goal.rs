@@ -74,12 +74,5 @@ pub(super) fn body(
                 .into_any_element()
         },
     );
-    Some(
-        v_flex()
-            .full_min()
-            .px_1()
-            .child(objective)
-            .children(verdict)
-            .into_any_element(),
-    )
+    Some(kids!(v_flex().full_min().px_1(), objective, ..verdict).into_any_element())
 }

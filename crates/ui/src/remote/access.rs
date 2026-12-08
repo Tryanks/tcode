@@ -32,38 +32,30 @@ pub(super) fn invitation_card(
     cx: &mut App,
 ) -> impl IntoElement {
     let copied = link.to_owned();
-    let text = v_flex()
-        .grow_min()
-        .gap_3()
-        .child(crate::typography::body(
-            tr!("hosts.invite.description"),
-            compact,
-            cx,
-        ))
-        .children(group.map(|name| super::group::invitation_note(name, compact, cx)))
-        .child(crate::typography::secondary(
+    let text = kids!(
+        v_flex().grow_min().gap_3(),
+        crate::typography::body(tr!("hosts.invite.description"), compact, cx,),
+        ..group.map(|name| super::group::invitation_note(name, compact, cx)),
+        crate::typography::secondary(
             tr!(
                 "remote.invite.expires",
                 time = crate::time::format_countdown(remaining)
             ),
             compact,
             cx,
-        ))
-        .child(
-            h_flex()
-                .gap_2()
-                .flex_wrap()
-                .child(
-                    Button::new("remote-copy-invitation")
-                        .ghost_outline_compact()
-                        .label(tr!("remote.invite.copy"))
-                        .on_click(move |_, window, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
-                            window.notify_info(tr!("remote.invite.copied"), cx);
-                        }),
-                )
-                .child(new_invitation_button(on_new).ghost().outline()),
-        );
+        ),
+        kids!(
+            h_flex().gap_2().flex_wrap(),
+            Button::new("remote-copy-invitation")
+                .ghost_outline_compact()
+                .label(tr!("remote.invite.copy"))
+                .on_click(move |_, window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    window.notify_info(tr!("remote.invite.copied"), cx);
+                }),
+            new_invitation_button(on_new).ghost().outline()
+        )
+    );
     beside_qr(
         "remote-invitation-qr",
         reflow,
@@ -78,16 +70,15 @@ pub(super) fn invitation_card(
 }
 
 pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &App) -> AnyElement {
-    group_row(cx)
-        .dbg("remote-invitation-expired")
-        .child(
-            div()
-                .grow_min()
-                .text_body(compact, cx)
-                .child(tr!("remote.invite.expired")),
-        )
-        .child(new_invitation_button(on_new).primary())
-        .into_any_element()
+    kids!(
+        group_row(cx).dbg("remote-invitation-expired"),
+        div()
+            .grow_min()
+            .text_body(compact, cx)
+            .child(tr!("remote.invite.expired")),
+        new_invitation_button(on_new).primary()
+    )
+    .into_any_element()
 }
 
 pub(crate) struct AccessSection {
@@ -240,58 +231,52 @@ impl AccessSection {
                     });
                     report("remote.devices.revoke_failed", task, window, cx);
                 };
-                row_frame(compact, cx)
-                    .child(
-                        h_flex()
-                            .grow_min()
-                            .gap_2()
-                            .items_center()
-                            .child(row_labels(
-                                super::device_label(&device.name, device.platform.as_deref()),
-                                None,
-                                None,
-                                compact,
-                                cx,
-                            ))
-                            .children(space.map(|name| super::spaces::member_badge(&name, cx))),
-                    )
-                    .child(
-                        reflow.part(
-                            format!("controls-{}", device.id),
+                kids!(
+                    row_frame(compact, cx),
+                    kids!(
+                        h_flex().grow_min().gap_2().items_center(),
+                        row_labels(
+                            super::device_label(&device.name, device.platform.as_deref()),
+                            None,
+                            None,
+                            compact,
+                            cx,
+                        ),
+                        ..space.map(|name| super::spaces::member_badge(&name, cx))
+                    ),
+                    reflow.part(
+                        format!("controls-{}", device.id),
+                        kids!(
                             h_flex()
                                 .gap_3()
                                 .items_center()
-                                .when(compact, |controls| controls.w_full().justify_between())
-                                .child(path)
-                                .child(
-                                    Button::new(ss!("revoke-{}", device.id))
-                                        .ghost_compact()
-                                        .danger()
-                                        .label(tr!("remote.devices.revoke"))
-                                        .on_click(move |_, window, cx| match in_group.clone() {
-                                            Some(group) => super::group::confirm_group_removal(
-                                                name.clone(),
-                                                group,
-                                                revoke.clone(),
-                                                window,
-                                                cx,
-                                            ),
-                                            None => super::confirm_destructive(
-                                                tr_s!(
-                                                    "remote.devices.revoke_title",
-                                                    name = name.clone()
-                                                ),
-                                                tr_s!("remote.devices.revoke_description"),
-                                                tr_s!("remote.devices.revoke"),
-                                                revoke.clone(),
-                                                window,
-                                                cx,
-                                            ),
-                                        }),
-                                ),
+                                .when(compact, |controls| controls.w_full().justify_between()),
+                            path,
+                            Button::new(ss!("revoke-{}", device.id))
+                                .ghost_compact()
+                                .danger()
+                                .label(tr!("remote.devices.revoke"))
+                                .on_click(move |_, window, cx| match in_group.clone() {
+                                    Some(group) => super::group::confirm_group_removal(
+                                        name.clone(),
+                                        group,
+                                        revoke.clone(),
+                                        window,
+                                        cx,
+                                    ),
+                                    None => super::confirm_destructive(
+                                        tr_s!("remote.devices.revoke_title", name = name.clone()),
+                                        tr_s!("remote.devices.revoke_description"),
+                                        tr_s!("remote.devices.revoke"),
+                                        revoke.clone(),
+                                        window,
+                                        cx,
+                                    ),
+                                })
                         ),
                     )
-                    .into_any_element()
+                )
+                .into_any_element()
             },
         );
         reflow.render(settings_group(
@@ -349,9 +334,11 @@ impl gpui::Render for AccessSection {
                         .child(self.invitation(&spaces, compact, window, cx)),
                 )
             });
-        column = column
-            .children(invitation)
-            .child(self.devices(&spaces, compact, window, cx));
+        column = kids!(
+            column,
+            ..invitation,
+            self.devices(&spaces, compact, window, cx)
+        );
         shown.fold(column)
     }
 }

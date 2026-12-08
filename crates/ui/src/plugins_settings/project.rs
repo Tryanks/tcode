@@ -1,12 +1,8 @@
 use super::*;
 
 impl PluginsSettingsPanel {
-    pub(super) fn project_switches(
-        &self,
-        columns: &[Account],
-        row: &Row,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn project_switches(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let RowCtx { columns, row, .. } = rcx;
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
         let scopes = [PluginScope::Project, PluginScope::Local];
@@ -77,24 +73,21 @@ impl PluginsSettingsPanel {
                     ),
             )
         });
-        v_flex()
+        kids!(v_flex()
             .flex_none()
             .items_end()
-            .gap_1()
-            .when(pending, |col| {
-                col.child(Spinner::new().small().color(muted))
-            })
-            .children(switches)
-            .into_any_element()
+            .gap_1(), if pending => Spinner::new().small().color(muted), ..switches)
+        .into_any_element()
     }
 
     pub(super) fn readiness(
         &self,
-        columns: &[Account],
-        row: &Row,
-        kind: ProviderKind,
+        rcx: RowCtx<'_>,
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement + use<> {
+        let RowCtx {
+            columns, row, kind, ..
+        } = rcx;
         let root = self.project_root(cx);
         let muted = cx.theme().muted_foreground;
         let items = columns.iter().zip(&row.cells).map(|(account, cell)| {
@@ -163,32 +156,28 @@ impl PluginsSettingsPanel {
                         )
                     }))
             });
-            v_flex()
-                .debug_selector(move || id.clone())
-                .w_full()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .w_full()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1p5()
-                        .child(material::status_dot(account.color))
-                        .child(
-                            div()
-                                .text_color(muted)
-                                .child(fade_text(account.name.clone())),
-                        )
-                        .child(div().text_color(color).child(fade_text(state.into_owned())))
-                        .children(install_button),
-                )
-                .children(why.map(|why| {
+            kids!(
+                v_flex()
+                    .debug_selector(move || id.clone())
+                    .w_full()
+                    .gap_0p5(),
+                kids!(
+                    h_flex().w_full().flex_wrap().items_center().gap_1p5(),
+                    material::status_dot(account.color),
+                    div()
+                        .text_color(muted)
+                        .child(fade_text(account.name.clone())),
+                    div().text_color(color).child(fade_text(state.into_owned())),
+                    ..install_button
+                ),
+                ..why.map(|why| {
                     div()
                         .w_full()
                         .pl_3p5()
                         .text_color(muted)
                         .child(why.into_owned())
-                }))
+                })
+            )
         });
         v_flex()
             .w_full()
@@ -197,14 +186,14 @@ impl PluginsSettingsPanel {
             .children(items)
     }
 
-    pub(super) fn row_menu(
-        &self,
-        columns: &[Account],
-        row: &Row,
-        project: bool,
-        scope: PluginScope,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn row_menu(&self, rcx: RowCtx<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let RowCtx {
+            columns,
+            row,
+            project,
+            scope,
+            ..
+        } = rcx;
         let cwd = if project { self.project_root(cx) } else { None };
         let scopes: Vec<PluginScope> = if project {
             vec![PluginScope::Project, PluginScope::Local]
@@ -304,12 +293,12 @@ impl PluginsSettingsPanel {
                 }
                 menu
             });
-        let lead = h_flex()
-            .items_center()
-            .gap_2()
-            .child(picker)
-            .child(fade_text(tr!("providers.plugins.project_shared")))
-            .into_any_element();
+        let lead = kids!(
+            h_flex().items_center().gap_2(),
+            picker,
+            fade_text(tr!("providers.plugins.project_shared"))
+        )
+        .into_any_element();
         let body = match &project {
             None => note_card(tr_s!("providers.plugins.project_needed"), cx),
             Some(_) => {

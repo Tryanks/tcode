@@ -711,21 +711,22 @@ impl TimelineView {
                 div().w_full().pt(gap).child(message).into_any_element()
             },
         );
-        column = column.child(
-            v_flex()
-                .w_full()
-                .children(status)
-                .child(steers.render(v_flex().w_full())),
-        );
+        column = column.child(kids!(
+            v_flex().w_full(),
+            ..status,
+            steers.render(v_flex().w_full())
+        ));
 
         RenderedRow {
             content,
             trailer: trailing.then(|| {
-                v_flex()
-                    .w_full()
-                    .when_some(lead_gap, |trailer, gap| trailer.pt(gap))
-                    .children(changes)
-                    .child(column)
+                kids!(
+                    v_flex()
+                        .w_full()
+                        .when_some(lead_gap, |trailer, gap| trailer.pt(gap)),
+                    ..changes,
+                    column
+                )
             }),
         }
     }
@@ -1102,20 +1103,17 @@ impl TimelineView {
             entry_id,
             cx,
         ) {
-            v_flex()
-                .w_full()
-                .items_end()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .max_w_3_4()
-                        .px(cx.theme().tokens.spacing.md)
-                        .text_secondary(false, cx)
-                        .overflow_hidden()
-                        .child(fade_text(author)),
-                )
-                .child(bubble)
-                .into_any_element()
+            kids!(
+                v_flex().w_full().items_end().gap(px(2.)),
+                div()
+                    .max_w_3_4()
+                    .px(cx.theme().tokens.spacing.md)
+                    .text_secondary(false, cx)
+                    .overflow_hidden()
+                    .child(fade_text(author)),
+                bubble
+            )
+            .into_any_element()
         } else {
             bubble
         }
@@ -2286,18 +2284,16 @@ impl TimelineView {
             )
             .map(|shown| shown.progress());
         match located {
-            Some(progress) => div()
-                .relative()
-                .w_full()
-                .child(element)
-                .child(
-                    div()
-                        .fill_abs()
-                        .rounded(radius)
-                        .border_2()
-                        .border_color(cx.theme().primary.opacity(progress)),
-                )
-                .into_any_element(),
+            Some(progress) => kids!(
+                div().relative().w_full(),
+                element,
+                div()
+                    .fill_abs()
+                    .rounded(radius)
+                    .border_2()
+                    .border_color(cx.theme().primary.opacity(progress))
+            )
+            .into_any_element(),
             None => element,
         }
     }
@@ -2318,25 +2314,27 @@ impl TimelineView {
         let item = item_id.to_owned();
         let selector = item.clone();
         let chat = self.chat.clone();
-        h_flex()
-            .id(ss!("background-link-{item_id}"))
-            .debug_selector(move || format!("background-link-{selector}"))
-            .flex_none()
-            .gap_0p5()
-            .items_center()
-            .whitespace_nowrap()
-            .cursor_pointer()
-            .text_secondary(false, cx)
-            .muted_fg(cx)
-            .hover(|link| link.fg(cx))
-            .child(Icon::new(IconName::Layers).xsmall())
-            .child(fade_text(tr!("background.in_list")))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let item = item.clone();
-                let _ = chat.update(cx, |chat, cx| chat.reveal_background(item, cx));
-            })
-            .into_any_element()
+        kids!(
+            h_flex()
+                .id(ss!("background-link-{item_id}"))
+                .debug_selector(move || format!("background-link-{selector}"))
+                .flex_none()
+                .gap_0p5()
+                .items_center()
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .text_secondary(false, cx)
+                .muted_fg(cx)
+                .hover(|link| link.fg(cx)),
+            Icon::new(IconName::Layers).xsmall(),
+            fade_text(tr!("background.in_list"))
+        )
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let item = item.clone();
+            let _ = chat.update(cx, |chat, cx| chat.reveal_background(item, cx));
+        })
+        .into_any_element()
     }
 
     fn move_to_background(&self, item_id: &str) -> AnyElement {

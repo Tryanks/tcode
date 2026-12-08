@@ -1130,10 +1130,7 @@ impl Composer {
                     .into_any_element()
             },
         );
-        let button = div().relative().flex_none().child(button).when(
-            mode != CompactAction::Preparing && (steerable || self.steer_gesture.is_some()),
-            |el| el.child(self.render_steer_gesture(cx)),
-        );
+        let button = kids!(div().relative().flex_none(), button, if mode != CompactAction::Preparing && (steerable || self.steer_gesture.is_some()) => self.render_steer_gesture(cx));
         let caption = self
             .motion
             .shown(
@@ -1179,12 +1176,7 @@ impl Composer {
                         .child(text),
                 )
             });
-        v_flex()
-            .flex_none()
-            .items_center()
-            .child(button)
-            .children(caption)
-            .into_any_element()
+        kids!(v_flex().flex_none().items_center(), button, ..caption).into_any_element()
     }
 
     fn render_stop(&self, cx: &mut Context<Self>) -> Button {
@@ -1640,43 +1632,36 @@ impl Composer {
             |_, _, _, _| {},
         )
         .fill_abs();
-        v_flex()
-            .id(self.scene.id("composer"))
-            .relative()
-            .min_h_0()
-            .w_full()
-            .items_center()
-            .px(inset)
-            .pr(inset + self.column_shift)
-            .pb_2()
-            .key_context(CONTEXT)
-            .on_action(cx.listener(Self::on_menu))
-            .child(
+        kids!(
+            v_flex()
+                .id(self.scene.id("composer"))
+                .relative()
+                .min_h_0()
+                .w_full()
+                .items_center()
+                .px(inset)
+                .pr(inset + self.column_shift)
+                .pb_2()
+                .key_context(CONTEXT)
+                .on_action(cx.listener(Self::on_menu)),
+            kids!(
                 v_flex()
                     .w_full()
                     .min_h_0()
-                    .max_w(px(crate::chat::CONTENT_MAX_WIDTH))
-                    .child(
-                        div()
-                            .id_dbg("composer-panels")
-                            .min_h_0()
-                            .mx(-PANEL_SHADOW_ROOM)
-                            .px(PANEL_SHADOW_ROOM)
-                            .overflow_y_scroll_area()
-                            .children(panels),
-                    )
-                    .child(
-                        v_flex()
-                            .w_full()
-                            .flex_none()
-                            .child(card)
-                            .child(under_card)
-                            .children(drawer),
-                    )
-                    .children(checkout.map(|checkout| div().w_full().flex_none().child(checkout))),
-            )
-            .child(extent)
-            .into_any_element()
+                    .max_w(px(crate::chat::CONTENT_MAX_WIDTH)),
+                div()
+                    .id_dbg("composer-panels")
+                    .min_h_0()
+                    .mx(-PANEL_SHADOW_ROOM)
+                    .px(PANEL_SHADOW_ROOM)
+                    .overflow_y_scroll_area()
+                    .children(panels),
+                kids!(v_flex().w_full().flex_none(), card, under_card, ..drawer),
+                ..checkout.map(|checkout| div().w_full().flex_none().child(checkout))
+            ),
+            extent
+        )
+        .into_any_element()
     }
 
     fn render_control_row(
@@ -1781,38 +1766,39 @@ impl Composer {
                 window,
                 cx,
             );
-            control_row_base
-                .child(
-                    leading()
-                        .children(attach_menu.map(|shown| {
-                            shown.fold_across_gap(
-                                px(4.),
-                                div().flex_none().child(self.render_attach_menu(cx)),
-                            )
-                        }))
-                        .children(model_picker)
-                        .children(
-                            self.motion
-                                .shown(
-                                    self.motion_key("control-row-traits"),
-                                    traits_picker.as_ref().map(|(label, _)| label.clone()),
-                                    window,
-                                    cx,
-                                )
-                                .map(|shown| {
-                                    let picker = match traits_picker.take() {
-                                        Some((_, picker)) if !shown.leaving() => picker,
-                                        _ => leaving_chip("traits-chip-leaving", &shown.value, cx),
-                                    };
-                                    shown.fold_across_gap(px(4.), picker)
-                                }),
+            kids!(
+                control_row_base,
+                kids!(
+                    leading(),
+                    ..attach_menu.map(|shown| {
+                        shown.fold_across_gap(
+                            px(4.),
+                            div().flex_none().child(self.render_attach_menu(cx)),
                         )
-                        .children(meter)
-                        .children(permission)
-                        .spacer()
-                        .children(mic),
+                    }),
+                    ..model_picker,
+                    ..self
+                        .motion
+                        .shown(
+                            self.motion_key("control-row-traits"),
+                            traits_picker.as_ref().map(|(label, _)| label.clone()),
+                            window,
+                            cx,
+                        )
+                        .map(|shown| {
+                            let picker = match traits_picker.take() {
+                                Some((_, picker)) if !shown.leaving() => picker,
+                                _ => leaving_chip("traits-chip-leaving", &shown.value, cx),
+                            };
+                            shown.fold_across_gap(px(4.), picker)
+                        }),
+                    ..meter,
+                    ..permission
                 )
-                .children(primary)
+                .spacer()
+                .children(mic),
+                ..primary
+            )
         } else {
             let folded = compact && !subagent;
             let reflow = self.motion.reflow_in(
@@ -1881,27 +1867,29 @@ impl Composer {
             } else {
                 (Some(meter), None)
             };
-            let row = control_row_base
-                .child(
-                    h_flex()
-                        .grow_clip()
-                        .items_center()
-                        .children(attach_menu.map(|shown| {
+            let row = kids!(
+                control_row_base,
+                kids!(
+                    kids!(
+                        h_flex().grow_clip().items_center(),
+                        ..attach_menu.map(|shown| {
                             whole(shown.fold_across(
                                 div().flex_none().pr_1().child(self.render_attach_menu(cx)),
                             ))
-                        }))
-                        .children(model_picker.map(whole))
-                        .children(traits.map(whole))
-                        .children(divider.map(whole))
-                        .children(meter_inside.map(whole))
-                        .children(permission.map(whole))
-                        .children(overflow.map(whole))
-                        .spacer()
-                        .children(mic.map(|mic| whole(reflow.part("mic", gapped(mic)))))
-                        .children(meter_end.map(whole)),
-                )
-                .children(primary);
+                        }),
+                        ..model_picker.map(whole),
+                        ..traits.map(whole),
+                        ..divider.map(whole),
+                        ..meter_inside.map(whole),
+                        ..permission.map(whole),
+                        ..overflow.map(whole)
+                    )
+                    .spacer(),
+                    ..mic.map(|mic| whole(reflow.part("mic", gapped(mic)))),
+                    ..meter_end.map(whole)
+                ),
+                ..primary
+            );
             reflow_scope = Some(reflow);
             row
         };
@@ -1962,14 +1950,12 @@ impl Composer {
                 cx,
             )
             .map(|shown| {
-                shown.fold(
-                    v_flex()
-                        .w_full()
-                        .pb_1p5()
-                        .child(chip_rows)
-                        .child(self.field.clone())
-                        .child(self.render_image_strip(window, cx)),
-                )
+                shown.fold(kids!(
+                    v_flex().w_full().pb_1p5(),
+                    chip_rows,
+                    self.field.clone(),
+                    self.render_image_strip(window, cx)
+                ))
             });
         let radius = crate::material::radius_composer(self.compact);
         let (inset_y, inset_x) = if self.compact { (10., 12.) } else { (12., 14.) };
@@ -1981,90 +1967,92 @@ impl Composer {
         let highlight = div().fill_abs().rounded(radius - px(1.)).shadow(vec![
             gpui::BoxShadow::new(px(0.), px(1.), highlight.opacity(frame)).inset(),
         ]);
-        v_flex()
-            .debug_selector(move || {
-                if subagent {
-                    "composer-subagent".into()
-                } else {
-                    "composer-card".into()
-                }
-            })
-            .relative()
-            .w_full()
-            .px(px(inset_x))
-            .py(px(inset_y * frame))
-            .rounded(radius)
-            .border_1()
-            .border_color(hairline.opacity(frame))
-            .bg(gpui::linear_gradient(
-                180.,
-                gpui::linear_color_stop(top.opacity(frame), 0.),
-                gpui::linear_color_stop(bottom.opacity(frame), 1.),
-            ))
-            .shadow(crate::material::composer_shadow(lift, cx))
-            .map(|mut card| {
-                for shadow in card.style().box_shadow.iter_mut().flatten() {
-                    shadow.color.a *= frame;
-                }
-                card
-            })
-            .when(subagent, |card| card.track_focus(&self.focus_handle))
-            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
-                if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|this, paste: &BrowserPaste, window, cx| {
-                if this.interactive(cx) && this.paste_images(&paste.0, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
-                let key = ev.keystroke.key.as_str();
-                if this.handle_user_input_digit(ev, window, cx) {
-                    cx.stop_propagation();
-                    return;
-                }
-                #[cfg(feature = "voice")]
-                if key == "escape" && this.stop_dictation(cx) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if key == "escape" && this.menu_visible(cx) {
-                    this.menu_dismissed = true;
-                    cx.notify();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
-                if this.menu_visible(cx) {
-                    this.menu_highlight = this.menu_highlight.saturating_sub(1);
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
-                if this.menu_visible(cx) {
-                    let (rows, _, _) = this.menu_rows(cx);
-                    this.menu_highlight =
-                        (this.menu_highlight + 1).min(rows.len().saturating_sub(1));
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-            }))
-            .on_drop(
-                move |paths: &ExternalPaths, window: &mut Window, cx: &mut App| {
-                    let paths: Vec<PathBuf> = paths.paths().to_vec();
-                    composer.update(cx, |this, cx| {
-                        if !this.interactive(cx) {
-                            return;
-                        }
-                        this.add_paths(paths, window, cx);
-                    });
-                },
-            )
-            .child(highlight)
-            .children(draft)
-            .child(div().w_full().child(control_row))
+        kids!(
+            v_flex()
+                .debug_selector(move || {
+                    if subagent {
+                        "composer-subagent".into()
+                    } else {
+                        "composer-card".into()
+                    }
+                })
+                .relative()
+                .w_full()
+                .px(px(inset_x))
+                .py(px(inset_y * frame))
+                .rounded(radius)
+                .border_1()
+                .border_color(hairline.opacity(frame))
+                .bg(gpui::linear_gradient(
+                    180.,
+                    gpui::linear_color_stop(top.opacity(frame), 0.),
+                    gpui::linear_color_stop(bottom.opacity(frame), 1.),
+                ))
+                .shadow(crate::material::composer_shadow(lift, cx))
+                .map(|mut card| {
+                    for shadow in card.style().box_shadow.iter_mut().flatten() {
+                        shadow.color.a *= frame;
+                    }
+                    card
+                })
+                .when(subagent, |card| card.track_focus(&self.focus_handle))
+                .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                    if this.interactive(cx) && this.paste_clipboard_image(window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(|this, paste: &BrowserPaste, window, cx| {
+                    if this.interactive(cx) && this.paste_images(&paste.0, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                    let key = ev.keystroke.key.as_str();
+                    if this.handle_user_input_digit(ev, window, cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    #[cfg(feature = "voice")]
+                    if key == "escape" && this.stop_dictation(cx) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if key == "escape" && this.menu_visible(cx) {
+                        this.menu_dismissed = true;
+                        cx.notify();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                    if this.menu_visible(cx) {
+                        this.menu_highlight = this.menu_highlight.saturating_sub(1);
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                    if this.menu_visible(cx) {
+                        let (rows, _, _) = this.menu_rows(cx);
+                        this.menu_highlight =
+                            (this.menu_highlight + 1).min(rows.len().saturating_sub(1));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .on_drop(
+                    move |paths: &ExternalPaths, window: &mut Window, cx: &mut App| {
+                        let paths: Vec<PathBuf> = paths.paths().to_vec();
+                        composer.update(cx, |this, cx| {
+                            if !this.interactive(cx) {
+                                return;
+                            }
+                            this.add_paths(paths, window, cx);
+                        });
+                    },
+                ),
+            highlight,
+            ..draft,
+            div().w_full().child(control_row)
+        )
     }
 
     fn render_panels(

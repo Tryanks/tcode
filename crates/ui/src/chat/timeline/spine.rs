@@ -415,8 +415,7 @@ impl Render for SpineView {
                     continue;
                 }
                 let on = smooth(1. - away.abs());
-                panel = panel.child(
-                    h_flex()
+                panel = panel.child(kids!(h_flex()
                         .absolute()
                         .left(px(EDGE))
                         .right(px(EDGE))
@@ -426,31 +425,19 @@ impl Render for SpineView {
                         .gap_2()
                         .opacity(shown)
                         .rounded(crate::material::radius_chip(cx))
-                        .bg(list_hover.opacity(list_hover.a * on))
-                        .child(
-                            div()
+                        .bg(list_hover.opacity(list_hover.a * on)), div()
                                 .flex_none()
                                 .w(px(POINTED_LENGTH))
-                                .child(stroke(row, on)),
-                        )
-                        .child(
-                            div()
+                                .child(stroke(row, on)), div()
                                 .grow_min()
                                 .truncate()
                                 .text_secondary(false, cx)
                                 .text_color(crate::motion::blend(muted, foreground, on))
-                                .child(row.text.clone()),
-                        )
-                        .when(!row.summary.is_empty(), |line| {
-                            line.child(
-                                div()
+                                .child(row.text.clone()), if !row.summary.is_empty() => div()
                                     .flex_none()
                                     .text_caption(cx)
                                     .text_color(muted)
-                                    .child(row.summary.clone()),
-                            )
-                        }),
-                );
+                                    .child(row.summary.clone())));
             }
             panel
         });
@@ -505,7 +492,7 @@ impl Render for SpineView {
                 }
             }));
 
-        root.children(marks).children(panel).child(strip)
+        kids!(root, ..marks, ..panel, strip)
     }
 }
 

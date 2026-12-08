@@ -851,13 +851,10 @@ impl HarnessDialog {
         };
         if let Some(title) = page_title {
             let endpoint = matches!(self.page, Page::Profile(_)) && self.is_endpoint_profile(cx);
-            return v_flex()
+            return kids!(v_flex()
                 .min_w_0()
                 .gap_1()
-                .items_start()
-                .child(crate::typography::secondary(back(name, cx), false, cx))
-                .child(
-                    h_flex()
+                .items_start(), crate::typography::secondary(back(name, cx), false, cx), kids!(h_flex()
                         .gap_2()
                         .items_center()
                         .when_some(
@@ -870,10 +867,7 @@ impl HarnessDialog {
                                 _ => None,
                             },
                             |row, glyph| row.child(glyph),
-                        )
-                        .child(crate::typography::title(fade_text(title), cx))
-                        .when(endpoint, |row| row.child(endpoint_chip(cx))),
-                )
+                        ), crate::typography::title(fade_text(title), cx), if endpoint => endpoint_chip(cx)))
                 .into_any_element();
         }
         self.render_header(description.as_ref(), name, cx)
@@ -910,46 +904,30 @@ impl HarnessDialog {
                 .and_then(|snapshot| snapshot.binary.clone()),
         };
         let glyph = crate::provider_card::provider_glyph(self.kind());
-        h_flex()
+        kids!(h_flex()
             .full_min()
             .gap_3()
-            .items_center()
-            .child(div().flex_none().text_body(false, cx).child(glyph))
-            .child(
-                v_flex()
+            .items_center(), div().flex_none().text_body(false, cx).child(glyph), kids!(v_flex()
                     .grow_min()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
+                    .gap_0p5(), kids!(h_flex()
                             .gap_2()
-                            .items_center()
-                            .child(crate::typography::title(fade_text(name), cx))
-                            .children(version.map(|version| {
+                            .items_center(), crate::typography::title(fade_text(name), cx), ..version.map(|version| {
                                 crate::typography::meta_mono(
                                     format!("v{}", version.trim_start_matches('v')),
                                     false,
                                     cx,
                                 )
-                            }))
-                            .when(matches!(self.harness, HarnessId::Acp(_)), |row| {
-                                row.child(crate::material::chip("ACP", cx))
-                            }),
-                    )
-                    .children(second.map(|second| {
+                            }), if matches!(self.harness, HarnessId::Acp(_)) => crate::material::chip("ACP", cx)), ..second.map(|second| {
                         div()
                             .clip_min()
                             .text_meta_mono(false, cx)
                             .child(fade_text(second))
-                    })),
-            )
-            .child(
-                Button::new("harness-recheck")
+                    })), Button::new("harness-recheck")
                     .ghost_xs()
                     .loading(checking)
                     .icon(Icon::empty().path("icons/rotate-ccw.svg"))
                     .tooltip(tr!("providers.harness.recheck"))
-                    .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
             .into_any_element()
     }
 
@@ -971,22 +949,24 @@ impl HarnessDialog {
         cx: &App,
     ) -> AnyElement {
         let compact = self.compact();
-        crate::settings_rows::row_frame(compact, cx)
-            .child(row_labels(
+        kids!(
+            crate::settings_rows::row_frame(compact, cx),
+            row_labels(
                 title,
                 description.map(SharedString::from),
                 None,
                 compact,
                 cx,
-            ))
-            .children(control.map(|control| {
+            ),
+            ..control.map(|control| {
                 if compact {
                     div().w_full().child(control)
                 } else {
                     div().flex_none().w(px(FIELD_WIDTH)).child(control)
                 }
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
     fn field_row(
@@ -1035,12 +1015,14 @@ impl Render for HarnessDialog {
             layers.push((index, layer));
         }
         let title = self.embedded.then(|| self.render_title(cx));
-        let body = v_flex()
-            .w_full()
-            .dbg("harness-dialog-form")
-            .gap(crate::material::section_gap(cx))
-            .children(title)
-            .child(pages.render(layers).w_full());
+        let body = kids!(
+            v_flex()
+                .w_full()
+                .dbg("harness-dialog-form")
+                .gap(crate::material::section_gap(cx)),
+            ..title,
+            pages.render(layers).w_full()
+        );
         if self.embedded {
             return div()
                 .w_full()

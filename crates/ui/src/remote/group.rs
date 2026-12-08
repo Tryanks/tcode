@@ -257,31 +257,29 @@ impl GroupSection {
     }
 
     fn intro(&self, compact: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let risk = notice(cx.theme().warning, cx)
-            .text_body(compact, cx)
-            .debug_selector(|| "group-risk".into())
-            .child(Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning_foreground))
-            .child(div().flex_1().min_w_0().child(t!("risk")))
-            .into_any_element();
-        let actions = group_row(cx)
-            .flex_wrap()
-            .gap_2()
-            .child(
-                Button::new("group-create")
-                    .debug_selector(|| "group-create".into())
-                    .ghost_outline_compact()
-                    .icon(IconName::Plus)
-                    .label(t!("create.action"))
-                    .on_click(cx.listener(|section, _, window, cx| section.create(window, cx))),
-            )
-            .child(
-                Button::new("group-join")
-                    .debug_selector(|| "group-join".into())
-                    .ghost_outline_compact()
-                    .label(t!("join.action"))
-                    .on_click(cx.listener(|section, _, window, cx| section.join(window, cx))),
-            )
-            .into_any_element();
+        let risk = kids!(
+            notice(cx.theme().warning, cx)
+                .text_body(compact, cx)
+                .debug_selector(|| "group-risk".into()),
+            Icon::new(IconName::TriangleAlert).text_color(cx.theme().warning_foreground),
+            div().flex_1().min_w_0().child(t!("risk"))
+        )
+        .into_any_element();
+        let actions = kids!(
+            group_row(cx).flex_wrap().gap_2(),
+            Button::new("group-create")
+                .debug_selector(|| "group-create".into())
+                .ghost_outline_compact()
+                .icon(IconName::Plus)
+                .label(t!("create.action"))
+                .on_click(cx.listener(|section, _, window, cx| section.create(window, cx))),
+            Button::new("group-join")
+                .debug_selector(|| "group-join".into())
+                .ghost_outline_compact()
+                .label(t!("join.action"))
+                .on_click(cx.listener(|section, _, window, cx| section.join(window, cx)))
+        )
+        .into_any_element();
         vec![
             risk,
             settings_group(t!("section"), vec![actions], cx)
@@ -321,42 +319,23 @@ impl GroupSection {
                         .child(fade_text(text))
                 };
                 let id = machine.id.clone();
-                group_row(cx)
-                    .debug_selector(move || format!("group-machine-{id}"))
-                    .child(
-                        v_flex()
+                kids!(group_row(cx)
+                    .debug_selector(move || format!("group-machine-{id}")), kids!(v_flex()
                             .flex_1()
                             .min_w_0()
-                            .gap(cx.theme().tokens.spacing.xxs)
-                            .child(
-                                div()
+                            .gap(cx.theme().tokens.spacing.xxs), div()
                                     .text_body(compact, cx)
                                     .overflow_hidden()
-                                    .child(fade_text(machine.title().to_owned())),
-                            )
-                            .when(machine.label.is_some(), |column| {
-                                column.child(secondary(
+                                    .child(fade_text(machine.title().to_owned())), if machine.label.is_some() => secondary(
                                     tr_s!(
                                         "machines.label.machine_name",
                                         name = machine.name.clone()
                                     )
                                     .into(),
-                                ))
-                            })
-                            .when(!machine.this_machine, |column| {
-                                column.child(secondary(accepts_line(machine)))
-                            }),
-                    )
-                    .when(machine.this_machine, |row| {
-                        row.child(
-                            div()
+                                ), if !machine.this_machine => secondary(accepts_line(machine))), if machine.this_machine => div()
                                 .flex_none()
                                 .text_secondary(compact, cx)
-                                .child(fade_text(t!("machines.this"))),
-                        )
-                    })
-                    .child(
-                        Button::new(ss!("group-machine-rename-{}", machine.id))
+                                .child(fade_text(t!("machines.this"))), Button::new(ss!("group-machine-rename-{}", machine.id))
                             .debug_selector({
                                 let id = machine.id.clone();
                                 move || format!("group-machine-rename-{id}")
@@ -365,19 +344,13 @@ impl GroupSection {
                             .label(tr!("machines.label.rename"))
                             .on_click(cx.listener(move |section, _, window, cx| {
                                 section.rename(&rename, window, cx);
-                            })),
-                    )
-                    .when(!machine.this_machine, |row| {
-                        row.child(
-                            Button::new(ss!("group-machine-remove-{}", machine.id))
+                            })), if !machine.this_machine => Button::new(ss!("group-machine-remove-{}", machine.id))
                                 .ghost_compact()
                                 .danger()
                                 .label(t!("machines.remove"))
                                 .on_click(cx.listener(move |section, _, window, cx| {
                                     section.remove_machine(&remove, window, cx);
-                                })),
-                        )
-                    })
+                                })))
                     .into_any_element()
             },
         );
@@ -414,27 +387,25 @@ impl GroupSection {
             cx,
             |_, device, _, cx| {
                 let id = device.id.clone();
-                row_frame(compact, cx)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_body(compact, cx)
-                            .overflow_hidden()
-                            .child(fade_text(super::device_label(
-                                &device.name,
-                                device.platform.as_deref(),
-                            ))),
-                    )
-                    .child(
-                        Button::new(ss!("group-admit-{id}"))
-                            .ghost_outline_compact()
-                            .label(t!("declined.admit"))
-                            .on_click(cx.listener(move |section, _, window, cx| {
-                                section.act(GroupAction::Admit(id.clone()), window, cx);
-                            })),
-                    )
-                    .into_any_element()
+                kids!(
+                    row_frame(compact, cx),
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_body(compact, cx)
+                        .overflow_hidden()
+                        .child(fade_text(super::device_label(
+                            &device.name,
+                            device.platform.as_deref(),
+                        ))),
+                    Button::new(ss!("group-admit-{id}"))
+                        .ghost_outline_compact()
+                        .label(t!("declined.admit"))
+                        .on_click(cx.listener(move |section, _, window, cx| {
+                            section.act(GroupAction::Admit(id.clone()), window, cx);
+                        }))
+                )
+                .into_any_element()
             },
         );
         Some(
@@ -463,23 +434,20 @@ impl GroupSection {
         } else {
             t!("summary.machines", count = group.machines.len())
         };
-        let name = row_frame(compact, cx)
-            .debug_selector(|| "group-detail".into())
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_body(compact, cx)
-                    .overflow_hidden()
-                    .child(fade_text(group.name.clone())),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_secondary(compact, cx)
-                    .child(fade_text(count)),
-            )
-            .into_any_element();
+        let name = kids!(
+            row_frame(compact, cx).debug_selector(|| "group-detail".into()),
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_body(compact, cx)
+                .overflow_hidden()
+                .child(fade_text(group.name.clone())),
+            div()
+                .flex_none()
+                .text_secondary(compact, cx)
+                .child(fade_text(count))
+        )
+        .into_any_element();
         let leave = group.clone();
         let (fill, on_hover) = crate::motion::hover_fill(
             crate::motion::Clock::Element,
@@ -509,35 +477,30 @@ impl GroupSection {
         }))
         .into_any_element();
         let gap = section_gap(cx);
-        v_flex()
-            .w_full()
-            .child(
-                settings_group(
-                    t!("section"),
-                    std::iter::once(name)
-                        .chain(self.switch_rows(group, compact, cx))
-                        .collect(),
-                    cx,
-                )
-                .child(super::footnote_with_docs(
-                    t!("detail_note"),
-                    "machine-groups",
-                    compact,
-                    cx,
-                )),
+        kids!(
+            v_flex().w_full(),
+            settings_group(
+                t!("section"),
+                std::iter::once(name)
+                    .chain(self.switch_rows(group, compact, cx))
+                    .collect(),
+                cx,
             )
-            .child(
-                div()
-                    .pt(gap)
-                    .child(self.machines_group(group, compact, window, cx)),
-            )
-            .children(self.declined_group(group, compact, gap, window, cx))
-            .child(
-                div()
-                    .pt(gap)
-                    .child(crate::material::group(cx).child(leave_row)),
-            )
-            .into_any_element()
+            .child(super::footnote_with_docs(
+                t!("detail_note"),
+                "machine-groups",
+                compact,
+                cx,
+            )),
+            div()
+                .pt(gap)
+                .child(self.machines_group(group, compact, window, cx)),
+            ..self.declined_group(group, compact, gap, window, cx),
+            div()
+                .pt(gap)
+                .child(crate::material::group(cx).child(leave_row))
+        )
+        .into_any_element()
     }
 }
 
@@ -574,12 +537,12 @@ impl gpui::Render for GroupSection {
                             .children(self.intro(compact, cx)),
                     )
                 });
-        v_flex()
-            .w_full()
-            .debug_selector(|| "group-section".into())
-            .children(off)
-            .children(detail)
-            .children(intro)
+        kids!(
+            v_flex().w_full().debug_selector(|| "group-section".into()),
+            ..off,
+            ..detail,
+            ..intro
+        )
     }
 }
 
@@ -596,26 +559,24 @@ fn brought(spaces: &Entity<Spaces>, cx: &App) -> Vec<String> {
 }
 
 fn brought_warning(devices: &[String], compact: bool, cx: &App) -> impl IntoElement {
-    notice(cx.theme().warning, cx)
-        .flex_col()
-        .items_start()
-        .text_body(compact, cx)
-        .debug_selector(|| "group-brought".into())
-        .child(
-            div()
-                .text_caption(cx)
-                .text_color(cx.theme().warning_foreground)
-                .child(if devices.is_empty() {
-                    t!("brought.none")
-                } else {
-                    t!("brought.title")
-                }),
-        )
-        .children(
-            devices
-                .iter()
-                .map(|label| div().child(format!("• {label}"))),
-        )
+    kids!(
+        notice(cx.theme().warning, cx)
+            .flex_col()
+            .items_start()
+            .text_body(compact, cx)
+            .debug_selector(|| "group-brought".into()),
+        div()
+            .text_caption(cx)
+            .text_color(cx.theme().warning_foreground)
+            .child(if devices.is_empty() {
+                t!("brought.none")
+            } else {
+                t!("brought.title")
+            }),
+        ..devices
+            .iter()
+            .map(|label| div().child(format!("• {label}")))
+    )
 }
 
 fn open_create(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
@@ -697,23 +658,16 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
                 .title(ts!("join.title"))
                 .content(move |content, window, cx| {
                     let compact = crate::window_seam::window_is_compact(window, cx);
-                    content.child(
+                    content.child(kids!(
                         v_flex()
                             .gap_3()
-                            .debug_selector(|| "group-join-dialog".into())
-                            .child(crate::typography::secondary(
-                                t!("join.description"),
-                                compact,
-                                cx,
-                            ))
-                            .child(Input::new(&link_field))
-                            .child(crate::typography::caption(
-                                fade_text(t!("join.address")),
-                                cx,
-                            ))
-                            .child(Input::new(&address_field))
-                            .child(brought_warning(&brought, compact, cx)),
-                    )
+                            .debug_selector(|| "group-join-dialog".into()),
+                        crate::typography::secondary(t!("join.description"), compact, cx,),
+                        Input::new(&link_field),
+                        crate::typography::caption(fade_text(t!("join.address")), cx,),
+                        Input::new(&address_field),
+                        brought_warning(&brought, compact, cx)
+                    ))
                 }),
             "group-join",
             t!("join.confirm").into(),

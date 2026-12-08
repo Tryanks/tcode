@@ -302,14 +302,13 @@ impl<V> Around<V> {
             .into_iter()
             .map(|left| fold(left, window))
             .collect();
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .children(above)
-            .child(RowGlide::new((id, key), glide, content))
-            .children(below)
-            .into_any_element()
+        kids!(
+            div().w_full().flex().flex_col(),
+            ..above,
+            RowGlide::new((id, key), glide, content),
+            ..below
+        )
+        .into_any_element()
     }
 }
 
@@ -481,11 +480,7 @@ impl RowGlide {
         Self::new(
             id,
             Glide::Leave(progress),
-            div()
-                .relative()
-                .w_full()
-                .child(child)
-                .child(super::shield()),
+            kids!(div().relative().w_full(), child, super::shield()),
         )
     }
 }

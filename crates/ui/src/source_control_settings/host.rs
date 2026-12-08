@@ -274,26 +274,25 @@ impl HostEditor {
             return crate::empty();
         };
         let compact = self.compact;
-        h_flex()
-            .gap_3()
-            .items_center()
-            .child(mark(platform.kind).flex_none())
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .child(if self.connect {
+        kids!(
+            h_flex().gap_3().items_center(),
+            mark(platform.kind).flex_none(),
+            kids!(
+                v_flex().min_w_0(),
+                {
+                    if self.connect {
                         ts!("connect_title", host = &self.host)
                     } else {
                         self.host.clone()
-                    })
-                    .child(
-                        div()
-                            .text_secondary(compact, cx)
-                            .font_weight(gpui::FontWeight::NORMAL)
-                            .child(platform.kind_line()),
-                    ),
+                    }
+                },
+                div()
+                    .text_secondary(compact, cx)
+                    .font_weight(gpui::FontWeight::NORMAL)
+                    .child(platform.kind_line())
             )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 
     pub(crate) fn footer(editor: &Entity<Self>, cx: &App) -> AnyElement {
@@ -319,21 +318,19 @@ impl HostEditor {
             return actions.into_any_element();
         }
         let verify = editor.clone();
-        actions
-            .child(
-                Button::new_dbg("source-control-cancel")
-                    .outline_sm()
-                    .label(tr!("settings.cancel"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                this.verify_button(&platform, cx)
-                    .small()
-                    .on_click(move |_, window, cx| {
-                        verify.update(cx, |editor, cx| editor.verify(window, cx))
-                    }),
-            )
-            .into_any_element()
+        kids!(
+            actions,
+            Button::new_dbg("source-control-cancel")
+                .outline_sm()
+                .label(tr!("settings.cancel"))
+                .on_click(|_, window, cx| window.close_dialog(cx)),
+            this.verify_button(&platform, cx)
+                .small()
+                .on_click(move |_, window, cx| {
+                    verify.update(cx, |editor, cx| editor.verify(window, cx))
+                })
+        )
+        .into_any_element()
     }
 
     fn verify_button(&self, platform: &Platform, cx: &App) -> Button {
@@ -460,33 +457,23 @@ impl HostEditor {
         let compact = self.compact;
         let selector = format!("source-control-check-{key}");
         Some(
-            h_flex()
+            kids!(h_flex()
                 .w_full()
                 .gap_2()
                 .items_start()
                 .debug_selector(move || selector)
                 .text_secondary(compact, cx)
-                .text_color(tone)
-                .child(Icon::new(IconName::TriangleAlert).flex_none().mt(px(2.)))
-                .child(
-                    h_flex()
+                .text_color(tone), Icon::new(IconName::TriangleAlert).flex_none().mt(px(2.)), kids!(h_flex()
                         .grow_min()
                         .flex_wrap()
-                        .gap_1()
-                        .child(text.into_owned())
-                        .when(anyway, |line| {
-                            line.child(
-                                Button::new_dbg("source-control-save-anyway")
+                        .gap_1(), text.into_owned(), if anyway => Button::new_dbg("source-control-save-anyway")
                                     .text()
                                     .xsmall()
                                     .label(t!("save_anyway"))
                                     .text_color(cx.theme().link)
                                     .on_click(cx.listener(|editor, _, window, cx| {
                                         editor.save_anyway(window, cx)
-                                    })),
-                            )
-                        }),
-                )
+                                    }))))
                 .into_any_element(),
         )
     }
@@ -497,23 +484,22 @@ impl HostEditor {
         let Some(platform) = self.platform(cx) else {
             return crate::empty();
         };
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(
+        kids!(
+            v_flex().w_full().gap_3(),
+            kids!(
                 crate::material::notice(theme.success, cx)
                     .dbg("source-control-connected")
                     .text_body(compact, cx)
-                    .text_color(theme.success)
-                    .child(Icon::new(IconName::Check).flex_none())
-                    .child(match account {
-                        Some(account) => {
-                            super::connected_as(&account.login, account.name.as_deref(), cx)
-                        }
-                        None => div().child(fade_text(t!("connected"))).into_any_element(),
-                    }),
-            )
-            .child(crate::typography::secondary(
+                    .text_color(theme.success),
+                Icon::new(IconName::Check).flex_none(),
+                match account {
+                    Some(account) => {
+                        super::connected_as(&account.login, account.name.as_deref(), cx)
+                    }
+                    None => div().child(fade_text(t!("connected"))).into_any_element(),
+                }
+            ),
+            crate::typography::secondary(
                 t!(
                     "connected_body",
                     host = &self.host,
@@ -521,65 +507,55 @@ impl HostEditor {
                 ),
                 compact,
                 cx,
-            ))
-            .into_any_element()
+            )
+        )
+        .into_any_element()
     }
 
     fn command_card(&self, lead: String, command: String, warning: bool, cx: &App) -> AnyElement {
         let theme = cx.theme();
         let compact = self.compact;
         let copied = command.clone();
-        crate::material::card_secondary(cx)
-            .w_full()
-            .dbg("source-control-command")
-            .gap_2()
-            .text_secondary(compact, cx)
-            .child(
-                h_flex()
+        kids!(
+            crate::material::card_secondary(cx)
+                .w_full()
+                .dbg("source-control-command")
+                .gap_2()
+                .text_secondary(compact, cx),
+            kids!(h_flex()
                     .gap_2()
-                    .items_start()
-                    .when(warning, |lead| {
-                        lead.child(
-                            Icon::new(IconName::TriangleAlert)
+                    .items_start(), if warning => Icon::new(IconName::TriangleAlert)
                                 .flex_none()
                                 .mt(px(2.))
-                                .text_color(theme.warning),
-                        )
-                    })
-                    .child(div().grow_min().child(lead)),
-            )
-            .child(
+                                .text_color(theme.warning), div().grow_min().child(lead)),
+            kids!(
+                h_flex().w_full().gap_2().items_center(),
                 h_flex()
-                    .w_full()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        h_flex()
-                            .grow_min()
-                            .flex_wrap()
-                            .px_2()
-                            .py_1()
-                            .rounded(crate::material::radius_chip(cx))
-                            .bg(theme.secondary)
-                            .text_color(theme.foreground)
-                            .font_family(theme.mono_font_family.clone())
-                            .children(
-                                command
-                                    .split_inclusive(' ')
-                                    .map(|word| div().whitespace_nowrap().child(word.to_owned())),
-                            ),
-                    )
-                    .child(crate::widgets::copy::copy_button(
-                        &format!("source-control-command-{}", self.host),
-                        false,
-                        compact,
-                        move |_, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
-                        },
-                        cx,
-                    )),
+                    .grow_min()
+                    .flex_wrap()
+                    .px_2()
+                    .py_1()
+                    .rounded(crate::material::radius_chip(cx))
+                    .bg(theme.secondary)
+                    .text_color(theme.foreground)
+                    .font_family(theme.mono_font_family.clone())
+                    .children(
+                        command
+                            .split_inclusive(' ')
+                            .map(|word| div().whitespace_nowrap().child(word.to_owned())),
+                    ),
+                crate::widgets::copy::copy_button(
+                    &format!("source-control-command-{}", self.host),
+                    false,
+                    compact,
+                    move |_, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.clone()))
+                    },
+                    cx,
+                )
             )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 
     fn token_help(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
@@ -644,18 +620,18 @@ impl HostEditor {
             .map(|status| status.token_scopes.clone())
             .unwrap_or_default();
         help.when(!scopes.is_empty(), |help| {
-            help.child(
+            help.child(kids!(
                 h_flex()
                     .flex_wrap()
                     .gap_1()
                     .items_center()
-                    .text_secondary(compact, cx)
-                    .child(fade_text(t!("scopes_needed")))
-                    .children(scopes.into_iter().map(|scope| {
-                        crate::material::chip(scope, cx)
-                            .font_family(cx.theme().mono_font_family.clone())
-                    })),
-            )
+                    .text_secondary(compact, cx),
+                fade_text(t!("scopes_needed")),
+                ..scopes.into_iter().map(|scope| {
+                    crate::material::chip(scope, cx)
+                        .font_family(cx.theme().mono_font_family.clone())
+                })
+            ))
         })
         .when_some(status.and_then(|status| status.token_url), |help, url| {
             help.child(crate::settings_rows::external_link(
@@ -670,50 +646,35 @@ impl HostEditor {
     fn token_fields(&self, platform: &Platform, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact;
         let placeholder = t_if!(self.connect, "token_placeholder", "token_placeholder_new");
-        v_flex()
+        kids!(v_flex()
             .w_full()
-            .gap_1p5()
-            .when(self.with_email(platform), |fields| {
-                fields.child(
-                    Input::new(&self.email)
-                        .aria_label(t!("bitbucket_email_label", host = &self.host)),
-                )
-            })
-            .child(
-                Input::new(&self.token)
+            .gap_1p5(), if self.with_email(platform) => Input::new(&self.email)
+                        .aria_label(t!("bitbucket_email_label", host = &self.host)), Input::new(&self.token)
                     .placeholder(placeholder)
-                    .aria_label(t!("token_label", host = &self.host)),
-            )
-            .child(crate::typography::secondary(t!("token_kept"), compact, cx))
-            .children(self.answer(cx))
+                    .aria_label(t!("token_label", host = &self.host)), crate::typography::secondary(t!("token_kept"), compact, cx), ..self.answer(cx))
             .into_any_element()
     }
 
     fn step(number: usize, title: String, content: impl IntoElement, cx: &App) -> AnyElement {
         let theme = cx.theme();
-        h_flex()
-            .w_full()
-            .gap_3()
-            .items_start()
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(20.))
-                    .rounded_full()
-                    .bg(theme.secondary)
-                    .center()
-                    .text_token(&theme.tokens.typography.xs)
-                    .text_color(theme.muted_foreground)
-                    .child(number.to_string()),
+        kids!(
+            h_flex().w_full().gap_3().items_start(),
+            div()
+                .flex_none()
+                .size(px(20.))
+                .rounded_full()
+                .bg(theme.secondary)
+                .center()
+                .text_token(&theme.tokens.typography.xs)
+                .text_color(theme.muted_foreground)
+                .child(number.to_string()),
+            kids!(
+                v_flex().grow_min().gap_1p5(),
+                crate::typography::body(title, false, cx),
+                content
             )
-            .child(
-                v_flex()
-                    .grow_min()
-                    .gap_1p5()
-                    .child(crate::typography::body(title, false, cx))
-                    .child(content),
-            )
-            .into_any_element()
+        )
+        .into_any_element()
     }
 
     fn render_connect(&mut self, platform: &Platform, cx: &mut Context<Self>) -> gpui::Div {
@@ -726,29 +687,26 @@ impl HostEditor {
         let help = self.token_help(platform, cx);
         let fields = self.token_fields(platform, cx);
         let theme_gap = cx.theme().tokens.spacing.lg;
-        v_flex()
-            .w_full()
-            .gap(theme_gap)
-            .child(Self::step(
-                1,
-                ts!("connect_step_token", host = &self.host),
-                help,
-                cx,
-            ))
-            .child(Self::step(2, ts!("token_field"), fields, cx))
-            .children(platform.sign_in().map(|(tool, command)| {
+        kids!(
+            v_flex().w_full().gap(theme_gap),
+            Self::step(1, ts!("connect_step_token", host = &self.host), help, cx,),
+            Self::step(2, ts!("token_field"), fields, cx),
+            ..platform.sign_in().map(|(tool, command)| {
                 self.command_card(ts!("cli_alternative", tool = &tool), command, false, cx)
-            }))
+            })
+        )
     }
 
     fn field(label: String, value: impl IntoElement, compact: bool, cx: &App) -> impl IntoElement {
-        h_flex()
-            .w_full()
-            .gap_3()
-            .items_center()
-            .text_secondary(compact, cx)
-            .child(div().flex_none().min_w(px(56.)).child(fade_text(label)))
-            .child(div().grow_min().fg(cx).child(value))
+        kids!(
+            h_flex()
+                .w_full()
+                .gap_3()
+                .items_center()
+                .text_secondary(compact, cx),
+            div().flex_none().min_w(px(56.)).child(fade_text(label)),
+            div().grow_min().fg(cx).child(value)
+        )
     }
 
     fn problem(&self, platform: &Platform, cx: &App) -> Option<AnyElement> {
@@ -760,34 +718,31 @@ impl HostEditor {
                     self.store.read(cx).host_now_secs(cx).saturating_sub(at),
                 );
                 Some(
-                    crate::material::notice(theme.danger, cx)
-                        .dbg("source-control-problem-rejected")
-                        .items_start()
-                        .text_secondary(compact, cx)
-                        .child(
-                            Icon::new(IconName::TriangleAlert)
-                                .flex_none()
-                                .mt(px(2.))
-                                .text_color(theme.danger),
+                    kids!(
+                        crate::material::notice(theme.danger, cx)
+                            .dbg("source-control-problem-rejected")
+                            .items_start()
+                            .text_secondary(compact, cx),
+                        Icon::new(IconName::TriangleAlert)
+                            .flex_none()
+                            .mt(px(2.))
+                            .text_color(theme.danger),
+                        kids!(
+                            v_flex().grow_min(),
+                            div()
+                                .text_color(theme.danger)
+                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .child(fade_text(t!("rejected"))),
+                            div().text_color(theme.foreground).child(t!(
+                                "problem_rejected",
+                                host = &self.host,
+                                ago = ago,
+                                status = status,
+                                pr = noun(platform.kind)
+                            ))
                         )
-                        .child(
-                            v_flex()
-                                .grow_min()
-                                .child(
-                                    div()
-                                        .text_color(theme.danger)
-                                        .font_weight(gpui::FontWeight::MEDIUM)
-                                        .child(fade_text(t!("rejected"))),
-                                )
-                                .child(div().text_color(theme.foreground).child(t!(
-                                    "problem_rejected",
-                                    host = &self.host,
-                                    ago = ago,
-                                    status = status,
-                                    pr = noun(platform.kind)
-                                ))),
-                        )
-                        .into_any_element(),
+                    )
+                    .into_any_element(),
                 )
             }
             Standing::NotSignedIn { .. } => platform.sign_in().map(|(tool, command)| {
@@ -855,58 +810,57 @@ impl HostEditor {
                     account.as_deref().unwrap_or("active")
                 );
                 let selector = id.to_string();
-                Radio::new(id)
-                    .debug_selector(move || selector)
-                    .checked(checked)
-                    .set_position(index + 1, count)
-                    .accessibility_label(label.clone())
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .w_full()
-                    .px(px(crate::material::CARD_INSET))
-                    .py_2()
-                    .cursor_pointer()
-                    .text_body(compact, cx)
-                    .on_change(move |_, _, _, cx| {
-                        store.update(cx, |store, _| {
-                            store.patch_source_control_host(
-                                host.clone(),
-                                kind,
-                                None,
-                                Some(account.clone()),
-                            )
-                        })
-                    })
-                    .child(indicator)
-                    .child(v_flex().min_w_0().child(fade_text(label)).children(
-                        detail.map(|detail| crate::typography::secondary(detail, compact, cx)),
-                    ))
-                    .into_any_element()
+                kids!(
+                    Radio::new(id)
+                        .debug_selector(move || selector)
+                        .checked(checked)
+                        .set_position(index + 1, count)
+                        .accessibility_label(label.clone())
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .w_full()
+                        .px(px(crate::material::CARD_INSET))
+                        .py_2()
+                        .cursor_pointer()
+                        .text_body(compact, cx)
+                        .on_change(move |_, _, _, cx| {
+                            store.update(cx, |store, _| {
+                                store.patch_source_control_host(
+                                    host.clone(),
+                                    kind,
+                                    None,
+                                    Some(account.clone()),
+                                )
+                            })
+                        }),
+                    indicator,
+                    kids!(
+                        v_flex().min_w_0(),
+                        fade_text(label),
+                        ..detail.map(|detail| crate::typography::secondary(detail, compact, cx))
+                    )
+                )
+                .into_any_element()
             })
             .collect::<Vec<_>>();
         Some(
-            v_flex()
-                .w_full()
-                .gap_1p5()
-                .child(crate::typography::caption(
-                    fade_text(t!("cli_accounts", tool = tool)),
+            kids!(
+                v_flex().w_full().gap_1p5(),
+                crate::typography::caption(fade_text(t!("cli_accounts", tool = tool)), cx,),
+                crate::material::grouped(
+                    vec![
+                        RadioGroup::new("source-control-accounts")
+                            .axis(Axis::Vertical)
+                            .aria_label(t!("cli_accounts", tool = tool))
+                            .children(rows)
+                            .into_any_element(),
+                    ],
                     cx,
-                ))
-                .child(
-                    crate::material::grouped(
-                        vec![
-                            RadioGroup::new("source-control-accounts")
-                                .axis(Axis::Vertical)
-                                .aria_label(t!("cli_accounts", tool = tool))
-                                .children(rows)
-                                .into_any_element(),
-                        ],
-                        cx,
-                    )
-                    .shadow_none(),
                 )
-                .into_any_element(),
+                .shadow_none()
+            )
+            .into_any_element(),
         )
     }
 
@@ -922,11 +876,11 @@ impl HostEditor {
         let source = platform.source().cloned();
         let mut fields = v_flex().w_full().gap_1().child(Self::field(
             ts!("field_status"),
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .children(super::dot(&standing, cx))
-                .child(super::status_text(&standing, cx)),
+            kids!(
+                h_flex().gap_1p5().items_center(),
+                ..super::dot(&standing, cx),
+                super::status_text(&standing, cx)
+            ),
             compact,
             cx,
         ));
@@ -981,33 +935,27 @@ impl HostEditor {
         if self.asks_for_token(platform) {
             let help = self.token_help(platform, cx);
             let fields = self.token_fields(platform, cx);
-            body = body.child(
-                v_flex()
-                    .w_full()
-                    .gap_1p5()
-                    .child(crate::typography::caption(fade_text(t!("new_token")), cx))
-                    .child(fields)
-                    .child(help),
-            );
+            body = body.child(kids!(
+                v_flex().w_full().gap_1p5(),
+                crate::typography::caption(fade_text(t!("new_token")), cx),
+                fields,
+                help
+            ));
         } else {
-            body = body.child(
-                v_flex()
-                    .items_start()
-                    .gap_0p5()
-                    .child(
-                        Button::new_dbg("source-control-use-token")
-                            .text()
-                            .xsmall()
-                            .label(t!("use_token_instead"))
-                            .text_color(cx.theme().link)
-                            .on_click(cx.listener(|editor, _, window, cx| {
-                                editor.replacing = true;
-                                editor.token.update(cx, |input, cx| input.focus(window, cx));
-                                cx.notify();
-                            })),
-                    )
-                    .child(crate::typography::secondary(t!("saved_first"), compact, cx)),
-            );
+            body = body.child(kids!(
+                v_flex().items_start().gap_0p5(),
+                Button::new_dbg("source-control-use-token")
+                    .text()
+                    .xsmall()
+                    .label(t!("use_token_instead"))
+                    .text_color(cx.theme().link)
+                    .on_click(cx.listener(|editor, _, window, cx| {
+                        editor.replacing = true;
+                        editor.token.update(cx, |input, cx| input.focus(window, cx));
+                        cx.notify();
+                    })),
+                crate::typography::secondary(t!("saved_first"), compact, cx)
+            ));
         }
         if let Some(CredentialSource::Cli { tool }) = &source {
             body = body.child(crate::typography::secondary(

@@ -117,13 +117,11 @@ impl SettingsPage {
             .text()
             .xsmall()
             .aria_label(tr!("settings.choose_host"))
-            .child(
-                gpui_base::h_flex()
-                    .gap_1()
-                    .text_caption(cx)
-                    .child(fade_text(label))
-                    .child(crate::muted_icon(IconName::ChevronDown, cx)),
-            );
+            .child(kids!(
+                gpui_base::h_flex().gap_1().text_caption(cx),
+                fade_text(label),
+                crate::muted_icon(IconName::ChevronDown, cx)
+            ));
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
             .pb(cx.theme().tokens.spacing.sm)
@@ -174,7 +172,7 @@ impl SettingsPage {
             false,
             cx,
         )
-        .child(
+        .child(kids!(
             crate::material::selectable_row(
                 crate::material::accessible_clickable(
                     gpui_base::h_flex(),
@@ -194,10 +192,10 @@ impl SettingsPage {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.window_state
                     .update(cx, |state, cx| state.close_settings(cx));
-            }))
-            .child(crate::muted_icon(IconName::ArrowLeft, cx))
-            .child(fade_text(tr!("settings.back"))),
-        )
+            })),
+            crate::muted_icon(IconName::ArrowLeft, cx),
+            fade_text(tr!("settings.back"))
+        ))
     }
 
     pub(super) fn render_nav(
@@ -252,7 +250,9 @@ impl SettingsPage {
                 .items(plain),
             );
             if sections.iter().any(|section| section.advanced()) {
-                tabs = tabs.child(self.advanced_toggle(cx)).child(
+                tabs = kids!(
+                    tabs,
+                    self.advanced_toggle(cx),
                     crate::widgets::Collapsible::new(
                         "settings-advanced-tabs-fold",
                         self.advanced_expanded(),
@@ -271,7 +271,7 @@ impl SettingsPage {
                                     .map(|section| self.nav_item(section, cx))
                                     .collect::<Vec<_>>(),
                             ),
-                    ),
+                    )
                 );
             }
         }
@@ -284,32 +284,27 @@ impl SettingsPage {
             window,
             cx,
         );
-        v_flex()
-            .flex_none()
-            .w(px(NAV_WIDTH) + seam.left)
-            .h_full()
-            .pt(seam.top)
-            .pb(seam.bottom)
-            .pl(seam.left)
-            .opacity(self.rail_opacity)
-            .bg(cx.theme().sidebar)
-            .child(
-                window_drag_area(
-                    "settings-nav-drag",
-                    crate::material::bar(
-                        "settings-nav-strip",
-                        crate::material::Bar::Strip,
-                        false,
-                        cx,
-                    )
+        kids!(
+            v_flex()
+                .flex_none()
+                .w(px(NAV_WIDTH) + seam.left)
+                .h_full()
+                .pt(seam.top)
+                .pb(seam.bottom)
+                .pl(seam.left)
+                .opacity(self.rail_opacity)
+                .bg(cx.theme().sidebar),
+            window_drag_area(
+                "settings-nav-drag",
+                crate::material::bar("settings-nav-strip", crate::material::Bar::Strip, false, cx,)
                     .pl(window_caption::traffic_light_inset(window, cx).max(spacing.sm)),
-                    window,
-                    cx,
-                )
-                .child(crate::material::brand_wordmark(cx)),
+                window,
+                cx,
             )
-            .child(tabs)
-            .child(div().flex_none().child(self.back_row(cx)))
+            .child(crate::material::brand_wordmark(cx)),
+            tabs,
+            div().flex_none().child(self.back_row(cx))
+        )
     }
 
     pub(crate) fn render_compact_list(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -342,14 +337,16 @@ impl SettingsPage {
                 card = card.child(crate::material::grouped(plain, cx));
             }
             if !advanced.is_empty() {
-                card = card.child(self.advanced_toggle(cx)).child(
+                card = kids!(
+                    card,
+                    self.advanced_toggle(cx),
                     crate::widgets::Collapsible::new(
                         "settings-advanced-list-fold",
                         advanced_expanded,
                     )
                     .motion(&self.motion)
                     .w_full()
-                    .content(crate::material::grouped(advanced, cx)),
+                    .content(crate::material::grouped(advanced, cx))
                 );
             }
             column = column.child(card);
@@ -374,13 +371,15 @@ impl SettingsPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let label = section.label();
-        crate::material::list_row(section.id(), label.clone(), cx)
-            .debug_selector(move || section.id().into())
-            .text_body(true, cx)
-            .child(Icon::new(section.icon()).muted_fg(cx))
-            .child(div().flex_1().child(fade_text(label)))
-            .child(crate::muted_icon(IconName::ChevronRight, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
-            .into_any_element()
+        kids!(
+            crate::material::list_row(section.id(), label.clone(), cx)
+                .debug_selector(move || section.id().into())
+                .text_body(true, cx),
+            Icon::new(section.icon()).muted_fg(cx),
+            div().flex_1().child(fade_text(label)),
+            crate::muted_icon(IconName::ChevronRight, cx)
+        )
+        .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
+        .into_any_element()
     }
 }

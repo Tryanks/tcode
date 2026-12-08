@@ -42,32 +42,34 @@ impl SessionsSidebar {
         let (fill, hover, placeholder) = (theme.muted, theme.list_hover, theme.muted_foreground);
         let gap = theme.tokens.spacing.sm;
         let radius = crate::material::radius_input(cx);
-        crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
-            .debug_selector(move || id.into())
-            .relative()
-            .h(px(crate::material::input_height(compact)))
-            .px(crate::material::selectable_row_inset(compact))
-            .gap(gap)
-            .items_center()
-            .rounded(radius)
-            .bg(fill)
-            .text_body(compact, cx)
-            .text_color(placeholder)
-            .cursor_pointer()
-            .when(compact, |field| field.active(|s| s.opacity(0.8)))
-            .child(crate::motion::hover_layer(
-                None,
-                hover.opacity(0.),
-                hover,
-                radius,
-                crate::material::HOVER.into(),
-            ))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.window_state
-                    .update(cx, |state, cx| state.open_palette(cx));
-            }))
-            .child(Icon::new(IconName::Search).flex_none())
-            .child(fade_flex(label))
+        kids!(
+            crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
+                .debug_selector(move || id.into())
+                .relative()
+                .h(px(crate::material::input_height(compact)))
+                .px(crate::material::selectable_row_inset(compact))
+                .gap(gap)
+                .items_center()
+                .rounded(radius)
+                .bg(fill)
+                .text_body(compact, cx)
+                .text_color(placeholder)
+                .cursor_pointer()
+                .when(compact, |field| field.active(|s| s.opacity(0.8)))
+                .child(crate::motion::hover_layer(
+                    None,
+                    hover.opacity(0.),
+                    hover,
+                    radius,
+                    crate::material::HOVER.into(),
+                ))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.window_state
+                        .update(cx, |state, cx| state.open_palette(cx));
+                })),
+            Icon::new(IconName::Search).flex_none(),
+            fade_flex(label)
+        )
     }
 
     pub(super) fn render_machine_control(
@@ -126,27 +128,19 @@ impl SessionsSidebar {
                 });
             }))
             .child(
-                h_flex()
+                kids!(h_flex()
                     .full_min()
                     .gap_sm(cx)
                     .items_center()
-                    .text_body(false, cx)
-                    .children(dot.map(crate::material::status_dot))
-                    .child(fade_flex(name))
-                    .when(view_only, |row| {
-                        row.child(view_only_mark("sidebar-hosts-view-only".into(), false, cx))
-                    })
-                    .child(Icon::new(IconName::ChevronRight).flex_none().muted_fg(cx)),
+                    .text_body(false, cx), ..dot.map(crate::material::status_dot), fade_flex(name), if view_only => view_only_mark("sidebar-hosts-view-only".into(), false, cx), Icon::new(IconName::ChevronRight).flex_none().muted_fg(cx)),
             )
             .map(|control| {
                 control.with_tooltip(move |_, _| {
                     let (name, detail) = (tooltip_name.clone(), detail.clone());
                     Tooltip::element(move |_, cx| {
-                        v_flex().child(name.clone()).children(
-                            detail
+                        kids!(v_flex(), name.clone(), ..detail
                                 .clone()
-                                .map(|detail| div().muted_fg(cx).child(detail)),
-                        )
+                                .map(|detail| div().muted_fg(cx).child(detail)))
                     })
                 })
             });
@@ -199,11 +193,8 @@ impl SessionsSidebar {
             .items_center()
             .justify_end()
             .child(
-                h_flex()
-                    .gap_xxs(cx)
-                    .when(one_host, |row| {
-                        row.child(
-                            Button::new("sort-projects")
+                kids!(h_flex()
+                    .gap_xxs(cx), if one_host => Button::new("sort-projects")
                                 .ghost_xs()
                                 .compact()
                                 .icon(IconName::SortAscending)
@@ -212,26 +203,24 @@ impl SessionsSidebar {
                                     sort.update(cx, |store, cx| {
                                         store.cycle_project_sort(cx);
                                     });
-                                }),
-                        )
-                    })
-                    .child(self.render_layout_toggle(SidebarLayout::Grouped, cx))
-                    .when(one_host && lead.read(cx).may_operate(), |row| {
-                        let quick_chat = lead.clone();
-                        row.child(
-                            Button::new("quick-chat-grouped")
-                                .ghost_xs()
-                                .compact()
-                                .icon(IconName::Plus)
-                                .tooltip(t!("quick_chat"))
-                                .on_click(move |_, _, cx| {
-                                    quick_chat.update(cx, |store, cx| store.start_scratch_draft(cx))
-                                }),
-                        )
-                        .child(self.add_project_button(cx).on_click(cx.listener(
+                                }), self.render_layout_toggle(SidebarLayout::Grouped, cx))
+                .when(one_host && lead.read(cx).may_operate(), |row| {
+                    let quick_chat = lead.clone();
+                    kids!(
+                        row,
+                        Button::new("quick-chat-grouped")
+                            .ghost_xs()
+                            .compact()
+                            .icon(IconName::Plus)
+                            .tooltip(t!("quick_chat"))
+                            .on_click(move |_, _, cx| {
+                                quick_chat.update(cx, |store, cx| store.start_scratch_draft(cx))
+                            }),
+                        self.add_project_button(cx).on_click(cx.listener(
                             move |this, _, window, cx| this.add_project(&host, window, cx),
-                        )))
-                    }),
+                        ))
+                    )
+                }),
             )
     }
 
@@ -412,14 +401,13 @@ impl SessionsSidebar {
         bar("sidebar-flat-header", Bar::Section, false, cx)
             .items_center()
             .justify_end()
-            .child(
-                h_flex()
-                    .gap_xxs(cx)
-                    .child(filter_button)
-                    .child(self.render_layout_toggle(SidebarLayout::Flat, cx))
-                    .children(new_thread)
-                    .children(add_project),
-            )
+            .child(kids!(
+                h_flex().gap_xxs(cx),
+                filter_button,
+                self.render_layout_toggle(SidebarLayout::Flat, cx),
+                ..new_thread,
+                ..add_project
+            ))
     }
 
     pub(super) fn render_group_header(
@@ -481,50 +469,46 @@ impl SessionsSidebar {
                     )
                 },
             );
-        let header = selectable_row(
-            crate::material::accessible_clickable(
-                h_flex(),
-                ss!("project-header-{name_id}"),
-                Role::Button,
-                header_label,
+        let header = kids!(
+            selectable_row(
+                crate::material::accessible_clickable(
+                    h_flex(),
+                    ss!("project-header-{name_id}"),
+                    Role::Button,
+                    header_label,
+                    cx,
+                ),
+                false,
+                false,
+                cx,
+            )
+            .aria_expanded(!collapsed)
+            .debug_selector({
+                let name_id = name_id.clone();
+                move || {
+                    if quick_chat {
+                        "quick-chats-header".into()
+                    } else {
+                        format!("project-header-{name_id}")
+                    }
+                }
+            })
+            .text_body(false, cx)
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.toggle_project(&header_toggle, cx);
+            })),
+            collapse_chevron(
+                self.fold_progress(&fold_key(Fold::Project, &name_id), !collapsed),
                 cx,
             ),
-            false,
-            false,
-            cx,
-        )
-        .aria_expanded(!collapsed)
-        .debug_selector({
-            let name_id = name_id.clone();
-            move || {
-                if quick_chat {
-                    "quick-chats-header".into()
-                } else {
-                    format!("project-header-{name_id}")
-                }
-            }
-        })
-        .text_body(false, cx)
-        .cursor_pointer()
-        .on_click(cx.listener(move |this, _, _, cx| {
-            this.toggle_project(&header_toggle, cx);
-        }))
-        .child(collapse_chevron(
-            self.fold_progress(&fold_key(Fold::Project, &name_id), !collapsed),
-            cx,
-        ))
-        .child(crate::project_icon::artwork(
-            store.read(cx).image_host(),
-            &group.project,
-            16.,
-        ))
-        .child(
+            crate::project_icon::artwork(store.read(cx).image_host(), &group.project, 16.,),
             sidebar_label(name)
                 .font_medium()
                 .text_color(cx.theme().sidebar_foreground),
+            ..self.shared_badge(&project, window, cx),
+            ..unread_dot
         )
-        .children(self.shared_badge(&project, window, cx))
-        .children(unread_dot)
         .when(!view_only, |header| {
             let store = store.clone();
             let selector = format!("new-thread-{name_id}");
@@ -606,11 +590,7 @@ impl SessionsSidebar {
             .reveals(&self.hover, group_key)
             .into_any_element();
         match move_line {
-            Some(line) => v_flex()
-                .w_full()
-                .child(header)
-                .child(line)
-                .into_any_element(),
+            Some(line) => kids!(v_flex().w_full(), header, line).into_any_element(),
             None => header,
         }
     }
@@ -633,37 +613,33 @@ impl SessionsSidebar {
         );
         let open = project.clone();
         let selector = format!("project-move-{name_id}");
-        v_flex()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .role(Role::Button)
-            .aria_label(line.clone())
-            .w_full()
-            .pl(px(THREAD_INDENT))
-            .pr_2()
-            .pb_1()
-            .gap_1()
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(store) = this.store_of(&open.host) {
-                    crate::move_project_dialog::open_progress(
-                        store,
-                        open.project_id.clone(),
-                        window,
-                        cx,
-                    );
-                }
-            }))
-            .child(crate::typography::secondary(fade_text(line), false, cx))
-            .child(
-                crate::move_project_dialog::status_bar(
-                    ss!("project-move-bar-{name_id}"),
-                    status,
-                    cx,
-                )
-                .xsmall(),
-            )
-            .into_any_element()
+        kids!(
+            v_flex()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .role(Role::Button)
+                .aria_label(line.clone())
+                .w_full()
+                .pl(px(THREAD_INDENT))
+                .pr_2()
+                .pb_1()
+                .gap_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(store) = this.store_of(&open.host) {
+                        crate::move_project_dialog::open_progress(
+                            store,
+                            open.project_id.clone(),
+                            window,
+                            cx,
+                        );
+                    }
+                })),
+            crate::typography::secondary(fade_text(line), false, cx),
+            crate::move_project_dialog::status_bar(ss!("project-move-bar-{name_id}"), status, cx,)
+                .xsmall()
+        )
+        .into_any_element()
     }
 
     pub(super) fn host_heading_parts(
@@ -784,51 +760,50 @@ impl SessionsSidebar {
         let id = host.name().to_owned();
         let group = format!("host-{id}");
         let toggle = host.clone();
-        let heading = selectable_row(
-            crate::material::accessible_clickable(
-                h_flex(),
-                ss!("host-heading-{id}"),
-                Role::Button,
-                t!("host", name = parts.title.clone()),
-                cx,
-            ),
-            false,
-            false,
-            cx,
-        )
-        .debug_selector({
-            let id = id.clone();
-            move || format!("host-heading-{id}")
-        })
-        .text_body(false, cx)
-        .when_some(collapsed, |heading, collapsed| {
-            heading
-                .aria_expanded(!collapsed)
-                .cursor_pointer()
-                .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx)))
-                .child(collapse_chevron(
-                    self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
+        let heading = kids!(
+            selectable_row(
+                crate::material::accessible_clickable(
+                    h_flex(),
+                    ss!("host-heading-{id}"),
+                    Role::Button,
+                    t!("host", name = parts.title.clone()),
                     cx,
-                ))
-        })
-        .child(crate::material::status_dot(parts.dot))
-        .child(
+                ),
+                false,
+                false,
+                cx,
+            )
+            .debug_selector({
+                let id = id.clone();
+                move || format!("host-heading-{id}")
+            })
+            .text_body(false, cx)
+            .when_some(collapsed, |heading, collapsed| {
+                heading
+                    .aria_expanded(!collapsed)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_host(&toggle, cx)))
+                    .child(collapse_chevron(
+                        self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
+                        cx,
+                    ))
+            }),
+            crate::material::status_dot(parts.dot),
             sidebar_label(parts.title)
                 .font_semibold()
                 .text_color(cx.theme().sidebar_foreground),
+            ..parts.mark,
+            ..parts.pair,
+            parts.menu
+        );
+        kids!(
+            v_flex().w_full(),
+            self.track_hover(heading, &group),
+            ..parts
+                .status
+                .map(|status| div().pl(px(THREAD_INDENT)).pr_2().child(status))
         )
-        .children(parts.mark)
-        .children(parts.pair)
-        .child(parts.menu);
-        v_flex()
-            .w_full()
-            .child(self.track_hover(heading, &group))
-            .children(
-                parts
-                    .status
-                    .map(|status| div().pl(px(THREAD_INDENT)).pr_2().child(status)),
-            )
-            .into_any_element()
+        .into_any_element()
     }
 
     pub(super) fn render_grouped_row(

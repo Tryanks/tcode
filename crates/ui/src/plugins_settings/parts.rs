@@ -62,42 +62,38 @@ pub(super) fn install_body(
                 })
                 .unwrap_or_else(|| ts!("not_offered", name = account.name))
         });
-        v_flex()
-            .debug_selector(move || selector.clone())
-            .gap_0p5()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(material::status_dot(account.color))
-                    .child(
-                        Checkbox::new(ss!("plugin-install-account-{}", account.id))
-                            .label(account.name.clone())
-                            .checked(chosen.contains(&account.id))
-                            .disabled(scopes.is_empty())
-                            .on_click(move |checked, _, cx| {
-                                let checked = *checked;
-                                let id = id.clone();
-                                panel.update(cx, |this, cx| {
-                                    if let Some(draft) = this.install.as_mut() {
-                                        if checked {
-                                            draft.accounts.insert(id);
-                                        } else {
-                                            draft.accounts.remove(&id);
-                                        }
-                                    }
-                                    cx.notify();
-                                });
-                            }),
-                    ),
-            )
-            .children(reason.map(|reason| {
+        kids!(
+            v_flex().debug_selector(move || selector.clone()).gap_0p5(),
+            kids!(
+                h_flex().gap_2().items_center(),
+                material::status_dot(account.color),
+                Checkbox::new(ss!("plugin-install-account-{}", account.id))
+                    .label(account.name.clone())
+                    .checked(chosen.contains(&account.id))
+                    .disabled(scopes.is_empty())
+                    .on_click(move |checked, _, cx| {
+                        let checked = *checked;
+                        let id = id.clone();
+                        panel.update(cx, |this, cx| {
+                            if let Some(draft) = this.install.as_mut() {
+                                if checked {
+                                    draft.accounts.insert(id);
+                                } else {
+                                    draft.accounts.remove(&id);
+                                }
+                            }
+                            cx.notify();
+                        });
+                    })
+            ),
+            ..reason.map(|reason| {
                 div()
                     .pl_5()
                     .text_secondary(compact, cx)
                     .text_color(muted)
                     .child(reason)
-            }))
+            })
+        )
     });
     let scope_label = |scope: PluginScope| match scope {
         PluginScope::Project => ts!("install_scope.project", project = project_name),
@@ -127,20 +123,17 @@ pub(super) fn install_body(
                 });
             })
         });
-        v_flex()
-            .gap_1()
-            .child(crate::typography::caption(t!("scope_title"), cx))
-            .child(
-                ChoiceGroup::new("plugin-install-scopes")
-                    .compact(compact)
-                    .choices(choices.collect::<Vec<_>>()),
-            )
-            .child(
-                div()
-                    .text_secondary(compact, cx)
-                    .text_color(muted)
-                    .child(scope_help.into_owned()),
-            )
+        kids!(
+            v_flex().gap_1(),
+            crate::typography::caption(t!("scope_title"), cx),
+            ChoiceGroup::new("plugin-install-scopes")
+                .compact(compact)
+                .choices(choices.collect::<Vec<_>>()),
+            div()
+                .text_secondary(compact, cx)
+                .text_color(muted)
+                .child(scope_help.into_owned())
+        )
     });
     let commands: Vec<AnyElement> = accounts
         .iter()
@@ -154,24 +147,22 @@ pub(super) fn install_body(
             let line = agent::plugin_op_command(kind, account.binary.as_deref(), &op)?;
             let selector = format!("plugin-install-command-{}", account.id);
             Some(
-                v_flex()
-                    .debug_selector(move || selector.clone())
-                    .gap_0p5()
-                    .child(crate::typography::code(verbatim(line, cx), cx))
-                    .child(
-                        div()
-                            .text_secondary(compact, cx)
-                            .text_color(muted)
-                            .child(t!("runs_as", name = account.name)),
-                    )
-                    .into_any_element(),
+                kids!(
+                    v_flex().debug_selector(move || selector.clone()).gap_0p5(),
+                    crate::typography::code(verbatim(line, cx), cx),
+                    div()
+                        .text_secondary(compact, cx)
+                        .text_color(muted)
+                        .child(t!("runs_as", name = account.name))
+                )
+                .into_any_element(),
             )
         })
         .collect();
     let count = chosen.len();
     let confirm_panel = panel.clone();
     let cancel_panel = panel.clone();
-    v_flex()
+    kids!(v_flex()
         .id("plugin-install-body")
         .map(|col| {
             if compact {
@@ -181,33 +172,14 @@ pub(super) fn install_body(
             }
         })
         .p_3()
-        .gap_3()
-        .when(!compact, |col| {
-            col.child(
-                div()
+        .gap_3(), if !compact => div()
                     .text_body(false, cx)
                     .font_medium()
-                    .child(t!("install_title", name = name)),
-            )
-        })
-        .child(
-            v_flex()
-                .gap_1p5()
-                .child(crate::typography::caption(t!("install_accounts"), cx))
-                .children(account_rows),
-        )
-        .children(scopes)
-        .when(!commands.is_empty(), |col| {
-            col.child(material::card(cx).w_full().gap_2().children(commands))
-        })
-        .child(
-            h_flex()
+                    .child(t!("install_title", name = name)), kids!(v_flex()
+                .gap_1p5(), crate::typography::caption(t!("install_accounts"), cx), ..account_rows), ..scopes, if !commands.is_empty() => material::card(cx).w_full().gap_2().children(commands), kids!(h_flex()
                 .w_full()
                 .justify_end()
-                .gap_2()
-                .when(!compact, |row| {
-                    row.child(
-                        Button::new("plugin-install-cancel")
+                .gap_2(), if !compact => Button::new("plugin-install-cancel")
                             .ghost()
                             .label(tr!("settings.cancel"))
                             .on_click(move |_, _, cx| {
@@ -215,11 +187,7 @@ pub(super) fn install_body(
                                     this.install = None;
                                     cx.notify();
                                 })
-                            }),
-                    )
-                })
-                .child(
-                    Button::new_dbg("plugin-install-confirm")
+                            }), Button::new_dbg("plugin-install-confirm")
                         .primary()
                         .when(compact, |button| button.w_full())
                         .disabled(count == 0)
@@ -235,9 +203,7 @@ pub(super) fn install_body(
                                 }
                                 this.confirm_install(cx)
                             })
-                        }),
-                ),
-        )
+                        })))
         .into_any_element()
 }
 
@@ -317,13 +283,14 @@ pub(super) fn components_line(
     })
 }
 
-pub(super) fn details(
-    columns: &[Account],
-    row: &Row,
-    project: bool,
-    scope: PluginScope,
-    cx: &App,
-) -> impl gpui::IntoElement {
+pub(super) fn details(rcx: RowCtx<'_>, cx: &App) -> impl gpui::IntoElement {
+    let RowCtx {
+        columns,
+        row,
+        project,
+        scope,
+        ..
+    } = rcx;
     let entry = &row.entry;
     let muted = cx.theme().muted_foreground;
     let mut col = v_flex().w_full().pt_2().gap_2();
@@ -340,25 +307,23 @@ pub(super) fn details(
             let Some(names) = names else {
                 continue;
             };
-            col = col.child(
+            col = col.child(kids!(
                 h_flex()
                     .w_full()
                     .items_start()
                     .gap_2()
-                    .text_secondary(false, cx)
-                    .child(
-                        div()
-                            .w(px(96.))
-                            .flex_none()
-                            .text_color(muted)
-                            .child(fade_text(tr!(format!("providers.plugins.declared.{key}")))),
-                    )
-                    .child(div().grow_min().child(if names.is_empty() {
-                        ts!("none_declared")
-                    } else {
-                        names.join(", ")
-                    })),
-            );
+                    .text_secondary(false, cx),
+                div()
+                    .w(px(96.))
+                    .flex_none()
+                    .text_color(muted)
+                    .child(fade_text(tr!(format!("providers.plugins.declared.{key}")))),
+                div().grow_min().child(if names.is_empty() {
+                    ts!("none_declared")
+                } else {
+                    names.join(", ")
+                })
+            ));
         }
     }
     for (account, cell) in columns.iter().zip(&row.cells) {
@@ -374,47 +339,38 @@ pub(super) fn details(
             let Some(installation) = installation(cell, scope) else {
                 continue;
             };
-            col =
-                col.child(
-                    v_flex()
-                        .w_full()
-                        .gap_0p5()
-                        .text_secondary(false, cx)
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .child(material::status_dot(account.color))
-                                .child(fade_text(account.name.clone()))
-                                .child(div().text_color(muted).child(fade_text(scope_label(scope))))
-                                .children(installation.version.clone().map(|version| {
-                                    crate::typography::meta_mono(version, false, cx)
-                                })),
-                        )
-                        .children(installation.location.as_ref().map(|location| {
-                            div()
-                                .pl_3()
-                                .text_meta_mono(false, cx)
-                                .child(location.display().to_string())
-                        })),
-                );
+            col = col.child(kids!(
+                v_flex().w_full().gap_0p5().text_secondary(false, cx),
+                kids!(
+                    h_flex().gap_1p5().items_center(),
+                    material::status_dot(account.color),
+                    fade_text(account.name.clone()),
+                    div().text_color(muted).child(fade_text(scope_label(scope))),
+                    ..installation
+                        .version
+                        .clone()
+                        .map(|version| { crate::typography::meta_mono(version, false, cx) })
+                ),
+                ..installation.location.as_ref().map(|location| {
+                    div()
+                        .pl_3()
+                        .text_meta_mono(false, cx)
+                        .child(location.display().to_string())
+                })
+            ));
         }
         for (key, text) in &cell.diagnostics {
-            col = col.child(
-                v_flex()
+            col = col.child(kids!(
+                v_flex().w_full().gap_0p5(),
+                crate::typography::caption(
+                    format!("{} · {}", diagnostic_label(key), account.name),
+                    cx,
+                ),
+                material::card(cx)
                     .w_full()
-                    .gap_0p5()
-                    .child(crate::typography::caption(
-                        format!("{} · {}", diagnostic_label(key), account.name),
-                        cx,
-                    ))
-                    .child(
-                        material::card(cx)
-                            .w_full()
-                            .text_code(cx)
-                            .child(verbatim(text.clone(), cx)),
-                    ),
-            );
+                    .text_code(cx)
+                    .child(verbatim(text.clone(), cx))
+            ));
         }
     }
     col
@@ -423,52 +379,55 @@ pub(super) fn details(
 pub(super) fn challenge_body(challenge: &PluginChallenge, cx: &App) -> impl gpui::IntoElement {
     let muted = cx.theme().muted_foreground;
     let field = |label: SharedString, value: String| {
-        v_flex()
-            .w_full()
-            .gap_0p5()
-            .child(crate::typography::caption(label, cx))
-            .child(div().w_full().text_code(cx).child(verbatim(value, cx)))
+        kids!(
+            v_flex().w_full().gap_0p5(),
+            crate::typography::caption(label, cx),
+            div().w_full().text_code(cx).child(verbatim(value, cx))
+        )
     };
     let body = match &challenge.kind {
         PluginChallengeKind::AcceptCommand {
             command,
             sha256,
             mode,
-        } => v_flex()
-            .w_full()
-            .gap_3()
-            .when_some(challenge.native_text.clone(), |col, text| {
-                col.child(
-                    material::card(cx)
-                        .w_full()
-                        .text_code(cx)
-                        .child(verbatim(text, cx)),
-                )
-            })
-            .child(field(ts!("challenge.command").into(), command.clone()))
-            .child(field(ts!("challenge.sha256").into(), sha256.clone()))
-            .when_some(mode.clone(), |col, mode| {
-                col.child(field(ts!("challenge.mode").into(), mode))
-            }),
-        PluginChallengeKind::ConfirmDestructive { uninstalls } => v_flex()
-            .w_full()
-            .gap_2()
-            .text_body(false, cx)
-            .child(if uninstalls.is_empty() {
-                t!("challenge.destructive_none")
-            } else {
-                t!("challenge.destructive_body")
-            })
-            .children(uninstalls.iter().map(|id| {
+        } => kids!(
+            v_flex()
+                .w_full()
+                .gap_3()
+                .when_some(challenge.native_text.clone(), |col, text| {
+                    col.child(
+                        material::card(cx)
+                            .w_full()
+                            .text_code(cx)
+                            .child(verbatim(text, cx)),
+                    )
+                }),
+            field(ts!("challenge.command").into(), command.clone()),
+            field(ts!("challenge.sha256").into(), sha256.clone())
+        )
+        .when_some(mode.clone(), |col, mode| {
+            col.child(field(ts!("challenge.mode").into(), mode))
+        }),
+        PluginChallengeKind::ConfirmDestructive { uninstalls } => kids!(
+            v_flex().w_full().gap_2().text_body(false, cx),
+            {
+                if uninstalls.is_empty() {
+                    t!("challenge.destructive_none")
+                } else {
+                    t!("challenge.destructive_body")
+                }
+            },
+            ..uninstalls.iter().map(|id| {
                 let selector = format!("plugin-challenge-uninstall-{id}");
                 div()
                     .debug_selector(move || selector.clone())
                     .pl_3()
                     .child(verbatim(id.clone(), cx))
-            }))
-            .when_some(challenge.native_text.clone(), |col, text| {
-                col.child(div().text_color(muted).child(verbatim(text, cx)))
-            }),
+            })
+        )
+        .when_some(challenge.native_text.clone(), |col, text| {
+            col.child(div().text_color(muted).child(verbatim(text, cx)))
+        }),
     };
     div()
         .id("plugin-challenge-body")

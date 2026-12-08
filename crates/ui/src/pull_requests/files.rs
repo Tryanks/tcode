@@ -370,12 +370,11 @@ impl PullRequestView {
             .iter()
             .map(|file| file.path.clone())
             .collect();
-        if let Some(page) = self.page_mut() {
+        self.edit_page(cx, |page| {
             for path in paths {
                 page.files_view.collapsed.insert(path, collapsed);
             }
-        }
-        cx.notify();
+        });
     }
 
     fn split(&self, cx: &App) -> bool {
@@ -617,13 +616,14 @@ impl PullRequestView {
                 OffDiffRow::Thread(thread) => self.off_diff_thread_row(thread, window, cx),
             },
         );
-        let card = v_flex()
-            .flex_none()
-            .mx_2()
-            .mb_1()
-            .rounded(material::radius_card(cx))
-            .bg(cx.theme().muted)
-            .child(
+        let card = kids!(
+            v_flex()
+                .flex_none()
+                .mx_2()
+                .mb_1()
+                .rounded(material::radius_card(cx))
+                .bg(cx.theme().muted),
+            kids!(
                 material::accessible_clickable(
                     material::card_header_row(cx),
                     "pr-off-diff",
@@ -633,27 +633,26 @@ impl PullRequestView {
                 )
                 .aria_expanded(open)
                 .text_token(&xs)
-                .cursor_pointer()
-                .child(chevron.text_color(muted))
-                .child(fade_text(label))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(page) = this.page_mut() {
-                        page.files_view.off_diff_open = !page.files_view.off_diff_open;
-                    }
-                    cx.notify();
-                })),
+                .cursor_pointer(),
+                chevron.text_color(muted),
+                fade_text(label)
             )
-            .child(
-                crate::widgets::Collapsible::new("pr-off-diff-body", open).content(
-                    v_flex()
-                        .id("pr-off-diff-rows")
-                        .max_h(px(240.))
-                        .overflow_y_scroll()
-                        .pb_1()
-                        .child(rows.render(v_flex().w_full()))
-                        .autoscroll_target(),
-                ),
-            );
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(page) = this.page_mut() {
+                    page.files_view.off_diff_open = !page.files_view.off_diff_open;
+                }
+                cx.notify();
+            })),
+            crate::widgets::Collapsible::new("pr-off-diff-body", open).content(
+                v_flex()
+                    .id("pr-off-diff-rows")
+                    .max_h(px(240.))
+                    .overflow_y_scroll()
+                    .pb_1()
+                    .child(rows.render(v_flex().w_full()))
+                    .autoscroll_target(),
+            )
+        );
         kept.fold(card)
     }
 
@@ -853,12 +852,13 @@ impl PullRequestView {
                     .mr(-gap * (1. - shown.progress()))
                     .child(shown.fold_across(self.file_jump(shown.value.clone(), cx)))
             });
-        let mut toolbar = material::bar("pr-files-toolbar", material::Bar::Toolbar, compact, cx)
-            .items_center()
-            .children(file_jump)
-            .children(viewed_counter)
-            .children(self.review_entry(cx))
-            .spacer();
+        let mut toolbar = kids!(
+            material::bar("pr-files-toolbar", material::Bar::Toolbar, compact, cx).items_center(),
+            ..file_jump,
+            ..viewed_counter,
+            ..self.review_entry(cx)
+        )
+        .spacer();
         if compact {
             let can_start_review = self.can_review(cx) && self.draft(cx).is_none();
             toolbar = toolbar.child(
@@ -904,39 +904,37 @@ impl PullRequestView {
                         })),
                 );
             }
-            toolbar = toolbar
-                .child(
-                    Button::new("pr-files-collapse")
-                        .ghost_sm_compact()
-                        .icon(if all_collapsed {
-                            IconName::ChevronsUpDown
-                        } else {
-                            IconName::ChevronsDownUp
-                        })
-                        .tooltip(if all_collapsed {
-                            t!("files.expand_all")
-                        } else {
-                            t!("files.collapse_all")
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.set_all_collapsed(!all_collapsed, cx)
-                        })),
-                )
-                .child(
-                    Button::new("pr-files-column")
-                        .ghost_sm_compact()
-                        .icon(IconName::PanelLeft)
-                        .selected(self.file_column)
-                        .tooltip(if self.file_column {
-                            t!("files.hide_list")
-                        } else {
-                            t!("files.show_list")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.file_column = !this.file_column;
-                            cx.notify();
-                        })),
-                );
+            toolbar = kids!(
+                toolbar,
+                Button::new("pr-files-collapse")
+                    .ghost_sm_compact()
+                    .icon(if all_collapsed {
+                        IconName::ChevronsUpDown
+                    } else {
+                        IconName::ChevronsDownUp
+                    })
+                    .tooltip(if all_collapsed {
+                        t!("files.expand_all")
+                    } else {
+                        t!("files.collapse_all")
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.set_all_collapsed(!all_collapsed, cx)
+                    })),
+                Button::new("pr-files-column")
+                    .ghost_sm_compact()
+                    .icon(IconName::PanelLeft)
+                    .selected(self.file_column)
+                    .tooltip(if self.file_column {
+                        t!("files.hide_list")
+                    } else {
+                        t!("files.show_list")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.file_column = !this.file_column;
+                        cx.notify();
+                    }))
+            );
         }
         toolbar.into_any_element()
     }
@@ -998,47 +996,44 @@ impl PullRequestView {
             .as_ref()
             .map(|previous| format!("{previous} → {}", file.path))
             .unwrap_or_else(|| file.path.clone());
-        material::selectable_row_gliding(
-            material::accessible_clickable(
-                h_flex(),
-                ss!("pr-file-row-{in_popover}-{index}"),
-                gpui::Role::Button,
-                file.path.clone(),
+        kids!(
+            material::selectable_row_gliding(
+                material::accessible_clickable(
+                    h_flex(),
+                    ss!("pr-file-row-{in_popover}-{index}"),
+                    gpui::Role::Button,
+                    file.path.clone(),
+                    cx,
+                ),
+                &self.motion,
+                ss!("pr-file-fill-{in_popover}-{index}"),
+                top == Some(index) && !in_popover,
+                compact,
                 cx,
+            )
+            .w_full()
+            .text_token(&cx.theme().tokens.typography.xs)
+            .cursor_pointer(),
+            Icon::new(IconName::File).text_color(kind_rail(file.kind, cx).unwrap_or(muted)),
+            kids!(
+                h_flex().grow_clip(),
+                div()
+                    .flex_shrink(8.)
+                    .clip_min()
+                    .text_color(muted)
+                    .child(fade_text(directory)),
+                div().flex_shrink(1.).clip_min().child(fade_text(name))
             ),
-            &self.motion,
-            ss!("pr-file-fill-{in_popover}-{index}"),
-            top == Some(index) && !in_popover,
-            compact,
-            cx,
-        )
-        .w_full()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .cursor_pointer()
-        .child(Icon::new(IconName::File).text_color(kind_rail(file.kind, cx).unwrap_or(muted)))
-        .child(
-            h_flex()
-                .grow_clip()
-                .child(
-                    div()
-                        .flex_shrink(8.)
-                        .clip_min()
-                        .text_color(muted)
-                        .child(fade_text(directory)),
-                )
-                .child(div().flex_shrink(1.).clip_min().child(fade_text(name))),
-        )
-        .children(availability.map(|(icon, color)| Icon::new(icon).text_color(color)))
-        .children(
-            file.additions
+            ..availability.map(|(icon, color)| Icon::new(icon).text_color(color)),
+            ..file
+                .additions
                 .zip(file.deletions)
                 .map(|(additions, deletions)| {
                     crate::diff::line_stats(additions, deletions, false, true, cx)
                 }),
-        )
-        .children(
-            self.viewed_box(index, false, cx)
-                .filter(|_| !in_popover || compact),
+            ..self
+                .viewed_box(index, false, cx)
+                .filter(|_| !in_popover || compact)
         )
         .with_text_tooltip(tooltip)
         .on_click(cx.listener(move |this, _, window, cx| {
@@ -1068,15 +1063,14 @@ impl PullRequestView {
         let compact = self.compact(cx);
         let muted = cx.theme().muted_foreground;
         let view = cx.entity();
-        let trigger = Button::new("pr-file-jump").ghost_outline_compact().child(
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_body(false, cx)
-                .child(Icon::new(IconName::Files))
-                .child(fade_text(label))
-                .child(Icon::new(IconName::ChevronDown).text_color(muted)),
-        );
+        let trigger = Button::new("pr-file-jump")
+            .ghost_outline_compact()
+            .child(kids!(
+                h_flex().gap_1p5().items_center().text_body(false, cx),
+                Icon::new(IconName::Files),
+                fade_text(label),
+                Icon::new(IconName::ChevronDown).text_color(muted)
+            ));
         let popover = Popover::new("pr-file-jump-popover").trigger(trigger);
         let popover = if compact {
             popover.bottom_sheet(t!("detail.files"))
@@ -1087,12 +1081,11 @@ impl PullRequestView {
             view.update(cx, |view, cx| {
                 let input = view.filter_input(window, cx);
                 let filter = input.read(cx).value().to_string();
-                v_flex()
-                    .w(px(360.))
-                    .max_h(px(420.))
-                    .gap_1()
-                    .child(Input::new(&input).placeholder(t!("files.filter")))
-                    .child(view.file_list("pr-file-jump-rows", &filter, true, cx))
+                kids!(
+                    v_flex().w(px(360.)).max_h(px(420.)).gap_1(),
+                    Input::new(&input).placeholder(t!("files.filter")),
+                    view.file_list("pr-file-jump-rows", &filter, true, cx)
+                )
             })
         })
     }
@@ -1101,22 +1094,22 @@ impl PullRequestView {
         let input = self.filter_input(window, cx);
         let filter = input.read(cx).value().to_string();
         let count = self.count_label();
-        v_flex()
-            .flex_none()
-            .w(FILE_COLUMN_WIDTH)
-            .h_full()
-            .border_r_1()
-            .border_color(cx.theme().border)
-            .p_1()
-            .gap_1()
-            .child(
-                div()
-                    .px_2()
-                    .text_secondary(false, cx)
-                    .child(fade_text(count)),
-            )
-            .child(Input::new(&input).placeholder(t!("files.filter")))
-            .child(self.file_list("pr-file-column-rows", &filter, false, cx))
+        kids!(
+            v_flex()
+                .flex_none()
+                .w(FILE_COLUMN_WIDTH)
+                .h_full()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .p_1()
+                .gap_1(),
+            div()
+                .px_2()
+                .text_secondary(false, cx)
+                .child(fade_text(count)),
+            Input::new(&input).placeholder(t!("files.filter")),
+            self.file_list("pr-file-column-rows", &filter, false, cx)
+        )
     }
 
     pub(super) fn render_files(
@@ -1227,11 +1220,11 @@ impl PullRequestView {
                 cx,
             );
             let loading_line = || {
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .child(crate::widgets::spinner::Spinner::new())
-                    .child(fade_text(t!("files.loading_more")))
+                kids!(
+                    h_flex().gap_2().items_center(),
+                    crate::widgets::spinner::Spinner::new(),
+                    fade_text(t!("files.loading_more"))
+                )
             };
             let bar = material::bar("pr-files-footer", material::Bar::Toolbar, compact, cx)
                 .items_center()
@@ -1251,12 +1244,11 @@ impl PullRequestView {
                     row.child(loading_line().opacity(1. - failing))
                 })
                 .when(failed, |row| {
-                    row.child(
+                    kids!(
+                        row,
                         div()
                             .opacity(failing)
                             .child(fade_text(t!("files.rest_failed"))),
-                    )
-                    .child(
                         Button::new("pr-files-rest-retry")
                             .outline_xs()
                             .label(t!("detail.retry"))
@@ -1265,7 +1257,7 @@ impl PullRequestView {
                                     page.files_view.page_error = None;
                                 }
                                 cx.notify();
-                            })),
+                            }))
                     )
                 });
             kept.fold(bar)
@@ -1277,46 +1269,38 @@ impl PullRequestView {
         };
         let body = self.settle_body("files-list", !listed, body, window, cx);
         let off_diff = self.off_diff(window, cx);
-        let content = v_flex()
-            .grow_min()
-            .min_h_0()
-            .children(partial)
-            .children(off_diff)
-            .child(
-                v_flex()
-                    .grow_min_h()
-                    .when(compact, |body| body.px(px(material::COMPACT_PAGE_INSET)))
-                    .child(body),
-            )
-            .children(footer);
+        let content = kids!(
+            v_flex().grow_min().min_h_0(),
+            ..partial,
+            ..off_diff,
+            v_flex()
+                .grow_min_h()
+                .when(compact, |body| body.px(px(material::COMPACT_PAGE_INSET)))
+                .child(body),
+            ..footer
+        );
         let review_bar = self.review_bar(window, cx);
         let column =
             self.motion
                 .transition("file-column", if wide { 1f32 } else { 0. }, window, cx);
         let column = (column > 0.).then(|| {
-            div()
+            kids!(div()
                 .relative()
                 .flex_none()
                 .h_full()
                 .w(FILE_COLUMN_WIDTH * column)
                 .overflow_hidden()
-                .opacity(column)
-                .child(self.file_column(window, cx))
-                .when(!wide, |column| column.child(crate::motion::shield()))
+                .opacity(column), self.file_column(window, cx), if !wide => crate::motion::shield())
         });
-        v_flex()
-            .full_min_h()
-            .on_action(cx.listener(Self::on_option))
-            .child(self.toolbar(wide, window, cx))
-            .children(review_bar)
-            .child(
-                h_flex()
-                    .grow_min_h()
-                    .items_stretch()
-                    .children(column)
-                    .child(content),
-            )
-            .into_any_element()
+        kids!(
+            v_flex()
+                .full_min_h()
+                .on_action(cx.listener(Self::on_option)),
+            self.toolbar(wide, window, cx),
+            ..review_bar,
+            kids!(h_flex().grow_min_h().items_stretch(), ..column, content)
+        )
+        .into_any_element()
     }
 
     fn file_notice(&self, file: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -1347,25 +1331,27 @@ impl PullRequestView {
             PullRequestPatch::Hunks(_) => return crate::empty(),
         };
         let url = entry.url.clone();
-        material::card(cx)
-            .flex_row()
-            .min_w_full()
-            .min_h(px(72.))
-            .my_1()
-            .items_center()
-            .text_secondary(false, cx)
-            .font_family(cx.theme().font_family.clone())
-            .child(Icon::new(icon))
-            .child(div().grow_min().child(text))
-            .children(url.map(|url| {
+        kids!(
+            material::card(cx)
+                .flex_row()
+                .min_w_full()
+                .min_h(px(72.))
+                .my_1()
+                .items_center()
+                .text_secondary(false, cx)
+                .font_family(cx.theme().font_family.clone()),
+            Icon::new(icon),
+            div().grow_min().child(text),
+            ..url.map(|url| {
                 let host_name = self.host_name(cx);
                 Button::new(ss!("pr-file-open-{file}"))
                     .ghost_xs()
                     .icon(IconName::ExternalLink)
                     .label(t!("open_on_host", host_name = &host_name))
                     .on_click(move |_, _, cx| cx.open_url(&url))
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 }
 
@@ -1436,19 +1422,21 @@ impl DiffListHost for PullRequestView {
         let Some(entry) = self.files_of().and_then(|files| files.get(file)) else {
             return crate::empty();
         };
-        h_flex()
-            .min_w_0()
-            .gap_1()
-            .text_body(false, cx)
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .children(entry.previous_path.as_ref().map(|previous| {
+        kids!(
+            h_flex()
+                .min_w_0()
+                .gap_1()
+                .text_body(false, cx)
+                .font_weight(gpui::FontWeight::MEDIUM),
+            ..entry.previous_path.as_ref().map(|previous| {
                 div()
                     .clip_min()
                     .muted_fg(cx)
                     .child(fade_text(format!("{previous} →")))
-            }))
-            .child(div().clip_min().fg(cx).child(fade_text(entry.path.clone())))
-            .into_any_element()
+            }),
+            div().clip_min().fg(cx).child(fade_text(entry.path.clone()))
+        )
+        .into_any_element()
     }
 
     fn header_leading(&self, file: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1499,10 +1487,9 @@ impl DiffListHost for PullRequestView {
             return;
         };
         let collapsed = self.collapsed(&path);
-        if let Some(page) = self.page_mut() {
+        self.edit_page(cx, |page| {
             page.files_view.collapsed.insert(path, !collapsed);
-        }
-        cx.notify();
+        });
     }
 
     fn file_menu(&self, file: usize, cx: &App) -> FileMenu {
@@ -1608,24 +1595,16 @@ fn settle_viewed(file: usize, known: bool, cell: AnyElement, cx: &App) -> AnyEle
             window,
             cx,
         );
-        div()
+        kids!(div()
             .relative()
-            .flex_none()
-            .child(
-                div()
+            .flex_none(), div()
                     .opacity(if known { 1. - unknown } else { 1. })
-                    .child(cell),
-            )
-            .when(known && unknown > 0., |slot| {
-                slot.child(
-                    div()
+                    .child(cell), if known && unknown > 0. => div()
                         .fill_abs()
                         .center()
                         .opacity(unknown)
-                        .child(Icon::new(IconName::CircleQuestionMark).text_color(muted)),
-                )
-            })
-            .into_any_element()
+                        .child(Icon::new(IconName::CircleQuestionMark).text_color(muted)))
+        .into_any_element()
     })
     .into_any_element()
 }

@@ -654,12 +654,8 @@ impl Render for ChatView {
         if fade.shows(SURFACE_EMPTY) {
             layers.push((
                 SURFACE_EMPTY,
-                v_flex()
-                    .size_full()
-                    .when(!compact && !self.is_side(), |el| {
-                        el.child(self.render_header(None, false, None, None, window, cx))
-                    })
-                    .child(self.render_empty_state(cx))
+                kids!(v_flex()
+                    .size_full(), if !compact && !self.is_side() => self.render_header(None, false, None, None, window, cx), self.render_empty_state(cx))
                     .into_any_element(),
             ));
         }
@@ -675,8 +671,11 @@ impl Render for ChatView {
             layers.push((SURFACE_THREAD, thread.into_any_element()));
         }
         let side_header = self.render_side_header(window, cx);
-        root.children(side_header)
-            .child(fade.render(layers).w_full().grow_min_h())
+        kids!(
+            root,
+            ..side_header,
+            fade.render(layers).w_full().grow_min_h()
+        )
     }
 }
 
@@ -747,10 +746,8 @@ impl ChatView {
             cx,
         );
         let body = self.render_body(self.width, (&cwd, is_draft, agents), window, cx);
-        v_flex()
-            .size_full()
-            .when(!compact && !self.is_side(), |el| el.child(header))
-            .child(div().grow_min_h().w_full().child(body))
+        kids!(v_flex()
+            .size_full(), if !compact && !self.is_side() => header, div().grow_min_h().w_full().child(body))
     }
 
     fn render_body(
@@ -880,54 +877,46 @@ impl ChatView {
                 status.fold(h_flex().pt_1().justify_end().child(line))
             });
             let actions = motion.fold_if("actions", failure.is_some(), window, cx, |_, _| {
-                h_flex()
-                    .pt_1()
-                    .justify_end()
-                    .gap_2()
-                    .child(
-                        Button::new(ss!("retry-{key}"))
-                            .motion(&motion)
-                            .ghost_sm()
-                            .dbg("retry-delivery")
-                            .label(tr!("chat.retry_delivery"))
-                            .on_click(move |_, _, cx| {
-                                retry_store
-                                    .update(cx, |store, cx| store.retry_delivery(&retry_key, cx))
-                            }),
-                    )
-                    .child(
-                        Button::new(ss!("discard-{key}"))
-                            .motion(&motion)
-                            .ghost_sm()
-                            .dbg("discard-delivery")
-                            .label(tr!("chat.discard_delivery"))
-                            .on_click(move |_, _, cx| {
-                                discard_store
-                                    .update(cx, |store, _| store.discard_delivery(&discard_key))
-                            }),
-                    )
+                kids!(
+                    h_flex().pt_1().justify_end().gap_2(),
+                    Button::new(ss!("retry-{key}"))
+                        .motion(&motion)
+                        .ghost_sm()
+                        .dbg("retry-delivery")
+                        .label(tr!("chat.retry_delivery"))
+                        .on_click(move |_, _, cx| {
+                            retry_store.update(cx, |store, cx| store.retry_delivery(&retry_key, cx))
+                        }),
+                    Button::new(ss!("discard-{key}"))
+                        .motion(&motion)
+                        .ghost_sm()
+                        .dbg("discard-delivery")
+                        .label(tr!("chat.discard_delivery"))
+                        .on_click(move |_, _, cx| {
+                            discard_store
+                                .update(cx, |store, _| store.discard_delivery(&discard_key))
+                        })
+                )
             });
-            delivery_rows.push(
+            delivery_rows.push(kids!(
                 v_flex()
                     .id(ss!("delivery-{key}"))
                     .dbg("pending-delivery-bubble")
                     .w_full()
                     .max_w(px(CONTENT_MAX_WIDTH))
-                    .items_end()
-                    .child(
-                        div()
-                            .max_w_3_4()
-                            .px(padding_x)
-                            .py(padding_y)
-                            .text_token(&crate::typography::chat_prose(cx))
-                            .rounded(crate::material::radius_user_bubble())
-                            .bg(crate::material::user_bubble_fill(cx))
-                            .text_color(text_color)
-                            .child(text),
-                    )
-                    .children(status)
-                    .children(actions),
-            );
+                    .items_end(),
+                div()
+                    .max_w_3_4()
+                    .px(padding_x)
+                    .py(padding_y)
+                    .text_token(&crate::typography::chat_prose(cx))
+                    .rounded(crate::material::radius_user_bubble())
+                    .bg(crate::material::user_bubble_fill(cx))
+                    .text_color(text_color)
+                    .child(text),
+                ..status,
+                ..actions
+            ));
         }
 
         let delivery_inset = gpui::rems(1.).to_pixels(window.rem_size());
@@ -943,87 +932,86 @@ impl ChatView {
             below_card: self.composer_below_card.clone(),
             slots: side.card.take().into_iter().collect(),
         };
-        let main = v_flex()
-            .relative()
-            .full_min_h()
-            .on_action(cx.listener(|this, action, window, cx| {
-                this.timeline
-                    .update(cx, |timeline, cx| timeline.on_link_url(action, window, cx))
-            }))
-            .on_action(cx.listener(|this, action, window, cx| {
-                this.timeline.update(cx, |timeline, cx| {
-                    timeline.on_open_rewind(action, window, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, action, window, cx| {
-                this.timeline.update(cx, |timeline, cx| {
-                    timeline.on_fork_through_turn(action, window, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, action, window, cx| {
-                this.timeline.update(cx, |timeline, cx| {
-                    timeline.on_copy_whole_output(action, window, cx)
-                })
-            }))
-            .on_action(cx.listener(|this, action, window, cx| {
-                this.timeline.update(cx, |timeline, cx| {
-                    timeline.on_open_file_diff(action, window, cx)
-                })
-            }))
-            .map(|main| {
-                let composer = div()
-                    .id_dbg("chat-composer")
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .min_h_0()
-                    .capture_any_mouse_down(
-                        cx.listener(|this, _, _, cx| this.dismiss_highlight(cx)),
-                    )
-                    .child(composer);
-                if new_page {
-                    return main
-                        .child(
+        let main = kids!(
+            v_flex()
+                .relative()
+                .full_min_h()
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline
+                        .update(cx, |timeline, cx| timeline.on_link_url(action, window, cx))
+                }))
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.on_open_rewind(action, window, cx)
+                    })
+                }))
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.on_fork_through_turn(action, window, cx)
+                    })
+                }))
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.on_copy_whole_output(action, window, cx)
+                    })
+                }))
+                .on_action(cx.listener(|this, action, window, cx| {
+                    this.timeline.update(cx, |timeline, cx| {
+                        timeline.on_open_file_diff(action, window, cx)
+                    })
+                }))
+                .map(|main| {
+                    let composer = div()
+                        .id_dbg("chat-composer")
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .min_h_0()
+                        .capture_any_mouse_down(
+                            cx.listener(|this, _, _, cx| this.dismiss_highlight(cx)),
+                        )
+                        .child(composer);
+                    if new_page {
+                        return kids!(
+                            main,
                             div()
                                 .absolute()
                                 .size_0()
                                 .overflow_hidden()
                                 .child(self.timeline.clone()),
-                        )
-                        .child(self.render_new_thread_page(
-                            composer.into_any_element(),
-                            shift,
-                            cx,
-                        ));
-                }
-                main.child(
-                    div()
-                        .id("timeline")
-                        .dbg("chat-timeline")
-                        .flex()
-                        .flex_col()
-                        .grow_min_h()
-                        .relative()
-                        .child(self.timeline.clone())
-                        .children(phone_strip),
-                )
-                .child(
-                    v_flex()
-                        .w_full()
-                        .max_h(px(200.))
-                        .id("pending-deliveries")
-                        .items_center()
-                        .overflow_y_scroll()
-                        .px(delivery_inset)
-                        .pr(delivery_inset + shift)
-                        .gap_2()
-                        .children(delivery_rows)
-                        .autoscroll_target(),
-                )
-                .child(composer)
-            })
-            .child(self.rail.clone())
-            .child(side_slot);
+                            self.render_new_thread_page(composer.into_any_element(), shift, cx,)
+                        );
+                    }
+                    kids!(
+                        main,
+                        kids!(
+                            div()
+                                .id("timeline")
+                                .dbg("chat-timeline")
+                                .flex()
+                                .flex_col()
+                                .grow_min_h()
+                                .relative(),
+                            self.timeline.clone(),
+                            ..phone_strip
+                        ),
+                        v_flex()
+                            .w_full()
+                            .max_h(px(200.))
+                            .id("pending-deliveries")
+                            .items_center()
+                            .overflow_y_scroll()
+                            .px(delivery_inset)
+                            .pr(delivery_inset + shift)
+                            .gap_2()
+                            .children(delivery_rows)
+                            .autoscroll_target(),
+                        composer
+                    )
+                }),
+            self.rail.clone(),
+            side_slot
+        );
         let main = self.cover_with_side(main.into_any_element(), side);
 
         let compact = self.window_state.read(cx).compact;

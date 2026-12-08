@@ -39,44 +39,42 @@ pub(crate) fn changed_files(
     if completeness == ChangeCompleteness::Partial {
         title = format!("{title} {}", tr!("chat.changed_files_partial"));
     }
-    let counts = h_flex()
-        .flex_none()
-        .items_center()
-        .gap_1()
-        .whitespace_nowrap()
-        .text_token(&theme.tokens.typography.xs)
-        .font_family(theme.mono_font_family.clone())
-        .child(
-            div()
-                .text_color(theme.success)
-                .child(format!("+{}", totals.added)),
-        )
-        .child(
-            div()
-                .text_color(theme.danger)
-                .child(format!("\u{2212}{}", totals.deleted)),
-        )
-        .children(totals.uncounted_label().map(|label| {
+    let counts = kids!(
+        h_flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .whitespace_nowrap()
+            .text_token(&theme.tokens.typography.xs)
+            .font_family(theme.mono_font_family.clone()),
+        div()
+            .text_color(theme.success)
+            .child(format!("+{}", totals.added)),
+        div()
+            .text_color(theme.danger)
+            .child(format!("\u{2212}{}", totals.deleted)),
+        ..totals.uncounted_label().map(|label| {
             div()
                 .text_color(theme.muted_foreground)
                 .child(format!("· {label}"))
-        }));
+        })
+    );
 
-    let header = event_card::header(true, cx)
-        .child(event_card::icon_tile(IconName::Files, cx))
-        .child(event_card::header_text(title, None, cx))
-        .child(counts)
-        .child(
-            quiet_control(
-                ("view-diff", index),
-                tr!("chat.view_diff").into(),
-                view_diff,
-                cx,
-            )
-            .motion(motion)
-            .debug_selector(move || format!("view-diff-{index}"))
-            .tooltip(tr!("chat.view_diff_tooltip")),
-        );
+    let header = kids!(
+        event_card::header(true, cx),
+        event_card::icon_tile(IconName::Files, cx),
+        event_card::header_text(title, None, cx),
+        counts,
+        quiet_control(
+            ("view-diff", index),
+            tr!("chat.view_diff").into(),
+            view_diff,
+            cx,
+        )
+        .motion(motion)
+        .debug_selector(move || format!("view-diff-{index}"))
+        .tooltip(tr!("chat.view_diff_tooltip"))
+    );
 
     let content = event_card::event_card(CardTone::Neutral, cx)
         .debug_selector(move || format!("changed-files-card-{index}"))
@@ -230,11 +228,7 @@ pub(crate) fn changed_file_rows(
         )
         .render(v_flex().full_min())
     });
-    v_flex()
-        .full_min()
-        .child(rows)
-        .children(more)
-        .into_any_element()
+    kids!(v_flex().full_min(), rows, ..more).into_any_element()
 }
 
 #[derive(Clone)]
@@ -258,46 +252,42 @@ fn rail_row(
     let radius = crate::material::radius_card(cx);
     let open = row.open.clone();
     let selector = key.clone();
-    crate::material::accessible_clickable(
-        h_flex(),
-        ss!("changed-file-row-{index}-{key}"),
-        Role::Button,
-        format!("{}: {}", tr!("chat.view_diff"), row.display),
-        cx,
-    )
-    .debug_selector(move || format!("changed-file-row-{selector}"))
-    .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
-    .relative()
-    .full_min()
-    .px_1()
-    .py_1()
-    .gap_2()
-    .items_center()
-    .rounded(radius)
-    .cursor_pointer()
-    .text_meta_mono(false, cx)
-    .child(crate::material::row_hover(radius, cx))
-    .child(
-        h_flex()
-            .grow_min()
-            .gap_1p5()
-            .overflow_hidden()
-            .child(
-                div()
-                    .clip_min()
-                    .text_color(theme.foreground)
-                    .child(fade_text(row.name.clone())),
+    kids!(
+        crate::material::accessible_clickable(
+            h_flex(),
+            ss!("changed-file-row-{index}-{key}"),
+            Role::Button,
+            format!("{}: {}", tr!("chat.view_diff"), row.display),
+            cx,
+        )
+        .debug_selector(move || format!("changed-file-row-{selector}"))
+        .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
+        .relative()
+        .full_min()
+        .px_1()
+        .py_1()
+        .gap_2()
+        .items_center()
+        .rounded(radius)
+        .cursor_pointer()
+        .text_meta_mono(false, cx),
+        crate::material::row_hover(radius, cx),
+        kids!(
+            h_flex().grow_min().gap_1p5().overflow_hidden(),
+            div()
+                .clip_min()
+                .text_color(theme.foreground)
+                .child(fade_text(row.name.clone())),
+            ..row.folder.clone().map(crate::widgets::fade_flex)
+        ),
+        ..row.counts.map(|(added, deleted)| {
+            kids!(
+                h_flex().flex_none().gap_1().whitespace_nowrap(),
+                div().text_color(theme.success).child(format!("+{added}")),
+                div().text_color(theme.danger).child(format!("-{deleted}"))
             )
-            .children(row.folder.clone().map(crate::widgets::fade_flex)),
+        })
     )
-    .children(row.counts.map(|(added, deleted)| {
-        h_flex()
-            .flex_none()
-            .gap_1()
-            .whitespace_nowrap()
-            .child(div().text_color(theme.success).child(format!("+{added}")))
-            .child(div().text_color(theme.danger).child(format!("-{deleted}")))
-    }))
     .on_click(move |event, window, cx| open(event, window, cx))
     .context_menu({
         let path = row.path.clone();
@@ -342,46 +332,48 @@ fn chip_element(
             display,
             path,
             counts,
-        } => Button::new(ss!("changed-file-chip-{index}-{key}"))
-            .motion(motion)
-            .debug_selector({
-                let key = key.clone();
-                move || format!("changed-file-chip-{key}")
-            })
-            .ghost()
-            .outline()
-            .chip()
-            .aria_label(format!("{}: {display}", tr!("chat.view_diff")))
-            .font_family(cx.theme().mono_font_family.clone())
-            .text_token(&cx.theme().tokens.typography.xs)
-            .child(fade_text(name.clone()))
-            .children(counts.map(|(added, _)| {
+        } => kids!(
+            Button::new(ss!("changed-file-chip-{index}-{key}"))
+                .motion(motion)
+                .debug_selector({
+                    let key = key.clone();
+                    move || format!("changed-file-chip-{key}")
+                })
+                .ghost()
+                .outline()
+                .chip()
+                .aria_label(format!("{}: {display}", tr!("chat.view_diff")))
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_token(&cx.theme().tokens.typography.xs),
+            fade_text(name.clone()),
+            ..counts.map(|(added, _)| {
                 div()
                     .text_color(cx.theme().success)
                     .child(format!("+{added}"))
-            }))
-            .children(counts.map(|(_, deleted)| {
+            }),
+            ..counts.map(|(_, deleted)| {
                 div()
                     .text_color(cx.theme().danger)
                     .child(format!("-{deleted}"))
-            }))
-            .on_click(on_click)
-            .context_menu({
-                let path = path.clone();
-                let cwd = cwd.to_path_buf();
-                move |menu, _, _| {
-                    menu.menu(
-                        tr_s!("chat.view_diff"),
-                        super::super::OpenFileDiff {
-                            turn: index,
-                            path: path.clone(),
-                        },
-                    )
-                    .separator()
-                    .path_items(&path, Some(&cwd))
-                }
             })
-            .into_any_element(),
+        )
+        .on_click(on_click)
+        .context_menu({
+            let path = path.clone();
+            let cwd = cwd.to_path_buf();
+            move |menu, _, _| {
+                menu.menu(
+                    tr_s!("chat.view_diff"),
+                    super::super::OpenFileDiff {
+                        turn: index,
+                        path: path.clone(),
+                    },
+                )
+                .separator()
+                .path_items(&path, Some(&cwd))
+            }
+        })
+        .into_any_element(),
         Chip::More(label) => {
             quiet_control(("changed-files-more", index), label.clone(), on_click, cx)
                 .motion(motion)

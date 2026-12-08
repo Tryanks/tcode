@@ -112,41 +112,38 @@ impl AppShell {
         } else {
             0.
         };
-        let strip = window_drag_area(
-            "hosts-header-drag",
-            crate::settings_rows::content_header(
-                crate::material::bar("hosts-header", crate::material::Bar::Strip, false, cx),
+        let strip = kids!(
+            window_drag_area(
+                "hosts-header-drag",
+                crate::settings_rows::content_header(
+                    crate::material::bar("hosts-header", crate::material::Bar::Strip, false, cx),
+                    cx,
+                )
+                .relative(),
+                window,
                 cx,
+            ),
+            kids!(
+                crate::settings_rows::content_header_column()
+                    .items_center()
+                    .gap(gap)
+                    .pr(px(right_end)),
+                ..back,
+                window_caption::drag_region(title)
+            ),
+            kids!(
+                h_flex()
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .h_full()
+                    .items_center()
+                    .when(!hosts_caption, |end| end.pr(cx.theme().tokens.spacing.sm)),
+                ..close,
+                ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
             )
-            .relative(),
-            window,
-            cx,
-        )
-        .child(
-            crate::settings_rows::content_header_column()
-                .items_center()
-                .gap(gap)
-                .pr(px(right_end))
-                .children(back)
-                .child(window_caption::drag_region(title)),
-        )
-        .child(
-            h_flex()
-                .absolute()
-                .top_0()
-                .right_0()
-                .h_full()
-                .items_center()
-                .when(!hosts_caption, |end| end.pr(cx.theme().tokens.spacing.sm))
-                .children(close)
-                .children(hosts_caption.then(|| window_caption::caption_controls(window, cx))),
         );
-        v_flex()
-            .flex_none()
-            .w_full()
-            .child(strip)
-            .children(below_caption)
-            .into_any_element()
+        kids!(v_flex().flex_none().w_full(), strip, ..below_caption).into_any_element()
     }
 
     pub(super) fn render_wide(
@@ -312,41 +309,37 @@ impl AppShell {
         );
         let body = self.hosts_body(window, cx);
         let header = self.render_hosts_header(window, cx);
-        let column = crate::window_seam::inset_from_seam(
-            v_flex()
-                .grow_min()
-                .h_full()
-                .dbg("hosts-route")
-                .bg(crate::material::content_surface(cx))
-                .shadow_sm(),
-            "hosts-column-seam",
-            gpui::Edges {
-                left: collapsed,
-                ..gpui::Edges::all(true)
-            },
-            window,
-            cx,
-        )
-        .child(header)
-        .child(body);
+        let column = kids!(
+            crate::window_seam::inset_from_seam(
+                v_flex()
+                    .grow_min()
+                    .h_full()
+                    .dbg("hosts-route")
+                    .bg(crate::material::content_surface(cx))
+                    .shadow_sm(),
+                "hosts-column-seam",
+                gpui::Edges {
+                    left: collapsed,
+                    ..gpui::Edges::all(true)
+                },
+                window,
+                cx,
+            ),
+            header,
+            body
+        );
         self.shell_root(fullscreen, cx)
             .child(
-                h_flex()
+                kids!(h_flex()
                     .id("workspace")
                     .full_min_h()
-                    .overflow_hidden()
-                    .when(shown_width > px(0.), |row| {
-                        row.child(
-                            h_flex()
+                    .overflow_hidden(), if shown_width > px(0.) => h_flex()
                                 .flex_none()
                                 .w(shown_width)
                                 .h_full()
                                 .justify_end()
                                 .overflow_hidden()
-                                .child(div().flex_none().w(sidebar_width).h_full().child(sidebar)),
-                        )
-                    })
-                    .child(column),
+                                .child(div().flex_none().w(sidebar_width).h_full().child(sidebar)), column),
             )
             .into_any_element()
     }
@@ -428,28 +421,25 @@ impl AppShell {
             cx,
         );
         let overlay_leaving = !overlay_visible && overlay_in > 0. && collapsed;
-        let workspace = div()
-            .relative()
-            .size_full()
-            .child(
-                group
-                    .child(
-                        resizable_panel()
-                            .fixed()
-                            .size(overlay_width)
-                            .size_range(glide.range(0, px(SIDEBAR_MIN_WIDTH)..px(380.)))
-                            .when_some(docked_sidebar, |panel, sidebar| {
-                                panel.child(glide.hold(0, sidebar))
-                            }),
-                    )
-                    .child(chat_panel),
-            )
-            .child(self.sidebar_overlay_presence(overlay_width, collapsed, cx))
-            .when_some(
-                overlay_sidebar.filter(|_| overlay_visible || overlay_leaving),
-                |this, sidebar| {
-                    this.child(
-                        crate::material::floating_panel(
+        let workspace = kids!(
+            div().relative().size_full(),
+            kids!(
+                group,
+                resizable_panel()
+                    .fixed()
+                    .size(overlay_width)
+                    .size_range(glide.range(0, px(SIDEBAR_MIN_WIDTH)..px(380.)))
+                    .when_some(docked_sidebar, |panel, sidebar| {
+                        panel.child(glide.hold(0, sidebar))
+                    }),
+                chat_panel
+            ),
+            self.sidebar_overlay_presence(overlay_width, collapsed, cx)
+        )
+        .when_some(
+            overlay_sidebar.filter(|_| overlay_visible || overlay_leaving),
+            |this, sidebar| {
+                this.child(kids!(crate::material::floating_panel(
                             div().id("sidebar-hover-overlay"),
                             crate::material::Side::Left,
                             cx,
@@ -460,28 +450,19 @@ impl AppShell {
                         .top_0()
                         .h_full()
                         .w(overlay_width)
-                        .occlude()
-                        .child(sidebar)
-                        .when(overlay_leaving, |overlay| {
-                            overlay.child(crate::motion::shield())
-                        }),
-                    )
-                },
-            )
-            .into_any_element();
+                        .occlude(), sidebar, if overlay_leaving => crate::motion::shield()))
+            },
+        )
+        .into_any_element();
 
-        self.shell_root(fullscreen, cx)
-            .child(
-                div()
+        kids!(self.shell_root(fullscreen, cx), div()
                     .id("workspace")
                     .flex_1()
                     .full_min_h()
                     .overflow_hidden()
                     .dbg("chat-route")
-                    .child(workspace),
-            )
-            .when(palette_open, |this| this.child(palette))
-            .into_any_element()
+                    .child(workspace), if palette_open => palette)
+        .into_any_element()
     }
 
     fn shell_root(&self, fullscreen: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {

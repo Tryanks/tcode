@@ -175,21 +175,15 @@ impl HarnessDialog {
         }
         let input = self.input(Field::CustomModel, window, cx);
         rows.push(
-            crate::material::group_row(cx)
-                .child(
-                    div()
+            kids!(crate::material::group_row(cx), div()
                         .grow_min()
-                        .child(Input::new(&input).placeholder(tr!("providers.harness.model_id"))),
-                )
-                .child(
-                    Button::new("harness-add-model")
+                        .child(Input::new(&input).placeholder(tr!("providers.harness.model_id"))), Button::new("harness-add-model")
                         .outline_xs()
                         .icon(IconName::Plus)
                         .label(tr!("providers.models.add"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.add_custom_model(window, cx)),
-                        ),
-                )
+                        ))
                 .into_any_element(),
         );
         let group = v_flex().w_full().dbg("harness-models").child(self.group(
@@ -240,35 +234,18 @@ impl HarnessDialog {
         let hidden = hidden.to_vec();
         let remove_profile = profile_id.to_owned();
         let remove_id = model.id.clone();
-        crate::material::group_row(cx)
-            .child(
-                h_flex()
+        kids!(crate::material::group_row(cx), kids!(h_flex()
                     .grow_min()
                     .gap_1p5()
                     .items_center()
-                    .text_body(false, cx)
-                    .child(
-                        div()
+                    .text_body(false, cx), div()
                             .clip_min()
                             .when(model.hidden, |name| name.text_color(muted))
-                            .child(fade_text(model.name.clone())),
-                    )
-                    .when(!capabilities.is_empty(), |row| {
-                        row.child(
-                            div()
+                            .child(fade_text(model.name.clone())), if !capabilities.is_empty() => div()
                                 .id(("model-info", index))
                                 .flex_none()
                                 .child(Icon::new(IconName::Info).text_color(muted))
-                                .with_text_tooltip(capabilities),
-                        )
-                    })
-                    .when(model.custom, |row| {
-                        row.child(crate::material::chip(tr_s!("providers.models.custom"), cx))
-                    }),
-            )
-            .when(model.custom, |row| {
-                row.child(
-                    Button::new(("model-remove", index))
+                                .with_text_tooltip(capabilities), if model.custom => crate::material::chip(tr_s!("providers.models.custom"), cx)), if model.custom => Button::new(("model-remove", index))
                         .ghost_xs()
                         .icon(IconName::Delete)
                         .tooltip(tr!("providers.models.remove"))
@@ -291,11 +268,7 @@ impl HarnessDialog {
                                 ProfileSettingsPatch::SetHiddenModels(hidden),
                                 cx,
                             );
-                        })),
-                )
-            })
-            .child(
-                Button::new(("model-fav", index))
+                        })), Button::new(("model-fav", index))
                     .ghost_xs()
                     .icon(if model.favorite {
                         IconName::StarFill
@@ -317,10 +290,7 @@ impl HarnessDialog {
                                 cx,
                             )
                         });
-                    }),
-            )
-            .child(
-                Switch::new(("model-shown", index))
+                    }), Switch::new(("model-shown", index))
                     .checked(!model.hidden)
                     .tooltip(tr!("providers.harness.show_in_picker"))
                     .on_click(cx.listener(move |this, shown: &bool, _, cx| {
@@ -334,8 +304,7 @@ impl HarnessDialog {
                             ProfileSettingsPatch::SetHiddenModels(hidden),
                             cx,
                         );
-                    })),
-            )
+                    })))
             .into_any_element()
     }
 }

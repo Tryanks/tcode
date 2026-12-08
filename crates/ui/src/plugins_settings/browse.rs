@@ -73,13 +73,10 @@ impl PluginsSettingsPanel {
                     if compact {
                         cell.w_full()
                             .child(
-                                h_flex()
+                                kids!(h_flex()
                                     .w_full()
                                     .gap_2()
-                                    .items_center()
-                                    .child(material::status_dot(account.color))
-                                    .child(fade_flex(account.name.clone()))
-                                    .child(content),
+                                    .items_center(), material::status_dot(account.color), fade_flex(account.name.clone()), content),
                             )
                             .into_any_element()
                     } else {
@@ -124,38 +121,26 @@ impl PluginsSettingsPanel {
                         )
                         .into_any_element()
                 };
-                let describe = v_flex()
+                let describe = kids!(v_flex()
                     .grow_min()
-                    .gap_0p5()
-                    .child(
-                        h_flex()
+                    .gap_0p5(), kids!(h_flex()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx))
-                            .child(material::semantic_chip(
+                            .gap_2(), crate::typography::body(fade_text(marketplace.name.clone()), self.touch, cx), material::semantic_chip(
                                 source_kind_label(marketplace.kind),
                                 cx.theme().muted,
                                 muted,
                                 cx,
-                            )),
-                    )
-                    .child(crate::typography::meta_mono(marketplace.source.clone(), self.touch, cx));
+                            )), crate::typography::meta_mono(marketplace.source.clone(), self.touch, cx));
                 if compact {
-                    material::group_row_stacked(cx)
-                        .gap_2()
-                        .child(h_flex().w_full().items_start().gap_2().child(describe).child(menu))
-                        .children(cells)
+                    kids!(material::group_row_stacked(cx)
+                        .gap_2(), kids!(h_flex().w_full().items_start().gap_2(), describe, menu), ..cells)
                         .into_any_element()
                 } else {
-                    material::group_row_stacked(cx)
+                    kids!(material::group_row_stacked(cx)
                         .flex_row()
                         .items_center()
-                        .gap_3()
-                        .child(Icon::new(IconName::Puzzle).text_color(muted))
-                        .child(describe)
-                        .child(h_flex().flex_none().children(cells))
-                        .child(menu)
+                        .gap_3(), Icon::new(IconName::Puzzle).text_color(muted), describe, h_flex().flex_none().children(cells), menu)
                         .into_any_element()
                 }
             })
@@ -302,18 +287,18 @@ impl PluginsSettingsPanel {
                 .collect();
             material::grouped(rows, cx).into_any_element()
         };
-        v_flex()
-            .w_full()
-            .gap_3()
-            .child(self.back_bar(kind.display_name().to_string(), compact, cx))
-            .child(crate::typography::title(
+        kids!(
+            v_flex().w_full().gap_3(),
+            self.back_bar(kind.display_name().to_string(), compact, cx),
+            crate::typography::title(
                 tr!("providers.plugins.browse_title", name = kind.display_name()),
                 cx,
-            ))
-            .child(Input::new(&self.search).placeholder(tr!("providers.plugins.search")))
-            .child(TabBar::new("plugins-filters").segmented().items(chips))
-            .child(body)
-            .into_any_element()
+            ),
+            Input::new(&self.search).placeholder(tr!("providers.plugins.search")),
+            TabBar::new("plugins-filters").segmented().items(chips),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn browse_row(
@@ -401,51 +386,30 @@ impl PluginsSettingsPanel {
                 cx,
             )
         });
-        material::group_row_stacked(cx)
+        kids!(material::group_row_stacked(cx)
             .id(SharedString::from(row_id.clone()))
             .debug_selector(move || row_id.clone())
             .flex_row()
             .items_start()
-            .gap_3()
-            .when(!compact, |row| {
-                row.child(Icon::new(IconName::Puzzle).text_color(muted).mt_0p5())
-            })
-            .child(
-                v_flex()
+            .gap_3(), if !compact => Icon::new(IconName::Puzzle).text_color(muted).mt_0p5(), kids!(v_flex()
                     .grow_min()
                     .gap_0p5()
                     .child(
-                        h_flex()
+                        kids!(h_flex()
                             .w_full()
                             .flex_wrap()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                div()
+                            .gap_2(), div()
                                     .text_body(self.touch, cx)
                                     .font_medium()
-                                    .child(fade_text(entry.name.clone())),
-                            )
-                            .child(source_chip(entry, cx))
-                            .children(badges)
-                            .when(pending, |row| {
-                                row.child(Spinner::new().xsmall().color(muted))
-                            }),
+                                    .child(fade_text(entry.name.clone())), source_chip(entry, cx), ..badges, if pending => Spinner::new().xsmall().color(muted)),
                     )
                     .when_some(entry.description.clone(), |col, description| {
                         col.child(crate::typography::secondary(description, self.touch, cx))
-                    })
-                    .children(components_line(entry, self.touch, cx))
-                    .when(entry.source.kind == PluginSourceKind::Command, |col| {
-                        col.child(
-                            div()
+                    }), ..components_line(entry, self.touch, cx), if entry.source.kind == PluginSourceKind::Command => div()
                                 .text_secondary(self.touch, cx)
                                 .text_color(cx.theme().warning)
-                                .child(tr!("providers.plugins.command_source")),
-                        )
-                    }),
-            )
-            .children(install.map(|install| div().flex_none().child(install)))
+                                .child(tr!("providers.plugins.command_source"))), ..install.map(|install| div().flex_none().child(install)))
             .into_any_element()
     }
 }

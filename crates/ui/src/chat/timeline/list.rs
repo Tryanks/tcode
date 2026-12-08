@@ -249,7 +249,7 @@ impl TimelineView {
                 let painted = this.painted_rows.clone();
                 let (left, right) = this.column_insets(cx);
                 let overhang = this.layout.overhang;
-                v_flex()
+                kids!(v_flex()
                     .id(("timeline-row", row.identity))
                     .debug_selector(move || format!("timeline-row-{index}"))
                     .on_prepaint(move |_, _, _| {
@@ -282,10 +282,7 @@ impl TimelineView {
                         )
                     })
                     .when(index == 0, |item| item.pt(px(TIMELINE_EDGE_PADDING)))
-                    .pb(padding * edge)
-                    .when(index == 0 && reservation > px(0.), |item| {
-                        item.child(
-                            div()
+                    .pb(padding * edge), if index == 0 && reservation > px(0.) => div()
                                 .w_full()
                                 .h(reservation)
                                 .flex_none()
@@ -305,32 +302,18 @@ impl TimelineView {
                                                     .color(cx.theme().muted_foreground),
                                             ),
                                     )
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
+                                })), kids!(div()
                             .full_min()
                             .max_w(px(CONTENT_MAX_WIDTH))
                             .flex()
-                            .flex_col()
-                            .children(
-                                unreadable
-                                    .map(|banner| div().w_full().pb(px(SEGMENT_GAP)).child(banner)),
-                            )
-                            .children(above)
-                            .child(
-                                RowGlide::new(
+                            .flex_col(), ..unreadable
+                                    .map(|banner| div().w_full().pb(px(SEGMENT_GAP)).child(banner)), ..above, RowGlide::new(
                                     ("timeline-row-glide", row.identity),
                                     glide,
                                     rendered.content,
                                 )
                                 .withheld(revealing.map_or(px(0.), |(height, _)| height))
-                                .owned(&this.motion),
-                            )
-                            .children(below)
-                            .children(trailer),
-                    )
+                                .owned(&this.motion), ..below, ..trailer))
                     .into_any_element()
             }),
         )

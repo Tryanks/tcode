@@ -134,33 +134,23 @@ impl Composer {
         } else {
             tr_s!("userinput.async_header")
         };
-        let mut strip = crate::material::accessible_clickable(
+        let mut strip = kids!(crate::material::accessible_clickable(
             event_card::header(true, cx),
             "ui-strip",
             Role::Button,
             title.clone(),
             cx,
         )
-        .cursor_pointer()
-        .child(event_card::icon_tile(IconName::CircleQuestionMark, cx))
-        .child(
-            div()
+        .cursor_pointer(), event_card::icon_tile(IconName::CircleQuestionMark, cx), div()
                 .flex_none()
                 .max_w_1_2()
                 .overflow_hidden()
                 .text_token(&cx.theme().tokens.typography.sm)
                 .font_medium()
-                .child(fade_text(title)),
-        )
-        .when(question.optional, |strip| {
-            strip.child(
-                div()
+                .child(fade_text(title)), if question.optional => div()
                     .flex_none()
                     .text_secondary(self.compact, cx)
-                    .child(tr!("userinput.optional")),
-            )
-        })
-        .child({
+                    .child(tr!("userinput.optional")), {
             let preview = self.motion.transition(
                 self.motion_key(format_args!("ui-preview-{request_id}")),
                 if expanded { 0f32 } else { 1. },
@@ -179,47 +169,43 @@ impl Composer {
         .when(total > 1, |strip| {
             let questions_previous = questions.clone();
             let questions_next = questions.clone();
-            strip
-                .child(
-                    Button::new("ui-prev")
-                        .motion(&self.button_motion())
-                        .dbg("ui-prev")
-                        .ghost_xs()
-                        .touch(self.compact)
-                        .icon(IconName::ChevronLeft)
-                        .disabled(index == 0)
-                        .tooltip(tr!("userinput.previous"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ui_expanded = true;
-                            this.ui_go(-1, &questions_previous, window, cx);
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_secondary(self.compact, cx)
-                        .child(fade_text(tr!(
-                            "userinput.question_count",
-                            index = index + 1,
-                            total = total
-                        ))),
-                )
-                .child(
-                    Button::new("ui-next")
-                        .motion(&self.button_motion())
-                        .dbg("ui-next")
-                        .ghost_xs()
-                        .touch(self.compact)
-                        .icon(IconName::ChevronRight)
-                        .disabled(index + 1 >= total)
-                        .tooltip(tr!("userinput.next_question"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.ui_expanded = true;
-                            this.ui_go(1, &questions_next, window, cx);
-                        })),
-                )
+            kids!(
+                strip,
+                Button::new("ui-prev")
+                    .motion(&self.button_motion())
+                    .dbg("ui-prev")
+                    .ghost_xs()
+                    .touch(self.compact)
+                    .icon(IconName::ChevronLeft)
+                    .disabled(index == 0)
+                    .tooltip(tr!("userinput.previous"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.ui_expanded = true;
+                        this.ui_go(-1, &questions_previous, window, cx);
+                    })),
+                div()
+                    .flex_none()
+                    .text_secondary(self.compact, cx)
+                    .child(fade_text(tr!(
+                        "userinput.question_count",
+                        index = index + 1,
+                        total = total
+                    ))),
+                Button::new("ui-next")
+                    .motion(&self.button_motion())
+                    .dbg("ui-next")
+                    .ghost_xs()
+                    .touch(self.compact)
+                    .icon(IconName::ChevronRight)
+                    .disabled(index + 1 >= total)
+                    .tooltip(tr!("userinput.next_question"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.ui_expanded = true;
+                        this.ui_go(1, &questions_next, window, cx);
+                    }))
+            )
         })
         .child(toggle);
         if !blocking {
@@ -346,14 +332,14 @@ impl Composer {
             None
         };
         let footer = (hint.is_some() || confirm.is_some()).then(|| {
-            event_card::footer(cx)
-                .child(
-                    div()
-                        .grow_min()
-                        .text_secondary(self.compact, cx)
-                        .children(hint),
-                )
-                .children(confirm)
+            kids!(
+                event_card::footer(cx),
+                div()
+                    .grow_min()
+                    .text_secondary(self.compact, cx)
+                    .children(hint),
+                ..confirm
+            )
         });
 
         card.child(
@@ -365,15 +351,19 @@ impl Composer {
             .w_full()
             .content(v_flex().w_full().map(|content| {
                 if self.view_only(cx) {
-                    content.child(event_card::section(cx).child(body)).child(
+                    kids!(
+                        content,
+                        event_card::section(cx).child(body),
                         event_card::section(cx)
                             .text_secondary(self.compact, cx)
-                            .child(crate::composer::not_answerable(&self.workspace_store, cx)),
+                            .child(crate::composer::not_answerable(&self.workspace_store, cx))
                     )
                 } else {
-                    content
-                        .child(event_card::section(cx).child(body).child(custom_answer))
-                        .children(footer)
+                    kids!(
+                        content,
+                        kids!(event_card::section(cx), body, custom_answer),
+                        ..footer
+                    )
                 }
             })),
         )
@@ -468,17 +458,13 @@ impl Composer {
             .w_full()
             .max_h(body_cap)
             .overflow_y_scroll_area()
-            .child(
-                v_flex()
+            .child(kids!(v_flex()
                     .w_full()
-                    .gap_2()
-                    .child(crate::typography::body(
+                    .gap_2(), crate::typography::body(
                         question.question.clone(),
                         self.compact,
                         cx,
-                    ))
-                    .when(!question.options.is_empty(), |this| this.child(options)),
-            )
+                    ), if !question.options.is_empty() => options))
             .into_any_element()
     }
 
@@ -700,42 +686,36 @@ pub(crate) fn question_option_row(
                 .rounded_full()
                 .bg(gpui::white().opacity(chosen)),
         );
-    crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
-        .id(id)
-        .role(gpui::Role::ListBoxOption)
-        .aria_label(option.label.clone())
-        .aria_selected(selected)
-        .flex_none()
-        .w_full()
-        .items_start()
-        .text_body(compact, cx)
-        .child(div().flex_none().pt(theme.tokens.spacing.xxs).child(mark))
-        .child(
-            v_flex()
-                .grow_min()
-                .gap_0p5()
-                .child(
-                    h_flex()
-                        .gap_1p5()
-                        .items_center()
-                        .when_some(number, |row, n| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .text_color(theme.muted_foreground)
-                                    .child(n.to_string()),
-                            )
-                        })
-                        .child(div().child(option.label.clone())),
-                )
-                .when(!option.description.is_empty(), |this| {
-                    this.child(crate::typography::secondary(
-                        option.description.clone(),
-                        compact,
-                        cx,
-                    ))
-                }),
-        )
+    kids!(
+        crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            .id(id)
+            .role(gpui::Role::ListBoxOption)
+            .aria_label(option.label.clone())
+            .aria_selected(selected)
+            .flex_none()
+            .w_full()
+            .items_start()
+            .text_body(compact, cx),
+        div().flex_none().pt(theme.tokens.spacing.xxs).child(mark),
+        kids!(v_flex()
+        .grow_min()
+        .gap_0p5(), h_flex()
+                .gap_1p5()
+                .items_center()
+                .when_some(number, |row, n| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .text_color(theme.muted_foreground)
+                            .child(n.to_string()),
+                    )
+                })
+                .child(div().child(option.label.clone())), if !option.description.is_empty() => crate::typography::secondary(
+                option.description.clone(),
+                compact,
+                cx,
+            ))
+    )
 }
 
 pub(crate) fn question_custom_box(
@@ -744,17 +724,19 @@ pub(crate) fn question_custom_box(
     cx: &App,
 ) -> gpui::Div {
     let theme = cx.theme();
-    h_flex()
-        .w_full()
-        .items_center()
-        .gap_2()
-        .pl_2()
-        .rounded(crate::material::radius_input(cx))
-        .border_1()
-        .border_color(theme.input)
-        .bg(theme.background)
-        .child(div().grow_min().child(input))
-        .child(div().flex_none().self_end().child(send))
+    kids!(
+        h_flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .pl_2()
+            .rounded(crate::material::radius_input(cx))
+            .border_1()
+            .border_color(theme.input)
+            .bg(theme.background),
+        div().grow_min().child(input),
+        div().flex_none().self_end().child(send)
+    )
 }
 
 #[cfg(test)]

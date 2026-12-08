@@ -419,33 +419,27 @@ impl RenderOnce for Button {
                 build,
             )
         });
-        let content =
-            gpui_base::h_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .map(|this| match self.size {
-                    Size::XSmall | Size::Small => this.gap_1(),
-                    _ => this.gap_2(),
-                })
-                .when_some(icon, |this, icon| {
-                    this.child(div().relative().flex_none().child(icon).when(
-                        spinning > 0.,
-                        |this| {
-                            this.child(
-                                div()
+        let content = gpui_base::h_flex()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .map(|this| match self.size {
+                Size::XSmall | Size::Small => this.gap_1(),
+                _ => this.gap_2(),
+            })
+            .when_some(icon, |this, icon| {
+                this.child(
+                    crate::kids!(div().relative().flex_none(), icon, if spinning > 0. => div()
                                     .fill_abs()
                                     .center()
                                     .opacity(spinning)
-                                    .child(Spinner::new().with_size(icon_size)),
-                            )
-                        },
-                    ))
-                })
-                .when_some(self.label, |this, label| {
-                    this.child(super::fade_text(label))
-                })
-                .children(self.children);
+                                    .child(Spinner::new().with_size(icon_size))),
+                )
+            })
+            .when_some(self.label, |this, label| {
+                this.child(super::fade_text(label))
+            })
+            .children(self.children);
         let button = self
             .base
             .track_focus(&focus)

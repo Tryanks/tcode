@@ -91,12 +91,11 @@ pub(crate) fn line_stats(
     } else {
         gpui::IntoElement::into_any_element(format!("-{removed}"))
     };
-    row.flex_none()
-        .text_meta_mono(compact, cx)
-        .child(
-            div()
-                .text_color(cx.theme().success)
-                .child(format!("+{added}")),
-        )
-        .child(div().text_color(cx.theme().danger).child(removed_el))
+    kids!(
+        row.flex_none().text_meta_mono(compact, cx),
+        div()
+            .text_color(cx.theme().success)
+            .child(format!("+{added}")),
+        div().text_color(cx.theme().danger).child(removed_el)
+    )
 }

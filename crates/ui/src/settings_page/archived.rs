@@ -27,13 +27,10 @@ impl SettingsPage {
                             .into_any_element(),
                         None => crate::empty(),
                     },
-                    slot => v_flex()
-                        .gap(crate::material::section_gap(cx))
-                        .child(crate::material::group_caption(
-                            tr!("settings.archived_section"),
-                            cx,
-                        ))
-                        .child(if slot == "loading" {
+                    slot => kids!(
+                        v_flex().gap(crate::material::section_gap(cx)),
+                        crate::material::group_caption(tr!("settings.archived_section"), cx,),
+                        (if slot == "loading" {
                             crate::material::empty_row(tr!("settings.archived_loading"), cx)
                         } else if slot == "failed" {
                             crate::material::empty_row(
@@ -51,7 +48,8 @@ impl SettingsPage {
                                 cx,
                             )
                         })
-                        .into_any_element(),
+                    )
+                    .into_any_element(),
                 }
             });
         v_flex().child(body)
@@ -84,58 +82,47 @@ impl SettingsPage {
 
         let now = self.store.read(cx).host_now_secs(cx);
         let gap = crate::material::section_gap(cx);
-        let col = v_flex()
-            .child(
-                gpui_base::h_flex()
-                    .items_center()
-                    .gap_2()
-                    .child(crate::typography::secondary(
-                        fade_text(tr!(
-                            "settings.archived_range",
-                            from = start + 1,
-                            to = end,
-                            count = total
-                        )),
-                        self.window_state.read(cx).compact,
-                        cx,
-                    ))
-                    .spacer()
-                    .child(
-                        Button::new("archived-prev")
-                            .outline_sm()
-                            .label(tr!("settings.archived_prev"))
-                            .disabled(page == 0)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.archived_page = this.archived_page.saturating_sub(1);
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("archived-next")
-                            .outline_sm()
-                            .label(tr!("settings.archived_next"))
-                            .disabled(end >= total)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.archived_page += 1;
-                                cx.notify();
-                            })),
-                    )
-                    .when(full, |row| {
-                        row.child(
-                            Button::new("archived-delete-all")
-                                .danger()
-                                .small()
-                                .label(tr!("settings.archived_delete_all"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.confirm_delete_all_archived(window, cx);
-                                })),
-                        )
-                    }),
-            )
-            .child(div().pt(gap).child(crate::material::group_caption(
+        let col = kids!(
+            v_flex(),
+            kids!(gpui_base::h_flex()
+            .items_center()
+            .gap_2()
+            .child(crate::typography::secondary(
+                fade_text(tr!(
+                    "settings.archived_range",
+                    from = start + 1,
+                    to = end,
+                    count = total
+                )),
+                self.window_state.read(cx).compact,
+                cx,
+            ))
+            .spacer(), Button::new("archived-prev")
+                    .outline_sm()
+                    .label(tr!("settings.archived_prev"))
+                    .disabled(page == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.archived_page = this.archived_page.saturating_sub(1);
+                        cx.notify();
+                    })), Button::new("archived-next")
+                    .outline_sm()
+                    .label(tr!("settings.archived_next"))
+                    .disabled(end >= total)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.archived_page += 1;
+                        cx.notify();
+                    })), if full => Button::new("archived-delete-all")
+                        .danger()
+                        .small()
+                        .label(tr!("settings.archived_delete_all"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.confirm_delete_all_archived(window, cx);
+                        }))),
+            div().pt(gap).child(crate::material::group_caption(
                 tr!("settings.archived_section"),
                 cx,
-            )));
+            ))
+        );
         let mut projects: Vec<(SharedString, (SharedString, Vec<SessionMeta>))> = Vec::new();
         for ((project_id, project_name), meta) in &flat[start..end] {
             match projects.last_mut() {
@@ -163,11 +150,12 @@ impl SettingsPage {
                     cx,
                     |_, meta, _, cx| self.archived_row(meta, now, full, compact, cx),
                 );
-                v_flex()
-                    .pt(gap)
-                    .child(crate::material::group_caption(project_name.clone(), cx))
-                    .child(rows.render(crate::material::group(cx)))
-                    .into_any_element()
+                kids!(
+                    v_flex().pt(gap),
+                    crate::material::group_caption(project_name.clone(), cx),
+                    rows.render(crate::material::group(cx))
+                )
+                .into_any_element()
             },
         );
         col.child(projects.render(v_flex().w_full()))

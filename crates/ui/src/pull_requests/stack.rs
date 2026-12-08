@@ -313,15 +313,16 @@ pub(super) fn operation_chip(
                     window,
                     cx,
                 );
-                h_flex()
-                    .gap_1()
-                    .items_center()
-                    .px_2()
-                    .py_0p5()
-                    .rounded(material::radius_chip(cx))
-                    .bg(color.opacity(0.1))
-                    .text_color(color)
-                    .child(crate::motion::cross_fade(
+                kids!(
+                    h_flex()
+                        .gap_1()
+                        .items_center()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(material::radius_chip(cx))
+                        .bg(color.opacity(0.1))
+                        .text_color(color),
+                    crate::motion::cross_fade(
                         (gpui::ElementId::from(id.clone()), "glyph"),
                         glyph,
                         window,
@@ -330,18 +331,17 @@ pub(super) fn operation_chip(
                             Some(path) => Icon::empty().path(path.clone()).into_any_element(),
                             None => Spinner::new().into_any_element(),
                         },
-                    ))
-                    .child(
-                        div()
-                            .whitespace_nowrap()
-                            .child(crate::motion::cross_fade_text(
-                                (gpui::ElementId::from(id), "label"),
-                                label,
-                                window,
-                                cx,
-                            )),
-                    )
-                    .into_any_element()
+                    ),
+                    div()
+                        .whitespace_nowrap()
+                        .child(crate::motion::cross_fade_text(
+                            (gpui::ElementId::from(id), "label"),
+                            label,
+                            window,
+                            cx,
+                        ))
+                )
+                .into_any_element()
             }))
     };
     let (StackOperationKind::Merging { id, layers, .. }
@@ -393,47 +393,42 @@ pub(super) fn operation_chip(
         .content(move |_, _, cx| {
             let muted = cx.theme().muted_foreground;
             let mono = cx.theme().mono_font_family.clone();
-            v_flex()
-                .when(!compact, |content| content.w(px(340.)))
-                .p_3()
-                .gap_2()
-                .text_token(&cx.theme().tokens.typography.xs)
-                .child(div().child(tooltip.clone()))
-                .child(
-                    v_flex()
-                        .gap_0p5()
-                        .children(titles.iter().map(|(number, title)| {
-                            h_flex()
-                                .gap_2()
-                                .child(div().font_family(mono.clone()).child(format!("#{number}")))
-                                .child(fade_flex(title.clone()))
-                        })),
-                )
-                .child(
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .child(
-                            div()
-                                .grow_clip()
-                                .font_family(mono.clone())
-                                .text_color(muted)
-                                .child(fade_text(stack_tr!("operation_id", id = id))),
+            kids!(
+                v_flex()
+                    .when(!compact, |content| content.w(px(340.)))
+                    .p_3()
+                    .gap_2()
+                    .text_token(&cx.theme().tokens.typography.xs),
+                div().child(tooltip.clone()),
+                v_flex()
+                    .gap_0p5()
+                    .children(titles.iter().map(|(number, title)| {
+                        kids!(
+                            h_flex().gap_2(),
+                            div().font_family(mono.clone()).child(format!("#{number}")),
+                            fade_flex(title.clone())
                         )
-                        .child(
-                            Button::new("pr-stack-copy-id")
-                                .ghost_xs()
-                                .compact()
-                                .icon(IconName::Copy)
-                                .tooltip(tr("copy_id"))
-                                .on_click({
-                                    let id = id.clone();
-                                    move |_, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
-                                    }
-                                }),
-                        ),
+                    })),
+                kids!(
+                    h_flex().gap_1().items_center(),
+                    div()
+                        .grow_clip()
+                        .font_family(mono.clone())
+                        .text_color(muted)
+                        .child(fade_text(stack_tr!("operation_id", id = id))),
+                    Button::new("pr-stack-copy-id")
+                        .ghost_xs()
+                        .compact()
+                        .icon(IconName::Copy)
+                        .tooltip(tr("copy_id"))
+                        .on_click({
+                            let id = id.clone();
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(id.clone()))
+                            }
+                        })
                 )
+            )
         })
         .into_any_element()
 }
@@ -542,32 +537,29 @@ pub(super) fn map_selector(
     let trigger = Button::new("pr-layer-select")
         .ghost_outline_compact()
         .aria_tooltip(accessible)
-        .child(
-            h_flex()
-                .gap_1p5()
-                .items_center()
-                .text_body(compact, cx)
-                .child(Icon::new(IconName::Layers))
-                .child(fade_text(tr!(
-                    "pull_requests.layer_position",
-                    index = index,
-                    count = count
-                )))
-                .child({
-                    let status =
-                        status.map(|(icon, color, _)| (crate::icon::IconNamed::path(icon), color));
-                    crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown("pr-layer-status", status, window, cx) {
-                            Some(shown) => {
-                                let (path, color) = shown.value.clone();
-                                shown.fade(Icon::empty().path(path).text_color(color))
-                            }
-                            None => div().absolute().into_any_element(),
+        .child(kids!(
+            h_flex().gap_1p5().items_center().text_body(compact, cx),
+            Icon::new(IconName::Layers),
+            fade_text(tr!(
+                "pull_requests.layer_position",
+                index = index,
+                count = count
+            )),
+            {
+                let status =
+                    status.map(|(icon, color, _)| (crate::icon::IconNamed::path(icon), color));
+                crate::motion::Sampled::new(move |window, cx| {
+                    match crate::motion::shown("pr-layer-status", status, window, cx) {
+                        Some(shown) => {
+                            let (path, color) = shown.value.clone();
+                            shown.fade(Icon::empty().path(path).text_color(color))
                         }
-                    })
+                        None => div().absolute().into_any_element(),
+                    }
                 })
-                .child(Icon::new(IconName::ChevronDown).text_color(muted)),
-        );
+            },
+            Icon::new(IconName::ChevronDown).text_color(muted)
+        ));
     let popover = Popover::new("pr-layer-popover").trigger(trigger);
     let popover = if compact {
         popover.bottom_sheet(tr!("pull_requests.detail.stack_title"))
@@ -606,46 +598,44 @@ fn map_content(
     let mono = theme.mono_font_family.clone();
     let selected_number = offer.key.number;
     let collapsed = crate::device::DevicePreferences::stack_note_collapsed(cx);
-    let head = h_flex()
-        .px_2()
-        .py_1()
-        .gap_1()
-        .items_center()
-        .text_secondary(compact, cx)
-        .child(Icon::new(IconName::Layers))
-        .child(fade_flex(stack_tr!(
+    let head = kids!(
+        h_flex()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .text_secondary(compact, cx),
+        Icon::new(IconName::Layers),
+        fade_flex(stack_tr!(
             "head",
             stack = map.stack.number,
             count = map.rows.len(),
             base = map.stack.base
-        )))
-        .child(
-            Button::new("pr-stack-about")
-                .ghost_xs()
-                .compact()
-                .icon(IconName::CircleQuestionMark)
-                .aria_label(tr("about"))
-                .tooltip(tr("about"))
-                .on_click(move |_, _, cx| {
-                    crate::device::DevicePreferences::set_stack_note_collapsed(!collapsed, cx)
-                }),
-        );
-    let note = crate::widgets::Collapsible::new("pr-stack-note", !collapsed).content(
+        )),
+        Button::new("pr-stack-about")
+            .ghost_xs()
+            .compact()
+            .icon(IconName::CircleQuestionMark)
+            .aria_label(tr("about"))
+            .tooltip(tr("about"))
+            .on_click(move |_, _, cx| {
+                crate::device::DevicePreferences::set_stack_note_collapsed(!collapsed, cx)
+            })
+    );
+    let note = crate::widgets::Collapsible::new("pr-stack-note", !collapsed).content(kids!(
         v_flex()
             .px_2()
             .pb_1()
             .gap_1()
             .items_start()
-            .text_secondary(compact, cx)
-            .child(tr("note"))
-            .child(
-                Button::new("pr-stack-docs")
-                    .ghost_xs()
-                    .icon(IconName::ExternalLink)
-                    .label(tr("docs_link"))
-                    .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL)),
-            ),
-    );
+            .text_secondary(compact, cx),
+        tr("note"),
+        Button::new("pr-stack-docs")
+            .ghost_xs()
+            .icon(IconName::ExternalLink)
+            .label(tr("docs_link"))
+            .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL))
+    ));
     let operation = crate::motion::shown("pr-map-operation", offer.operation.clone(), window, cx)
         .map(|shown| {
             shown.fold(h_flex().px_2().py_1().child(operation_chip(
@@ -704,13 +694,12 @@ fn map_content(
                     StackBlocker::Closed => (theme.danger, tr("blocks_closed")),
                 };
                 (
-                    h_flex()
-                        .gap_1()
-                        .items_center()
-                        .text_color(color)
-                        .child(Icon::new(IconName::Lock))
-                        .child(fade_text(label))
-                        .into_any_element(),
+                    kids!(
+                        h_flex().gap_1().items_center().text_color(color),
+                        Icon::new(IconName::Lock),
+                        fade_text(label)
+                    )
+                    .into_any_element(),
                     stack_tr!("role_label_blocks", number = selected_number),
                 )
             }
@@ -745,32 +734,30 @@ fn map_content(
         let rail = matches!(row.role, StackLayerRole::Selected | StackLayerRole::InScope);
         let view = view.clone();
         let popover = popover.clone();
-        material::selectable_row(
-            material::accessible_clickable(
-                h_flex(),
-                ("pr-layer", number as usize),
-                gpui::Role::MenuItem,
-                label,
+        kids!(
+            material::selectable_row(
+                material::accessible_clickable(
+                    h_flex(),
+                    ("pr-layer", number as usize),
+                    gpui::Role::MenuItem,
+                    label,
+                    cx,
+                ),
+                selected,
+                compact,
                 cx,
-            ),
-            selected,
-            compact,
-            cx,
-        )
-        .aria_selected(selected)
-        .w_full()
-        .text_secondary(compact, cx)
-        .text_color(theme.foreground)
-        .cursor_pointer()
-        .child(
+            )
+            .aria_selected(selected)
+            .w_full()
+            .text_secondary(compact, cx)
+            .text_color(theme.foreground)
+            .cursor_pointer(),
             div()
                 .w(px(2.))
                 .h_full()
                 .when(rail, |bar| bar.bg(theme.primary.opacity(0.6))),
-        )
-        .child(Icon::new(glyph).text_color(if linked { color } else { muted }))
-        .child(crate::typography::code(format!("#{number}"), cx))
-        .child(
+            Icon::new(glyph).text_color(if linked { color } else { muted }),
+            crate::typography::code(format!("#{number}"), cx),
             div()
                 .grow_clip()
                 .text_body(compact, cx)
@@ -778,36 +765,33 @@ fn map_content(
                     text.font_family(mono.clone()).text_color(muted)
                 })
                 .child(fade_text(name)),
+            trailing,
+            ..condition.map(|condition| {
+                div()
+                    .text_color(muted)
+                    .child(fade_text(condition.into_owned()))
+            })
         )
-        .child(trailing)
-        .children(condition.map(|condition| {
-            div()
-                .text_color(muted)
-                .child(fade_text(condition.into_owned()))
-        }))
         .on_click(move |_, window, cx| {
             view.update(cx, |view, cx| view.select_layer(layer_key.clone(), cx));
             popover.update(cx, |state, cx| state.dismiss(window, cx));
         })
     });
-    let base = h_flex()
-        .px_2()
-        .py_1()
-        .gap_1()
-        .items_center()
-        .text_meta_mono(compact, cx)
-        .child(Icon::new(IconName::CornerDownRight))
-        .child(fade_text(map.stack.base.clone()));
-    let summary = v_flex()
-        .px_2()
-        .py_1()
-        .gap_0p5()
-        .child(crate::typography::body(summary(&map), compact, cx))
-        .child(crate::typography::secondary(
-            tr("summary_source"),
-            compact,
-            cx,
-        ));
+    let base = kids!(
+        h_flex()
+            .px_2()
+            .py_1()
+            .gap_1()
+            .items_center()
+            .text_meta_mono(compact, cx),
+        Icon::new(IconName::CornerDownRight),
+        fade_text(map.stack.base.clone())
+    );
+    let summary = kids!(
+        v_flex().px_2().py_1().gap_0p5(),
+        crate::typography::body(summary(&map), compact, cx),
+        crate::typography::secondary(tr("summary_source"), compact, cx,)
+    );
     let read_only = target.is_none();
     let action_button = |id: &'static str,
                          icon: IconName,
@@ -874,22 +858,24 @@ fn map_content(
             .border_color(theme.border)
             .children(actions)
     });
-    v_flex()
-        .id("pr-layer-list")
-        .role(gpui::Role::Menu)
-        .when(compact, |list| list.w_full())
-        .when(!compact, |list| list.w(px(380.)).max_h(px(480.)))
-        .gap_0p5()
-        .overflow_y_scroll()
-        .child(head)
-        .child(note)
-        .children(operation)
-        .children(rows)
-        .child(base)
-        .child(summary)
-        .children(actions)
-        .autoscroll_target()
-        .into_any_element()
+    kids!(
+        v_flex()
+            .id("pr-layer-list")
+            .role(gpui::Role::Menu)
+            .when(compact, |list| list.w_full())
+            .when(!compact, |list| list.w(px(380.)).max_h(px(480.)))
+            .gap_0p5()
+            .overflow_y_scroll(),
+        head,
+        note,
+        ..operation,
+        ..rows,
+        base,
+        summary,
+        ..actions
+    )
+    .autoscroll_target()
+    .into_any_element()
 }
 
 pub(super) fn caption(
@@ -900,58 +886,51 @@ pub(super) fn caption(
     compact: bool,
     cx: &App,
 ) -> AnyElement {
-    v_flex()
-        .px_3()
-        .py_1()
-        .gap_0p5()
-        .text_secondary(compact, cx)
-        .child(
+    kids!(
+        v_flex().px_3().py_1().gap_0p5().text_secondary(compact, cx),
+        kids!(
             h_flex()
                 .text_caption(cx)
                 .id(ss!("pr-stack-{}", stack.id))
                 .gap_2()
                 .items_center()
-                .with_text_tooltip(tr!("pull_requests.stack_tooltip"))
-                .child(Icon::new(IconName::Layers))
-                .child(fade_flex(tr!(
-                    "pull_requests.stack_caption",
-                    count = stack.layers.len(),
-                    base = stack.base.clone()
-                )))
-                .child({
-                    let (operation, links) = (operation.cloned(), links.to_vec());
-                    let id = ss!("pr-stack-caption-operation-{}", stack.id);
-                    crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown(id, operation, window, cx) {
-                            Some(shown) => shown.fade(operation_chip(
-                                None,
-                                &shown.value,
-                                &links,
-                                host_now,
-                                compact,
-                                cx,
-                            )),
-                            None => div().absolute().into_any_element(),
-                        }
-                    })
-                }),
+                .with_text_tooltip(tr!("pull_requests.stack_tooltip")),
+            Icon::new(IconName::Layers),
+            fade_flex(tr!(
+                "pull_requests.stack_caption",
+                count = stack.layers.len(),
+                base = stack.base.clone()
+            )),
+            {
+                let (operation, links) = (operation.cloned(), links.to_vec());
+                let id = ss!("pr-stack-caption-operation-{}", stack.id);
+                crate::motion::Sampled::new(move |window, cx| {
+                    match crate::motion::shown(id, operation, window, cx) {
+                        Some(shown) => shown.fade(operation_chip(
+                            None,
+                            &shown.value,
+                            &links,
+                            host_now,
+                            compact,
+                            cx,
+                        )),
+                        None => div().absolute().into_any_element(),
+                    }
+                })
+            }
+        ),
+        kids!(
+            h_flex().flex_wrap().gap_1().items_center(),
+            tr("note_short"),
+            Button::new(ss!("pr-stack-docs-{}", stack.id))
+                .ghost_xs()
+                .compact()
+                .icon(IconName::ExternalLink)
+                .label(tr("about"))
+                .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL))
         )
-        .child(
-            h_flex()
-                .flex_wrap()
-                .gap_1()
-                .items_center()
-                .child(tr("note_short"))
-                .child(
-                    Button::new(ss!("pr-stack-docs-{}", stack.id))
-                        .ghost_xs()
-                        .compact()
-                        .icon(IconName::ExternalLink)
-                        .label(tr("about"))
-                        .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL)),
-                ),
-        )
-        .into_any_element()
+    )
+    .into_any_element()
 }
 
 pub(super) fn row_blocker(links: &[ThreadPullRequestLink], key: &PullRequestKey) -> Option<String> {
@@ -1357,28 +1336,24 @@ fn changed_warning_banner(
 ) -> Option<AnyElement> {
     let shown = crate::motion::shown(ids.0, changed, window, cx)?;
     let theme = cx.theme();
-    Some(
-        shown.fold(
-            warning_wash(cx)
-                .child(line(IconName::TriangleAlert, theme.warning, tr("changed")))
-                .child(div().child(shown.value.clone()))
-                .child(
-                    Button::new(ids.1)
-                        .outline_xs()
-                        .label(tr("review_again"))
-                        .on_click(on_again),
-                ),
-        ),
-    )
+    Some(shown.fold(kids!(
+            warning_wash(cx),
+            line(IconName::TriangleAlert, theme.warning, tr("changed")),
+            div().child(shown.value.clone()),
+            Button::new(ids.1)
+                .outline_xs()
+                .label(tr("review_again"))
+                .on_click(on_again)
+        )))
 }
 
 fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
-    h_flex()
-        .gap_1p5()
-        .items_start()
-        .child(div().pt_0p5().child(Icon::new(icon).text_color(color)))
-        .child(div().grow_min().child(text))
-        .into_any_element()
+    kids!(
+        h_flex().gap_1p5().items_start(),
+        div().pt_0p5().child(Icon::new(icon).text_color(color)),
+        div().grow_min().child(text)
+    )
+    .into_any_element()
 }
 
 type MergeNote = (IconName, Hsla, String);
@@ -1415,46 +1390,26 @@ fn layer_row(
         cx,
     );
     let head = layer.head.clone();
-    material::group_row(cx)
+    kids!(material::group_row(cx)
         .id(ss!("pr-stack-layer-{}", layer.number))
-        .when(muted_row, |row| row.text_color(theme.muted_foreground))
-        .children(index.map(|index| step_number(index, cx)))
-        .child(Icon::new(glyph).text_color(if muted_row {
+        .when(muted_row, |row| row.text_color(theme.muted_foreground)), ..index.map(|index| step_number(index, cx)), Icon::new(glyph).text_color(if muted_row {
             theme.muted_foreground
         } else {
             color
-        }))
-        .child(crate::typography::code(format!("#{}", layer.number), cx))
-        .child(
-            v_flex()
-                .grow_min()
-                .child(
-                    div()
+        }), crate::typography::code(format!("#{}", layer.number), cx), kids!(v_flex()
+                .grow_min(), div()
                         .overflow_hidden()
                         .text_body(false, cx)
-                        .child(fade_text(layer.title.clone())),
-                )
-                .when(branch, |text| {
-                    text.child(
-                        div()
+                        .child(fade_text(layer.title.clone())), if branch => div()
                             .overflow_hidden()
                             .text_meta_mono(false, cx)
-                            .child(fade_text(layer.head_branch.clone())),
-                    )
-                }),
-        )
-        .when(index.is_some(), |row| {
-            row.child(
-                div()
+                            .child(fade_text(layer.head_branch.clone()))), if index.is_some() => div()
                     .id(ss!("pr-stack-head-{}", layer.number))
                     .text_meta_mono(false, cx)
                     .child(fade_text(
                         head.as_deref().map(short).unwrap_or_else(|| "—".into()),
                     ))
-                    .when_some(head, |cell, head| cell.with_text_tooltip(head)),
-            )
-        })
-        .child(div().flex_none().text_secondary(false, cx).child(tag))
+                    .when_some(head, |cell, head| cell.with_text_tooltip(head)), div().flex_none().text_secondary(false, cx).child(tag))
         .into_any_element()
 }
 
@@ -1623,14 +1578,15 @@ impl Render for MergeStackDialog {
             .map(|state| state.stack)
             .or_else(|| stored.as_ref().map(|stack| stack.number))
             .unwrap_or_default();
-        let facts = v_flex()
-            .gap_1p5()
-            .child(super::lifecycle::repo_fact_row(&key.repository, None, cx))
-            .child(fact(
+        let facts = kids!(
+            v_flex().gap_1p5(),
+            super::lifecycle::repo_fact_row(&key.repository, None, cx),
+            fact(
                 tr("fact_stack"),
                 stack_tr!("fact_stack_value", stack = stack_number, base = base),
                 cx,
-            ));
+            )
+        );
         let method_section = super::lifecycle::merge_method_section(
             "pr-stack-merge-default",
             state.map(|state| state.merge_methods.as_slice()),
@@ -1646,7 +1602,7 @@ impl Render for MergeStackDialog {
             window,
             cx,
         );
-        let outer = v_flex().gap_3().child(facts).child(method_section);
+        let outer = kids!(v_flex().gap_3(), facts, method_section);
         let mut body = v_flex().gap_3().opacity(read);
         let mut ready = false;
         match &self.state {
@@ -1658,22 +1614,19 @@ impl Render for MergeStackDialog {
                         .filter(|row| row.layer.state != PullRequestState::Merged)
                         .enumerate()
                         .map(|(index, row)| {
-                            material::group_row(cx)
-                                .child(step_number(index, cx))
-                                .child(crate::typography::code(
-                                    format!("#{}", row.layer.number),
-                                    cx,
-                                ))
-                                .child(
-                                    div().grow_clip().text_body(false, cx).child(fade_text(
-                                        row.link
-                                            .and_then(|link| link.snapshot.as_ref())
-                                            .map(|snapshot| snapshot.title.clone())
-                                            .unwrap_or_else(|| row.layer.head_branch.clone()),
-                                    )),
-                                )
-                                .child(Spinner::new())
-                                .into_any_element()
+                            kids!(
+                                material::group_row(cx),
+                                step_number(index, cx),
+                                crate::typography::code(format!("#{}", row.layer.number), cx,),
+                                div().grow_clip().text_body(false, cx).child(fade_text(
+                                    row.link
+                                        .and_then(|link| link.snapshot.as_ref())
+                                        .map(|snapshot| snapshot.title.clone())
+                                        .unwrap_or_else(|| row.layer.head_branch.clone()),
+                                )),
+                                Spinner::new()
+                            )
+                            .into_any_element()
                         })
                         .collect();
                     body = body.child(scope_box(rows, cx));
@@ -1712,16 +1665,16 @@ impl Render for MergeStackDialog {
                             } else {
                                 theme.danger
                             };
-                            h_flex()
-                                .gap_1()
-                                .text_color(color)
-                                .child(Icon::new(IconName::Lock))
-                                .child(fade_text(tr(if layer.draft {
+                            kids!(
+                                h_flex().gap_1().text_color(color),
+                                Icon::new(IconName::Lock),
+                                fade_text(tr(if layer.draft {
                                     "blocks_draft"
                                 } else {
                                     "blocks_closed"
-                                })))
-                                .into_any_element()
+                                }))
+                            )
+                            .into_any_element()
                         } else {
                             div()
                                 .text_color(muted)
@@ -1731,47 +1684,45 @@ impl Render for MergeStackDialog {
                         layer_row(Some(index), layer, tag, false, false, cx)
                     })
                     .collect();
-                body = body.child(
-                    v_flex()
-                        .gap_1()
-                        .child(crate::typography::caption(
-                            fade_text(stack_tr!("scope_label", count = scope.len())),
+                body = body.child(kids!(
+                    v_flex().gap_1(),
+                    crate::typography::caption(
+                        fade_text(stack_tr!("scope_label", count = scope.len())),
+                        cx,
+                    ),
+                    ..merged_below.iter().map(|number| {
+                        crate::typography::secondary(
+                            stack_tr!("already_merged", number = number),
+                            false,
                             cx,
-                        ))
-                        .children(merged_below.iter().map(|number| {
-                            crate::typography::secondary(
-                                stack_tr!("already_merged", number = number),
-                                false,
-                                cx,
-                            )
-                        }))
-                        .child(scope_box(rows, cx)),
-                );
+                        )
+                    }),
+                    scope_box(rows, cx)
+                ));
                 let above: Vec<_> = state.layers[(selected_index + 1).min(state.layers.len())..]
                     .iter()
                     .filter(|layer| layer.state == PullRequestState::Open)
                     .collect();
                 if !above.is_empty() {
-                    body = body.child(
-                        v_flex()
-                            .gap_1()
-                            .child(crate::typography::caption(
-                                fade_text(stack_tr!("above_label", count = above.len())),
+                    body = body.child(kids!(
+                        v_flex().gap_1(),
+                        crate::typography::caption(
+                            fade_text(stack_tr!("above_label", count = above.len())),
+                            cx,
+                        ),
+                        ..above.iter().map(|layer| {
+                            layer_row(
+                                None,
+                                layer,
+                                div()
+                                    .child(fade_text(stack_tr!("above_tag", base = state.base)))
+                                    .into_any_element(),
+                                false,
+                                true,
                                 cx,
-                            ))
-                            .children(above.iter().map(|layer| {
-                                layer_row(
-                                    None,
-                                    layer,
-                                    div()
-                                        .child(fade_text(stack_tr!("above_tag", base = state.base)))
-                                        .into_any_element(),
-                                    false,
-                                    true,
-                                    cx,
-                                )
-                            })),
-                    );
+                            )
+                        })
+                    ));
                 }
                 let mut notes: Vec<(SharedString, MergeNote)> = vec![(
                     "merge".into(),
@@ -1899,14 +1850,18 @@ impl Render for MergeStackDialog {
         } else {
             stack_tr!("merge_confirm", count = count)
         };
-        let content = outer.child(body).child(super::lifecycle::dialog_footer(
-            "pr-stack-merge-cancel",
-            self.sending,
-            Button::new("pr-stack-merge-confirm")
-                .disabled(!ready || self.sending)
-                .label(confirm_label)
-                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-        ));
+        let content = kids!(
+            outer,
+            body,
+            super::lifecycle::dialog_footer(
+                "pr-stack-merge-cancel",
+                self.sending,
+                Button::new("pr-stack-merge-confirm")
+                    .disabled(!ready || self.sending)
+                    .label(confirm_label)
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+            )
+        );
         crate::motion::glide_keyed("pr-stack-merge-height", phase, content, window, cx)
     }
 }
@@ -2064,31 +2019,26 @@ impl RebaseStackDialog {
             .as_ref()
             .map(StackOffer::base)
             .unwrap_or_default();
-        let outer = v_flex().gap_3().child(
-            v_flex()
-                .gap_1p5()
-                .child(super::lifecycle::repo_fact_row(
-                    &target.offer.key.repository,
-                    None,
-                    cx,
-                ))
-                .child(fact(
-                    tr("fact_onto"),
-                    div().font_family(theme.mono_font_family.clone()).child(
-                        self.state
-                            .as_ref()
-                            .and_then(|state| state.as_ref().ok())
-                            .map(|state| state.base.clone())
-                            .unwrap_or(base),
-                    ),
-                    cx,
-                ))
-                .child(fact(
-                    tr("fact_runs_on"),
-                    stack_tr!("runs_on_value", machine = machine),
-                    cx,
-                )),
-        );
+        let outer = v_flex().gap_3().child(kids!(
+            v_flex().gap_1p5(),
+            super::lifecycle::repo_fact_row(&target.offer.key.repository, None, cx,),
+            fact(
+                tr("fact_onto"),
+                div().font_family(theme.mono_font_family.clone()).child(
+                    self.state
+                        .as_ref()
+                        .and_then(|state| state.as_ref().ok())
+                        .map(|state| state.base.clone())
+                        .unwrap_or(base),
+                ),
+                cx,
+            ),
+            fact(
+                tr("fact_runs_on"),
+                stack_tr!("runs_on_value", machine = machine),
+                cx,
+            )
+        ));
         let mut body = v_flex().gap_3().opacity(read);
         let mut ready = false;
         let mut count = 0;
@@ -2112,21 +2062,21 @@ impl RebaseStackDialog {
                     .enumerate()
                     .map(|(index, layer)| {
                         let tag = match layer.push {
-                            Some(PullRequestStackPushAccess::Write) => h_flex()
-                                .gap_1()
-                                .text_color(muted)
-                                .child(Icon::new(IconName::Check))
-                                .child(fade_text(tr("access_write"))),
-                            Some(PullRequestStackPushAccess::MaintainerCanModify) => h_flex()
-                                .gap_1()
-                                .text_color(muted)
-                                .child(Icon::new(IconName::Check))
-                                .child(fade_text(tr("access_maintainer"))),
-                            _ => h_flex()
-                                .gap_1()
-                                .text_color(theme.danger)
-                                .child(Icon::new(IconName::Lock))
-                                .child(fade_text(tr("access_denied"))),
+                            Some(PullRequestStackPushAccess::Write) => kids!(
+                                h_flex().gap_1().text_color(muted),
+                                Icon::new(IconName::Check),
+                                fade_text(tr("access_write"))
+                            ),
+                            Some(PullRequestStackPushAccess::MaintainerCanModify) => kids!(
+                                h_flex().gap_1().text_color(muted),
+                                Icon::new(IconName::Check),
+                                fade_text(tr("access_maintainer"))
+                            ),
+                            _ => kids!(
+                                h_flex().gap_1().text_color(theme.danger),
+                                Icon::new(IconName::Lock),
+                                fade_text(tr("access_denied"))
+                            ),
                         };
                         layer_row(Some(index), layer, tag.into_any_element(), true, false, cx)
                     })
@@ -2137,39 +2087,36 @@ impl RebaseStackDialog {
                     .filter(|layer| layer.state == PullRequestState::Merged)
                     .map(|layer| layer.number)
                     .collect();
-                body = body.child(
-                    v_flex()
-                        .gap_1()
-                        .child(crate::typography::caption(
-                            fade_text(stack_tr!("rebase_layers_label", count = count)),
+                body = body.child(kids!(
+                    v_flex().gap_1(),
+                    crate::typography::caption(
+                        fade_text(stack_tr!("rebase_layers_label", count = count)),
+                        cx,
+                    ),
+                    ..merged.iter().map(|number| {
+                        crate::typography::secondary(
+                            stack_tr!("merged_skipped", number = number),
+                            false,
                             cx,
-                        ))
-                        .children(merged.iter().map(|number| {
-                            crate::typography::secondary(
-                                stack_tr!("merged_skipped", number = number),
-                                false,
-                                cx,
-                            )
-                        }))
-                        .child(scope_box(rows, cx)),
-                );
-                body = body
-                    .child(
-                        notes(cx)
-                            .child(line(IconName::RefreshCw, muted, tr("rebase_step_own")))
-                            .child(line(IconName::Upload, muted, tr("rebase_step_lease")))
-                            .child(line(
-                                IconName::CircleDashed,
-                                muted,
-                                tr("rebase_step_checks"),
-                            ))
-                            .child(line(IconName::GitBranch, muted, tr("rebase_step_local"))),
-                    )
-                    .child(crate::typography::secondary(
+                        )
+                    }),
+                    scope_box(rows, cx)
+                ));
+                body = kids!(
+                    body,
+                    kids!(
+                        notes(cx),
+                        line(IconName::RefreshCw, muted, tr("rebase_step_own")),
+                        line(IconName::Upload, muted, tr("rebase_step_lease")),
+                        line(IconName::CircleDashed, muted, tr("rebase_step_checks"),),
+                        line(IconName::GitBranch, muted, tr("rebase_step_local"))
+                    ),
+                    crate::typography::secondary(
                         stack_tr!("rebase_no_promise", machine = machine),
                         false,
                         cx,
-                    ));
+                    )
+                );
                 let blockers = self.blockers(state, &machine);
                 if !blockers.is_empty() {
                     body =
@@ -2206,9 +2153,10 @@ impl RebaseStackDialog {
         } else {
             stack_tr!("rebase_confirm", count = count)
         };
-        outer
-            .child(body)
-            .child(super::lifecycle::dialog_footer(
+        kids!(
+            outer,
+            body,
+            super::lifecycle::dialog_footer(
                 "pr-stack-rebase-cancel",
                 self.sending,
                 Button::new("pr-stack-rebase-confirm")
@@ -2216,8 +2164,9 @@ impl RebaseStackDialog {
                     .disabled(!ready || self.sending)
                     .label(label)
                     .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-            ))
-            .into_any_element()
+            )
+        )
+        .into_any_element()
     }
 }
 
@@ -2381,20 +2330,20 @@ fn progress_view(
                         .into_any_element()
                 },
             );
-            material::group_row(cx)
-                .id(ss!("pr-stack-progress-{}", layer.number))
-                .text_token(&theme.tokens.typography.xs)
-                .child(step_number(index, cx))
-                .child(icon)
-                .child(crate::typography::code(format!("#{}", layer.number), cx))
-                .child(
-                    div()
-                        .grow_clip()
-                        .text_meta_mono(false, cx)
-                        .child(fade_text(layer.branch.clone())),
-                )
-                .child(div().flex_none().child(text))
-                .into_any_element()
+            kids!(
+                material::group_row(cx)
+                    .id(ss!("pr-stack-progress-{}", layer.number))
+                    .text_token(&theme.tokens.typography.xs),
+                step_number(index, cx),
+                icon,
+                crate::typography::code(format!("#{}", layer.number), cx),
+                div()
+                    .grow_clip()
+                    .text_meta_mono(false, cx)
+                    .child(fade_text(layer.branch.clone())),
+                div().flex_none().child(text)
+            )
+            .into_any_element()
         })
         .collect();
     let mut body = v_flex().gap_2().child(scope_box(rows, cx));
@@ -2490,22 +2439,22 @@ fn progress_view(
             target.store.read(cx).pull_requests(&target.session),
             &PullRequestKey::new(&target.offer.key.host, &target.offer.key.repository, failed),
         );
-        let wash = warning_wash(cx)
-            .child(div().child(state))
-            .child(div().child(advice))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .children(ask)
-                    .children(url.map(|url| {
-                        Button::new("pr-stack-open-failed")
-                            .ghost_xs()
-                            .icon(IconName::ExternalLink)
-                            .label(stack_tr!("open_layer", number = failed))
-                            .on_click(move |_, _, cx| cx.open_url(&url))
-                    })),
-            );
+        let wash = kids!(
+            warning_wash(cx),
+            div().child(state),
+            div().child(advice),
+            kids!(
+                h_flex().gap_2().items_center(),
+                ..ask,
+                ..url.map(|url| {
+                    Button::new("pr-stack-open-failed")
+                        .ghost_xs()
+                        .icon(IconName::ExternalLink)
+                        .label(stack_tr!("open_layer", number = failed))
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                })
+            )
+        );
         body = body.children(shown.map(|shown| shown.fold(wash)));
     }
     let stop = running.filter(|_| !ended).map(|stack| {
@@ -2530,14 +2479,14 @@ fn progress_view(
                 });
             })
     });
-    body.child(
-        h_flex().justify_end().gap_2().children(stop).child(
-            Button::new("pr-stack-progress-close")
-                .outline_sm()
-                .label(tr(if ended { "done" } else { "hide" }))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        ),
-    )
+    body.child(kids!(
+        h_flex().justify_end().gap_2(),
+        ..stop,
+        Button::new("pr-stack-progress-close")
+            .outline_sm()
+            .label(tr(if ended { "done" } else { "hide" }))
+            .on_click(|_, window, cx| window.close_dialog(cx))
+    ))
     .into_any_element()
 }
 

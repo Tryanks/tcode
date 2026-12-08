@@ -29,23 +29,15 @@ impl HarnessDialog {
             let output = snapshot.message.clone().unwrap_or_default();
             let diagnostic = format!("{command}\n{output}").trim().to_owned();
             banners.push(
-                crate::material::notice(theme.danger, cx)
+                kids!(crate::material::notice(theme.danger, cx)
                     .dbg("harness-banner-failed")
-                    .items_start()
-                    .child(
-                        v_flex()
+                    .items_start(), kids!(v_flex()
                             .grow_min()
-                            .gap_1()
-                            .child(crate::typography::body(
+                            .gap_1(), crate::typography::body(
                                 tr!("providers.harness.failed"),
                                 false,
                                 cx,
-                            ))
-                            .child(crate::typography::code(command, cx))
-                            .when(!output.is_empty(), |body| {
-                                body.child(crate::typography::code(output, cx))
-                            })
-                            .child({
+                            ), crate::typography::code(command, cx), if !output.is_empty() => crate::typography::code(output, cx), {
                                 use crate::dsl::ParentUiExt as _;
                                 div().child_opt(description.doctor_command.clone(), |doctor| {
                                     crate::fade_secondary(
@@ -54,14 +46,10 @@ impl HarnessDialog {
                                         cx,
                                     )
                                 })
-                            }),
-                    )
-                    .child(
-                        Button::new("harness-copy-diagnostic")
+                            }), Button::new("harness-copy-diagnostic")
                             .ghost_xs()
                             .label(tr!("providers.harness.copy_diagnostic"))
-                            .click_copy(diagnostic),
-                    )
+                            .click_copy(diagnostic))
                     .into_any_element(),
             );
         }
@@ -163,17 +151,15 @@ impl HarnessDialog {
                 banners.push(
                     crate::material::notice(theme.warning, cx)
                         .dbg("harness-banner-catalog-problems")
-                        .child(
-                            v_flex()
-                                .grow_min()
-                                .gap_1()
-                                .child(crate::typography::body(
-                                    tr!("providers.harness.catalog_problems"),
-                                    false,
-                                    cx,
-                                ))
-                                .child(crate::typography::secondary(problems, false, cx)),
-                        )
+                        .child(kids!(
+                            v_flex().grow_min().gap_1(),
+                            crate::typography::body(
+                                tr!("providers.harness.catalog_problems"),
+                                false,
+                                cx,
+                            ),
+                            crate::typography::secondary(problems, false, cx)
+                        ))
                         .into_any_element(),
                 );
             }
@@ -189,40 +175,36 @@ impl HarnessDialog {
                 .iter()
                 .any(|item| item.id == id && item.installing);
             banners.push(
-                crate::material::notice(theme.info, cx)
-                    .dbg("harness-banner-registry-update")
-                    .child(
-                        div()
-                            .grow_min()
-                            .text_body(false, cx)
-                            .child(tr!("providers.harness.registry_update", version = latest)),
-                    )
-                    .child(
-                        Button::new("harness-registry-update")
-                            .primary_xs()
-                            .loading(installing)
-                            .label(tr!("providers.update_now"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                let id = id.clone();
-                                this.store
-                                    .update(cx, |store, _| store.install_acp_agent(id))
-                            })),
-                    )
-                    .into_any_element(),
+                kids!(
+                    crate::material::notice(theme.info, cx).dbg("harness-banner-registry-update"),
+                    div()
+                        .grow_min()
+                        .text_body(false, cx)
+                        .child(tr!("providers.harness.registry_update", version = latest)),
+                    Button::new("harness-registry-update")
+                        .primary_xs()
+                        .loading(installing)
+                        .label(tr!("providers.update_now"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let id = id.clone();
+                            this.store
+                                .update(cx, |store, _| store.install_acp_agent(id))
+                        }))
+                )
+                .into_any_element(),
             );
         }
         if !enabled {
             banners.push(
-                crate::material::notice(theme.warning, cx)
-                    .dbg("harness-banner-disabled")
-                    .child(banner_text(tr!("providers.harness.disabled"), true, cx))
-                    .child(
-                        Button::new("harness-enable")
-                            .xsmall()
-                            .label(tr!("providers.harness.enable"))
-                            .on_click(cx.listener(|this, _, _, cx| this.set_enabled(true, cx))),
-                    )
-                    .into_any_element(),
+                kids!(
+                    crate::material::notice(theme.warning, cx).dbg("harness-banner-disabled"),
+                    banner_text(tr!("providers.harness.disabled"), true, cx),
+                    Button::new("harness-enable")
+                        .xsmall()
+                        .label(tr!("providers.harness.enable"))
+                        .on_click(cx.listener(|this, _, _, cx| this.set_enabled(true, cx)))
+                )
+                .into_any_element(),
             );
         }
         banners
@@ -240,17 +222,18 @@ impl HarnessDialog {
     ) -> impl gpui::IntoElement {
         let copied = self.copied.is(id);
         let copy = command.clone();
-        h_flex()
-            .w_full()
-            .gap_1()
-            .items_center()
-            .rounded(crate::material::radius_input(cx))
-            .border_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().muted)
-            .pl_2()
-            .child(div().grow_clip().text_code(cx).child(fade_text(command)))
-            .child(crate::widgets::copy::copy_button(
+        kids!(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .items_center()
+                .rounded(crate::material::radius_input(cx))
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().muted)
+                .pl_2(),
+            div().grow_clip().text_code(cx).child(fade_text(command)),
+            crate::widgets::copy::copy_button(
                 id,
                 copied,
                 self.compact(),
@@ -260,7 +243,8 @@ impl HarnessDialog {
                         .mark(id.to_owned(), |this: &mut Self| &mut this.copied, cx);
                 }),
                 cx,
-            ))
+            )
+        )
     }
 
     pub(super) fn render_install(
@@ -277,17 +261,12 @@ impl HarnessDialog {
             cx,
         ));
         if let Some(command) = description.install_command.clone() {
-            rows = rows
-                .child(crate::typography::caption(
-                    tr!("providers.harness.install"),
-                    cx,
-                ))
-                .child(self.command_line("harness-install-command", command, cx))
-                .child(crate::typography::secondary(
-                    tr!("providers.harness.install_help"),
-                    false,
-                    cx,
-                ));
+            rows = kids!(
+                rows,
+                crate::typography::caption(tr!("providers.harness.install"), cx,),
+                self.command_line("harness-install-command", command, cx),
+                crate::typography::secondary(tr!("providers.harness.install_help"), false, cx,)
+            );
         }
         let input = self.input(Field::Binary, window, cx);
         rows.child(self.group(
@@ -297,21 +276,15 @@ impl HarnessDialog {
                         tr_s!("providers.harness.elsewhere"),
                         None,
                         Some(
-                            h_flex()
+                            kids!(h_flex()
                                 .w_full()
-                                .gap_2()
-                                .child(
-                                    div().grow_min().child(
+                                .gap_2(), div().grow_min().child(
                                         Input::new(&input).placeholder(tr!(
                                             "providers.harness.binary_path"
                                         )),
-                                    ),
-                                )
-                                .child(
-                                    Button::new("harness-install-recheck").outline_sm()
+                                    ), Button::new("harness-install-recheck").outline_sm()
                                         .label(tr!("providers.harness.recheck"))
-                                        .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))),
-                                )
+                                        .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))))
                                 .into_any_element(),
                         ),
                         cx,

@@ -228,20 +228,14 @@ impl Render for Overlays {
             gpui::deferred(toasts.child(place.part("toasts", self.notifications.clone())))
                 .into_any_element()
         };
-        let root = div()
-            .fill_abs()
-            .when(!dialogs.is_empty(), |root| {
-                root.child(
-                    div()
+        let root = crate::kids!(div()
+            .fill_abs(), if !dialogs.is_empty() => div()
                         .fill_abs()
                         .pt(seam.top)
                         .pb(seam.bottom)
                         .pl(seam.left)
                         .pr(seam.right)
-                        .children(dialogs),
-                )
-            })
-            .child(toasts);
+                        .children(dialogs), toasts);
         place.render(root)
     }
 }

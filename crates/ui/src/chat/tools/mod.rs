@@ -523,19 +523,17 @@ pub(in crate::chat) fn bounded_text(
         let shown = shown.clone();
         let less = control(tr_s!("tools.show_less"), ctx);
         return tagged(
-            v_flex()
-                .w_full()
-                .gap_1()
-                .child(
-                    style(div(), ctx.app())
-                        .id(SharedString::from(key.clone()))
-                        .max_h(px(OPEN_MAX_HEIGHT))
-                        .overflow_y_scroll()
-                        .child(shown)
-                        .autoscroll_target(),
-                )
-                .child(less)
-                .into_any_element(),
+            kids!(
+                v_flex().w_full().gap_1(),
+                style(div(), ctx.app())
+                    .id(SharedString::from(key.clone()))
+                    .max_h(px(OPEN_MAX_HEIGHT))
+                    .overflow_y_scroll()
+                    .child(shown)
+                    .autoscroll_target(),
+                less
+            )
+            .into_any_element(),
         );
     }
     let Shown::Folded { head, hidden, tail } = &*shown else {
@@ -544,13 +542,8 @@ pub(in crate::chat) fn bounded_text(
     let more = control(tr_s!("tools.more_lines", count = hidden), ctx);
     let cx = ctx.app();
     tagged(
-        v_flex()
-            .full_min()
-            .child(style(div(), cx).child(head.clone()))
-            .child(more)
-            .when(!tail.is_empty(), |text| {
-                text.child(style(div(), cx).child(tail.clone()))
-            })
+        kids!(v_flex()
+            .full_min(), style(div(), cx).child(head.clone()), more, if !tail.is_empty() => style(div(), cx).child(tail.clone()))
             .into_any_element(),
     )
 }
@@ -673,7 +666,7 @@ pub(in crate::chat) fn text_section(
         .child(body);
     window::section(
         &label,
-        v_flex().w_full().gap_1().child(body).children(control),
+        kids!(v_flex().w_full().gap_1(), body, ..control),
         cx,
     )
     .into_any_element()
@@ -755,12 +748,10 @@ fn elided_control(
                             (tr_s!("chat.full_output_failed", error = error), true)
                         }
                     };
-                    h_flex()
+                    kids!(h_flex()
                         .gap_2()
-                        .items_center()
-                        .child(note(text))
-                        .when(offer, |row| row.child(load(on_load, cx)))
-                        .into_any_element()
+                        .items_center(), note(text), if offer => load(on_load, cx))
+                    .into_any_element()
                 },
             )
         })
@@ -822,12 +813,7 @@ pub(super) fn toggle_section(
                 cx,
             )),
     );
-    v_flex()
-        .full_min()
-        .gap_1()
-        .child(control)
-        .children(body)
-        .into_any_element()
+    kids!(v_flex().full_min().gap_1(), control, ..body).into_any_element()
 }
 
 pub(in crate::chat) fn code_section(

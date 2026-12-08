@@ -569,42 +569,38 @@ fn render_layout<H: DiffListHost>(
     } else {
         rows = rows.min_w(content_width);
     }
-    let viewport = div()
-        .id(id)
-        .text_size(cx.theme().tokens.typography.mono_md.size)
-        .font_family(cx.theme().mono_font_family.clone())
-        .debug_selector(move || id.into())
-        .key_context("TcodeDiff")
-        .when(!leaving, |list| list.track_focus(&diff.focus))
-        .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
-            if let Some(list) = host.diff_list()
-                && list.selection.is_some()
-            {
-                cx.write_to_clipboard(ClipboardItem::new_string(list.selected_lines()));
-            } else {
-                cx.propagate();
-            }
-        }))
-        .grow_min_h()
-        .overflow_x_scroll()
-        .when(!leaving, |list| list.track_scroll(&diff.horizontal))
-        .lock_scroll_axis()
-        .child(crate::scroll::page_viewport(
-            "diff-body-bounce",
-            &list_state,
-            rows,
-        ))
-        .child(
-            canvas(
-                move |_, window, _| {
-                    if (horizontal.bounds().size.width, horizontal.offset().x) != shown {
-                        window.request_animation_frame();
-                    }
-                },
-                move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
-            )
-            .fill_abs(),
-        );
+    let viewport = kids!(
+        div()
+            .id(id)
+            .text_size(cx.theme().tokens.typography.mono_md.size)
+            .font_family(cx.theme().mono_font_family.clone())
+            .debug_selector(move || id.into())
+            .key_context("TcodeDiff")
+            .when(!leaving, |list| list.track_focus(&diff.focus))
+            .on_action(cx.listener(|host, _: &gpui_base::input::Copy, _, cx| {
+                if let Some(list) = host.diff_list()
+                    && list.selection.is_some()
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(list.selected_lines()));
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .grow_min_h()
+            .overflow_x_scroll()
+            .when(!leaving, |list| list.track_scroll(&diff.horizontal))
+            .lock_scroll_axis(),
+        crate::scroll::page_viewport("diff-body-bounce", &list_state, rows,),
+        canvas(
+            move |_, window, _| {
+                if (horizontal.bounds().size.width, horizontal.offset().x) != shown {
+                    window.request_animation_frame();
+                }
+            },
+            move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
+        )
+        .fill_abs()
+    );
     crate::scroll::report_room(&diff.horizontal, viewport).into_any_element()
 }
 
@@ -935,11 +931,7 @@ fn render_row<H: DiffListHost>(
                 None => extras.into_any_element(),
             };
             return (
-                v_flex()
-                    .w_full()
-                    .child(rendered)
-                    .child(extras)
-                    .into_any_element(),
+                kids!(v_flex().w_full(), rendered, extras).into_any_element(),
                 true,
             );
         }
@@ -1097,34 +1089,37 @@ fn render_file_header<H: DiffListHost>(
         )
     });
     let menu = host.file_menu(file_index, cx);
-    let header = material::card_secondary(cx)
-        .flex_row()
-        .id(("diff-file-header", file_index))
-        .map(|header| {
-            if viewport_width > px(0.) {
-                header.w(viewport_width).ml(scrolled)
-            } else {
-                header.min_w_full()
-            }
-        })
-        .items_center()
-        .relative()
-        .when_some(kind_rail(kind, cx), |this, color| {
-            this.child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(2.))
-                    .rounded_full()
-                    .bg(color),
-            )
-        })
-        .font_family(cx.theme().font_family.clone())
-        .children(host.header_leading(file_index, cx))
-        .child(Icon::new(IconName::File).text_color(muted))
-        .child(host.header_title(file_index, cx))
+    let header = kids!(
+        kids!(
+            material::card_secondary(cx)
+                .flex_row()
+                .id(("diff-file-header", file_index))
+                .map(|header| {
+                    if viewport_width > px(0.) {
+                        header.w(viewport_width).ml(scrolled)
+                    } else {
+                        header.min_w_full()
+                    }
+                })
+                .items_center()
+                .relative()
+                .when_some(kind_rail(kind, cx), |this, color| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .left(px(0.))
+                            .top(px(6.))
+                            .bottom(px(6.))
+                            .w(px(2.))
+                            .rounded_full()
+                            .bg(color),
+                    )
+                })
+                .font_family(cx.theme().font_family.clone()),
+            ..host.header_leading(file_index, cx),
+            Icon::new(IconName::File).text_color(muted),
+            host.header_title(file_index, cx)
+        )
         .when_some(kind_label, |this, (label, foreground)| {
             this.child(
                 div()
@@ -1135,15 +1130,14 @@ fn render_file_header<H: DiffListHost>(
             )
         })
         .children(host.header_note(file_index, cx))
-        .spacer()
-        .children(
-            added
-                .zip(removed)
-                .map(|(added, removed)| super::line_stats(added, removed, false, false, cx)),
-        )
-        .children(host.header_trailing(file_index, cx))
-        .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
-        .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
+        .spacer(),
+        ..added
+            .zip(removed)
+            .map(|(added, removed)| super::line_stats(added, removed, false, false, cx)),
+        ..host.header_trailing(file_index, cx)
+    )
+    .on_click(cx.listener(move |host, _, _, cx| host.header_clicked(file_index, cx)))
+    .context_menu(move |popup, window, cx| (menu)(popup, window, cx));
     div().min_w_full().child(header).into_any_element()
 }
 
@@ -1193,45 +1187,43 @@ fn render_gap<H: DiffListHost>(
     let start = new_lines.start;
     let up_lines = new_lines.clone();
     let all_lines = new_lines.clone();
-    row.gap_1()
-        .child(
-            Button::new(format!("diff-gap-up-{file_index}-{start}"))
-                .ghost_sm_compact()
-                .icon(IconName::ChevronUp)
-                .tooltip(t!("expand_gap_up"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
-                })),
-        )
-        .child(
-            Button::new(format!("diff-gap-all-{file_index}-{start}"))
-                .ghost_sm_compact()
-                .label(label)
-                .tooltip(t!("expand_gap_all"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
-                })),
-        )
-        .child(
-            Button::new(format!("diff-gap-down-{file_index}-{start}"))
-                .ghost_sm_compact()
-                .icon(IconName::ChevronDown)
-                .tooltip(t!("expand_gap_down"))
-                .on_click(cx.listener(move |host, _, _, cx| {
-                    host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
-                })),
-        )
-        .into_any_element()
+    kids!(
+        row.gap_1(),
+        Button::new(format!("diff-gap-up-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .icon(IconName::ChevronUp)
+            .tooltip(t!("expand_gap_up"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, up_lines.clone(), ExpandDir::Up, cx);
+            })),
+        Button::new(format!("diff-gap-all-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .label(label)
+            .tooltip(t!("expand_gap_all"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, all_lines.clone(), ExpandDir::All, cx);
+            })),
+        Button::new(format!("diff-gap-down-{file_index}-{start}"))
+            .ghost_sm_compact()
+            .icon(IconName::ChevronDown)
+            .tooltip(t!("expand_gap_down"))
+            .on_click(cx.listener(move |host, _, _, cx| {
+                host.expand_gap(file_index, new_lines.clone(), ExpandDir::Down, cx);
+            }))
+    )
+    .into_any_element()
 }
 
 pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
-    material::notice(cx.theme().warning, cx)
-        .items_start()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(cx.theme().warning_foreground)
-        .font_family(cx.theme().font_family.clone())
-        .child(div().flex_none().child(Icon::new(IconName::TriangleAlert)))
-        .child(div().grow_min().child(message.into()))
+    kids!(
+        material::notice(cx.theme().warning, cx)
+            .items_start()
+            .text_token(&cx.theme().tokens.typography.xs)
+            .text_color(cx.theme().warning_foreground)
+            .font_family(cx.theme().font_family.clone()),
+        div().flex_none().child(Icon::new(IconName::TriangleAlert)),
+        div().grow_min().child(message.into())
+    )
 }
 
 fn render_split_row<H: DiffListHost>(
@@ -1263,13 +1255,13 @@ fn render_split_row<H: DiffListHost>(
             cx,
         )
     };
-    h_flex()
-        .w_full()
-        .items_stretch()
-        .child(cell(pair.left, ReviewSide::Old, cx))
-        .child(div().w_px().bg(cx.theme().border.opacity(0.)))
-        .child(cell(pair.right, ReviewSide::New, cx))
-        .into_any_element()
+    kids!(
+        h_flex().w_full().items_stretch(),
+        cell(pair.left, ReviewSide::Old, cx),
+        div().w_px().bg(cx.theme().border.opacity(0.)),
+        cell(pair.right, ReviewSide::New, cx)
+    )
+    .into_any_element()
 }
 
 fn render_code_row<H: DiffListHost>(
@@ -1349,12 +1341,13 @@ fn render_code_row<H: DiffListHost>(
     if let Some(side) = split_side {
         cell = cell.grow_min().child(gutter(side, cx));
     } else {
-        cell = cell
-            .w_full()
-            .border_l_2()
-            .border_color(accent.unwrap_or(gpui::transparent_black()))
-            .child(gutter(ReviewSide::Old, cx))
-            .child(gutter(ReviewSide::New, cx));
+        cell = kids!(
+            cell.w_full()
+                .border_l_2()
+                .border_color(accent.unwrap_or(gpui::transparent_black())),
+            gutter(ReviewSide::Old, cx),
+            gutter(ReviewSide::New, cx)
+        );
     }
     let copy_side = split_side.unwrap_or(if row.kind == RowKind::Removed {
         ReviewSide::Old

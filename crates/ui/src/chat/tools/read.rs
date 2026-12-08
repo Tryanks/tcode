@@ -162,34 +162,26 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     let cx = ctx.app();
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();
-    let block = h_flex()
+    let block = kids!(h_flex()
         .id(SharedString::from(key.clone()))
         .full_min()
         .items_start()
         .gap_3()
         .font_family(mono)
         .text_token(&theme.tokens.typography.xs)
-        .when(open, |block| block.max_h(px(360.)).overflow_y_scroll())
-        .when(read.first_line.is_some(), |block| {
-            block.child(
-                div()
+        .when(open, |block| block.max_h(px(360.)).overflow_y_scroll()), if read.first_line.is_some() => div()
                     .flex_none()
                     .text_right()
                     .text_color(theme.muted_foreground)
                     .whitespace_nowrap()
-                    .child(numbers.clone()),
-            )
-        })
-        .child(
-            div()
+                    .child(numbers.clone()), div()
                 .grow_clip()
                 .whitespace_nowrap()
                 .text_color(theme.foreground)
                 .child(
                     StyledText::new(highlighted.source().clone())
                         .with_highlights(highlighted.runs().cloned()),
-                ),
-        )
+                ))
         .autoscroll_target();
     let beyond = beyond.map(|count| {
         crate::typography::secondary(tr!("tools.lines_not_shown", count = count), false, cx)
@@ -223,13 +215,15 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
             .into_any_element()
     });
     let selector = key.clone();
-    v_flex()
-        .full_min()
-        .gap_1()
-        .debug_selector(move || selector.clone())
-        .child(block)
-        .children(beyond)
-        .children(control)
-        .children(note)
-        .into_any_element()
+    kids!(
+        v_flex()
+            .full_min()
+            .gap_1()
+            .debug_selector(move || selector.clone()),
+        block,
+        ..beyond,
+        ..control,
+        ..note
+    )
+    .into_any_element()
 }

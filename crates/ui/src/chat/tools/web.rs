@@ -88,35 +88,33 @@ impl ToolView for Search<'_> {
             } else {
                 link.title.clone()
             };
-            h_flex()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
-                .full_min()
-                .gap_2()
-                .px_1()
-                .rounded(crate::material::radius_chip(cx))
-                .cursor_pointer()
-                .hover(move |row| row.bg(accent))
-                .text_secondary(false, cx)
-                .child(
-                    div()
-                        .clip_min()
-                        .text_color(theme.foreground.opacity(0.85))
-                        .child(fade_text(title)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(220.))
-                        .overflow_hidden()
-                        .child(fade_text(host)),
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .context_menu(move |menu, _, _| {
-                    menu.menu(tr_s!("chat.open"), OpenUrl(menu_url.clone()))
-                        .menu(tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
-                })
-                .into_any_element()
+            kids!(
+                h_flex()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .full_min()
+                    .gap_2()
+                    .px_1()
+                    .rounded(crate::material::radius_chip(cx))
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(accent))
+                    .text_secondary(false, cx),
+                div()
+                    .clip_min()
+                    .text_color(theme.foreground.opacity(0.85))
+                    .child(fade_text(title)),
+                div()
+                    .flex_none()
+                    .max_w(px(220.))
+                    .overflow_hidden()
+                    .child(fade_text(host))
+            )
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .context_menu(move |menu, _, _| {
+                menu.menu(tr_s!("chat.open"), OpenUrl(menu_url.clone()))
+                    .menu(tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
+            })
+            .into_any_element()
         });
         let list = v_flex()
             .full_min()

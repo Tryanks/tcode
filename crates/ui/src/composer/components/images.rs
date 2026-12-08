@@ -626,67 +626,65 @@ impl Composer {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
         };
         let size = |(width, height): (u32, u32)| format!("{width}×{height}");
-        Button::new(id("thumb"))
-            .secondary()
-            .small()
-            .chip()
-            .aria_label(name.clone())
-            .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
-            .overflow_hidden()
-            .when_some(image.scaled, |chip, scaled| {
-                chip.tooltip(tr!(
-                    "attach.scaled_detail",
-                    from = size(scaled.from),
-                    to = size(scaled.to)
-                ))
-            })
-            .child(
-                img(preview)
-                    .opacity(arrival)
-                    .id("attachment-image")
-                    .size(px(18.))
-                    .rounded(crate::material::radius_chip(cx))
-                    .with_fallback(crate::image_viewer::unpreviewed(false, false, cx)),
-            )
-            .child(
+        kids!(
+            Button::new(id("thumb"))
+                .secondary()
+                .small()
+                .chip()
+                .aria_label(name.clone())
+                .max_w(px(if image.scaled.is_some() { 360. } else { 220. }))
+                .overflow_hidden()
+                .when_some(image.scaled, |chip, scaled| {
+                    chip.tooltip(tr!(
+                        "attach.scaled_detail",
+                        from = size(scaled.from),
+                        to = size(scaled.to)
+                    ))
+                }),
+            img(preview)
+                .opacity(arrival)
+                .id("attachment-image")
+                .size(px(18.))
+                .rounded(crate::material::radius_chip(cx))
+                .with_fallback(crate::image_viewer::unpreviewed(false, false, cx)),
+            div()
+                .clip_min()
+                .text_meta_mono(self.compact, cx)
+                .child(fade_text(name))
+        )
+        .when_some(image.scaled, |chip, scaled| {
+            chip.child(
                 div()
-                    .clip_min()
+                    .flex_none()
                     .text_meta_mono(self.compact, cx)
-                    .child(fade_text(name)),
+                    .muted_fg(cx)
+                    .child(fade_text(tr!("attach.scaled", size = size(scaled.to)))),
             )
-            .when_some(image.scaled, |chip, scaled| {
-                chip.child(
-                    div()
-                        .flex_none()
-                        .text_meta_mono(self.compact, cx)
-                        .muted_fg(cx)
-                        .child(fade_text(tr!("attach.scaled", size = size(scaled.to)))),
+        })
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.open_image_preview(index, window, cx);
+        }))
+        .child(
+            Button::new(id("thumb-x"))
+                .ghost_xs()
+                .icon(IconName::Close)
+                .aria_label(tr!("composer.remove_image"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.remove_image(index, cx);
+                })),
+        )
+        .context_menu(move |menu, _, _| {
+            menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
+                .separator()
+                .path_items(&menu_path, None)
+                .separator()
+                .menu(
+                    tr_s!("composer.remove_image"),
+                    ComposerMenu::ImageRemove(index),
                 )
-            })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.open_image_preview(index, window, cx);
-            }))
-            .child(
-                Button::new(id("thumb-x"))
-                    .ghost_xs()
-                    .icon(IconName::Close)
-                    .aria_label(tr!("composer.remove_image"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.remove_image(index, cx);
-                    })),
-            )
-            .context_menu(move |menu, _, _| {
-                menu.menu(tr_s!("markdown.open_image"), ComposerMenu::ImageOpen(index))
-                    .separator()
-                    .path_items(&menu_path, None)
-                    .separator()
-                    .menu(
-                        tr_s!("composer.remove_image"),
-                        ComposerMenu::ImageRemove(index),
-                    )
-            })
-            .into_any_element()
+        })
+        .into_any_element()
     }
 
     pub(in super::super) fn open_image_preview(

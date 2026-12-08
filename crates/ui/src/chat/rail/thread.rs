@@ -71,25 +71,16 @@ pub(super) fn body(
                     });
                 }))
         });
-        h_flex()
-            .full_min()
-            .gap_1()
-            .items_center()
-            .child(
-                div()
-                    .grow_min()
-                    .child(row(row_id, IconName::Eye, label, thread_id, cx)),
-            )
-            .children(stop)
-            .into_any_element()
+        kids!(
+            h_flex().full_min().gap_1().items_center(),
+            div()
+                .grow_min()
+                .child(row(row_id, IconName::Eye, label, thread_id, cx)),
+            ..stop
+        )
+        .into_any_element()
     });
-    Some(
-        v_flex()
-            .full_min()
-            .children(fork)
-            .children(watches)
-            .into_any_element(),
-    )
+    Some(kids!(v_flex().full_min(), ..fork, ..watches).into_any_element())
 }
 
 fn row(
@@ -101,32 +92,32 @@ fn row(
 ) -> crate::material::Clickable<gpui::Div> {
     let radius = crate::material::radius_card(cx);
     let opens = thread_id.is_some();
-    crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
-        .relative()
-        .full_min()
-        .px_1()
-        .py_1()
-        .gap_1p5()
-        .items_center()
-        .rounded(radius)
-        .text_body(false, cx)
-        .when(!opens, |row| row.muted_fg(cx))
-        .when(opens, |row| {
-            row.cursor_pointer()
-                .child(crate::material::row_hover(radius, cx))
-        })
-        .child(
-            div()
-                .flex_none()
-                .muted_fg(cx)
-                .child(crate::icon::Icon::new(icon).xsmall()),
-        )
-        .child(fade_flex(SharedString::from(label)))
-        .when_some(thread_id, |row, thread_id| {
-            row.on_click(cx.listener(move |rail, _, _, cx| {
-                let thread_id = thread_id.clone();
-                rail.workspace_store
-                    .update(cx, |store, cx| store.show_thread(thread_id, cx));
-            }))
-        })
+    kids!(
+        crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
+            .relative()
+            .full_min()
+            .px_1()
+            .py_1()
+            .gap_1p5()
+            .items_center()
+            .rounded(radius)
+            .text_body(false, cx)
+            .when(!opens, |row| row.muted_fg(cx))
+            .when(opens, |row| {
+                row.cursor_pointer()
+                    .child(crate::material::row_hover(radius, cx))
+            }),
+        div()
+            .flex_none()
+            .muted_fg(cx)
+            .child(crate::icon::Icon::new(icon).xsmall()),
+        fade_flex(SharedString::from(label))
+    )
+    .when_some(thread_id, |row, thread_id| {
+        row.on_click(cx.listener(move |rail, _, _, cx| {
+            let thread_id = thread_id.clone();
+            rail.workspace_store
+                .update(cx, |store, cx| store.show_thread(thread_id, cx));
+        }))
+    })
 }

@@ -847,19 +847,15 @@ impl MarkdownState {
         cx: &gpui::App,
     ) -> gpui::AnyElement {
         let state = state.clone();
-        v_flex()
-            .w_full()
-            .gap_1()
-            .child(crate::typography::secondary(
-                tr!("markdown.render_fallback"),
-                false,
-                cx,
-            ))
-            .child(div().w_full().whitespace_normal().child(self.text.clone()))
-            .on_prepaint(move |bounds, _, cx| {
-                state.update(cx, |state, _| state.update_layout(bounds));
-            })
-            .into_any_element()
+        kids!(
+            v_flex().w_full().gap_1(),
+            crate::typography::secondary(tr!("markdown.render_fallback"), false, cx,),
+            div().w_full().whitespace_normal().child(self.text.clone())
+        )
+        .on_prepaint(move |bounds, _, cx| {
+            state.update(cx, |state, _| state.update_layout(bounds));
+        })
+        .into_any_element()
     }
 }
 

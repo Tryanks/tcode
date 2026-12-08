@@ -198,21 +198,19 @@ where
         let scroll_area =
             reveal::reveals((self.id.clone(), "reveals"), &scroll_handle, scroll_area);
 
-        div()
-            .id(self.id.clone())
-            .size_full()
-            .refine_style(&root_style)
-            .relative()
-            .child(scroll_area)
-            .child(AreaMask::new(
-                Axis::Vertical,
-                &scroll_handle,
-                (self.id.clone(), "mask"),
-            ))
-            .child(ScrollbarLayer {
+        crate::kids!(
+            div()
+                .id(self.id.clone())
+                .size_full()
+                .refine_style(&root_style)
+                .relative(),
+            scroll_area,
+            AreaMask::new(Axis::Vertical, &scroll_handle, (self.id.clone(), "mask"),),
+            ScrollbarLayer {
                 id: (self.id, "scrollbar").into(),
                 scroll_handle: Rc::new(scroll_handle),
-            })
+            }
+        )
     }
 }
 
@@ -325,18 +323,17 @@ where
             )
             .into_any_element(),
         };
-        div()
-            .relative()
-            .refine_style(&root_style)
-            .child(viewport)
-            .children(
-                self.edge_fades
-                    .map(|(surface, radius)| edge_fades(scroll_handle.clone(), surface, radius)),
-            )
-            .child(
-                AreaMask::new(self.axis, &scroll_handle, (self.id, "mask"))
-                    .wheel_sideways(self.wheel_sideways),
-            )
+        crate::kids!(
+            div().relative().refine_style(&root_style),
+            viewport,
+            ..self.edge_fades.map(|(surface, radius)| edge_fades(
+                scroll_handle.clone(),
+                surface,
+                radius
+            )),
+            AreaMask::new(self.axis, &scroll_handle, (self.id, "mask"))
+                .wheel_sideways(self.wheel_sideways)
+        )
     }
 }
 
@@ -761,16 +758,18 @@ impl RenderOnce for VirtualList {
         };
         let reveal = self.reveal.or(last_revealed);
         revealed.update(cx, |revealed, _| *revealed = reveal);
-        div()
-            .id((self.id, "area"))
-            .relative()
-            .flex()
-            .flex_col()
-            .refine_style(&root_style)
-            .child(viewport)
-            .children(width_probe)
-            .children(mask)
-            .children(scrollbar)
+        crate::kids!(
+            div()
+                .id((self.id, "area"))
+                .relative()
+                .flex()
+                .flex_col()
+                .refine_style(&root_style),
+            viewport,
+            ..width_probe,
+            ..mask,
+            ..scrollbar
+        )
     }
 }
 

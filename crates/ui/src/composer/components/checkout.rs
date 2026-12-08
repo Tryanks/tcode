@@ -35,29 +35,31 @@ pub(crate) fn checkout_row(
     .into_owned();
 
     let right: AnyElement = if store.read(cx).view_only() {
-        h_flex()
-            .min_w_0()
-            .gap_1p5()
-            .items_center()
-            .text_color(muted)
-            .child(Icon::empty().path("icons/git-branch.svg"))
-            .child(fading(picker_current.clone()))
-            .into_any_element()
+        kids!(
+            h_flex()
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .text_color(muted),
+            Icon::empty().path("icons/git-branch.svg"),
+            fading(picker_current.clone())
+        )
+        .into_any_element()
     } else if checkout_blocked {
         Button::new("branch-picker")
             .ghost_outline_compact()
             .disabled(true)
             .aria_label(picker_label)
             .tooltip(tr!("composer.wait_turn"))
-            .child(
+            .child(kids!(
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
-                    .text_color(muted)
-                    .child(Icon::empty().path("icons/git-branch.svg"))
-                    .child(fading(picker_current.clone())),
-            )
+                    .text_color(muted),
+                Icon::empty().path("icons/git-branch.svg"),
+                fading(picker_current.clone())
+            ))
             .into_any_element()
     } else {
         let store_open = store.clone();
@@ -68,16 +70,16 @@ pub(crate) fn checkout_row(
         let trigger = Button::new("branch-picker")
             .ghost_outline_compact()
             .aria_label(picker_label)
-            .child(
+            .child(kids!(
                 h_flex()
                     .min_w_0()
                     .gap_1p5()
                     .items_center()
-                    .text_color(muted)
-                    .child(Icon::empty().path("icons/git-branch.svg"))
-                    .child(fading(picker_current.clone()))
-                    .child(Icon::new(IconName::ChevronDown)),
-            );
+                    .text_color(muted),
+                Icon::empty().path("icons/git-branch.svg"),
+                fading(picker_current.clone()),
+                Icon::new(IconName::ChevronDown)
+            ));
         crate::material::overlay_popover("branch-popover", cx)
             .anchor(match at {
                 CheckoutRowAt::ComposerFoot => Anchor::BottomRight,
@@ -200,15 +202,17 @@ pub(crate) fn checkout_row(
         cx,
     );
 
-    h_flex()
-        .w_full()
-        .gap_2()
-        .items_center()
-        .justify_between()
-        .text_secondary(compact, cx)
-        .child(div().min_w_0().child(left))
-        .child(div().min_w_0().child(right))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .w_full()
+            .gap_2()
+            .items_center()
+            .justify_between()
+            .text_secondary(compact, cx),
+        div().min_w_0().child(left),
+        div().min_w_0().child(right)
+    )
+    .into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -232,13 +236,12 @@ fn workspace_chip(
     };
 
     if !is_draft {
-        return h_flex()
-            .gap_1p5()
-            .items_center()
-            .text_color(muted)
-            .child(Icon::empty().path("icons/folder-closed.svg"))
-            .child(fading(label))
-            .into_any_element();
+        return kids!(
+            h_flex().gap_1p5().items_center().text_color(muted),
+            Icon::empty().path("icons/folder-closed.svg"),
+            fading(label)
+        )
+        .into_any_element();
     }
 
     let store_content = store.clone();
@@ -246,16 +249,16 @@ fn workspace_chip(
     let base_default = base_default.to_string();
     let trigger = Button::new("workspace-picker")
         .ghost_outline_compact()
-        .child(
+        .child(kids!(
             h_flex()
                 .min_w_0()
                 .gap_1p5()
                 .items_center()
-                .text_color(muted)
-                .child(Icon::empty().path("icons/folder-closed.svg"))
-                .child(fading(label))
-                .child(Icon::new(IconName::ChevronDown)),
-        );
+                .text_color(muted),
+            Icon::empty().path("icons/folder-closed.svg"),
+            fading(label),
+            Icon::new(IconName::ChevronDown)
+        ));
     crate::material::overlay_popover("workspace-popover", cx)
         .anchor(match at {
             CheckoutRowAt::ComposerFoot => Anchor::BottomLeft,
@@ -275,29 +278,20 @@ fn workspace_chip(
                                  selected: bool,
                                  cx: &mut Context<PopoverState>|
              -> gpui::Div {
-                crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+                kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                     .w_full()
                     .items_center()
                     .cursor_pointer()
-                    .text_body(compact, cx)
-                    .child(fade_flex(label))
-                    .when(selected, |this| {
-                        this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
-                    })
+                    .text_body(compact, cx), fade_flex(label), if selected => Icon::new(IconName::Check).text_color(cx.theme().primary))
             };
-            v_flex()
+            kids!(v_flex()
                 .w(px(200.))
                 .p_1()
-                .gap_0p5()
-                .child(
-                    div()
+                .gap_0p5(), div()
                         .px_2()
                         .py_1()
                         .text_caption(cx)
-                        .child(fade_text(tr!("composer.workspace"))),
-                )
-                .child(
-                    workspace_row(
+                        .child(fade_text(tr!("composer.workspace"))), workspace_row(
                         tr!("composer.local_checkout").into(),
                         !worktree_selected,
                         cx,
@@ -311,10 +305,7 @@ fn workspace_chip(
                             );
                         });
                         pop_local.update(cx, |st, cx| st.dismiss(window, cx));
-                    }),
-                )
-                .child(
-                    workspace_row(tr!("composer.new_worktree").into(), worktree_selected, cx)
+                    }), workspace_row(tr!("composer.new_worktree").into(), worktree_selected, cx)
                         .id("workspace-worktree")
                         .on_click(move |_, window, cx| {
                             let base = base.clone();
@@ -325,8 +316,7 @@ fn workspace_chip(
                                 );
                             });
                             pop_worktree.update(cx, |st, cx| st.dismiss(window, cx));
-                        }),
-                )
+                        }))
                 .into_any_element()
         })
         .into_any_element()
@@ -348,17 +338,13 @@ fn branch_row(
     div()
         .pb_0p5()
         .child(
-            crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                 .id(("branch-row", index))
                 .flex_none()
                 .w_full()
                 .items_center()
                 .cursor_pointer()
-                .text_body(compact, cx)
-                .child(fade_flex(name.to_string()))
-                .when(is_current, |this| {
-                    this.child(Icon::new(IconName::Check).text_color(cx.theme().primary))
-                })
+                .text_body(compact, cx), fade_flex(name.to_string()), if is_current => Icon::new(IconName::Check).text_color(cx.theme().primary))
                 .on_click(move |_, window, cx| on_pick(branch_name.clone(), window, cx)),
         )
         .into_any_element()

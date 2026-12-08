@@ -291,16 +291,14 @@ impl TraversePanel {
                         let labels =
                             field_labels(t!("custom").into(), Some(description), compact, cx);
                         let id = ss!("remote-traverse-field-{key}");
-                        let rest = h_flex()
-                            .gap_3()
-                            .items_center()
-                            .child(remove)
-                            .children(chip)
-                            .child(
-                                Switch::new(switch_id)
-                                    .checked(enabled)
-                                    .on_click(set_enabled),
-                            );
+                        let rest = kids!(
+                            h_flex().gap_3().items_center(),
+                            remove,
+                            ..chip,
+                            Switch::new(switch_id)
+                                .checked(enabled)
+                                .on_click(set_enabled)
+                        );
                         let input = input.clone();
                         reflowing_field_row(
                             id.clone(),
@@ -325,11 +323,7 @@ impl TraversePanel {
                         .accessory(chip.map(IntoElement::into_any_element))
                         .into_any_element(),
                 };
-                v_flex()
-                    .w_full()
-                    .child(element)
-                    .children(detail)
-                    .into_any_element()
+                kids!(v_flex().w_full(), element, ..detail).into_any_element()
             },
         );
         let mut rows = vec![sources];
@@ -390,14 +384,16 @@ fn url_controls(
     let rest = gpui_base::ElementExt::on_prepaint(rest, move |bounds, _, _| {
         rest_width.set(bounds.size.width)
     });
-    h_flex()
-        .min_w_0()
-        .gap(gap)
-        .items_center()
-        .when(row.compact(), |controls| controls.w_full())
-        .child(field)
-        .child(rest)
-        .into_any_element()
+    kids!(
+        h_flex()
+            .min_w_0()
+            .gap(gap)
+            .items_center()
+            .when(row.compact(), |controls| controls.w_full()),
+        field,
+        rest
+    )
+    .into_any_element()
 }
 
 fn rows_for(
@@ -502,30 +498,34 @@ fn status_chip(
     let muted = cx.theme().muted_foreground;
     let selector = move || format!("remote-traverse-status-{index}");
     if disclosure {
-        crate::material::accessible_clickable(h_flex(), id, gpui::Role::Button, label, cx)
-            .aria_expanded(expanded)
-            .cursor_pointer()
-            .on_click(cx.listener(move |this, _, _, cx| {
-                cx.stop_propagation();
-                this.toggle_detail(index, cx);
-            }))
-            .debug_selector(selector)
-            .flex_none()
-            .items_center()
-            .text_color(muted)
-            .child(chip)
-            .children(chevron)
-            .into_any_element()
+        kids!(
+            crate::material::accessible_clickable(h_flex(), id, gpui::Role::Button, label, cx)
+                .aria_expanded(expanded)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_detail(index, cx);
+                }))
+                .debug_selector(selector)
+                .flex_none()
+                .items_center()
+                .text_color(muted),
+            chip,
+            ..chevron
+        )
+        .into_any_element()
     } else {
-        h_flex()
-            .id(id)
-            .debug_selector(selector)
-            .flex_none()
-            .items_center()
-            .text_color(muted)
-            .child(chip)
-            .children(chevron)
-            .into_any_element()
+        kids!(
+            h_flex()
+                .id(id)
+                .debug_selector(selector)
+                .flex_none()
+                .items_center()
+                .text_color(muted),
+            chip,
+            ..chevron
+        )
+        .into_any_element()
     }
 }
 
@@ -553,13 +553,11 @@ fn status_detail(
             .child(fade_text(text))
     };
     let line = |name: String, value: AnyElement| {
-        h_flex()
-            .w_full()
-            .gap_3()
-            .items_center()
-            .justify_between()
-            .child(fade_box(name))
-            .child(value)
+        kids!(
+            h_flex().w_full().gap_3().items_center().justify_between(),
+            fade_box(name),
+            value
+        )
     };
     let gap = cx.theme().tokens.spacing.sm;
     let error = |id: SharedString, text: Option<&str>, window: &mut Window, cx: &mut App| {
@@ -574,7 +572,7 @@ fn status_detail(
         })
     };
     let with_error =
-        |line: gpui::Div, error: Option<AnyElement>| v_flex().w_full().child(line).children(error);
+        |line: gpui::Div, error: Option<AnyElement>| kids!(v_flex().w_full(), line, ..error);
     let manifest = &status.manifest;
     let mut manifest_value = vec![manifest_word(manifest.state).to_string()];
     if let Some(fetched) = manifest.fetched_unix {
@@ -645,17 +643,14 @@ fn status_detail(
                 .child(with_error(
                     line(
                         relay_name(relay),
-                        h_flex()
-                            .flex_none()
-                            .gap_2()
-                            .items_center()
-                            .children(home)
-                            .child(
-                                div()
-                                    .text_color(muted)
-                                    .child(fade_text(latency.into_owned())),
-                            )
-                            .into_any_element(),
+                        kids!(
+                            h_flex().flex_none().gap_2().items_center(),
+                            ..home,
+                            div()
+                                .text_color(muted)
+                                .child(fade_text(latency.into_owned()))
+                        )
+                        .into_any_element(),
                     ),
                     relay_error,
                 ))
@@ -713,11 +708,13 @@ fn status_detail(
                 .into_any_element()
         },
     );
-    let column = column
-        .children(relays_title)
-        .child(relays.render(v_flex().w_full()))
-        .children(lookups_title)
-        .child(lookups.render(v_flex().w_full()));
+    let column = kids!(
+        column,
+        ..relays_title,
+        relays.render(v_flex().w_full()),
+        ..lookups_title,
+        lookups.render(v_flex().w_full())
+    );
     column.into_any_element()
 }
 
@@ -725,11 +722,12 @@ impl Render for TraversePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let rows = self.render_rows(compact, window, cx);
-        v_flex()
-            .full_min()
-            .child(group_caption(t!("section"), cx))
-            .child(crate::material::group(cx).children(rows))
-            .child(footnote(t!("description"), compact, cx))
+        kids!(
+            v_flex().full_min(),
+            group_caption(t!("section"), cx),
+            crate::material::group(cx).children(rows),
+            footnote(t!("description"), compact, cx)
+        )
     }
 }
 

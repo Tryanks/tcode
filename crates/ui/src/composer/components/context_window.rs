@@ -106,16 +106,12 @@ impl Render for ContextWindowDialog {
         let default_suffix = tr_s!("composer.option_default");
 
         let row = |id: gpui::SharedString, label: String, checked: bool, cx: &App| {
-            crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+            kids!(crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
                 .id(id)
                 .w_full()
                 .items_center()
                 .cursor_pointer()
-                .text_body(compact, cx)
-                .child(fade_flex(label))
-                .when(checked, |row| {
-                    row.child(Icon::new(IconName::Check).text_color(primary))
-                })
+                .text_body(compact, cx), fade_flex(label), if checked => Icon::new(IconName::Check).text_color(primary))
         };
 
         let mut list = v_flex().w_full().gap_0p5();
@@ -163,7 +159,8 @@ impl Render for ContextWindowDialog {
             ));
         }
         let custom = self.custom.clone();
-        list.child(
+        kids!(
+            list,
             row(
                 "context-window-custom".into(),
                 custom_label,
@@ -173,13 +170,10 @@ impl Render for ContextWindowDialog {
             .on_click(move |_, window, cx| {
                 custom.update(cx, |state, cx| state.focus(window, cx));
             }),
-        )
-        .child(
-            v_flex()
-                .px_2()
-                .pt_1()
-                .child(Input::new(&self.custom))
-                .children(invalid.map(|shown| {
+            kids!(
+                v_flex().px_2().pt_1(),
+                Input::new(&self.custom),
+                ..invalid.map(|shown| {
                     shown.fold(
                         div()
                             .pt_1()
@@ -191,7 +185,8 @@ impl Render for ContextWindowDialog {
                                 range_text(true, min, max)
                             }),
                     )
-                })),
+                })
+            )
         )
         .into_any_element()
     }
@@ -272,18 +267,12 @@ pub(in super::super) fn open(
             .title(tr_s!("composer.context_window_title"))
             .content(move |content_el, _, _| content_el.child(content.clone()))
             .footer(
-                DialogActions::new()
-                    .child(
-                        Button::new("context-window-cancel")
+                kids!(DialogActions::new(), Button::new("context-window-cancel")
                             .label(tr!("composer.cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
-                        Button::new("context-window-apply")
+                            .on_click(|_, window, cx| window.close_dialog(cx)), Button::new("context-window-apply")
                             .primary()
                             .label(tr!("composer.context_window_apply"))
-                            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx))),
-                    ),
+                            .on_click(update_win_cb!(dialog => |dialog, window, cx| dialog.apply_custom(window, cx)))),
             )
     });
 }

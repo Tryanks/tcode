@@ -267,18 +267,14 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
     .max_h(px(240.));
 
     let _ = cx;
-    div()
-        .relative()
-        .full_min()
-        .child(lines)
-        .child(crate::scroll::AreaMask::new(
-            Axis::Vertical,
-            &scroll,
-            id.clone(),
-        ))
-        .child(crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id))
-        .dbg("file-edit-diff")
-        .into_any_element()
+    kids!(
+        div().relative().full_min(),
+        lines,
+        crate::scroll::AreaMask::new(Axis::Vertical, &scroll, id.clone(),),
+        crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id)
+    )
+    .dbg("file-edit-diff")
+    .into_any_element()
 }
 
 fn render_inline_diff_row(
@@ -320,10 +316,11 @@ fn render_inline_diff_row(
         .border_color(accent.unwrap_or(gpui::transparent_black()))
         .when_some(background, |line, background| line.bg(background))
         .when(numbered, |line| {
-            line.child(
+            kids!(
+                line,
                 gutter(row.old).debug_selector(move || format!("file-edit-diff-gutter-{index}")),
+                gutter(row.new)
             )
-            .child(gutter(row.new))
         })
         .child(
             div()

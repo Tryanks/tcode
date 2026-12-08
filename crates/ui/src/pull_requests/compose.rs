@@ -284,6 +284,13 @@ impl PullRequestView {
         self.page_mut().map(|page| &mut page.writes)
     }
 
+    pub(super) fn edit_writes(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Writes)) {
+        if let Some(writes) = self.writes_mut() {
+            edit(writes);
+        }
+        cx.notify();
+    }
+
     pub(super) fn busy(&self, what: &str) -> bool {
         self.writes()
             .is_some_and(|writes| writes.waiting || writes.busy.contains(what))
@@ -305,10 +312,7 @@ impl PullRequestView {
     }
 
     pub(super) fn open_sheet(&mut self, sheet: Option<Sheet>, cx: &mut Context<Self>) {
-        if let Some(writes) = self.writes_mut() {
-            writes.sheet = sheet;
-        }
-        cx.notify();
+        self.edit_writes(cx, |writes| writes.sheet = sheet);
     }
 
     pub(super) fn sheet_open(&self, sheet: &Sheet) -> bool {
@@ -329,10 +333,9 @@ impl PullRequestView {
         let Some(current) = self.current.clone() else {
             return;
         };
-        if let Some(writes) = self.writes_mut() {
+        self.edit_writes(cx, |writes| {
             writes.busy.insert(busy.clone());
-        }
-        cx.notify();
+        });
         let task = self.command_write(action, cx);
         cx.spawn_in_then(window, task, move |this, result, window, cx| {
             if let Some(page) = this.pages.get_mut(&current) {
@@ -740,66 +743,56 @@ impl PullRequestView {
         let cancellable = spec.cancel;
         let compact = this.compact(cx);
         Some(
-            v_flex()
-                .w_full()
-                .gap_2()
-                .text_token(&cx.theme().tokens.typography.xs)
-                .font_family(cx.theme().font_family.clone())
-                .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
-                    if cancellable && !changed {
-                        escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
-                    }
-                })
-                .children(spec.context.map(|context| {
+            kids!(
+                v_flex()
+                    .w_full()
+                    .gap_2()
+                    .text_token(&cx.theme().tokens.typography.xs)
+                    .font_family(cx.theme().font_family.clone())
+                    .on_action(move |_: &gpui_base::actions::Cancel, _, cx| {
+                        if cancellable && !changed {
+                            escape_view.update(cx, |view, cx| view.close_editor(&escape_slot, cx));
+                        }
+                    }),
+                ..spec.context.map(|context| {
                     div()
                         .text_secondary(compact, cx)
                         .overflow_hidden()
                         .child(fade_text(context))
-                }))
-                .child(
-                    Textarea::new(&input)
-                        .disabled(submitting)
-                        .aria_label(spec.aria),
-                )
-                .child(warning(
+                }),
+                Textarea::new(&input)
+                    .disabled(submitting)
+                    .aria_label(spec.aria),
+                warning(
                     format!("pr-editor-conflict-{slot:?}"),
                     conflict.then(|| ts!("compose.edit_conflict", host_name = this.host_name(cx))),
                     compact,
                     cx,
-                ))
-                .child(warning(
+                ),
+                warning(
                     format!("pr-editor-notice-{slot:?}"),
                     notice.map(|notice| notice.to_string()),
                     compact,
                     cx,
-                ))
-                .child(
-                    h_flex()
-                        .justify_end()
-                        .gap_2()
-                        .when(spec.cancel, |row| {
-                            row.child(
-                                Button::new(ss!("pr-editor-cancel-{slot:?}"))
-                                    .ghost_sm()
-                                    .disabled(submitting)
-                                    .label(t!("compose.cancel"))
-                                    .on_click(update_cb!(view, slot => |view, cx| {
-                                        view.close_editor(&slot, cx)
-                                    })),
-                            )
-                        })
-                        .child(
-                            Button::new(ss!("pr-editor-submit-{slot:?}"))
-                                .primary_sm()
-                                .loading(submitting)
-                                .disabled(blank || waiting)
-                                .label(spec.submit)
-                                .on_click(update_win_cb!(view, slot => |view, window, cx| {
-                                    view.submit_editor(slot.clone(), window, cx)
-                                })),
-                        ),
-                )
-                .into_any_element(),
+                ),
+                kids!(h_flex()
+                .justify_end()
+                .gap_2(), if spec.cancel => Button::new(ss!("pr-editor-cancel-{slot:?}"))
+                            .ghost_sm()
+                            .disabled(submitting)
+                            .label(t!("compose.cancel"))
+                            .on_click(update_cb!(view, slot => |view, cx| {
+                                view.close_editor(&slot, cx)
+                            })), Button::new(ss!("pr-editor-submit-{slot:?}"))
+                        .primary_sm()
+                        .loading(submitting)
+                        .disabled(blank || waiting)
+                        .label(spec.submit)
+                        .on_click(update_win_cb!(view, slot => |view, window, cx| {
+                            view.submit_editor(slot.clone(), window, cx)
+                        })))
+            )
+            .into_any_element(),
         )
     }
 

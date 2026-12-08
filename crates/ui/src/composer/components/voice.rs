@@ -133,17 +133,16 @@ impl Composer {
                     if *preparing {
                         return Spinner::new().color(color).into_any_element();
                     }
-                    div()
-                        .relative()
-                        .child(
-                            div()
-                                .absolute()
-                                .inset(-cx.theme().tokens.spacing.xxs)
-                                .rounded_full()
-                                .bg(cx.theme().danger.opacity(halo.max(0.))),
-                        )
-                        .child(Icon::empty().path("icons/mic.svg").text_color(color))
-                        .into_any_element()
+                    kids!(
+                        div().relative(),
+                        div()
+                            .absolute()
+                            .inset(-cx.theme().tokens.spacing.xxs)
+                            .rounded_full()
+                            .bg(cx.theme().danger.opacity(halo.max(0.))),
+                        Icon::empty().path("icons/mic.svg").text_color(color)
+                    )
+                    .into_any_element()
                 },
             )
         });

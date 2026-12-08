@@ -144,19 +144,12 @@ impl Composer {
             } => {
                 let input = input.to_string();
                 detail_area(
-                    v_flex()
-                        .gap_1()
-                        .when(
-                            !detail.is_empty() && *detail != *name && *detail != input,
-                            |this| {
-                                this.child(crate::typography::body(
+                    kids!(v_flex()
+                        .gap_1(), if !detail.is_empty() && *detail != *name && *detail != input => crate::typography::body(
                                     detail.clone(),
                                     self.compact,
                                     cx,
-                                ))
-                            },
-                        )
-                        .child(crate::typography::code(format!("{name} {input}"), cx))
+                                ), crate::typography::code(format!("{name} {input}"), cx))
                         .into_any_element(),
                 )
             }
@@ -251,10 +244,10 @@ impl Composer {
                 }),
         );
 
-        event_card::raised_event_card(CardTone::Waiting, cx)
+        kids!(event_card::raised_event_card(CardTone::Waiting, cx)
             .dbg("approval-card")
             .child(
-                crate::material::accessible_clickable(
+                kids!(crate::material::accessible_clickable(
                     event_card::header(true, cx),
                     "approval-header",
                     Role::Button,
@@ -268,10 +261,7 @@ impl Composer {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.approval_expanded = !this.approval_expanded;
                     cx.notify();
-                }))
-                .child(event_card::icon_tile(icon, cx))
-                .child(event_card::header_text(summary, None, cx))
-                .child(event_card::status(
+                })), event_card::icon_tile(icon, cx), event_card::header_text(summary, None, cx), event_card::status(
                     None,
                     if self.compact {
                         tr!("mobile.approval")
@@ -281,37 +271,21 @@ impl Composer {
                     .into_owned(),
                     cx.theme().primary,
                     cx,
-                ))
-                .when(count > 1, |this| {
-                    this.child(
-                        div()
+                ), if count > 1 => div()
                             .flex_none()
                             .text_secondary(self.compact, cx)
-                            .child(format!("1/{count}")),
-                    )
-                })
-                .child(
-                    crate::widgets::Chevron::new(
+                            .child(format!("1/{count}")), crate::widgets::Chevron::new(
                         self.motion_id(format_args!("approval-chevron-{}", request.id)),
                         expanded,
                     )
                     .owned(&self.motion)
-                    .text_color(muted),
-                ),
+                    .text_color(muted)),
             )
             .when_some(asker, |card, asker| {
                 card.child(self.render_asker(asker, cx))
-            })
-            .children(delivery)
-            .children(offline)
-            .child(detail)
-            .when(!answerable, |card| {
-                card.child(
-                    event_card::section(cx)
+            }), ..delivery, ..offline, detail, if !answerable => event_card::section(cx)
                         .text_secondary(self.compact, cx)
-                        .child(not_answerable(&self.workspace_store, cx)),
-                )
-            })
+                        .child(not_answerable(&self.workspace_store, cx)))
             .when(answerable, |card| {
                 let respond = cx.entity().downgrade();
                 card.child(
@@ -344,7 +318,7 @@ impl Composer {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        h_flex()
+        kids!(h_flex()
             .dbg("request-asker")
             .w_full()
             .px(px(crate::material::CARD_INSET))
@@ -352,29 +326,18 @@ impl Composer {
             .min_w_0()
             .gap_1p5()
             .items_center()
-            .text_secondary(self.compact, cx)
-            .child(
-                h_flex()
+            .text_secondary(self.compact, cx), kids!(h_flex()
                     .flex_none()
                     .gap_1()
                     .px_1p5()
                     .items_center()
                     .rounded(crate::material::radius_chip(cx))
                     .bg(cx.theme().muted)
-                    .text_caption(cx)
-                    .child(Icon::new(IconName::Bot).xsmall())
-                    .child(tr!("composer.subagent")),
-            )
-            .child(
-                div()
+                    .text_caption(cx), Icon::new(IconName::Bot).xsmall(), tr!("composer.subagent")), div()
                     .flex_none()
                     .font_medium()
                     .fg(cx)
-                    .child(asker.agent_type.clone()),
-            )
-            .when(!description.is_empty(), |line| {
-                line.child(fade_flex(format!("· {description}")))
-            })
+                    .child(asker.agent_type.clone()), if !description.is_empty() => fade_flex(format!("· {description}")))
     }
 
     pub(in super::super) fn respond(
@@ -452,24 +415,21 @@ pub(crate) fn approval_decisions(
     }
     let request_id = request.id.clone();
     let cancel = ss!("{id}-cancel");
-    h_flex()
-        .w_full()
-        .gap_2()
-        .items_start()
-        .child(options)
-        .child(
-            Button::new(cancel.clone())
-                .motion(motion)
-                .ghost()
-                .chip()
-                .touch(compact)
-                .disabled(!enabled)
-                .label(tr!("approval.cancel_turn"))
-                .debug_selector(move || cancel.to_string())
-                .on_click(move |_, window, cx| {
-                    decide(request_id.clone(), ApprovalDecision::Cancel, window, cx);
-                }),
-        )
+    kids!(
+        h_flex().w_full().gap_2().items_start(),
+        options,
+        Button::new(cancel.clone())
+            .motion(motion)
+            .ghost()
+            .chip()
+            .touch(compact)
+            .disabled(!enabled)
+            .label(tr!("approval.cancel_turn"))
+            .debug_selector(move || cancel.to_string())
+            .on_click(move |_, window, cx| {
+                decide(request_id.clone(), ApprovalDecision::Cancel, window, cx);
+            })
+    )
 }
 
 #[cfg(test)]

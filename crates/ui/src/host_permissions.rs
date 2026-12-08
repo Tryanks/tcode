@@ -89,19 +89,16 @@ impl Render for HostPermissions {
                                     cx.theme().warning_foreground,
                                 )
                             };
-                            body = body.child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_3()
-                                    .items_center()
-                                    .child(div().grow_min().child(fade_text(tr!(name))))
-                                    .child(crate::material::semantic_chip(
-                                        tr!(label),
-                                        bg.opacity(0.12),
-                                        fg,
-                                        cx,
-                                    )),
-                            );
+                            body = body.child(kids!(
+                                h_flex().w_full().gap_3().items_center(),
+                                div().grow_min().child(fade_text(tr!(name))),
+                                crate::material::semantic_chip(
+                                    tr!(label),
+                                    bg.opacity(0.12),
+                                    fg,
+                                    cx,
+                                )
+                            ));
                         }
                         if let Some(host) = self.store.read(cx).remote_host_name() {
                             body = body.child(crate::typography::secondary(
@@ -123,13 +120,13 @@ impl Render for HostPermissions {
                         body = body.child(tr!("permissions.host_unsupported"));
                     }
                     Some(Err(error)) => {
-                        body = body
-                            .child(
-                                div()
-                                    .text_color(cx.theme().danger_foreground)
-                                    .child(tr!("permissions.check_failed")),
-                            )
-                            .child(crate::typography::secondary(error.clone(), compact, cx));
+                        body = kids!(
+                            body,
+                            div()
+                                .text_color(cx.theme().danger_foreground)
+                                .child(tr!("permissions.check_failed")),
+                            crate::typography::secondary(error.clone(), compact, cx)
+                        );
                     }
                     None => {
                         body = body.child(tr!(if *connected {
@@ -149,10 +146,11 @@ impl Render for HostPermissions {
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
             .w_full();
         let flip = crate::settings_rows::flip_row(&self.motion, "host-permissions", compact);
-        let row = crate::material::group_row_stacked(cx)
-            .text_body(compact, cx)
-            .child(status)
-            .child(flip.stretch(button, cx));
+        let row = kids!(
+            crate::material::group_row_stacked(cx).text_body(compact, cx),
+            status,
+            flip.stretch(button, cx)
+        );
         crate::material::group(cx).child(flip.render(row))
     }
 }

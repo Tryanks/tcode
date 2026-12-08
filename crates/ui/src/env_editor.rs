@@ -219,66 +219,51 @@ impl Render for EnvEditor {
             } else {
                 tr!("providers.env.value_placeholder")
             };
-            h_flex()
-                .w_full()
-                .pt_2()
-                .gap_2()
-                .items_center()
-                .child(div().grow_min().child(
+            kids!(
+                h_flex().w_full().pt_2().gap_2().items_center(),
+                div().grow_min().child(
                     Input::new(&row.name).placeholder(tr!("providers.env.name_placeholder")),
-                ))
-                .child(
-                    div()
-                        .grow_min()
-                        .child(Input::new(&row.value).placeholder(value_placeholder)),
-                )
-                .child(
-                    Switch::new(ss!("{id}-sensitive-{key}"))
-                        .checked(row.sensitive)
-                        .tooltip(tr!("providers.env.sensitive"))
-                        .on_click(cx.listener(move |this, _: &bool, window, cx| {
-                            this.toggle_sensitive(key, window, cx)
-                        })),
-                )
-                .child(
-                    Button::new(ss!("{id}-remove-{key}"))
-                        .ghost_xs()
-                        .icon(IconName::Delete)
-                        .tooltip(tr!("providers.env.remove"))
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove(key, cx))),
-                )
-                .into_any_element()
+                ),
+                div()
+                    .grow_min()
+                    .child(Input::new(&row.value).placeholder(value_placeholder)),
+                Switch::new(ss!("{id}-sensitive-{key}"))
+                    .checked(row.sensitive)
+                    .tooltip(tr!("providers.env.sensitive"))
+                    .on_click(cx.listener(move |this, _: &bool, window, cx| {
+                        this.toggle_sensitive(key, window, cx)
+                    })),
+                Button::new(ss!("{id}-remove-{key}"))
+                    .ghost_xs()
+                    .icon(IconName::Delete)
+                    .tooltip(tr!("providers.env.remove"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.remove(key, cx)))
+            )
+            .into_any_element()
         });
         let any_sensitive = self.rows.iter().any(|row| row.sensitive);
-        v_flex()
-            .w_full()
-            .child(rows.render(v_flex().w_full().mt(gpui::rems(-0.5))))
-            .child(
-                h_flex()
-                    .w_full()
-                    .pt_2()
-                    .gap_2()
-                    .items_center()
-                    .child(
-                        div()
-                            .grow_min()
-                            .text_secondary(false, cx)
-                            .when(any_sensitive, |note| {
-                                note.child(tr!("providers.env.security_help"))
-                            }),
-                    )
-                    .child(
-                        Button::new(ss!("{id}-add"))
-                            .debug_selector({
-                                let id = id.clone();
-                                move || format!("{id}-add")
-                            })
-                            .outline()
-                            .xsmall()
-                            .icon(IconName::Plus)
-                            .label(tr!("providers.env.add"))
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
+        kids!(
+            v_flex().w_full(),
+            rows.render(v_flex().w_full().mt(gpui::rems(-0.5))),
+            kids!(
+                h_flex().w_full().pt_2().gap_2().items_center(),
+                div()
+                    .grow_min()
+                    .text_secondary(false, cx)
+                    .when(any_sensitive, |note| {
+                        note.child(tr!("providers.env.security_help"))
+                    }),
+                Button::new(ss!("{id}-add"))
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("{id}-add")
+                    })
+                    .outline()
+                    .xsmall()
+                    .icon(IconName::Plus)
+                    .label(tr!("providers.env.add"))
+                    .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
             )
+        )
     }
 }

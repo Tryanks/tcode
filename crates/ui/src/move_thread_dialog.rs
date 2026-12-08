@@ -135,12 +135,11 @@ impl Render for MoveThreadDialog {
                             cx.notify();
                             window.refresh();
                         }))
-                        .child(
-                            v_flex()
-                                .grow_min()
-                                .child(crate::fade_body(project.name.clone(), false, cx))
-                                .child(crate::fade_secondary(root, false, cx)),
-                        ),
+                        .child(kids!(
+                            v_flex().grow_min(),
+                            crate::fade_body(project.name.clone(), false, cx),
+                            crate::fade_secondary(root, false, cx)
+                        )),
                     )
                     .into_any_element()
             },
@@ -164,20 +163,16 @@ impl Render for MoveThreadDialog {
                 || tr_s!("providers.harness.unnamed"),
                 |meta| crate::settings::provider_label(meta.provider).to_owned(),
             );
-        v_flex()
-            .gap_3()
-            .child(list)
-            .child(crate::typography::secondary(
+        kids!(
+            v_flex().gap_3(),
+            list,
+            crate::typography::secondary(
                 tr!("sidebar.move_thread_confirm", provider = provider),
                 false,
                 cx,
-            ))
-            .children(crate::material::shown_error(
-                "move-thread-error",
-                self.error.clone(),
-                window,
-                cx,
-            ))
+            ),
+            ..crate::material::shown_error("move-thread-error", self.error.clone(), window, cx,)
+        )
     }
 }
 

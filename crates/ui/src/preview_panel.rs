@@ -435,32 +435,22 @@ impl PreviewPanel {
             .read(cx)
             .panel_state_for(self.session_id.as_deref())
             .right_panel_expanded;
-        h_flex()
+        kids!(h_flex()
             .gap(cx.theme().tokens.spacing.xs)
-            .items_center()
-            .when(offer_ports, |chrome| {
-                chrome.child(
-                    material::toolbar_icon_button(
+            .items_center(), if offer_ports => material::toolbar_icon_button(
                         "preview-ports",
                         IconName::Globe,
                         tr!("preview.dev_servers"),
                         false,
                     )
                     .selected(self.dev_servers.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_dev_servers(cx))),
-                )
-            })
-            .child(
-                material::toolbar_icon_button(
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_dev_servers(cx))), material::toolbar_icon_button(
                     "preview-copy-url",
                     IconName::Copy,
                     tr!("preview.copy_url"),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.copy_url(cx))),
-            )
-            .child(
-                material::toolbar_icon_button(
+                .on_click(cx.listener(|this, _, _, cx| this.copy_url(cx))), material::toolbar_icon_button(
                     "preview-open-external",
                     IconName::ExternalLink,
                     tr!("preview.open_external"),
@@ -468,10 +458,7 @@ impl PreviewPanel {
                 )
                 .on_click(
                     cx.listener(|this, _, window, cx| this.open_in_system_browser(window, cx)),
-                ),
-            )
-            .child(
-                material::toolbar_icon_button(
+                ), material::toolbar_icon_button(
                     "preview-expand",
                     if expanded {
                         IconName::Minimize
@@ -491,17 +478,13 @@ impl PreviewPanel {
                     this.store.update(cx, |store, cx| {
                         store.toggle_diff_expanded_for(session_id.as_deref(), cx)
                     });
-                })),
-            )
-            .child(
-                material::toolbar_icon_button(
+                })), material::toolbar_icon_button(
                     "preview-close",
                     IconName::Close,
                     tr!("preview.close"),
                     false,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))),
-            )
+                .on_click(cx.listener(|this, _, _, cx| this.close_panel(cx))))
             .into_any_element()
     }
 
@@ -568,20 +551,18 @@ impl PreviewPanel {
         } else {
             material::Bar::Toolbar
         };
-        material::bar("preview-chrome", kind, compact, cx)
-            .when(hosts_caption, |chrome| chrome.pr_0())
-            .children(
-                here.then(|| self.history_controls(window, cx))
-                    .into_iter()
-                    .flatten(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&self.url_input).placeholder(tr!("preview.url_placeholder"))),
-            )
-            .child({
+        kids!(
+            material::bar("preview-chrome", kind, compact, cx)
+                .when(hosts_caption, |chrome| chrome.pr_0()),
+            ..here
+                .then(|| self.history_controls(window, cx))
+                .into_iter()
+                .flatten(),
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(Input::new(&self.url_input).placeholder(tr!("preview.url_placeholder"))),
+            {
                 let swap = self
                     .motion
                     .swap("actions", usize::from(compact), 2, window, cx)
@@ -594,8 +575,9 @@ impl PreviewPanel {
                     layers.push((1, self.render_overflow_actions(offer_ports, cx)));
                 }
                 swap.render(layers)
-            })
-            .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
+            },
+            ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
+        )
     }
 
     pub(crate) fn on_preview_action(
@@ -679,12 +661,14 @@ impl Render for PreviewPanel {
             ));
         }
         let body = fade.fill().render(layers).flex_1().min_h_0().w_full();
-        let panel = v_flex()
-            .size_full()
-            .on_action(cx.listener(Self::on_preview_action))
-            .child(self.render_chrome(state == 0, window, cx))
-            .children(self.render_port_row(window, cx))
-            .child(body);
+        let panel = kids!(
+            v_flex()
+                .size_full()
+                .on_action(cx.listener(Self::on_preview_action)),
+            self.render_chrome(state == 0, window, cx),
+            ..self.render_port_row(window, cx),
+            body
+        );
         #[cfg(all(preview_backend, not(target_os = "android")))]
         let panel = panel.child(self.yield_to_resize_handles(active.as_deref(), cx));
         panel

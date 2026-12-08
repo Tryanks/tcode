@@ -419,23 +419,23 @@ impl TimelineView {
             |standing, _, cx| standing.status(cx),
         );
         let label = format!("{}, {}", card.title, card.standing.label());
-        let header = event_card::header(false, cx)
-            .child(tile)
-            .child(event_card::header_text(
+        let header = kids!(
+            event_card::header(false, cx),
+            tile,
+            event_card::header_text(
                 card.title,
                 Some(SharedString::from(card.subtitle)).filter(|subtitle| !subtitle.is_empty()),
                 cx,
-            ))
-            .children(action)
-            .child(
-                div()
-                    .flex_none()
-                    .debug_selector({
-                        let id = id.clone();
-                        move || format!("thread-card-status-{id}")
-                    })
-                    .child(status),
-            );
+            ),
+            ..action,
+            div()
+                .flex_none()
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("thread-card-status-{id}")
+                })
+                .child(status)
+        );
         let theme = cx.theme();
         let failure = card.failure.map(|line| {
             let id = id.clone();
@@ -478,18 +478,9 @@ impl TimelineView {
             let id = id.clone();
             move || format!("thread-card-{id}")
         };
-        let surface = event_card::event_card(tone, cx)
-            .relative()
-            .when(card.opens.is_some(), |surface| {
-                surface.child(
-                    self.hover
-                        .layer(format!("thread-card-{id}"), theme.accent, radius),
-                )
-            })
-            .child(header)
-            .children(failure)
-            .children(message)
-            .children(notes);
+        let surface = kids!(event_card::event_card(tone, cx)
+            .relative(), if card.opens.is_some() => self.hover
+                        .layer(format!("thread-card-{id}"), theme.accent, radius), header, ..failure, ..message, ..notes);
         let origin = ss!("thread-card-{id}");
         let surface = match card.opens.clone() {
             Some(opens) => {

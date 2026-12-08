@@ -318,11 +318,9 @@ impl<T> Shown<T> {
 }
 
 fn frame(progress: f32, leaving: bool, content: impl IntoElement) -> Div {
-    div()
+    kids!(div()
         .relative()
-        .opacity(progress)
-        .child(faded::faded(progress, content))
-        .when(leaving, |frame| frame.child(div().fill_abs().occlude()))
+        .opacity(progress), faded::faded(progress, content), if leaving => div().fill_abs().occlude())
 }
 
 pub(crate) fn fold(
@@ -569,13 +567,9 @@ fn draw_change(
         )
         .when_some(previous, |frame, (previous, generation)| {
             frame.child(
-                at_rest
+                kids!(at_rest
                     .leaving(generation, div().id(slot(generation)))
-                    .opacity(1. - progress)
-                    .child(faded::faded(1. - progress, previous))
-                    .when(shield, |previous| {
-                        previous.child(div().fill_abs().occlude())
-                    }),
+                    .opacity(1. - progress), faded::faded(1. - progress, previous), if shield => div().fill_abs().occlude()),
             )
         })
         .into_any_element()
@@ -689,7 +683,7 @@ impl CrossFade {
             .when(column, |region| region.flex().flex_col().min_h_0())
             .children(layers.into_iter().map(|(layer, content)| {
                 let leaving = layer != self.current;
-                div()
+                kids!(div()
                     .id((self.id.clone(), format!("layer-{layer}")))
                     .opacity(self.opacity[layer])
                     .map(|el| {
@@ -704,10 +698,7 @@ impl CrossFade {
                         } else {
                             el
                         }
-                    })
-                    .child(faded::faded(self.opacity[layer], content))
-                    .when(leaving, |el| {
-                        el.child(shield().when_some(keyboard.clone(), |shield, focus| {
+                    }), faded::faded(self.opacity[layer], content), if leaving => shield().when_some(keyboard.clone(), |shield, focus| {
                             shield.on_any_mouse_down(move |_, window, cx| {
                                 if !window.default_prevented() {
                                     window.focus(&focus, cx);
@@ -715,7 +706,6 @@ impl CrossFade {
                                 }
                             })
                         }))
-                    })
             }))
     }
 }

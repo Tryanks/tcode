@@ -305,34 +305,26 @@ impl SessionsSidebar {
         let (focus, focused) =
             crate::motion::focus_ring::focus_reveal(&button_id, true, window, cx);
         let hover = self.hover_progress(&state.row_key, window, cx).max(focused);
-        Some(
+        Some(kids!(
+            div().relative().flex_none().size(px(20.)).center(),
             div()
-                .relative()
-                .flex_none()
-                .size(px(20.))
-                .center()
-                .child(
-                    div()
-                        .opacity(1. - hover)
-                        .child(crate::muted_icon(IconName::Pin, cx)),
-                )
-                .child(
-                    Button::new(button_id)
-                        .track_focus(&focus)
-                        .ghost_xs()
-                        .icon(crate::muted_icon(IconName::PinOff, cx))
-                        .aria_tooltip(label)
-                        .cursor_default()
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .opacity(hover)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.unpin_thread(&thread, window, cx);
-                        })),
-                ),
-        )
+                .opacity(1. - hover)
+                .child(crate::muted_icon(IconName::Pin, cx)),
+            Button::new(button_id)
+                .track_focus(&focus)
+                .ghost_xs()
+                .icon(crate::muted_icon(IconName::PinOff, cx))
+                .aria_tooltip(label)
+                .cursor_default()
+                .absolute()
+                .top_0()
+                .left_0()
+                .opacity(hover)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.unpin_thread(&thread, window, cx);
+                }))
+        ))
     }
 
     pub(super) fn status_dot(
@@ -615,24 +607,10 @@ impl SessionsSidebar {
         let row = if state.renaming.is_some() {
             row.child(self.thread_title_or_input(meta, &state, window, cx))
         } else {
-            row.when(is_worktree, |row| {
-                row.child(Icon::empty().path("icons/git-branch.svg").muted_fg(cx))
-            })
-            .child(
-                h_flex()
-                    .grow_min()
-                    .child(
-                        self.thread_title_or_input(meta, &state, window, cx)
-                            .flex_initial(),
-                    )
-                    .children(
-                        Self::status_word(&state, status.as_ref(), window, cx)
-                            .map(|word| word.flex_shrink(1000.).clip_min().pl(ROW_GAP)),
-                    ),
-            )
-            .children(Self::follow_up_glyph(meta, &name, window, cx))
-            .children(self.pin_glyph(meta, &state, window, cx))
-            .children(Self::pr_badge(
+            kids!(row, if is_worktree => Icon::empty().path("icons/git-branch.svg").muted_fg(cx), kids!(h_flex()
+                    .grow_min(), self.thread_title_or_input(meta, &state, window, cx)
+                            .flex_initial(), ..Self::status_word(&state, status.as_ref(), window, cx)
+                            .map(|word| word.flex_shrink(1000.).clip_min().pl(ROW_GAP))), ..Self::follow_up_glyph(meta, &name, window, cx), ..self.pin_glyph(meta, &state, window, cx), ..Self::pr_badge(
                 &store,
                 meta,
                 &name,
@@ -642,8 +620,7 @@ impl SessionsSidebar {
                 false,
                 window,
                 cx,
-            ))
-            .children(self.pane_glyph(&state, window, cx))
+            ), ..self.pane_glyph(&state, window, cx))
             .when_some(
                 crate::motion::shown_if(ss!("thread-time-{name}"), !working, window, cx),
                 |row, shown| {
@@ -700,57 +677,49 @@ impl SessionsSidebar {
         } else {
             0.
         };
-        div()
-            .relative()
-            .flex_none()
-            .h(px(20.))
-            .min_w(px(20.))
-            .child(
-                h_flex()
-                    .h_full()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .opacity(1. - hover)
-                    .children(ago.map(crate::widgets::fade_text)),
-            )
-            .when(action_on_hover, |slot| {
-                slot.child(
-                    Button::new(button_id)
-                        .track_focus(&focus)
-                        .ghost_xs()
-                        .icon(
-                            Icon::new(if discards {
-                                IconName::Trash
-                            } else if settled {
-                                IconName::Undo2
-                            } else {
-                                IconName::CircleCheck
-                            })
-                            .muted_fg(cx),
-                        )
-                        .aria_label(label.clone())
-                        .tooltip(label)
-                        .cursor_default()
-                        .absolute()
-                        .right_0()
-                        .top_0()
-                        .opacity(hover)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            if discards {
-                                this.discard_draft(&action_id, window, cx);
-                            } else if settled {
-                                this.on_make_active(
-                                    &ThreadMakeActive(action_id.clone()),
-                                    window,
-                                    cx,
-                                );
-                            } else {
-                                this.on_settle(&ThreadSettle(action_id.clone()), window, cx);
-                            }
-                        })),
-                )
-            })
+        kids!(div()
+        .relative()
+        .flex_none()
+        .h(px(20.))
+        .min_w(px(20.)), h_flex()
+                .h_full()
+                .items_center()
+                .whitespace_nowrap()
+                .opacity(1. - hover)
+                .children(ago.map(crate::widgets::fade_text)), if action_on_hover => Button::new(button_id)
+                    .track_focus(&focus)
+                    .ghost_xs()
+                    .icon(
+                        Icon::new(if discards {
+                            IconName::Trash
+                        } else if settled {
+                            IconName::Undo2
+                        } else {
+                            IconName::CircleCheck
+                        })
+                        .muted_fg(cx),
+                    )
+                    .aria_label(label.clone())
+                    .tooltip(label)
+                    .cursor_default()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .opacity(hover)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if discards {
+                            this.discard_draft(&action_id, window, cx);
+                        } else if settled {
+                            this.on_make_active(
+                                &ThreadMakeActive(action_id.clone()),
+                                window,
+                                cx,
+                            );
+                        } else {
+                            this.on_settle(&ThreadSettle(action_id.clone()), window, cx);
+                        }
+                    })))
     }
 
     pub(super) fn render_flat_thread(

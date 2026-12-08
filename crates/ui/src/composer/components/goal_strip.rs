@@ -130,66 +130,61 @@ impl Composer {
                 )
             });
 
-        let header = h_flex()
-            .w_full()
-            .gap_1()
-            .items_center()
-            .text_secondary(touch, cx)
-            .child(status_icon)
-            .child(div().flex_none().child(fade_text(tr!(
+        let header = kids!(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .items_center()
+                .text_secondary(touch, cx),
+            status_icon,
+            div().flex_none().child(fade_text(tr!(
                 "composer.goal_header",
                 status = status_label(goal.status)
-            ))))
-            .child(fade_flex(usage))
-            .children(pause)
-            .child(
-                Button::new("goal-edit")
-                    .motion(&self.button_motion())
-                    .dbg("goal-edit")
-                    .ghost_xs()
-                    .touch(touch)
-                    .icon(IconName::Pencil)
-                    .disabled(!enabled)
-                    .tooltip(tr!("composer.goal_edit"))
-                    .on_click(cx.listener({
-                        let objective = objective.clone();
-                        move |this, _, window, cx| this.edit_goal(&objective, window, cx)
-                    })),
-            )
-            .child(
-                Button::new("goal-clear")
-                    .motion(&self.button_motion())
-                    .dbg("goal-clear")
-                    .ghost_xs()
-                    .touch(touch)
-                    .icon(IconName::Close)
-                    .disabled(!enabled)
-                    .tooltip(tr!("composer.goal_clear"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.workspace_store.update(cx, |store, _cx| {
-                            store.clear_goal_for(this.session_id.clone().unwrap_or_default())
-                        });
-                    })),
-            );
+            ))),
+            fade_flex(usage),
+            ..pause,
+            Button::new("goal-edit")
+                .motion(&self.button_motion())
+                .dbg("goal-edit")
+                .ghost_xs()
+                .touch(touch)
+                .icon(IconName::Pencil)
+                .disabled(!enabled)
+                .tooltip(tr!("composer.goal_edit"))
+                .on_click(cx.listener({
+                    let objective = objective.clone();
+                    move |this, _, window, cx| this.edit_goal(&objective, window, cx)
+                })),
+            Button::new("goal-clear")
+                .motion(&self.button_motion())
+                .dbg("goal-clear")
+                .ghost_xs()
+                .touch(touch)
+                .icon(IconName::Close)
+                .disabled(!enabled)
+                .tooltip(tr!("composer.goal_clear"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workspace_store.update(cx, |store, _cx| {
+                        store.clear_goal_for(this.session_id.clone().unwrap_or_default())
+                    });
+                }))
+        );
 
-        v_flex()
-            .id("goal-strip")
-            .w_full()
-            .px_1()
-            .child(header)
-            .child(
-                div()
-                    .w_full()
-                    .pt_0p5()
-                    .line_clamp(3)
-                    .text_body(touch, cx)
-                    .text_color(foreground)
-                    .child(objective.clone()),
-            )
-            .children(last_check)
-            .context_menu(move |menu, _, _| {
-                menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))
-            })
+        kids!(
+            v_flex().id("goal-strip").w_full().px_1(),
+            header,
+            div()
+                .w_full()
+                .pt_0p5()
+                .line_clamp(3)
+                .text_body(touch, cx)
+                .text_color(foreground)
+                .child(objective.clone()),
+            ..last_check
+        )
+        .context_menu(move |menu, _, _| {
+            menu.menu(tr_s!("chat.copy_text"), CopyText(objective.clone()))
+        })
     }
 
     pub(in super::super) fn edit_goal(

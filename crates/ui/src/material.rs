@@ -159,20 +159,19 @@ pub(crate) fn field_border(focused: bool, cx: &App) -> Hsla {
 pub fn faded_hairline(cx: &App) -> impl IntoElement {
     let color = cx.theme().border;
     let clear = color.opacity(0.);
-    div()
-        .w_full()
-        .h(px(1.))
-        .flex()
-        .child(div().flex_1().h_full().bg(linear_gradient(
+    crate::kids!(
+        div().w_full().h(px(1.)).flex(),
+        div().flex_1().h_full().bg(linear_gradient(
             90.,
             linear_color_stop(color, 1.),
             linear_color_stop(clear, 0.),
-        )))
-        .child(div().flex_1().h_full().bg(linear_gradient(
+        )),
+        div().flex_1().h_full().bg(linear_gradient(
             90.,
             linear_color_stop(clear, 1.),
             linear_color_stop(color, 0.),
-        )))
+        ))
+    )
 }
 
 pub fn overlay_contour<E: Styled>(el: E, cx: &App) -> Raised<E> {
@@ -934,36 +933,36 @@ pub fn empty_state(
 ) -> Div {
     let theme = cx.theme();
     let (spacing, typography) = (&theme.tokens.spacing, &theme.tokens.typography);
-    v_flex()
-        .flex_1()
-        .min_h_0()
-        .items_center()
-        .justify_center()
-        .gap(spacing.sm)
-        .p(spacing.xl)
-        .child(icon.size(px(24.)).text_color(theme.muted_foreground))
-        .child(
+    crate::kids!(
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap(spacing.sm)
+            .p(spacing.xl),
+        icon.size(px(24.)).text_color(theme.muted_foreground),
+        div()
+            .max_w(px(280.))
+            .text_center()
+            .text_token(&typography.lg)
+            .font_semibold()
+            .child(title.into())
+    )
+    .map(|state| {
+        let body = body.into();
+        if body.is_empty() {
+            return state;
+        }
+        state.child(
             div()
                 .max_w(px(280.))
                 .text_center()
-                .text_token(&typography.lg)
-                .font_semibold()
-                .child(title.into()),
+                .text_token(&typography.sm)
+                .text_color(theme.muted_foreground)
+                .child(body),
         )
-        .map(|state| {
-            let body = body.into();
-            if body.is_empty() {
-                return state;
-            }
-            state.child(
-                div()
-                    .max_w(px(280.))
-                    .text_center()
-                    .text_token(&typography.sm)
-                    .text_color(theme.muted_foreground)
-                    .child(body),
-            )
-        })
+    })
 }
 
 pub fn toolbar_icon_button(
@@ -1178,25 +1177,23 @@ pub fn loading_skeleton(cx: &gpui::App) -> gpui::AnyElement {
         .pt(px(8.))
         .gap(px(4.))
         .children((0..3).map(|_| {
-            v_flex()
-                .h(px(56.))
-                .justify_center()
-                .gap(px(8.))
-                .opacity(0.3)
-                .child(
-                    div()
-                        .w(gpui::relative(0.7))
-                        .h(px(14.))
-                        .rounded(cx.theme().tokens.radius.sm)
-                        .bg(cx.theme().secondary),
-                )
-                .child(
-                    div()
-                        .w(gpui::relative(0.35))
-                        .h(px(11.))
-                        .rounded(cx.theme().tokens.radius.sm)
-                        .bg(cx.theme().secondary),
-                )
+            crate::kids!(
+                v_flex()
+                    .h(px(56.))
+                    .justify_center()
+                    .gap(px(8.))
+                    .opacity(0.3),
+                div()
+                    .w(gpui::relative(0.7))
+                    .h(px(14.))
+                    .rounded(cx.theme().tokens.radius.sm)
+                    .bg(cx.theme().secondary),
+                div()
+                    .w(gpui::relative(0.35))
+                    .h(px(11.))
+                    .rounded(cx.theme().tokens.radius.sm)
+                    .bg(cx.theme().secondary)
+            )
         }))
         .into_any_element()
 }

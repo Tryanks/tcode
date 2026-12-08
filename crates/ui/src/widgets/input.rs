@@ -278,128 +278,123 @@ impl RenderOnce for Input {
             let menu_state = base.clone();
             let paste_state = base.clone();
             let disabled = self.disabled;
-            InputBase::new(("input", base.entity_id()))
-                .on_action(move |paste: &BrowserPaste, window, cx| {
-                    paste_state.update(cx, |state, cx| {
-                        gpui::EntityInputHandler::paste(state, paste.0.clone(), window, cx)
-                    })
-                })
-                .on_action(move |action: &InputMenu, window, cx| match action {
-                    InputMenu::Cut => {
-                        menu_focus.dispatch_action(&gpui_base::input::Cut, window, cx)
-                    }
-                    InputMenu::Copy => menu_focus.dispatch_action(&Copy, window, cx),
-                    InputMenu::Paste => menu_focus.dispatch_action(&Paste, window, cx),
-                    InputMenu::SelectAll => menu_focus.dispatch_action(&SelectAll, window, cx),
-                })
-                .focused(focused)
-                .disabled(self.disabled)
-                .when(disabled, |this| {
-                    this.capture_any_mouse_down(|_, window, _| window.prevent_default())
-                })
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                .when_some(aria_label.clone(), |this, label| {
-                    this.accessibility_label(label)
-                })
-                .map(|field| material::raised(field).see_through())
-                .relative()
-                .flex()
-                .size_full()
-                .items_center()
-                .text_token(&theme.tokens.typography.sm)
-                .rounded(material::radius_input(cx))
-                .when(!multi_line, |this| {
-                    this.h(px(material::input_height(compact))).px(px(10.))
-                })
-                .when(multi_line, |this| {
-                    this.h_auto()
-                        .when_some(self.height, |this, height| this.h(height))
-                })
-                .when(self.appearance, |this| {
-                    this.bg(theme.background)
-                        .border_1()
-                        .border_color(border)
-                        .when(lift > 0., |this| {
-                            this.shadow(vec![material::field_lift(lift, cx)])
+            kids!(
+                InputBase::new(("input", base.entity_id()))
+                    .on_action(move |paste: &BrowserPaste, window, cx| {
+                        paste_state.update(cx, |state, cx| {
+                            gpui::EntityInputHandler::paste(state, paste.0.clone(), window, cx)
                         })
-                })
-                .refine_style(&self.style)
-                .text_color(foreground)
-                .child(editor)
-                .child(
-                    gpui::canvas(
-                        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                        move |bounds, hitbox, window, cx| {
-                            if cfg!(target_family = "wasm") && !disabled {
-                                let focus = focus.clone();
-                                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
-                                    if phase.bubble()
-                                        && hitbox.is_hovered(window)
-                                        && focus.is_focused(window)
-                                    {
-                                        window.request_virtual_keyboard();
-                                    }
-                                });
-                            }
-                            window.on_mouse_event(
-                                move |event: &LongPressEvent, phase, window, _| {
-                                    if phase.bubble()
-                                        && event.phase == TouchPhase::Started
-                                        && !window.default_prevented()
-                                        && bounds.contains(&event.start_position)
-                                        && !disabled
-                                    {
-                                        crate::haptics::long_press();
-                                    }
-                                },
-                            );
-                            let bounds = input_entity.read(cx).text_bounds().unwrap_or(bounds);
-                            window.handle_input(
-                                &focus,
-                                input_configuration::ConfiguredInput::new(
-                                    bounds,
-                                    input_entity.clone(),
-                                ),
-                                cx,
-                            );
-                        },
-                    )
-                    .absolute()
-                    .size_full(),
-                )
-                .children(touch_selection)
-                .context_menu(move |menu, _, cx| {
-                    if disabled {
-                        return menu;
-                    }
-                    let (capabilities, has_text) = {
-                        let base = menu_state.read(cx);
-                        (base.context_menu_capabilities(), base.text().len() > 0)
-                    };
-                    let editable = capabilities.is_editable();
-                    let copyable = capabilities.is_copyable();
-                    let has_selection = capabilities.has_selection();
-                    menu.menu_with_enable(
-                        tr_s!("edit_menu.cut"),
-                        InputMenu::Cut,
-                        editable && copyable && has_selection,
-                    )
-                    .menu_with_enable(
-                        tr_s!("edit_menu.copy"),
-                        InputMenu::Copy,
-                        copyable && has_selection,
-                    )
-                    .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu_with_enable(tr_s!("edit_menu.paste"), InputMenu::Paste, editable)
                     })
-                    .separator()
-                    .menu_with_enable(
-                        tr_s!("edit_menu.select_all"),
-                        InputMenu::SelectAll,
-                        has_text,
-                    )
+                    .on_action(move |action: &InputMenu, window, cx| match action {
+                        InputMenu::Cut => {
+                            menu_focus.dispatch_action(&gpui_base::input::Cut, window, cx)
+                        }
+                        InputMenu::Copy => menu_focus.dispatch_action(&Copy, window, cx),
+                        InputMenu::Paste => menu_focus.dispatch_action(&Paste, window, cx),
+                        InputMenu::SelectAll => menu_focus.dispatch_action(&SelectAll, window, cx),
+                    })
+                    .focused(focused)
+                    .disabled(self.disabled)
+                    .when(disabled, |this| {
+                        this.capture_any_mouse_down(|_, window, _| window.prevent_default())
+                    })
+                    .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                    .when_some(aria_label.clone(), |this, label| {
+                        this.accessibility_label(label)
+                    })
+                    .map(|field| material::raised(field).see_through())
+                    .relative()
+                    .flex()
+                    .size_full()
+                    .items_center()
+                    .text_token(&theme.tokens.typography.sm)
+                    .rounded(material::radius_input(cx))
+                    .when(!multi_line, |this| {
+                        this.h(px(material::input_height(compact))).px(px(10.))
+                    })
+                    .when(multi_line, |this| {
+                        this.h_auto()
+                            .when_some(self.height, |this, height| this.h(height))
+                    })
+                    .when(self.appearance, |this| {
+                        this.bg(theme.background)
+                            .border_1()
+                            .border_color(border)
+                            .when(lift > 0., |this| {
+                                this.shadow(vec![material::field_lift(lift, cx)])
+                            })
+                    })
+                    .refine_style(&self.style)
+                    .text_color(foreground),
+                editor,
+                gpui::canvas(
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
+                        if cfg!(target_family = "wasm") && !disabled {
+                            let focus = focus.clone();
+                            window.on_mouse_event(move |_: &MouseUpEvent, phase, window, _| {
+                                if phase.bubble()
+                                    && hitbox.is_hovered(window)
+                                    && focus.is_focused(window)
+                                {
+                                    window.request_virtual_keyboard();
+                                }
+                            });
+                        }
+                        window.on_mouse_event(move |event: &LongPressEvent, phase, window, _| {
+                            if phase.bubble()
+                                && event.phase == TouchPhase::Started
+                                && !window.default_prevented()
+                                && bounds.contains(&event.start_position)
+                                && !disabled
+                            {
+                                crate::haptics::long_press();
+                            }
+                        });
+                        let bounds = input_entity.read(cx).text_bounds().unwrap_or(bounds);
+                        window.handle_input(
+                            &focus,
+                            input_configuration::ConfiguredInput::new(bounds, input_entity.clone()),
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .size_full(),
+                ..touch_selection
+            )
+            .context_menu(move |menu, _, cx| {
+                if disabled {
+                    return menu;
+                }
+                let (capabilities, has_text) = {
+                    let base = menu_state.read(cx);
+                    (base.context_menu_capabilities(), base.text().len() > 0)
+                };
+                let editable = capabilities.is_editable();
+                let copyable = capabilities.is_copyable();
+                let has_selection = capabilities.has_selection();
+                menu.menu_with_enable(
+                    tr_s!("edit_menu.cut"),
+                    InputMenu::Cut,
+                    editable && copyable && has_selection,
+                )
+                .menu_with_enable(
+                    tr_s!("edit_menu.copy"),
+                    InputMenu::Copy,
+                    copyable && has_selection,
+                )
+                .when(!cfg!(target_family = "wasm"), |menu| {
+                    menu.menu_with_enable(tr_s!("edit_menu.paste"), InputMenu::Paste, editable)
                 })
-                .into_any_element()
+                .separator()
+                .menu_with_enable(
+                    tr_s!("edit_menu.select_all"),
+                    InputMenu::SelectAll,
+                    has_text,
+                )
+            })
+            .into_any_element()
         })
     }
 }

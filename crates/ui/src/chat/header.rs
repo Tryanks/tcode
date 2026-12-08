@@ -271,19 +271,16 @@ impl ChatView {
                         .max_w(px(240.))
                         .aria_label(title.clone())
                         .disabled(open.is_none())
-                        .child(
-                            h_flex()
-                                .min_w_0()
-                                .gap_1p5()
-                                .items_center()
-                                .child(crate::agents_panel::status_mark(
-                                    &format!("chip-{key}"),
-                                    line.execution,
-                                    window,
-                                    cx,
-                                ))
-                                .child(fade_box(title)),
-                        )
+                        .child(kids!(
+                            h_flex().min_w_0().gap_1p5().items_center(),
+                            crate::agents_panel::status_mark(
+                                &format!("chip-{key}"),
+                                line.execution,
+                                window,
+                                cx,
+                            ),
+                            fade_box(title)
+                        ))
                         .on_click(move |_, window, cx| {
                             if let Some(id) = open.clone() {
                                 crate::agents_panel::open_agent(
@@ -325,14 +322,13 @@ impl ChatView {
             });
         let progress = strip.progress();
         Some((
-            crate::material::bar("phone-strip", crate::material::Bar::Toolbar, true, cx)
+            kids!(crate::material::bar("phone-strip", crate::material::Bar::Toolbar, true, cx)
                 .dbg("phone-strip")
                 .absolute()
                 .bottom(-crate::motion::lift(progress))
                 .left_0()
                 .px_0()
-                .opacity(progress)
-                .child({
+                .opacity(progress), {
                     let pills = h_flex()
                         .id("phone-strip-scroll")
                         .size_full()
@@ -364,11 +360,8 @@ impl ChatView {
                             )
                             .into_any_element()
                     }
-                })
-                .when(strip.leaving(), |strip| {
-                    strip.child(crate::motion::shield())
-                })
-                .into_any_element(),
+                }, if strip.leaving() => crate::motion::shield())
+            .into_any_element(),
             progress,
         ))
     }
@@ -407,68 +400,56 @@ impl ChatView {
             .header_pill("background-pill")
             .text_body(false, cx)
             .aria_label(label.clone())
-            .child(
-                h_flex()
-                    .gap_1p5()
-                    .items_center()
-                    .child(crate::widgets::breathing::BreathingDot::new(
-                        cx.theme().muted_foreground,
-                    ))
-                    .child(fade_text(label)),
-            );
-        let popover = crate::widgets::Popover::new("background-sheet")
-            .anchor(gpui::Anchor::BottomLeft)
-            .open(self.background_open)
-            .on_open_change(move |open, _, cx| {
-                let (view, open) = (view.clone(), *open);
-                cx.defer(move |cx| {
-                    let _ = view.update(cx, |chat, cx| chat.set_background_open(open, cx));
-                });
-            })
-            .trigger_with(move |_, _, _, _| pill.into_any_element())
-            .content(move |_, window, cx| {
-                let Some(background) = place
-                    .chat
-                    .upgrade()
-                    .and_then(|chat| chat.read(cx).background(cx))
-                else {
-                    return crate::empty();
-                };
-                let header = h_flex()
-                    .w_full()
-                    .px_1()
-                    .gap_2()
-                    .items_center()
-                    .when(!place.touch, |header| {
-                        header.child(
-                            div()
-                                .flex_none()
-                                .text_body(false, cx)
-                                .font_medium()
-                                .child(fade_text(tr!("background.title"))),
-                        )
-                    })
-                    .child(
+            .child(kids!(
+                h_flex().gap_1p5().items_center(),
+                crate::widgets::breathing::BreathingDot::new(cx.theme().muted_foreground,),
+                fade_text(label)
+            ));
+        Some(
+            crate::widgets::Popover::new("background-sheet")
+                .anchor(gpui::Anchor::BottomLeft)
+                .open(self.background_open)
+                .on_open_change(move |open, _, cx| {
+                    let (view, open) = (view.clone(), *open);
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |chat, cx| chat.set_background_open(open, cx));
+                    });
+                })
+                .trigger_with(move |_, _, _, _| pill.into_any_element())
+                .bottom_sheet_if(compact, tr!("background.title"))
+                .content(move |_, window, cx| {
+                    let Some(background) = place
+                        .chat
+                        .upgrade()
+                        .and_then(|chat| chat.read(cx).background(cx))
+                    else {
+                        return crate::empty();
+                    };
+                    let header = kids!(
+                        h_flex().w_full().px_1().gap_2().items_center(),
+                        if !place.touch => div()
+                            .flex_none()
+                            .text_body(false, cx)
+                            .font_medium()
+                            .child(fade_text(tr!("background.title"))),
                         div()
                             .grow_clip()
                             .text_secondary(place.touch, cx)
                             .muted_fg(cx)
-                            .child(fade_text(background.summary())),
+                            .child(fade_text(background.summary()))
                     );
-                v_flex()
-                    .w_full()
-                    .when(!place.touch, |list| list.w(px(340.)))
-                    .gap_1()
-                    .child(header)
-                    .child(super::background::body(&background, &place, window, cx))
+                    kids!(
+                        v_flex()
+                            .w_full()
+                            .when(!place.touch, |list| list.w(px(340.)))
+                            .gap_1(),
+                        header,
+                        super::background::body(&background, &place, window, cx)
+                    )
                     .into_any_element()
-            });
-        let popover = if compact {
-            popover.bottom_sheet(tr!("background.title"))
-        } else {
-            popover
-        };
-        Some(popover.into_any_element())
+                })
+                .into_any_element(),
+        )
     }
 
     fn agents_pill_button(
@@ -649,17 +630,11 @@ impl ChatView {
                     .iter()
                     .any(|link| activity.wakes.pull_requests.contains(&link.key))
             });
-        let numbers = h_flex()
+        let numbers = kids!(h_flex()
             .gap_1()
-            .items_center()
-            .child(numbers)
-            .when(watched, |numbers| {
-                numbers.child(
-                    div()
+            .items_center(), numbers, if watched => div()
                         .dbg("pr-pill-watch")
-                        .child(Icon::new(IconName::Eye).xsmall().muted_fg(cx)),
-                )
-            });
+                        .child(Icon::new(IconName::Eye).xsmall().muted_fg(cx)));
         let pill = self
             .header_pill("phone-pr-pill")
             .aria_label(label)
@@ -887,10 +862,11 @@ impl ChatView {
         let zed =
             crate::remote::ZedEntry::of(self.workspace_store.read(cx), cx).map(|entry| entry.label);
         let label_width = show_actions.then(|| self.measure_labels(cwd.clone(), zed, cx));
-        let header = window_drag_area("chat-header-drag", base, window, cx)
-            .child(sidebar_toggle)
-            .children(parent_link)
-            .child(
+        let header = kids!(
+            window_drag_area("chat-header-drag", base, window, cx),
+            sidebar_toggle,
+            ..parent_link,
+            kids!(
                 h_flex()
                     .flex_1()
                     .min_w(px(168.))
@@ -898,32 +874,30 @@ impl ChatView {
                     .overflow_hidden()
                     .gap_2()
                     .items_center()
-                    .relative()
-                    .children(crumb)
-                    .child(
-                        window_caption::drag_region(title_el.flex_initial())
-                            .context_menu(title_menu),
-                    )
-                    .when_some(self.named_host.clone(), |header, host| {
-                        header.child(
-                            div()
-                                .dbg("chat-host")
-                                .flex_shrink(1.)
-                                .clip_min()
-                                .text_secondary(false, cx)
-                                .child(fade_text(host)),
-                        )
-                    }),
+                    .relative(),
+                ..crumb,
+                window_caption::drag_region(title_el.flex_initial()).context_menu(title_menu)
             )
-            .when(show_actions, |this| {
-                this.children(self.labelled_swap(
-                    "git-labels",
-                    labelled && !overflow,
-                    window,
-                    cx,
-                    |this, labelled, cx| this.render_git_button(labelled, &this.motion, cx),
-                ))
-            });
+            .when_some(self.named_host.clone(), |header, host| {
+                header.child(
+                    div()
+                        .dbg("chat-host")
+                        .flex_shrink(1.)
+                        .clip_min()
+                        .text_secondary(false, cx)
+                        .child(fade_text(host)),
+                )
+            })
+        )
+        .when(show_actions, |this| {
+            this.children(self.labelled_swap(
+                "git-labels",
+                labelled && !overflow,
+                window,
+                cx,
+                |this, labelled, cx| this.render_git_button(labelled, &this.motion, cx),
+            ))
+        });
         let tier = show_actions.then(|| {
             let swap = motion
                 .swap("header-tier", usize::from(overflow), 2, window, cx)
@@ -960,17 +934,12 @@ impl ChatView {
                 let open = self.open_button_swap(cwd.clone(), zed, labelled, window, cx);
                 layers.push((
                     0,
-                    h_flex()
-                        .flex_none()
-                        .items_center()
-                        .gap_xs(cx)
-                        .children(open)
-                        .child(
-                            h_flex()
+                    kids!(
+                        h_flex().flex_none().items_center().gap_xs(cx),
+                        ..open,
+                        kids!(h_flex()
                                 .flex_none()
-                                .gap_1()
-                                .when(terminals, |row| {
-                                    row.child(self.panel_toggle(
+                                .gap_1(), if terminals => self.panel_toggle(
                                         ("panel-layout", None),
                                         IconName::PanelBottom,
                                         (
@@ -979,9 +948,7 @@ impl ChatView {
                                             TogglePanel::Terminal,
                                         ),
                                         cx,
-                                    ))
-                                })
-                                .child(self.panel_toggle(
+                                    ), self.panel_toggle(
                                     ("plan-panel", Some("plan-panel")),
                                     IconName::Map,
                                     (
@@ -990,14 +957,12 @@ impl ChatView {
                                         TogglePanel::Plan,
                                     ),
                                     cx,
-                                ))
-                                .children(agents_toggle.map(|toggle| {
+                                ), ..agents_toggle.map(|toggle| {
                                     toggle.fold_across_gap(
                                         toggle_gap,
                                         self.agents_toggle_button(agents_showing, cue.take(), cx),
                                     )
-                                }))
-                                .children(preview_toggle.map(|toggle| {
+                                }), ..preview_toggle.map(|toggle| {
                                     toggle.fold_across_gap(
                                         toggle_gap,
                                         self.panel_toggle(
@@ -1011,8 +976,7 @@ impl ChatView {
                                             cx,
                                         ),
                                     )
-                                }))
-                                .child(self.panel_toggle(
+                                }), self.panel_toggle(
                                     ("diff-panel", Some("diff-panel")),
                                     IconName::PanelRight,
                                     (
@@ -1021,27 +985,26 @@ impl ChatView {
                                         TogglePanel::Diff,
                                     ),
                                     cx,
-                                ))
-                                .children(
-                                    self.pane_controls
-                                        .map(|panes| pane_menu(panes, &self.motion)),
-                                ),
-                        )
-                        .into_any_element(),
+                                ), ..self.pane_controls
+                                        .map(|panes| pane_menu(panes, &self.motion)))
+                    )
+                    .into_any_element(),
                 ));
             }
             swap.render(layers)
         });
-        let header = header
-            .children(tier)
-            .children(self.pane_close.as_ref().map(|close| {
+        let header = kids!(
+            header,
+            ..tier,
+            ..self.pane_close.as_ref().map(|close| {
                 close.fade(
                     crate::panes::close_button("pane-close", close.value.clone())
                         .motion(&self.motion),
                 )
-            }))
-            .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
-            .children(label_width);
+            }),
+            ..hosts_caption.then(|| window_caption::caption_controls(window, cx)),
+            ..label_width
+        );
         div()
             .id_dbg("chat-header-scroll")
             .flex_none()
@@ -1104,25 +1067,21 @@ impl ChatView {
         muted: gpui::Hsla,
         cx: &App,
     ) -> gpui::Div {
-        h_flex()
-            .flex_shrink_0()
-            .max_w(px(220.))
-            .min_w_0()
-            .gap_1p5()
-            .items_center()
-            .dbg("chat-crumb")
-            .child(crate::project_icon::artwork(
-                self.workspace_store.read(cx).image_host(),
-                project,
-                16.,
-            ))
-            .child(
-                crate::material::bar_title(crate::project_icon::label(project), cx)
-                    .flex_initial()
-                    .min_w_0()
-                    .text_color(foreground),
-            )
-            .child(div().flex_none().text_color(muted).child("/"))
+        kids!(
+            h_flex()
+                .flex_shrink_0()
+                .max_w(px(220.))
+                .min_w_0()
+                .gap_1p5()
+                .items_center()
+                .dbg("chat-crumb"),
+            crate::project_icon::artwork(self.workspace_store.read(cx).image_host(), project, 16.,),
+            crate::material::bar_title(crate::project_icon::label(project), cx)
+                .flex_initial()
+                .min_w_0()
+                .text_color(foreground),
+            div().flex_none().text_color(muted).child("/")
+        )
     }
 
     fn title_menu(
@@ -1257,9 +1216,9 @@ impl ChatView {
         cue: Option<AnyElement>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        div()
-            .relative()
-            .child(self.panel_toggle(
+        kids!(
+            div().relative(),
+            self.panel_toggle(
                 ("agents-panel", Some("agents-panel")),
                 IconName::Bot,
                 (
@@ -1268,8 +1227,9 @@ impl ChatView {
                     TogglePanel::Agents,
                 ),
                 cx,
-            ))
-            .children(cue)
+            ),
+            ..cue
+        )
     }
 
     fn measure_labels(
@@ -1385,38 +1345,36 @@ impl ChatView {
                 TogglePanel::PullRequests,
             ),
         ];
-        div()
-            .relative()
-            .flex_none()
-            .child(
-                Button::new("header-overflow")
-                    .motion(&self.motion)
-                    .dbg("header-overflow")
-                    .ghost_sm_compact()
-                    .icon(IconName::Ellipsis)
-                    .tooltip(tr!("chat.header_more"))
-                    .dropdown_menu(move |menu, _, _| {
-                        let menu =
-                            rows.iter()
-                                .fold(menu, |menu, (key, checked, panel)| match checked {
-                                    Some(checked) => {
-                                        menu.menu_with_check(tr_s!(*key), *checked, *panel)
-                                    }
-                                    None => menu,
-                                });
-                        let menu = match &cwd {
-                            Some(cwd) => directory_items(menu.separator(), cwd, zed, &host),
-                            None => menu,
-                        };
-                        match panes {
-                            Some(panes) => pane_items(menu.separator(), panes),
-                            None => menu,
-                        }
-                        .after_choose(crate::shell::focus_pane_composer)
-                    }),
-            )
-            .children(agents_cue)
-            .into_any_element()
+        kids!(
+            div().relative().flex_none(),
+            Button::new("header-overflow")
+                .motion(&self.motion)
+                .dbg("header-overflow")
+                .ghost_sm_compact()
+                .icon(IconName::Ellipsis)
+                .tooltip(tr!("chat.header_more"))
+                .dropdown_menu(move |menu, _, _| {
+                    let menu =
+                        rows.iter()
+                            .fold(menu, |menu, (key, checked, panel)| match checked {
+                                Some(checked) => {
+                                    menu.menu_with_check(tr_s!(*key), *checked, *panel)
+                                }
+                                None => menu,
+                            });
+                    let menu = match &cwd {
+                        Some(cwd) => directory_items(menu.separator(), cwd, zed, &host),
+                        None => menu,
+                    };
+                    match panes {
+                        Some(panes) => pane_items(menu.separator(), panes),
+                        None => menu,
+                    }
+                    .after_choose(crate::shell::focus_pane_composer)
+                }),
+            ..agents_cue
+        )
+        .into_any_element()
     }
 
     fn render_git_button(
@@ -1484,12 +1442,14 @@ impl ChatView {
                     } else {
                         crate::material::ItemFill::Hover
                     };
-                    let frame = crate::material::menu_item_frame(false, fill, cx)
-                        .w_full()
-                        .items_center()
-                        .text_body(false, cx)
-                        .child(git_action_icon(action).text_color(muted))
-                        .child(div().flex_1().child(fade_text(label.clone())));
+                    let frame = kids!(
+                        crate::material::menu_item_frame(false, fill, cx)
+                            .w_full()
+                            .items_center()
+                            .text_body(false, cx),
+                        git_action_icon(action).text_color(muted),
+                        div().flex_1().child(fade_text(label.clone()))
+                    );
                     let row = if disabled {
                         let mut row = frame
                             .id(("git-menu-item", index))
@@ -1531,19 +1491,21 @@ impl ChatView {
         cx: &App,
     ) -> Option<AnyElement> {
         Some(
-            h_flex()
-                .flex_none()
-                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .items_center()
-                .rounded(crate::material::radius_input(cx))
-                .text_body(false, cx)
-                .border_1()
-                .border_color(border)
-                .overflow_hidden()
-                .child(main)
-                .child(div().w_px().h(px(16.)).bg(border))
-                .child(chevron)
-                .into_any_element(),
+            kids!(
+                h_flex()
+                    .flex_none()
+                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .items_center()
+                    .rounded(crate::material::radius_input(cx))
+                    .text_body(false, cx)
+                    .border_1()
+                    .border_color(border)
+                    .overflow_hidden(),
+                main,
+                div().w_px().h(px(16.)).bg(border),
+                chevron
+            )
+            .into_any_element(),
         )
     }
 
@@ -1702,24 +1664,22 @@ fn render_commit_footer(
 ) -> impl IntoElement {
     let confirm_label = dialog.update(cx, |d, cx| d.confirm_label(cx));
     let confirm_dialog = dialog.clone();
-    crate::overlay::DialogActions::new()
-        .child(
-            Button::new("commit-cancel")
-                .ghost()
-                .label(tr!("git.commit.cancel"))
-                .on_click(move |_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            Button::new("commit-confirm")
-                .primary()
-                .label(confirm_label)
-                .on_click(move |_, window, cx| {
-                    let should_close = confirm_dialog.update(cx, |d, cx| d.confirm(window, cx));
-                    if should_close {
-                        window.close_dialog(cx);
-                    }
-                }),
-        )
+    kids!(
+        crate::overlay::DialogActions::new(),
+        Button::new("commit-cancel")
+            .ghost()
+            .label(tr!("git.commit.cancel"))
+            .on_click(move |_, window, cx| window.close_dialog(cx)),
+        Button::new("commit-confirm")
+            .primary()
+            .label(confirm_label)
+            .on_click(move |_, window, cx| {
+                let should_close = confirm_dialog.update(cx, |d, cx| d.confirm(window, cx));
+                if should_close {
+                    window.close_dialog(cx);
+                }
+            })
+    )
 }
 
 fn segment_corners(leading: bool, cx: &App) -> gpui::Corners<gpui::Pixels> {

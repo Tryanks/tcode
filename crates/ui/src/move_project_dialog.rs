@@ -332,12 +332,11 @@ impl MoveProjectDialog {
                         .on_click(cx.listener(move |dialog, _, window, cx| {
                             dialog.choose(id.clone(), window, cx);
                         }))
-                        .child(
-                            v_flex()
-                                .grow_min()
-                                .child(crate::typography::body(fade_text(title.clone()), false, cx))
-                                .child(crate::typography::secondary(fade_text(line), false, cx)),
-                        ),
+                        .child(kids!(
+                            v_flex().grow_min(),
+                            crate::typography::body(fade_text(title.clone()), false, cx),
+                            crate::typography::secondary(fade_text(line), false, cx)
+                        )),
                 )
                 .into_any_element()
         });
@@ -361,7 +360,7 @@ impl MoveProjectDialog {
     ) -> AnyElement {
         let muted = |text: String| crate::typography::secondary(text, false, cx);
         let section = |caption: SharedString, body: AnyElement| {
-            v_flex().gap_1().child(heading(caption, cx)).child(body)
+            kids!(v_flex().gap_1(), heading(caption, cx), body)
         };
         let unreachable = preview
             .blockers
@@ -372,17 +371,16 @@ impl MoveProjectDialog {
         } else {
             t!("root_placeholder")
         };
-        let location = v_flex()
-            .gap_1()
-            .child(
-                div().dbg("move-project-root").child(
-                    Input::new(&self.root)
-                        .placeholder(placeholder)
-                        .aria_label(t!("location"))
-                        .disabled(self.busy),
-                ),
-            )
-            .child(muted(ts!("root_hint", machine = machine)));
+        let location = kids!(
+            v_flex().gap_1(),
+            div().dbg("move-project-root").child(
+                Input::new(&self.root)
+                    .placeholder(placeholder)
+                    .aria_label(t!("location"))
+                    .disabled(self.busy),
+            ),
+            muted(ts!("root_hint", machine = machine))
+        );
         let size = format_size(preview.bytes);
         let code = if preview.blockers.contains(&MoveBlocker::InsideRepository) {
             ts!("code_inside_repository")
@@ -414,10 +412,8 @@ impl MoveProjectDialog {
         let ignored = (!preview.ignored_files.is_empty()).then(|| {
             let count = preview.ignored_files.len();
             let more = count.saturating_sub(IGNORED_SHOWN);
-            v_flex()
-                .gap_1()
-                .child(
-                    div().dbg("move-project-ignored").child(
+            kids!(v_flex()
+                .gap_1(), div().dbg("move-project-ignored").child(
                         Checkbox::new("move-project-ignored")
                             .checked(self.include_ignored)
                             .disabled(self.busy)
@@ -433,29 +429,18 @@ impl MoveProjectDialog {
                                 dialog.include_ignored = *checked;
                                 cx.notify();
                             })),
-                    ),
-                )
-                .child(
-                    v_flex()
+                    ), kids!(v_flex()
                         .pl_6()
                         .text_code(cx)
-                        .muted_fg(cx)
-                        .children(
-                            preview
+                        .muted_fg(cx), ..preview
                                 .ignored_files
                                 .iter()
                                 .take(IGNORED_SHOWN)
-                                .map(|file| div().child(fade_text(file.clone()))),
-                        )
-                        .when(more > 0, |list| {
-                            list.child(crate::typography::secondary(
+                                .map(|file| div().child(fade_text(file.clone()))), if more > 0 => crate::typography::secondary(
                                 t!("ignored_more", count = more),
                                 false,
                                 cx,
-                            ))
-                        }),
-                )
-                .child(muted(ts!("ignored_note")))
+                            )), muted(ts!("ignored_note")))
         });
         let blockers = (!preview.blockers.is_empty()).then(|| {
             section(
@@ -472,24 +457,14 @@ impl MoveProjectDialog {
                     .into_any_element(),
             )
         });
-        v_flex()
-            .gap_3()
-            .child(section(t!("location").into(), location.into_any_element()))
-            .child(section(t!("code").into(), muted(code).into_any_element()))
-            .child(section(
+        kids!(v_flex()
+            .gap_3(), section(t!("location").into(), location.into_any_element()), section(t!("code").into(), muted(code).into_any_element()), section(
                 t!("threads").into(),
                 muted(threads).into_any_element(),
-            ))
-            .children(
-                ignored.map(|ignored| section(t!("ignored").into(), ignored.into_any_element())),
-            )
-            .when(preview.relayed, |column| {
-                column.child(section(
+            ), ..ignored.map(|ignored| section(t!("ignored").into(), ignored.into_any_element())), if preview.relayed => section(
                     t!("path").into(),
                     muted(ts!("relayed")).into_any_element(),
-                ))
-            })
-            .children(blockers)
+                ), ..blockers)
             .into_any_element()
     }
 }
@@ -517,12 +492,12 @@ impl Render for MoveProjectDialog {
             ),
             _ => None,
         };
-        v_flex()
-            .gap_3()
-            .child(heading(t!("machines"), cx))
-            .child(machines)
-            .children(lower)
-            .children(machine.map(|machine| {
+        kids!(
+            v_flex().gap_3(),
+            heading(t!("machines"), cx),
+            machines,
+            ..lower,
+            ..machine.map(|machine| {
                 let folder = self.ready().is_some_and(|preview| !preview.git);
                 crate::typography::secondary(
                     if folder {
@@ -533,39 +508,31 @@ impl Render for MoveProjectDialog {
                     false,
                     cx,
                 )
-            }))
-            .children(
-                crate::motion::shown_if("move-project-working", self.busy, window, cx).map(
-                    |working| working.fold(crate::typography::secondary(t!("working"), false, cx)),
-                ),
-            )
-            .children(crate::material::shown_error(
-                "move-project-error",
-                self.error.clone(),
-                window,
-                cx,
-            ))
+            }),
+            ..crate::motion::shown_if("move-project-working", self.busy, window, cx).map(
+                |working| working.fold(crate::typography::secondary(t!("working"), false, cx)),
+            ),
+            ..crate::material::shown_error("move-project-error", self.error.clone(), window, cx,)
+        )
     }
 }
 
 fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> impl IntoElement {
     let ready = dialog.read(cx).can_move();
-    DialogActions::new()
-        .child(
-            Button::new("move-project-cancel")
-                .disabled(dialog.read(cx).busy)
-                .label(tr!("sidebar.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(
-            Button::new_dbg("move-project-apply")
-                .primary()
-                .disabled(!ready)
-                .label(t!("action"))
-                .on_click(
-                    update_win_cb!(dialog => |dialog, window, cx| dialog.request_move(window, cx)),
-                ),
-        )
+    kids!(
+        DialogActions::new(),
+        Button::new("move-project-cancel")
+            .disabled(dialog.read(cx).busy)
+            .label(tr!("sidebar.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx)),
+        Button::new_dbg("move-project-apply")
+            .primary()
+            .disabled(!ready)
+            .label(t!("action"))
+            .on_click(
+                update_win_cb!(dialog => |dialog, window, cx| dialog.request_move(window, cx)),
+            )
+    )
 }
 
 fn blocker_sentence(blocker: &MoveBlocker, machine: &str) -> String {
@@ -773,22 +740,20 @@ impl Render for MoveProgress {
                     t!("ended_cancelled")
                 }
             };
-            return v_flex()
-                .gap_3()
-                .py_2()
-                .child(
-                    div()
-                        .text_body(false, cx)
-                        .dbg("move-project-status")
-                        .child(line),
-                )
-                .children(self.error.clone().map(|error| {
+            return kids!(
+                v_flex().gap_3().py_2(),
+                div()
+                    .text_body(false, cx)
+                    .dbg("move-project-status")
+                    .child(line),
+                ..self.error.clone().map(|error| {
                     div()
                         .text_secondary(false, cx)
                         .text_color(cx.theme().danger)
                         .child(error)
-                }))
-                .into_any_element();
+                })
+            )
+            .into_any_element();
         }
         if status.is_some() {
             self.last.clone_from(&status);
@@ -814,21 +779,15 @@ impl Render for MoveProgress {
                     t!("cancel_description", machine = machine),
                 )
             };
-            return v_flex()
-                .gap_3()
-                .py_2()
-                .child(
-                    div()
-                        .text_body(false, cx)
-                        .font_semibold()
-                        .child(title.into_owned()),
-                )
-                .child(crate::typography::secondary(
-                    description.into_owned(),
-                    false,
-                    cx,
-                ))
-                .into_any_element();
+            return kids!(
+                v_flex().gap_3().py_2(),
+                div()
+                    .text_body(false, cx)
+                    .font_semibold()
+                    .child(title.into_owned()),
+                crate::typography::secondary(description.into_owned(), false, cx,)
+            )
+            .into_any_element();
         }
         let bytes = (status.total > 0).then(|| {
             ts!(
@@ -837,25 +796,16 @@ impl Render for MoveProgress {
                 total = format_size(status.total)
             )
         });
-        v_flex()
+        kids!(v_flex()
             .gap_3()
-            .py_2()
-            .child(
-                div()
+            .py_2(), div()
                     .text_body(false, cx)
                     .dbg("move-project-status")
-                    .child(status_line(&status, &machine, LineForm::Dialog)),
-            )
-            .child(status_bar("move-project-progress", &status, cx))
-            .children(bytes.map(|bytes| crate::typography::secondary(bytes, false, cx)))
-            .when(status.commit_unknown, |column| {
-                column.child(crate::typography::secondary(
+                    .child(status_line(&status, &machine, LineForm::Dialog)), status_bar("move-project-progress", &status, cx), ..bytes.map(|bytes| crate::typography::secondary(bytes, false, cx)), if status.commit_unknown => crate::typography::secondary(
                     t!("commit_unknown", machine = machine),
                     false,
                     cx,
-                ))
-            })
-            .children(crate::material::shown_error(
+                ), ..crate::material::shown_error(
                 "move-progress-error",
                 self.error.clone(),
                 window,
@@ -876,18 +826,12 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
     });
     let ended = progress.read(cx).outcome(cx).is_some();
     if let Some(force) = progress.read(cx).asking.filter(|_| !ended) {
-        return DialogActions::new()
-            .child(
-                Button::new_dbg("move-progress-keep")
+        return kids!(DialogActions::new(), Button::new_dbg("move-progress-keep")
                     .label(t!("keep_moving"))
-                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))),
-            )
-            .child(
-                Button::new_dbg("move-progress-confirm")
+                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))), Button::new_dbg("move-progress-confirm")
                     .danger()
                     .label(t_if!(force, "force", "cancel"))
-                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))),
-            )
+                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))))
             .into_any_element();
     }
     let actions = DialogActions::new().child(

@@ -68,29 +68,21 @@ impl Render for PlanPanel {
                         material::CARD_INSET
                     };
                     let (explanation, steps) = self.last.clone();
-                    let column = v_flex()
+                    let column = kids!(v_flex()
                         .full_min()
                         .px(px(inset))
-                        .py_3()
-                        .children(render_explanation(
+                        .py_3(), ..render_explanation(
                             "plan-explanation",
                             explanation,
                             compact,
                             window,
                             cx,
-                        ))
-                        .when(!steps.is_empty(), |column| {
-                            column.child(
-                                v_flex()
+                        ), if !steps.is_empty() => kids!(v_flex()
                                     .w_full()
-                                    .gap_1()
-                                    .child(
-                                        div()
+                                    .gap_1(), div()
                                             .pt_1()
                                             .text_caption(cx)
-                                            .child(fade_text(tr!("tasks.steps"))),
-                                    )
-                                    .child(material::rail_detail(
+                                            .child(fade_text(tr!("tasks.steps"))), material::rail_detail(
                                         render_steps(
                                             "plan-steps",
                                             &steps,
@@ -100,9 +92,7 @@ impl Render for PlanPanel {
                                             cx,
                                         ),
                                         cx,
-                                    )),
-                            )
-                        });
+                                    )));
                     v_flex()
                         .size_full()
                         .child(crate::scroll::page_viewport(
@@ -218,26 +208,26 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     });
 
     let key = key.clone();
-    h_flex()
-        .id(ss!("plan-step-{key}"))
-        .debug_selector(move || format!("plan-step-{key}"))
-        .w_full()
-        .py_1()
-        .gap_2()
-        .items_start()
-        .text_body(compact, cx)
-        .child(
-            h_flex()
-                .flex_none()
-                .h(if compact {
-                    cx.theme().tokens.typography.md.line_height
-                } else {
-                    cx.theme().tokens.typography.sm.line_height
-                })
-                .child(marker),
-        )
-        .child(text)
-        .into_any_element()
+    kids!(
+        h_flex()
+            .id(ss!("plan-step-{key}"))
+            .debug_selector(move || format!("plan-step-{key}"))
+            .w_full()
+            .py_1()
+            .gap_2()
+            .items_start()
+            .text_body(compact, cx),
+        h_flex()
+            .flex_none()
+            .h(if compact {
+                cx.theme().tokens.typography.md.line_height
+            } else {
+                cx.theme().tokens.typography.sm.line_height
+            })
+            .child(marker),
+        text
+    )
+    .into_any_element()
 }
 
 fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> AnyElement {
@@ -287,14 +277,16 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     });
 
     let key = key.clone();
-    h_flex()
-        .id(ss!("plan-step-{key}"))
-        .debug_selector(move || format!("plan-step-{key}"))
-        .w_full()
-        .py_1()
-        .items_start()
-        .text_body(compact, cx)
-        .child(text)
-        .child(spinner)
-        .into_any_element()
+    kids!(
+        h_flex()
+            .id(ss!("plan-step-{key}"))
+            .debug_selector(move || format!("plan-step-{key}"))
+            .w_full()
+            .py_1()
+            .items_start()
+            .text_body(compact, cx),
+        text,
+        spinner
+    )
+    .into_any_element()
 }

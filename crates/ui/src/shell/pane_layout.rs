@@ -636,14 +636,9 @@ impl AppShell {
             surface.opacity(opacity)
         })
         .child(
-            div()
+            kids!(div()
                 .relative()
-                .size_full()
-                .child(column.thread_panes.clone())
-                .children(column.zoom.render(area, cx))
-                .when(column.layout_swap.leaving(), |panes| {
-                    panes.child(crate::motion::shield())
-                }),
+                .size_full(), column.thread_panes.clone(), ..column.zoom.render(area, cx), if column.layout_swap.leaving() => crate::motion::shield()),
         )
         .into_any_element()
     }

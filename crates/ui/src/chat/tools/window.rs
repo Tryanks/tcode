@@ -384,129 +384,129 @@ fn header_row(
             fade_text(text).into_any_element()
         }
     });
-    h_flex()
-        .w_full()
-        .min_h(px(crate::material::bar_height(
-            crate::material::Bar::Section,
-            false,
-        )))
-        .px_1()
-        .gap_2()
-        .items_center()
-        .when(!compact, |row| row.py_0p5())
-        .text_body(false, cx)
-        .when_some(fill, |row, fill| row.relative().child(fill))
-        .child(status_glyph(motion, key, icon, status, background, cx))
-        .child(
-            h_flex()
-                .min_w_0()
-                .gap_2()
-                .overflow_hidden()
-                .when_some(verb, |row, verb| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .font_medium()
-                            .text_color(theme.foreground)
-                            .whitespace_nowrap()
-                            .child(verb),
-                    )
-                })
-                .when_some(subject, |row, subject| {
-                    row.child(
-                        div()
-                            .flex_none()
-                            .max_w(px(260.))
-                            .overflow_hidden()
-                            .font_medium()
-                            .text_color(theme.foreground)
-                            .child(fade_text(subject)),
-                    )
-                })
-                .when_some(title, |row, title| {
-                    let key = key.to_owned();
-                    row.child(
-                        div()
-                            .clip_min()
-                            .font_medium()
-                            .text_color(theme.foreground)
-                            .debug_selector(move || format!("tool-title-{key}"))
-                            .child(fade_text(title)),
-                    )
-                })
-                .when_some(argument, |row, argument| {
-                    let Argument {
-                        text,
-                        mono: monospace,
-                        markers,
-                        detail,
-                        machine,
-                    } = argument;
-                    let machine = machine.map(|id| crate::machines::machine(&id, cx).name);
-                    let (text, detail) = match machine {
-                        Some(name) if text.is_empty() => (name, detail),
-                        Some(name) => (
-                            text,
-                            Some(match detail {
-                                Some(detail) => format!("{name} · {detail}"),
-                                None => name,
-                            }),
-                        ),
-                        None => (text, detail),
-                    };
-                    let faint = HighlightStyle {
-                        color: Some(muted.opacity(0.45)),
-                        ..Default::default()
-                    };
-                    let highlights = markers.into_iter().map(move |range| (range, faint));
-                    let key = key.to_owned();
-                    row.child(
-                        div()
-                            .min_w_0()
-                            .text_secondary(false, cx)
-                            .when(monospace, |text| text.font_family(mono.clone()))
-                            .overflow_hidden()
-                            .debug_selector(move || format!("tool-argument-{key}"))
-                            .child(fade_text(text).with_highlights(highlights)),
-                    )
-                    .when_some(detail, |row, detail| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .max_w(px(320.))
-                                .text_secondary(false, cx)
-                                .text_color(muted.opacity(0.75))
-                                .overflow_hidden()
-                                .child(fade_text(detail)),
-                        )
-                    })
-                }),
-        )
-        .children(chips.into_iter().map(|chip| chip_element(key, chip, cx)))
-        .when_some(status_chip(key, status, cx), |row, chip| row.child(chip))
-        .when_some(
-            elapsed_ms.filter(|elapsed| *elapsed >= 100),
-            |row, elapsed| {
-                let key = key.to_owned();
+    kids!(
+        h_flex()
+            .w_full()
+            .min_h(px(crate::material::bar_height(
+                crate::material::Bar::Section,
+                false,
+            )))
+            .px_1()
+            .gap_2()
+            .items_center()
+            .when(!compact, |row| row.py_0p5())
+            .text_body(false, cx)
+            .when_some(fill, |row, fill| row.relative().child(fill)),
+        status_glyph(motion, key, icon, status, background, cx),
+        h_flex()
+            .min_w_0()
+            .gap_2()
+            .overflow_hidden()
+            .when_some(verb, |row, verb| {
                 row.child(
                     div()
                         .flex_none()
-                        .text_meta_mono(false, cx)
-                        .debug_selector(move || format!("tool-elapsed-{key}"))
-                        .child(fade_text(super::super::model::format_elapsed(elapsed))),
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .whitespace_nowrap()
+                        .child(verb),
                 )
-            },
-        )
-        .when(!actions.is_empty(), |row| {
-            row.child(div().grow_min()).children(actions)
-        })
-        .when(folds, |row| {
+            })
+            .when_some(subject, |row, subject| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .max_w(px(260.))
+                        .overflow_hidden()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .child(fade_text(subject)),
+                )
+            })
+            .when_some(title, |row, title| {
+                let key = key.to_owned();
+                row.child(
+                    div()
+                        .clip_min()
+                        .font_medium()
+                        .text_color(theme.foreground)
+                        .debug_selector(move || format!("tool-title-{key}"))
+                        .child(fade_text(title)),
+                )
+            })
+            .when_some(argument, |row, argument| {
+                let Argument {
+                    text,
+                    mono: monospace,
+                    markers,
+                    detail,
+                    machine,
+                } = argument;
+                let machine = machine.map(|id| crate::machines::machine(&id, cx).name);
+                let (text, detail) = match machine {
+                    Some(name) if text.is_empty() => (name, detail),
+                    Some(name) => (
+                        text,
+                        Some(match detail {
+                            Some(detail) => format!("{name} · {detail}"),
+                            None => name,
+                        }),
+                    ),
+                    None => (text, detail),
+                };
+                let faint = HighlightStyle {
+                    color: Some(muted.opacity(0.45)),
+                    ..Default::default()
+                };
+                let highlights = markers.into_iter().map(move |range| (range, faint));
+                let key = key.to_owned();
+                row.child(
+                    div()
+                        .min_w_0()
+                        .text_secondary(false, cx)
+                        .when(monospace, |text| text.font_family(mono.clone()))
+                        .overflow_hidden()
+                        .debug_selector(move || format!("tool-argument-{key}"))
+                        .child(fade_text(text).with_highlights(highlights)),
+                )
+                .when_some(detail, |row, detail| {
+                    row.child(
+                        div()
+                            .flex_none()
+                            .max_w(px(320.))
+                            .text_secondary(false, cx)
+                            .text_color(muted.opacity(0.75))
+                            .overflow_hidden()
+                            .child(fade_text(detail)),
+                    )
+                })
+            }),
+        ..chips.into_iter().map(|chip| chip_element(key, chip, cx))
+    )
+    .when_some(status_chip(key, status, cx), |row, chip| row.child(chip))
+    .when_some(
+        elapsed_ms.filter(|elapsed| *elapsed >= 100),
+        |row, elapsed| {
+            let key = key.to_owned();
             row.child(
-                crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
-                    .owned(motion)
-                    .text_color(muted),
+                div()
+                    .flex_none()
+                    .text_meta_mono(false, cx)
+                    .debug_selector(move || format!("tool-elapsed-{key}"))
+                    .child(fade_text(super::super::model::format_elapsed(elapsed))),
             )
-        })
+        },
+    )
+    .when(!actions.is_empty(), |row| {
+        kids!(row, div().grow_min(), ..actions)
+    })
+    .when(folds, |row| {
+        row.child(
+            crate::widgets::Chevron::new(ss!("tool-chevron-{key}"), open)
+                .owned(motion)
+                .text_color(muted),
+        )
+    })
 }
 
 fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
@@ -515,13 +515,15 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
     let key = key.to_owned();
     let content: AnyElement = match chip {
         Chip::Count(text) => crate::fade_mono(text, false, cx).into_any_element(),
-        Chip::Lines { added, deleted } => h_flex()
-            .gap_2()
-            .text_token(&theme.tokens.typography.xs)
-            .font_family(mono)
-            .child(div().text_color(theme.success).child(format!("+{added}")))
-            .child(div().text_color(theme.danger).child(format!("-{deleted}")))
-            .into_any_element(),
+        Chip::Lines { added, deleted } => kids!(
+            h_flex()
+                .gap_2()
+                .text_token(&theme.tokens.typography.xs)
+                .font_family(mono),
+            div().text_color(theme.success).child(format!("+{added}")),
+            div().text_color(theme.danger).child(format!("-{deleted}"))
+        )
+        .into_any_element(),
         Chip::Exit(code) => crate::material::semantic_chip(
             tr!("tools.exit_code", code = code),
             theme.danger.opacity(0.12),
@@ -599,20 +601,18 @@ fn status_glyph(
                 if !failed {
                     return icon;
                 }
-                div()
-                    .relative()
-                    .flex_none()
-                    .child(icon)
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-3.))
-                            .bottom(px(-3.))
-                            .rounded_full()
-                            .bg(background)
-                            .child(Icon::new(IconName::CircleX).size(px(7.)).text_color(danger)),
-                    )
-                    .into_any_element()
+                kids!(
+                    div().relative().flex_none(),
+                    icon,
+                    div()
+                        .absolute()
+                        .right(px(-3.))
+                        .bottom(px(-3.))
+                        .rounded_full()
+                        .bg(background)
+                        .child(Icon::new(IconName::CircleX).size(px(7.)).text_color(danger))
+                )
+                .into_any_element()
             }
         })
     })
@@ -620,15 +620,13 @@ fn status_glyph(
 }
 
 pub(in crate::chat) fn section(label: &str, content: impl IntoElement, cx: &App) -> Div {
-    v_flex()
-        .full_min()
-        .gap_1()
-        .child(
-            div()
-                .text_size(px(10.5))
-                .font_medium()
-                .muted_fg(cx)
-                .child(crate::material::tracked_uppercase(label)),
-        )
-        .child(content)
+    kids!(
+        v_flex().full_min().gap_1(),
+        div()
+            .text_size(px(10.5))
+            .font_medium()
+            .muted_fg(cx)
+            .child(crate::material::tracked_uppercase(label)),
+        content
+    )
 }

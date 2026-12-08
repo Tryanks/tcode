@@ -92,33 +92,32 @@ impl Zoom {
         let to = Bounds::new(point(px(0.), px(0.)), area.size);
         let at = from.interpolate(&to, zoomed.progress);
         Some(
-            div()
-                .fill_abs()
-                .child(crate::motion::shield())
-                .child(
-                    div()
-                        .dbg("zoomed-pane")
-                        .absolute()
-                        .left(at.origin.x)
-                        .top(at.origin.y)
-                        .w(at.size.width)
-                        .h(at.size.height)
-                        .overflow_hidden()
-                        .bg(crate::material::opaque_canvas(cx)
-                            .blend(crate::material::content_surface(cx)))
-                        .shadow_sm()
-                        .child(
-                            div()
-                                .absolute()
-                                .left(-at.origin.x)
-                                .top(-at.origin.y)
-                                .w(area.size.width)
-                                .h(area.size.height)
-                                .child(zoomed.pane.clone()),
-                        )
-                        .focus_trap("pane-zoom", &zoomed.trap),
-                )
-                .into_any_element(),
+            kids!(
+                div().fill_abs(),
+                crate::motion::shield(),
+                div()
+                    .dbg("zoomed-pane")
+                    .absolute()
+                    .left(at.origin.x)
+                    .top(at.origin.y)
+                    .w(at.size.width)
+                    .h(at.size.height)
+                    .overflow_hidden()
+                    .bg(crate::material::opaque_canvas(cx)
+                        .blend(crate::material::content_surface(cx)))
+                    .shadow_sm()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(-at.origin.x)
+                            .top(-at.origin.y)
+                            .w(area.size.width)
+                            .h(area.size.height)
+                            .child(zoomed.pane.clone()),
+                    )
+                    .focus_trap("pane-zoom", &zoomed.trap)
+            )
+            .into_any_element(),
         )
     }
 }

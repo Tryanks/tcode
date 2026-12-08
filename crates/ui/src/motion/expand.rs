@@ -221,13 +221,12 @@ impl Element for Morph {
                     .h((laid.size.height - border * 2.).max(px(0.)))
                     .child(content),
             );
-        let mut surface = div()
-            .relative()
-            .w(now.size.width)
-            .h(now.size.height)
-            .child(frame.opacity(self.surface.clamp(0., 1.)))
-            .child(held)
-            .into_any_element();
+        let mut surface = kids!(
+            div().relative().w(now.size.width).h(now.size.height),
+            frame.opacity(self.surface.clamp(0., 1.)),
+            held
+        )
+        .into_any_element();
         surface.layout_as_root(
             size(
                 AvailableSpace::Definite(now.size.width),

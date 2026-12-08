@@ -54,53 +54,49 @@ pub(crate) fn work_log(
     let key = format!("worklog-header-{index}-{segment_id}");
     let radius = crate::material::radius_button(cx);
     let fill = hover.layer(key.clone(), cx.theme().accent, radius);
-    let header = crate::material::accessible_clickable(
-        h_flex(),
-        SharedString::from(key.clone()),
-        Role::Button,
-        capsule_label.clone(),
-        cx,
-    )
-    .debug_selector(move || key)
-    .aria_expanded(expanded)
-    .self_start()
-    .h(px(bar_height(Bar::Section, false)))
-    .when(compact, |row| row.h_auto().min_h(px(TOUCH_TARGET)))
-    .when(compact, |row| row.max_w_full().flex_wrap())
-    .px_1p5()
-    .gap_1p5()
-    .items_center()
-    .relative()
-    .rounded(radius)
-    .text_body(false, cx)
-    .text_color(muted)
-    .cursor_pointer()
-    .on_click(on_toggle)
-    .child(fill)
-    .child(
+    let header = kids!(
+        crate::material::accessible_clickable(
+            h_flex(),
+            SharedString::from(key.clone()),
+            Role::Button,
+            capsule_label.clone(),
+            cx,
+        )
+        .debug_selector(move || key)
+        .aria_expanded(expanded)
+        .self_start()
+        .h(px(bar_height(Bar::Section, false)))
+        .when(compact, |row| row.h_auto().min_h(px(TOUCH_TARGET)))
+        .when(compact, |row| row.max_w_full().flex_wrap())
+        .px_1p5()
+        .gap_1p5()
+        .items_center()
+        .relative()
+        .rounded(radius)
+        .text_body(false, cx)
+        .text_color(muted)
+        .cursor_pointer()
+        .on_click(on_toggle),
+        fill,
         crate::widgets::Chevron::new(ss!("worklog-chevron-{index}-{segment_id}"), expanded)
             .owned(&motion)
             .text_color(muted),
-    )
-    .child(capsule_label.clone())
-    .child(settled_state(
-        &motion,
-        ss!("worklog-state-{index}-{segment_id}"),
-        ss!("worklog-running-{index}-{segment_id}"),
-        running,
-        outcome,
-        capsule_label,
-        duration,
-        cx,
-    ));
+        capsule_label.clone(),
+        settled_state(
+            &motion,
+            ss!("worklog-state-{index}-{segment_id}"),
+            ss!("worklog-running-{index}-{segment_id}"),
+            running,
+            outcome,
+            capsule_label,
+            duration,
+            cx,
+        )
+    );
 
-    v_flex()
+    kids!(v_flex()
         .w_full()
-        .gap_1()
-        .child(header)
-        .when(expanded && !rows.is_empty(), |flow| {
-            flow.child(work_log_body(rows))
-        })
+        .gap_1(), header, if expanded && !rows.is_empty() => work_log_body(rows))
 }
 
 pub(crate) fn work_log_body(rows: Vec<AnyElement>) -> Div {

@@ -277,75 +277,63 @@ impl PullRequestView {
             path = comment.path.clone(),
             line = comment.end_line
         );
-        material::card(cx)
-            .id(ss!("pr-pending-{id}"))
-            .role(gpui::Role::Group)
-            .aria_label(label)
-            .min_w_full()
-            .my_1()
-            .relative()
-            .font_family(cx.theme().font_family.clone())
-            .child(
-                div()
-                    .absolute()
-                    .left(px(0.))
-                    .top(px(6.))
-                    .bottom(px(6.))
-                    .w(px(2.))
-                    .rounded_full()
-                    .bg(cx.theme().info),
-            )
-            .child(
-                h_flex()
-                    .gap_2()
-                    .items_center()
-                    .text_secondary(compact, cx)
-                    .child(material::semantic_chip(
-                        t!("review.pending"),
-                        cx.theme().info.opacity(0.1),
-                        cx.theme().info,
-                        cx,
-                    ))
-                    .child(fade_text(lines_label(
-                        comment.start_line,
-                        comment.end_line,
-                        comment.side,
-                    )))
-                    .spacer()
-                    .when(!editing, |head| {
-                        head.child(
-                            super::detail::icon_action(
-                                ss!("pr-pending-edit-{id}"),
-                                IconName::Pencil,
-                                t!("review.edit_pending"),
+        kids!(
+            material::card(cx)
+                .id(ss!("pr-pending-{id}"))
+                .role(gpui::Role::Group)
+                .aria_label(label)
+                .min_w_full()
+                .my_1()
+                .relative()
+                .font_family(cx.theme().font_family.clone()),
+            div()
+                .absolute()
+                .left(px(0.))
+                .top(px(6.))
+                .bottom(px(6.))
+                .w(px(2.))
+                .rounded_full()
+                .bg(cx.theme().info),
+            kids!(kids!(h_flex()
+            .gap_2()
+            .items_center()
+            .text_secondary(compact, cx), material::semantic_chip(
+                t!("review.pending"),
+                cx.theme().info.opacity(0.1),
+                cx.theme().info,
+                cx,
+            ), fade_text(lines_label(
+                comment.start_line,
+                comment.end_line,
+                comment.side,
+            )))
+            .spacer(), if !editing => super::detail::icon_action(
+                        ss!("pr-pending-edit-{id}"),
+                        IconName::Pencil,
+                        t!("review.edit_pending"),
+                    )
+                    .on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.open_editor(
+                                Slot::Pending(id),
+                                t!("review.line_placeholder").into(),
+                                text.clone(),
+                                None,
+                                window,
+                                cx,
                             )
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    this.open_editor(
-                                        Slot::Pending(id),
-                                        t!("review.line_placeholder").into(),
-                                        text.clone(),
-                                        None,
-                                        window,
-                                        cx,
-                                    )
-                                },
-                            )),
-                        )
-                    })
-                    .child(
-                        super::detail::icon_action(
-                            ss!("pr-pending-remove-{id}"),
-                            IconName::Trash,
-                            t!("review.remove_pending"),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| this.remove_pending(&removed, window, cx),
-                        )),
-                    ),
-            )
-            .children(body)
-            .into_any_element()
+                        },
+                    )), super::detail::icon_action(
+                    ss!("pr-pending-remove-{id}"),
+                    IconName::Trash,
+                    t!("review.remove_pending"),
+                )
+                .on_click(cx.listener(
+                    move |this, _, window, cx| this.remove_pending(&removed, window, cx),
+                ))),
+            ..body
+        )
+        .into_any_element()
     }
 
     fn remove_pending(
@@ -438,13 +426,12 @@ impl PullRequestView {
             cx,
         )
         .when(!comment.placed, |row| {
-            row.child(
+            kids!(
+                row,
                 div()
                     .flex_none()
                     .text_color(cx.theme().warning)
                     .child(fade_text(t!("review.line_changed"))),
-            )
-            .child(
                 super::detail::icon_action(
                     ss!("pr-pending-copy-{id}"),
                     IconName::Copy,
@@ -455,7 +442,7 @@ impl PullRequestView {
                     move |_, _, cx| {
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
                     }
-                }),
+                })
             )
         })
         .child(
@@ -546,28 +533,28 @@ impl PullRequestView {
             .primary_xs()
             .label(t!("review.finish"))
             .on_click(cx.listener(|this, _, window, cx| this.open_review(window, cx)));
-        let bar = material::bar_divider_below(
-            material::bar("pr-review-bar", material::Bar::Toolbar, compact, cx),
-            cx,
+        let bar = kids!(
+            material::bar_divider_below(
+                material::bar("pr-review-bar", material::Bar::Toolbar, compact, cx),
+                cx,
+            )
+            .aria_label(t!("review.bar_label", count = count))
+            .items_center()
+            .bg(cx.theme().muted)
+            .text_secondary(compact, cx)
+            .fg(cx),
+            crate::muted_icon(IconName::MessageSquare, cx),
+            div().clip_min().child(summary)
         )
-        .aria_label(t!("review.bar_label", count = count))
-        .items_center()
-        .bg(cx.theme().muted)
-        .text_secondary(compact, cx)
-        .fg(cx)
-        .child(crate::muted_icon(IconName::MessageSquare, cx))
-        .child(div().clip_min().child(summary))
         .when_some(stale, |bar, stale| {
-            bar.child(
-                stale.fade(
+            bar.child(stale.fade(kids!(
                     h_flex()
                         .gap_1()
                         .items_center()
-                        .text_color(cx.theme().warning)
-                        .child(Icon::new(IconName::TriangleAlert))
-                        .child(fade_text(t!("review.head_changed"))),
-                ),
-            )
+                        .text_color(cx.theme().warning),
+                    Icon::new(IconName::TriangleAlert),
+                    fade_text(t!("review.head_changed"))
+                )))
         })
         .spacer()
         .when(!compact && !kept.leaving(), |bar| {
@@ -905,19 +892,15 @@ impl PullRequestView {
             })
             .collect::<Vec<_>>();
         let notice = |title: Option<String>, body: String, actions: Vec<AnyElement>, cx: &App| {
-            v_flex()
-                .gap_1()
-                .child(crate::diff::list::render_notice(
+            kids!(v_flex()
+                .gap_1(), crate::diff::list::render_notice(
                     match title {
                         Some(title) => format!("{title} {body}"),
                         None => body,
                     },
                     cx,
-                ))
-                .when(!actions.is_empty(), |notice| {
-                    notice.child(h_flex().gap_2().children(actions))
-                })
-                .into_any_element()
+                ), if !actions.is_empty() => h_flex().gap_2().children(actions))
+            .into_any_element()
         };
         let host_name = view.read(cx).host_name(cx);
         let noun = view.read(cx).noun(cx);
@@ -968,34 +951,26 @@ impl PullRequestView {
         let show_view = view.clone();
         let submit_view = view.clone();
         let discard_view = view.clone();
-        v_flex()
+        kids!(kids!(v_flex()
             .id("pr-review-sheet-body")
             .when(!compact, |sheet| sheet.w(px(440.)))
             .when(compact, |sheet| sheet.w_full())
             .p_3()
             .gap_3()
-            .font_family(cx.theme().font_family.clone())
-            .when(!compact, |sheet| {
-                sheet.child(crate::typography::title(
+            .font_family(cx.theme().font_family.clone()), if !compact => crate::typography::title(
                     fade_text(t!("review.sheet_title", number = number.clone())),
                     cx,
-                ))
-            })
-            .children(stale_notice)
-            .children(uncertain_notice)
+                ), ..stale_notice, ..uncertain_notice)
             .when(comments > 0, |sheet| {
                 sheet.child(
-                    h_flex()
+                    kids!(h_flex()
                         .gap_2()
                         .items_center()
-                        .text_secondary(compact, cx)
-                        .child(fade_text(if comments == 1 {
+                        .text_secondary(compact, cx), fade_text(if comments == 1 {
                             ts!("review.pending_count_one")
                         } else {
                             ts!("review.pending_count", count = comments)
-                        }))
-                        .child(
-                            Button::new("pr-review-show")
+                        }), Button::new("pr-review-show")
                                 .ghost_xs()
                                 .label(t!("review.show"))
                                 .on_click(move |_, _, cx| {
@@ -1007,37 +982,22 @@ impl PullRequestView {
                                         }
                                         cx.notify();
                                     })
-                                }),
-                        ),
+                                })),
                 )
-            })
-            .children(
-                summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))),
-            )
-            .child(
-                ChoiceGroup::new("pr-verdict")
+            }), ..summary.map(|input| Textarea::new(&input).aria_label(t!("review.summary_label"))), ChoiceGroup::new("pr-verdict")
                     .compact(compact)
-                    .choices(segments),
-            )
-            .child(crate::typography::secondary(
+                    .choices(segments), crate::typography::secondary(
                 tr!(caption, host_name = host_name.clone(), pr = noun.pr.clone()),
                 compact,
                 cx,
-            ))
-            .when(unplaced > 0, |sheet| {
-                sheet.child(
-                    div()
+            ), if unplaced > 0 => div()
                         .text_secondary(compact, cx)
                         .text_color(cx.theme().warning)
                         .child(if unplaced == 1 {
                             ts!("review.unplaced_one")
                         } else {
                             ts!("review.unplaced", count = unplaced)
-                        }),
-                )
-            })
-            .child(
-                h_flex()
+                        }), h_flex()
                     .gap_2()
                     .items_center()
                     .when(compact && draft.is_some(), |footer| {
@@ -1065,32 +1025,31 @@ impl PullRequestView {
                             .on_click(move |_, window, cx| {
                                 submit_view.update(cx, |view, cx| view.submit_review(window, cx))
                             }),
-                    ),
-            )
+                    ))
             .into_any_element()
     }
 
     pub(super) fn pending_review_line(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
         {
-            h_flex()
-                .py_2()
-                .gap_2()
-                .items_center()
-                .text_secondary(self.compact(cx), cx)
-                .child(Icon::new(IconName::MessageSquare))
-                .child(fade_text(t!("review.pending_line", count = count)))
-                .child(
-                    Button::new("pr-review-line-finish")
-                        .ghost_xs()
-                        .label(t!("review.finish"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            if let Some(page) = this.page_mut() {
-                                page.tab = Some(super::detail::Tab::Files);
-                            }
-                            this.open_review(window, cx);
-                        })),
-                )
-                .into_any_element()
+            kids!(
+                h_flex()
+                    .py_2()
+                    .gap_2()
+                    .items_center()
+                    .text_secondary(self.compact(cx), cx),
+                Icon::new(IconName::MessageSquare),
+                fade_text(t!("review.pending_line", count = count)),
+                Button::new("pr-review-line-finish")
+                    .ghost_xs()
+                    .label(t!("review.finish"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(page) = this.page_mut() {
+                            page.tab = Some(super::detail::Tab::Files);
+                        }
+                        this.open_review(window, cx);
+                    }))
+            )
+            .into_any_element()
         }
     }
 }
@@ -1101,15 +1060,16 @@ pub(super) fn off_diff_row_fields<E: gpui::ParentElement>(
     excerpt: String,
     cx: &App,
 ) -> E {
-    row.child(
+    kids!(
+        row,
         div()
             .flex_none()
             .max_w(px(220.))
             .overflow_hidden()
             .font_family(cx.theme().mono_font_family.clone())
             .child(fade_text(path_line)),
+        div().grow_clip().muted_fg(cx).child(fade_text(excerpt))
     )
-    .child(div().grow_clip().muted_fg(cx).child(fade_text(excerpt)))
 }
 
 fn offered_verdicts(request_changes: bool) -> impl Iterator<Item = PullRequestReviewVerdict> {

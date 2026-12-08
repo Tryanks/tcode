@@ -707,8 +707,9 @@ impl Render for ImageViewer {
                 .fg(cx)
                 .occlude()
                 .map(|panel| match &transfer.value {
-                    OriginalState::Loading { received, total } => panel
-                        .child(crate::typography::secondary(
+                    OriginalState::Loading { received, total } => kids!(
+                        panel,
+                        crate::typography::secondary(
                             fade_text(match total {
                                 Some(total) => tr_s!(
                                     "image_viewer.progress",
@@ -719,14 +720,13 @@ impl Render for ImageViewer {
                             }),
                             false,
                             cx,
-                        ))
-                        .child(
-                            Button::new("image-viewer-cancel")
-                                .secondary()
-                                .small()
-                                .label(tr!("image_viewer.cancel"))
-                                .on_click(cx.listener(|this, _, _, cx| this.cancel_original(cx))),
                         ),
+                        Button::new("image-viewer-cancel")
+                            .secondary()
+                            .small()
+                            .label(tr!("image_viewer.cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_original(cx)))
+                    ),
                     OriginalState::Cancelled | OriginalState::Failed(_) => panel.child(
                         Button::new("image-viewer-retry")
                             .secondary()
@@ -747,19 +747,19 @@ impl Render for ImageViewer {
         });
 
         let traffic_lights = crate::window_caption::traffic_light_inset(window, cx);
-        let bar = crate::material::bar_divider_below(
-            crate::material::bar(
-                "image-viewer-toolbar",
-                crate::material::Bar::Strip,
-                compact,
+        let bar = kids!(
+            crate::material::bar_divider_below(
+                crate::material::bar(
+                    "image-viewer-toolbar",
+                    crate::material::Bar::Strip,
+                    compact,
+                    cx,
+                ),
                 cx,
-            ),
-            cx,
-        )
-        .when(traffic_lights > Pixels::ZERO, |bar| bar.pl(traffic_lights))
-        .bg(cx.theme().popover)
-        .child(crate::material::bar_title(self.title.clone(), cx))
-        .child(
+            )
+            .when(traffic_lights > Pixels::ZERO, |bar| bar.pl(traffic_lights))
+            .bg(cx.theme().popover),
+            crate::material::bar_title(self.title.clone(), cx),
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-out",
                 IconName::ZoomOut,
@@ -768,15 +768,11 @@ impl Render for ImageViewer {
             )
             .disabled(!zoomed)
             .on_click(cx.listener(|this, _, _, cx| this.step(1. / ZOOM_STEP, cx))),
-        )
-        .child(
             div()
                 .w(px(48.))
                 .text_center()
                 .text_secondary(false, cx)
                 .children(percent),
-        )
-        .child(
             crate::material::toolbar_icon_button(
                 "image-viewer-zoom-in",
                 IconName::ZoomIn,
@@ -785,9 +781,7 @@ impl Render for ImageViewer {
             )
             .disabled(self.placement.zoom >= self.max_zoom())
             .on_click(cx.listener(|this, _, _, cx| this.step(ZOOM_STEP, cx))),
-        )
-        .child(fit_or_actual)
-        .child(
+            fit_or_actual,
             crate::material::toolbar_icon_button(
                 "image-viewer-close",
                 IconName::Close,
@@ -797,7 +791,7 @@ impl Render for ImageViewer {
             .on_click(cx.listener(|this, _, window, cx| {
                 this.cancel_original(cx);
                 window.close_dialog(cx);
-            })),
+            }))
         );
         let toolbar = div()
             .absolute()
@@ -807,25 +801,27 @@ impl Render for ImageViewer {
             .occlude()
             .child(bar);
 
-        div()
-            .id("image-viewer")
-            .track_focus(&self.focus_handle)
-            .key_context(CONTEXT)
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.step(ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.step(1. / ZOOM_STEP, cx)))
-            .on_action(cx.listener(|this, _: &ZoomToFit, _, cx| {
-                this.set_placement(Placement::FIT, true, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ActualSize, _, cx| {
-                let zoom = this.actual_zoom();
-                this.zoom_to(zoom, this.stage.center(), true, cx);
-            }))
-            .child(stage)
-            .child(toolbar)
-            .children(transfer_controls)
+        kids!(
+            div()
+                .id("image-viewer")
+                .track_focus(&self.focus_handle)
+                .key_context(CONTEXT)
+                .size_full()
+                .relative()
+                .overflow_hidden()
+                .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.step(ZOOM_STEP, cx)))
+                .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.step(1. / ZOOM_STEP, cx)))
+                .on_action(cx.listener(|this, _: &ZoomToFit, _, cx| {
+                    this.set_placement(Placement::FIT, true, cx)
+                }))
+                .on_action(cx.listener(|this, _: &ActualSize, _, cx| {
+                    let zoom = this.actual_zoom();
+                    this.zoom_to(zoom, this.stage.center(), true, cx);
+                })),
+            stage,
+            toolbar,
+            ..transfer_controls
+        )
     }
 }
 

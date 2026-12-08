@@ -566,10 +566,8 @@ impl RailView {
             gap: cx.theme().tokens.spacing.sm,
         };
         Some(
-            slot(body.width, presence)
-                .dbg("chat-rail")
-                .child(crate::motion::faded::faded(presence, stack))
-                .when(!body.rail, |rail| rail.child(crate::motion::shield()))
+            kids!(slot(body.width, presence)
+                .dbg("chat-rail"), crate::motion::faded::faded(presence, stack), if !body.rail => crate::motion::shield())
                 .into_any_element(),
         )
     }
@@ -584,30 +582,30 @@ impl RailView {
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
-        let header =
+        let header = kids!(
             crate::material::card_header_row(cx)
                 .debug_selector(move || format!("rail-card-{key}"))
                 .relative()
-                .opacity(presence)
-                .child(Icon::new(card.icon()).small().muted_fg(cx))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_body(false, cx)
-                        .font_medium()
-                        .fg(cx)
-                        .child(fade_text(card.title())),
-                )
-                .child(div().grow_clip().text_secondary(false, cx).child(
-                    self.motion.cross_fade_part(
-                        format!("rail-card-summary-{key}"),
-                        summary.unwrap_or_default(),
-                        window,
-                        cx,
-                        |summary, _, _| fade_text(summary.clone()).into_any_element(),
-                    ),
-                ))
-                .into_any_element();
+                .opacity(presence),
+            Icon::new(card.icon()).small().muted_fg(cx),
+            div()
+                .flex_none()
+                .text_body(false, cx)
+                .font_medium()
+                .fg(cx)
+                .child(fade_text(card.title())),
+            div()
+                .grow_clip()
+                .text_secondary(false, cx)
+                .child(self.motion.cross_fade_part(
+                    format!("rail-card-summary-{key}"),
+                    summary.unwrap_or_default(),
+                    window,
+                    cx,
+                    |summary, _, _| fade_text(summary.clone()).into_any_element(),
+                ),)
+        )
+        .into_any_element();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()

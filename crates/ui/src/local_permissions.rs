@@ -175,54 +175,42 @@ impl LocalPermissions {
         let mut controls = h_flex().flex_none().gap_2().items_center().child(chip);
         if let Some(asking) = asking {
             let grant_label = asking.value.clone();
-            controls = controls.child(
-                asking.fade(
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(
-                            Button::new(grant_id)
-                                .outline_sm()
-                                .label(grant_label)
-                                .on_click(cx.listener(move |this, _, _, cx| this.grant(kind, cx))),
-                        )
-                        .child(
-                            Button::new(recheck_id)
-                                .ghost_sm()
-                                .label(tr!("permissions.recheck"))
-                                .on_click(cx.listener(|this, _, _, cx| this.recheck(true, cx))),
-                        ),
-                ),
-            );
+            controls = controls.child(asking.fade(kids!(
+                    h_flex().gap_2().items_center(),
+                    Button::new(grant_id)
+                        .outline_sm()
+                        .label(grant_label)
+                        .on_click(cx.listener(move |this, _, _, cx| this.grant(kind, cx))),
+                    Button::new(recheck_id)
+                        .ghost_sm()
+                        .label(tr!("permissions.recheck"))
+                        .on_click(cx.listener(|this, _, _, cx| this.recheck(true, cx)))
+                )));
         }
-        crate::material::group_row(cx)
-            .child(
-                v_flex()
-                    .grow_min()
-                    .gap_0p5()
-                    .child(crate::typography::body(
-                        fade_text(tr!(name_key)),
-                        compact,
-                        cx,
-                    ))
-                    .child(crate::typography::secondary(tr!(why_key), compact, cx)),
-            )
-            .child(controls)
-            .into_any_element()
+        kids!(
+            crate::material::group_row(cx),
+            kids!(
+                v_flex().grow_min().gap_0p5(),
+                crate::typography::body(fade_text(tr!(name_key)), compact, cx,),
+                crate::typography::secondary(tr!(why_key), compact, cx)
+            ),
+            controls
+        )
+        .into_any_element()
     }
 
     fn restart_banner(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::material::notice(cx.theme().warning, cx)
-            .items_center()
-            .text_body(compact, cx)
-            .child(Icon::new(IconName::Info).text_color(cx.theme().warning_foreground))
-            .child(div().flex_1().child(tr!("permissions.restart_banner")))
-            .child(
-                Button::new("perm-relaunch")
-                    .outline_sm()
-                    .label(tr!("permissions.relaunch"))
-                    .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx))),
-            )
+        kids!(
+            crate::material::notice(cx.theme().warning, cx)
+                .items_center()
+                .text_body(compact, cx),
+            Icon::new(IconName::Info).text_color(cx.theme().warning_foreground),
+            div().flex_1().child(tr!("permissions.restart_banner")),
+            Button::new("perm-relaunch")
+                .outline_sm()
+                .label(tr!("permissions.relaunch"))
+                .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx)))
+        )
     }
 }
 
@@ -234,16 +222,17 @@ impl Render for LocalPermissions {
             .map(|kind| self.permission_row(*kind, compact, window, cx))
             .collect();
         let banner = crate::motion::shown_if("perm-restart", self.restart_hint, window, cx);
-        v_flex()
-            .w_full()
-            .child(crate::material::grouped(rows, cx))
-            .children(banner.map(|banner| {
+        kids!(
+            v_flex().w_full(),
+            crate::material::grouped(rows, cx),
+            ..banner.map(|banner| {
                 banner.fold(
                     div()
                         .w_full()
                         .pt_2()
                         .child(self.restart_banner(compact, cx)),
                 )
-            }))
+            })
+        )
     }
 }

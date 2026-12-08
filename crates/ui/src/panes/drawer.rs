@@ -463,13 +463,15 @@ impl Drawer {
                 let least = px(RIGHT_PANEL_MIN_WIDTH);
                 least..(pane_width - px(CONVERSATION_MIN_WIDTH)).max(least)
             };
-            resizable_panel()
-                .flex_none()
-                .fixed()
-                .size(room)
-                .size_range(glide.range(1, at_rest))
-                .child(glide.hold(1, div()))
-                .child(panel)
+            kids!(
+                resizable_panel()
+                    .flex_none()
+                    .fixed()
+                    .size(room)
+                    .size_range(glide.range(1, at_rest)),
+                glide.hold(1, div()),
+                panel
+            )
         });
         let edge_cover = (drawn && (expanded || expand > 0. || cover > 0.)).then(|| {
             div()
@@ -507,12 +509,7 @@ impl Drawer {
                     .child(glide.hold(0, conversation)),
             )
             .when_some(slot, |group, slot| group.child(slot));
-        div()
-            .relative()
-            .size_full()
-            .child(group)
-            .children(edge_cover)
-            .into_any_element()
+        kids!(div().relative().size_full(), group, ..edge_cover).into_any_element()
     }
 
     fn render_panel(
@@ -545,7 +542,7 @@ impl Drawer {
             .child(fade.render(layers).size_full());
         let closing = self.store.downgrade();
         let subject = frame.subject;
-        crate::material::lifting_panel(
+        kids!(crate::material::lifting_panel(
             div().id("right-panel"),
             crate::material::Side::Right,
             frame.lift,
@@ -562,9 +559,7 @@ impl Drawer {
                 store.close_right_panel_for(subject.as_deref(), cx)
             });
         })
-        .occlude()
-        .child(content)
-        .when(frame.leaving, |panel| panel.child(crate::motion::shield()))
+        .occlude(), content, if frame.leaving => crate::motion::shield())
         .into_any_element()
     }
 }

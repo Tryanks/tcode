@@ -37,12 +37,10 @@ impl ToolView for Ask<'_> {
             let chosen = &question.answers;
             let options = question.options.iter().map(|choice| {
                 let picked = chosen.contains(&choice.label);
-                h_flex()
+                kids!(h_flex()
                     .full_min()
                     .gap_2()
-                    .items_start()
-                    .child(
-                        div().flex_none().pt_0p5().child(
+                    .items_start(), div().flex_none().pt_0p5().child(
                             Icon::new(if picked {
                                 IconName::CircleCheck
                             } else {
@@ -53,30 +51,18 @@ impl ToolView for Ask<'_> {
                             } else {
                                 theme.muted_foreground
                             }),
-                        ),
-                    )
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .child(
-                                div()
+                        ), kids!(v_flex()
+                            .min_w_0(), div()
                                     .text_color(if picked {
                                         theme.foreground
                                     } else {
                                         theme.muted_foreground
                                     })
                                     .when(picked, |label| label.font_medium())
-                                    .child(choice.label.clone()),
-                            )
-                            .when(!choice.description.is_empty(), |column| {
-                                column.child(
-                                    div()
+                                    .child(choice.label.clone()), if !choice.description.is_empty() => div()
                                         .text_color(theme.muted_foreground)
                                         .whitespace_normal()
-                                        .child(choice.description.clone()),
-                                )
-                            }),
-                    )
+                                        .child(choice.description.clone())))
             });
             let typed = chosen.iter().filter(|answer| {
                 !question
@@ -85,19 +71,14 @@ impl ToolView for Ask<'_> {
                     .any(|choice| &choice.label == *answer)
             });
             let selector = format!("tool-question-{}-{index}", call.id());
-            v_flex()
+            kids!(v_flex()
                 .full_min()
                 .gap_1()
-                .debug_selector(move || selector.clone())
-                .child(
-                    div()
+                .debug_selector(move || selector.clone()), div()
                         .font_medium()
                         .text_color(theme.foreground)
                         .whitespace_normal()
-                        .child(question.question.clone()),
-                )
-                .children(options)
-                .children(typed.map(|answer| {
+                        .child(question.question.clone()), ..options, ..typed.map(|answer| {
                     div()
                         .text_color(theme.foreground)
                         .child(tr!("tools.answered", answer = answer))

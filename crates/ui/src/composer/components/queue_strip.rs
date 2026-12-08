@@ -233,7 +233,7 @@ impl Composer {
                 .muted_fg(cx)
                 .child(tr!("rewind.queue_held"))
         });
-        let strip = v_flex().w_full().children(held).child(strip);
+        let strip = kids!(v_flex().w_full(), ..held, strip);
         Some(super::super::column_fold(
             &shown,
             div()
@@ -338,16 +338,12 @@ impl Composer {
                 Some(dragged) => (row.cursor_grab().on_drag(dragged, begin), None),
                 None => (row, None),
             };
-            let row = row
-                .children(grip)
-                .child(
-                    div()
+            let row = kids!(kids!(row, ..grip, div()
                         .grow_min()
                         .text_body(self.compact, cx)
                         .fg(cx)
                         .overflow_hidden()
-                        .child(fade_text(label)),
-                )
+                        .child(fade_text(label)))
                 .when_some(countdown, |row, countdown| {
                     row.child(
                         div()
@@ -355,18 +351,11 @@ impl Composer {
                             .text_secondary(self.compact, cx)
                             .child(countdown),
                     )
-                })
-                .when(message.space_held, |row| {
-                    row.child(
-                        div()
+                }), if message.space_held => div()
                             .debug_selector(move || format!("queued-held-{id}"))
                             .flex_none()
                             .text_secondary(self.compact, cx)
-                            .child(fade_text(tr!("space_policy.queued_held"))),
-                    )
-                })
-                .child(
-                    Button::new(("queue-steer", id as usize))
+                            .child(fade_text(tr!("space_policy.queued_held"))), Button::new(("queue-steer", id as usize))
                         .motion(&self.button_motion())
                         .debug_selector(move || format!("queue-steer-{id}"))
                         .ghost_xs()
@@ -382,10 +371,7 @@ impl Composer {
                                     id,
                                 )
                             });
-                        })),
-                )
-                .child(
-                    Button::new(("queue-drop", id as usize))
+                        })), Button::new(("queue-drop", id as usize))
                         .motion(&self.button_motion())
                         .debug_selector(move || format!("queue-drop-{id}"))
                         .ghost_xs()
@@ -396,8 +382,7 @@ impl Composer {
                         .tooltip(tr!("composer.edit_queued"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.drop_queued_and_refill(id, text.clone(), window, cx);
-                        })),
-                )
+                        })))
                 .context_menu({
                     let text = message.text.clone();
                     let interactive = editable && self.interactive(cx);

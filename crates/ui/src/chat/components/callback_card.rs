@@ -125,11 +125,13 @@ pub(crate) fn callback_card(
                 let reveal = hover.reveal(&format!("callback-open-{key}"), window, cx);
                 shown.fade(open_child_link(&key, on_open, &hover, reveal, cx))
             });
-        let header = event_card::header(false, cx)
-            .child(tile)
-            .child(event_card::header_text(title, Some(subtitle), cx))
-            .children(steering_tag)
-            .children(link);
+        let header = kids!(
+            event_card::header(false, cx),
+            tile,
+            event_card::header_text(title, Some(subtitle), cx),
+            ..steering_tag,
+            ..link
+        );
 
         let body_text = |text: String, cx: &App| {
             div()
@@ -170,12 +172,8 @@ pub(crate) fn callback_card(
                     .child(body_text(full.clone(), cx))
             },
         );
-        let body = (preview.is_some() || whole.is_some()).then(|| {
-            event_card::section(cx)
-                .gap_0()
-                .children(preview)
-                .children(whole)
-        });
+        let body = (preview.is_some() || whole.is_some())
+            .then(|| kids!(event_card::section(cx).gap_0(), ..preview, ..whole));
 
         let toggle = long.then(|| {
             let label: SharedString = t_if!(expanded, "show_less", "show_all").into_owned().into();
@@ -252,18 +250,19 @@ pub(crate) fn callback_card(
             ),
         };
         let footer = (toggle.is_some() || decisions.is_some())
-            .then(|| event_card::footer(cx).children(toggle).children(decisions));
+            .then(|| kids!(event_card::footer(cx), ..toggle, ..decisions));
 
-        event_card::event_card(tone, cx)
-            .debug_selector({
+        kids!(
+            event_card::event_card(tone, cx).debug_selector({
                 let selector = format!("callback-card-{key}");
                 move || selector
-            })
-            .child(header)
-            .children(body)
-            .children(outcome)
-            .children(footer)
-            .into_any_element()
+            }),
+            header,
+            ..body,
+            ..outcome,
+            ..footer
+        )
+        .into_any_element()
     })
     .into_any_element()
 }
@@ -272,25 +271,23 @@ fn settled(key: &str, lines: Vec<String>, cx: &App) -> impl gpui::IntoElement {
     let theme = cx.theme();
     let mut lines = lines.into_iter();
     let first = lines.next().unwrap_or_default();
-    v_flex()
-        .debug_selector({
-            let selector = format!("callback-card-settled-{key}");
-            move || selector
-        })
-        .w_full()
-        .gap_1()
-        .child(
-            h_flex()
-                .gap_2()
-                .items_center()
-                .child(
-                    Icon::new(IconName::Check)
-                        .size(px(14.))
-                        .text_color(theme.muted_foreground),
-                )
-                .child(crate::typography::body(first, false, cx)),
-        )
-        .children(lines.map(|line| div().pl_6().text_secondary(false, cx).child(line)))
+    kids!(
+        v_flex()
+            .debug_selector({
+                let selector = format!("callback-card-settled-{key}");
+                move || selector
+            })
+            .w_full()
+            .gap_1(),
+        kids!(
+            h_flex().gap_2().items_center(),
+            Icon::new(IconName::Check)
+                .size(px(14.))
+                .text_color(theme.muted_foreground),
+            crate::typography::body(first, false, cx)
+        ),
+        ..lines.map(|line| div().pl_6().text_secondary(false, cx).child(line))
+    )
 }
 
 fn question_form(
@@ -329,34 +326,25 @@ fn question_form(
             .tooltip(tooltip)
             .on_click(move |_, window, cx| act(QuestionAction::Go(delta), window, cx))
     };
-    let strip = h_flex()
+    let strip = kids!(h_flex()
         .w_full()
         .gap_2()
-        .items_center()
-        .child(div().grow_min().text_title(cx).child(fade_text(title)))
-        .when(question.optional, |strip| {
-            strip.child(
-                div()
+        .items_center(), div().grow_min().text_title(cx).child(fade_text(title)), if question.optional => div()
                     .flex_none()
                     .text_secondary(false, cx)
-                    .child(tr!("userinput.optional")),
-            )
-        })
+                    .child(tr!("userinput.optional")))
         .when(total > 1, |strip| {
-            strip
-                .child(nav(
+            kids!(strip, nav(
                     "callback-question-prev",
                     IconName::ChevronLeft,
                     -1,
                     index == 0,
                     tr!("userinput.previous"),
-                ))
-                .child(div().flex_none().text_secondary(false, cx).child(tr!(
+                ), div().flex_none().text_secondary(false, cx).child(tr!(
                     "userinput.question_count",
                     index = index + 1,
                     total = total
-                )))
-                .child(nav(
+                )), nav(
                     "callback-question-next",
                     IconName::ChevronRight,
                     1,
@@ -453,34 +441,27 @@ fn question_form(
                 })
                 .on_click(move |_, window, cx| act(QuestionAction::Confirm, window, cx))
         });
-    let footer = h_flex()
-        .w_full()
-        .items_center()
-        .child(
-            div()
-                .grow_min()
-                .text_secondary(false, cx)
-                .when(multi, |hint| hint.child(tr!("userinput.multi_hint"))),
-        )
-        .children(confirm);
+    let footer = kids!(
+        h_flex().w_full().items_center(),
+        div()
+            .grow_min()
+            .text_secondary(false, cx)
+            .when(multi, |hint| hint.child(tr!("userinput.multi_hint"))),
+        ..confirm
+    );
 
-    v_flex()
+    kids!(v_flex()
         .debug_selector({
             let selector = format!("callback-card-question-{key}");
             move || selector
         })
         .w_full()
-        .gap(theme.tokens.spacing.sm)
-        .child(strip)
-        .child(crate::typography::body(
+        .gap(theme.tokens.spacing.sm), strip, crate::typography::body(
             question.question.clone(),
             false,
             cx,
-        ))
-        .when(!question.options.is_empty(), |form| form.child(options))
-        .child(typed_answer)
-        .child(footer)
-        .into_any_element()
+        ), if !question.options.is_empty() => options, typed_answer, footer)
+    .into_any_element()
 }
 
 fn tone(event: &CallbackEvent) -> CardTone {

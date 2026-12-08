@@ -85,8 +85,9 @@ pub(crate) fn plan_block(
     .small()
     .flex_none()
     .text_color(theme.muted_foreground);
-    let header = event_card::header(subtitle.is_none(), cx)
-        .child(
+    let header = kids!(
+        event_card::header(subtitle.is_none(), cx),
+        kids!(
             h_flex()
                 .id(toggle_id)
                 .debug_selector(move || toggle_selector)
@@ -94,16 +95,13 @@ pub(crate) fn plan_block(
                 .items_center()
                 .gap(px(10.))
                 .cursor_pointer()
-                .on_click(on_toggle)
-                .child(event_card::icon_tile(IconName::Map, cx))
-                .child(event_card::header_text(
-                    tr_s!("chat.plan_title"),
-                    subtitle,
-                    cx,
-                ))
-                .child(chevron),
-        )
-        .child(copy_button(&format!("plan:{id}"), copied, compact, on_copy, cx).motion(&motion));
+                .on_click(on_toggle),
+            event_card::icon_tile(IconName::Map, cx),
+            event_card::header_text(tr_s!("chat.plan_title"), subtitle, cx,),
+            chevron
+        ),
+        copy_button(&format!("plan:{id}"), copied, compact, on_copy, cx).motion(&motion)
+    );
     let footer = decision.map(|decision| {
         let mut choices = h_flex().gap_2().items_center().flex_wrap();
         for option in decision.options {
@@ -127,16 +125,14 @@ pub(crate) fn plan_block(
             let selector = format!("plan-option-{}", option.id);
             choices = choices.child(div().debug_selector(move || selector).child(button));
         }
-        event_card::footer(cx)
-            .dbg("plan-decision")
-            .flex_wrap()
-            .child(
-                div()
-                    .grow_min()
-                    .text_secondary(compact, cx)
-                    .child(tr!("chat.plan_feedback_hint")),
-            )
-            .child(choices)
+        kids!(
+            event_card::footer(cx).dbg("plan-decision").flex_wrap(),
+            div()
+                .grow_min()
+                .text_secondary(compact, cx)
+                .child(tr!("chat.plan_feedback_hint")),
+            choices
+        )
     });
     let margin_menu = move |menu: PopupMenu, window: &mut Window, cx: &mut Context<PopupMenu>| {
         menu_items(menu, window, cx)

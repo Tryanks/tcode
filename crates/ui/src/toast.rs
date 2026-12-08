@@ -57,20 +57,16 @@ pub fn notification(
                 .gap(spacing.sm)
                 .when(!has_loading_title, |content| content.mt(spacing.sm))
                 .when_some(loading_title.clone(), |content, title| {
-                    content.child(
-                        h_flex()
-                            .gap(spacing.md)
-                            .text_body(false, cx)
-                            .child(Spinner::new())
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let title = title.clone();
-                                        move || format!("toast-says-{title}")
-                                    })
-                                    .child(title),
-                            ),
-                    )
+                    content.child(kids!(
+                        h_flex().gap(spacing.md).text_body(false, cx),
+                        Spinner::new(),
+                        div()
+                            .debug_selector({
+                                let title = title.clone();
+                                move || format!("toast-says-{title}")
+                            })
+                            .child(title)
+                    ))
                 });
             if let Some(value) = progress {
                 content = content.child(

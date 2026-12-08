@@ -226,11 +226,7 @@ pub(in crate::chat) fn body(
                 harness = background.harness.as_str()
             ))
     });
-    v_flex()
-        .full_min()
-        .child(rows)
-        .children(no_stop)
-        .into_any_element()
+    kids!(v_flex().full_min(), rows, ..no_stop).into_any_element()
 }
 
 fn kind_icon(kind: BackgroundKind) -> IconName {
@@ -343,13 +339,12 @@ pub(in crate::chat) fn controls(
             let theme = cx.theme();
             match standing {
                 Standing::Running | Standing::Unanswered => crate::empty(),
-                Standing::Stopping => h_flex()
-                    .gap_1()
-                    .items_center()
-                    .whitespace_nowrap()
-                    .child(Spinner::new().xsmall().color(theme.muted_foreground))
-                    .child(fade_text(tr!("background.stopping")))
-                    .into_any_element(),
+                Standing::Stopping => kids!(
+                    h_flex().gap_1().items_center().whitespace_nowrap(),
+                    Spinner::new().xsmall().color(theme.muted_foreground),
+                    fade_text(tr!("background.stopping"))
+                )
+                .into_any_element(),
                 Standing::Ended => div()
                     .whitespace_nowrap()
                     .child(fade_text(tr!("background.ended")))
@@ -409,17 +404,19 @@ pub(in crate::chat) fn controls(
                 );
             })
     });
-    h_flex()
-        .flex_none()
-        .gap_1()
-        .items_center()
-        .text_secondary(place.touch, cx)
-        .muted_fg(cx)
-        .children(elapsed)
-        .child(state)
-        .children(stop)
-        .children(force)
-        .into_any_element()
+    kids!(
+        h_flex()
+            .flex_none()
+            .gap_1()
+            .items_center()
+            .text_secondary(place.touch, cx)
+            .muted_fg(cx),
+        ..elapsed,
+        state,
+        ..stop,
+        ..force
+    )
+    .into_any_element()
 }
 
 fn row(
@@ -448,64 +445,64 @@ fn row(
             )
         })
         .flatten();
-    let line = h_flex()
-        .full_min()
-        .gap_2()
-        .items_center()
-        .when(place.touch, |line| line.min_h(px(44.)))
-        .child(
-            Icon::new(kind_icon(task.kind))
-                .small()
-                .flex_none()
-                .text_color(muted),
-        )
-        .child(
-            div()
-                .grow_clip()
-                .map(|name| {
-                    if task.kind == BackgroundKind::Command {
-                        name.text_meta_mono(place.touch, cx)
-                    } else {
-                        name.text_body(place.touch, cx)
-                    }
-                })
-                .text_color(if standing == Standing::Ended {
-                    muted
+    let line = kids!(
+        h_flex()
+            .full_min()
+            .gap_2()
+            .items_center()
+            .when(place.touch, |line| line.min_h(px(44.))),
+        Icon::new(kind_icon(task.kind))
+            .small()
+            .flex_none()
+            .text_color(muted),
+        div()
+            .grow_clip()
+            .map(|name| {
+                if task.kind == BackgroundKind::Command {
+                    name.text_meta_mono(place.touch, cx)
                 } else {
-                    cx.theme().foreground
-                })
-                .child(fade_text(SharedString::from(name.clone()))),
-        )
-        .child(controls);
+                    name.text_body(place.touch, cx)
+                }
+            })
+            .text_color(if standing == Standing::Ended {
+                muted
+            } else {
+                cx.theme().foreground
+            })
+            .child(fade_text(SharedString::from(name.clone()))),
+        controls
+    );
     let item = task.item_id.clone();
     let place = place.clone();
     let selector = id.clone();
-    crate::material::accessible_clickable(v_flex(), ss!("{key}-row"), Role::Button, name, cx)
-        .debug_selector(move || format!("background-row-{selector}"))
-        .relative()
-        .full_min()
-        .px_1()
-        .py_1()
-        .rounded(radius)
-        .when_some(wash, |row, wash| row.bg(wash))
-        .when(standing == Standing::Ended, |row| row.opacity(0.6))
-        .child(crate::material::row_hover(radius, cx))
-        .child(line)
-        .map(|row| match (transcript, item) {
-            (Some(mirror), _) => row.cursor_pointer().on_click(move |_, window, cx| {
-                let mirror = mirror.clone();
-                place.go(window, cx, move |chat, window, cx| {
-                    chat.open_subagent(mirror, window, cx)
-                });
-            }),
-            (None, Some(item)) => row.cursor_pointer().on_click(move |_, window, cx| {
-                let item = item.clone();
-                place.go(window, cx, move |chat, window, cx| {
-                    chat.locate_item(&item, window, cx)
-                });
-            }),
-            (None, None) => row,
-        })
+    kids!(
+        crate::material::accessible_clickable(v_flex(), ss!("{key}-row"), Role::Button, name, cx)
+            .debug_selector(move || format!("background-row-{selector}"))
+            .relative()
+            .full_min()
+            .px_1()
+            .py_1()
+            .rounded(radius)
+            .when_some(wash, |row, wash| row.bg(wash))
+            .when(standing == Standing::Ended, |row| row.opacity(0.6)),
+        crate::material::row_hover(radius, cx),
+        line
+    )
+    .map(|row| match (transcript, item) {
+        (Some(mirror), _) => row.cursor_pointer().on_click(move |_, window, cx| {
+            let mirror = mirror.clone();
+            place.go(window, cx, move |chat, window, cx| {
+                chat.open_subagent(mirror, window, cx)
+            });
+        }),
+        (None, Some(item)) => row.cursor_pointer().on_click(move |_, window, cx| {
+            let item = item.clone();
+            place.go(window, cx, move |chat, window, cx| {
+                chat.locate_item(&item, window, cx)
+            });
+        }),
+        (None, None) => row,
+    })
 }
 
 fn transcript(store: &WorkspaceStore, lead: &str, item: &str) -> Option<String> {

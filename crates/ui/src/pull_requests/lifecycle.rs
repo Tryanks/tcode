@@ -1084,17 +1084,15 @@ pub(super) fn fact_row(
         Some(compact) => heading.text_secondary(compact, cx),
         None => heading.text_caption(cx),
     };
-    h_flex()
-        .gap_2()
-        .items_start()
-        .child(heading.child(fade_text(label)))
-        .child(
-            div()
-                .grow_min()
-                .text_body(compact.unwrap_or(false), cx)
-                .child(value),
-        )
-        .into_any_element()
+    kids!(
+        h_flex().gap_2().items_start(),
+        heading.child(fade_text(label)),
+        div()
+            .grow_min()
+            .text_body(compact.unwrap_or(false), cx)
+            .child(value)
+    )
+    .into_any_element()
 }
 
 pub(super) fn merge_method_control(
@@ -1223,15 +1221,12 @@ pub(super) fn merge_method_section<V: Render + 'static>(
                 }),
         )
     });
-    v_flex()
-        .w_full()
-        .gap_2()
-        .child(crate::typography::caption(
-            fade_text(t!("merge.method")),
-            cx,
-        ))
-        .child(wrap_control(control))
-        .children(default_box)
+    kids!(
+        v_flex().w_full().gap_2(),
+        crate::typography::caption(fade_text(t!("merge.method")), cx,),
+        wrap_control(control),
+        ..default_box
+    )
 }
 
 pub(super) fn load_failed_block(
@@ -1242,20 +1237,13 @@ pub(super) fn load_failed_block(
     on_retry: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> gpui::Div {
-    v_flex()
+    kids!(v_flex()
         .gap_1()
         .text_secondary(compact, cx)
-        .text_color(cx.theme().danger)
-        .child(t!("merge.load_failed", number = number))
-        .when(!reason.is_empty(), |failure| {
-            failure.child(reason.to_owned())
-        })
-        .child(
-            Button::new(retry_id)
+        .text_color(cx.theme().danger), t!("merge.load_failed", number = number), if !reason.is_empty() => reason.to_owned(), Button::new(retry_id)
                 .outline_xs()
                 .label(t!("detail.retry"))
-                .on_click(on_retry),
-        )
+                .on_click(on_retry))
 }
 
 pub(super) fn dialog_footer(
@@ -1263,17 +1251,15 @@ pub(super) fn dialog_footer(
     sending: bool,
     confirm: Button,
 ) -> impl IntoElement {
-    h_flex()
-        .gap_2()
-        .justify_end()
-        .child(
-            Button::new(cancel_id)
-                .outline_sm()
-                .disabled(sending)
-                .label(t!("actions.cancel"))
-                .on_click(|_, window, cx| window.close_dialog(cx)),
-        )
-        .child(confirm.primary_sm().loading(sending))
+    kids!(
+        h_flex().gap_2().justify_end(),
+        Button::new(cancel_id)
+            .outline_sm()
+            .disabled(sending)
+            .label(t!("actions.cancel"))
+            .on_click(|_, window, cx| window.close_dialog(cx)),
+        confirm.primary_sm().loading(sending)
+    )
 }
 
 pub(super) fn open_locked_dialog<V: Render>(
@@ -1296,33 +1282,29 @@ impl Render for MergeDialog {
         let state = self.state.as_ref().and_then(|state| state.as_ref().ok());
         let head = state.map(|state| state.head.clone());
         let compact = target.window_state.read(cx).compact;
-        let facts = v_flex()
-            .gap_1p5()
-            .child(self.fact("pull_requests.merge.host", key.host.clone(), cx))
-            .child(repo_fact_row(&key.repository, Some(compact), cx))
-            .child(
-                self.fact(
-                    "pull_requests.merge.pull_request",
-                    div()
-                        .overflow_hidden()
-                        .child(fade_text(format!("#{number} {}", target.title))),
-                    cx,
-                ),
-            )
-            .child(
-                self.fact(
-                    "pull_requests.merge.into",
-                    div()
-                        .overflow_hidden()
-                        .font_family(mono.clone())
-                        .child(fade_text(format!(
-                            "{} ← {}",
-                            target.base_branch, target.head_branch
-                        ))),
-                    cx,
-                ),
-            )
-            .child(self.fact(
+        let facts = kids!(
+            v_flex().gap_1p5(),
+            self.fact("pull_requests.merge.host", key.host.clone(), cx),
+            repo_fact_row(&key.repository, Some(compact), cx),
+            self.fact(
+                "pull_requests.merge.pull_request",
+                div()
+                    .overflow_hidden()
+                    .child(fade_text(format!("#{number} {}", target.title))),
+                cx,
+            ),
+            self.fact(
+                "pull_requests.merge.into",
+                div()
+                    .overflow_hidden()
+                    .font_family(mono.clone())
+                    .child(fade_text(format!(
+                        "{} ← {}",
+                        target.base_branch, target.head_branch
+                    ))),
+                cx,
+            ),
+            self.fact(
                 "pull_requests.merge.head",
                 crate::motion::cross_fade(
                     "pr-merge-head",
@@ -1340,7 +1322,8 @@ impl Render for MergeDialog {
                     },
                 ),
                 cx,
-            ));
+            )
+        );
         let view = cx.entity();
         let reading = crate::motion::step(
             "pr-merge-reading",
@@ -1359,24 +1342,16 @@ impl Render for MergeDialog {
             self.sending,
             Some(compact),
             |method| {
-                div()
-                    .relative()
-                    .child(
-                        div()
+                kids!(div()
+                    .relative(), div()
                             .opacity(if state_none { 1. } else { 1. - reading })
-                            .child(method),
-                    )
-                    .when(!state_none && reading > 0., |slot| {
-                        slot.child(
-                            div()
+                            .child(method), if !state_none && reading > 0. => div()
                                 .absolute()
                                 .top_0()
                                 .left_0()
                                 .opacity(reading)
-                                .child(Spinner::new()),
-                        )
-                    })
-                    .into_any_element()
+                                .child(Spinner::new()))
+                .into_any_element()
             },
             |dialog: &mut Self, method| dialog.method = Some(method),
             |dialog: &mut Self, checked| dialog.make_default = checked,
@@ -1386,41 +1361,34 @@ impl Render for MergeDialog {
         let credits = crate::motion::shown_if("pr-merge-credits", self.credits_shown(), window, cx)
             .map(|shown| {
                 let view = view.clone();
-                shown.fold(
-                    v_flex()
-                        .gap_0p5()
-                        .child(
-                            Checkbox::new("pr-merge-credits")
-                                .label(t!("merge.remove_credits"))
-                                .checked(self.remove_credits)
-                                .disabled(self.sending)
-                                .on_click(move |checked, _, cx| {
-                                    let checked = *checked;
-                                    view.update(cx, |dialog, cx| {
-                                        dialog.remove_credits = checked;
-                                        cx.notify();
-                                    })
-                                }),
-                        )
-                        .child(crate::typography::secondary(
-                            t!("merge.remove_credits_caption"),
-                            compact,
-                            cx,
-                        )),
-                )
+                shown.fold(kids!(
+                    v_flex().gap_0p5(),
+                    Checkbox::new("pr-merge-credits")
+                        .label(t!("merge.remove_credits"))
+                        .checked(self.remove_credits)
+                        .disabled(self.sending)
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            view.update(cx, |dialog, cx| {
+                                dialog.remove_credits = checked;
+                                cx.notify();
+                            })
+                        }),
+                    crate::typography::secondary(t!("merge.remove_credits_caption"), compact, cx,)
+                ))
             });
         let note = |icon: SharedString, color, text: String, cx: &App| {
-            h_flex()
-                .gap_1p5()
-                .items_start()
-                .text_secondary(compact, cx)
-                .fg(cx)
-                .child(
-                    div()
-                        .pt(cx.theme().tokens.spacing.xxs)
-                        .child(Icon::empty().path(icon).text_color(color)),
-                )
-                .child(div().grow_min().child(text))
+            kids!(
+                h_flex()
+                    .gap_1p5()
+                    .items_start()
+                    .text_secondary(compact, cx)
+                    .fg(cx),
+                div()
+                    .pt(cx.theme().tokens.spacing.xxs)
+                    .child(Icon::empty().path(icon).text_color(color)),
+                div().grow_min().child(text)
+            )
         };
         let mut notes: Vec<(&'static str, IconName, gpui::Hsla, String)> = Vec::new();
         if let Some(state) = state {
@@ -1527,23 +1495,15 @@ impl Render for MergeDialog {
         );
         let ready = state.is_some() && self.method.is_some();
         let read = read_phase(&self.state);
-        let content = v_flex()
-            .gap_3()
-            .child(facts)
-            .child(method_section)
-            .children(credits)
-            .when(!notes.is_empty(), |content| {
-                content.child(v_flex().gap_1().children(notes))
-            })
-            .children(failure)
-            .child(dialog_footer(
-                "pr-merge-cancel",
-                self.sending,
-                Button::new("pr-merge-confirm")
-                    .disabled(!ready || self.sending)
-                    .label(self.confirm_label())
-                    .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
-            ));
+        let content = kids!(v_flex()
+        .gap_3(), facts, method_section, ..credits, if !notes.is_empty() => v_flex().gap_1().children(notes), ..failure, dialog_footer(
+            "pr-merge-cancel",
+            self.sending,
+            Button::new("pr-merge-confirm")
+                .disabled(!ready || self.sending)
+                .label(self.confirm_label())
+                .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
+        ));
         crate::motion::glide_keyed("pr-merge-height", read, content, window, cx)
     }
 }
@@ -1597,19 +1557,21 @@ pub(super) fn primary_element(
     let url = target.offer.url.clone();
     let chip = |icon: IconName, color, label: String, tooltip: Option<String>| {
         let id = ss!("pr-primary-chip-{}", key.number);
-        let chip = h_flex()
-            .id(id)
-            .flex_none()
-            .gap_1()
-            .items_center()
-            .px(cx.theme().tokens.spacing.sm)
-            .py(cx.theme().tokens.spacing.xxs)
-            .rounded(material::radius_chip(cx))
-            .bg(gpui::Hsla::opacity(&color, 0.1))
-            .text_secondary(compact, cx)
-            .text_color(color)
-            .child(Icon::new(icon))
-            .child(fade_text(label));
+        let chip = kids!(
+            h_flex()
+                .id(id)
+                .flex_none()
+                .gap_1()
+                .items_center()
+                .px(cx.theme().tokens.spacing.sm)
+                .py(cx.theme().tokens.spacing.xxs)
+                .rounded(material::radius_chip(cx))
+                .bg(gpui::Hsla::opacity(&color, 0.1))
+                .text_secondary(compact, cx)
+                .text_color(color),
+            Icon::new(icon),
+            fade_text(label)
+        );
         match tooltip {
             Some(tooltip) => chip.with_text_tooltip(tooltip).into_any_element(),
             None => chip.into_any_element(),

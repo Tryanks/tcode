@@ -62,10 +62,10 @@ impl Composer {
             queues: gesture.queues(),
             revealed: gesture.revealed,
         });
-        div()
-            .fill_abs()
-            .child(touch)
-            .child(crate::motion::Sampled::new(move |window, cx| {
+        kids!(
+            div().fill_abs(),
+            touch,
+            crate::motion::Sampled::new(move |window, cx| {
                 let revealed = crate::motion::shown(
                     "steer-choices",
                     choices.filter(|choices| choices.revealed).map(|_| ()),
@@ -78,8 +78,9 @@ impl Composer {
                     }
                     _ => gpui::Empty.into_any_element(),
                 }
-            }))
-            .into_any_element()
+            })
+        )
+        .into_any_element()
     }
 
     fn begin_steer_gesture(
@@ -199,35 +200,30 @@ fn render_steer_choices(
                 cx,
             );
             let hint_color = glide("hint", pick(theme.primary, theme.foreground), window, cx);
-            let content = div()
-                .relative()
-                .size_full()
-                .center()
-                .child(
-                    div()
-                        .size(px(40.))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(border)
-                        .bg(fill)
-                        .text_color(glyph)
-                        .shadow_lg()
-                        .center()
-                        .child(Icon::new(IconName::ArrowUp).size(px(18.))),
-                )
-                .child(
-                    crate::material::overlay_contour(div(), cx)
-                        .absolute()
-                        .right(px(52.))
-                        .px(cx.theme().tokens.spacing.sm)
-                        .py(cx.theme().tokens.spacing.xs)
-                        .rounded(crate::material::radius_chip(cx))
-                        .whitespace_nowrap()
-                        .text_token(&cx.theme().tokens.typography.xs)
-                        .text_color(hint_color)
-                        .child(fade_text(hint)),
-                )
-                .into_any_element();
+            let content = kids!(
+                div().relative().size_full().center(),
+                div()
+                    .size(px(40.))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(border)
+                    .bg(fill)
+                    .text_color(glyph)
+                    .shadow_lg()
+                    .center()
+                    .child(Icon::new(IconName::ArrowUp).size(px(18.))),
+                crate::material::overlay_contour(div(), cx)
+                    .absolute()
+                    .right(px(52.))
+                    .px(cx.theme().tokens.spacing.sm)
+                    .py(cx.theme().tokens.spacing.xs)
+                    .rounded(crate::material::radius_chip(cx))
+                    .whitespace_nowrap()
+                    .text_token(&cx.theme().tokens.typography.xs)
+                    .text_color(hint_color)
+                    .child(fade_text(hint))
+            )
+            .into_any_element();
             let content = div()
                 .relative()
                 .size_full()

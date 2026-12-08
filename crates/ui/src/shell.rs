@@ -1146,26 +1146,16 @@ impl Render for AppShell {
         let dismissal = self
             .current_link(cx)
             .map(|_| self.palette.read(cx).outside_dismissal.clone());
-        div()
+        kids!(div()
             .size_full()
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 if crate::window_seam::is_mobile(cx) && !window.default_prevented() {
                     window.blur(cx);
                 }
             })
-            .font_family(cx.theme().font_family.clone())
-            .child(crate::scroll::gesture_recorder())
-            .when(
-                !cfg!(any(target_os = "ios", target_os = "android")),
-                |this| this.child(crate::scroll::MiddleAutoscroll),
-            )
-            .children(dismissal.map(|dismissal| dismissal.release_listener().into_any_element()))
-            .child(body)
-            .children(
-                self.links
+            .font_family(cx.theme().font_family.clone()), crate::scroll::gesture_recorder(), if !cfg!(any(target_os = "ios", target_os = "android")) => crate::scroll::MiddleAutoscroll, ..dismissal.map(|dismissal| dismissal.release_listener().into_any_element()), body, ..self.links
                     .iter()
-                    .filter_map(|link| link.preview.read(cx).native_fade(cx)),
-            )
+                    .filter_map(|link| link.preview.read(cx).native_fade(cx)))
     }
 }
 

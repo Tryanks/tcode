@@ -538,12 +538,10 @@ impl ThreadPanel {
             });
             layers.push((
                 MOVED,
-                v_flex()
+                kids!(v_flex()
                     .dbg("moved-away-pane")
                     .relative()
-                    .size_full()
-                    .child(
-                        crate::material::empty_state(
+                    .size_full(), crate::material::empty_state(
                             Icon::new(IconName::ArrowRightLeft),
                             if moved.project {
                                 tr!("machines.move.project_moved", machine = moved.machine)
@@ -553,42 +551,33 @@ impl ThreadPanel {
                             "",
                             cx,
                         )
-                        .children(open),
-                    )
-                    .when(waiting, |pane| {
-                        pane.child(
-                            div()
+                        .children(open), if waiting => div()
                                 .absolute()
                                 .top(spacing)
                                 .right(spacing)
-                                .child(close_button("moved-away-close", this.downgrade())),
-                        )
-                    })
-                    .into_any_element(),
+                                .child(close_button("moved-away-close", this.downgrade())))
+                .into_any_element(),
             ));
         }
         if content.shows(WAITING) {
             let spacing = cx.theme().tokens.spacing.sm;
             layers.push((
                 WAITING,
-                v_flex()
-                    .dbg("waiting-pane")
-                    .relative()
-                    .size_full()
-                    .child(crate::material::empty_state(
+                kids!(
+                    v_flex().dbg("waiting-pane").relative().size_full(),
+                    crate::material::empty_state(
                         Icon::new(IconName::Columns2),
                         tr!("panes.waiting"),
                         "",
                         cx,
-                    ))
-                    .child(
-                        div()
-                            .absolute()
-                            .top(spacing)
-                            .right(spacing)
-                            .child(close_button("waiting-pane-close", this.downgrade())),
-                    )
-                    .into_any_element(),
+                    ),
+                    div()
+                        .absolute()
+                        .top(spacing)
+                        .right(spacing)
+                        .child(close_button("waiting-pane-close", this.downgrade()))
+                )
+                .into_any_element(),
             ));
         }
         if content.shows(CHAT) {
@@ -634,7 +623,7 @@ impl Render for ThreadPanel {
             window.request_animation_frame();
         }
         let waiting = self.waiting();
-        div()
+        kids!(div()
             .relative()
             .size_full()
             .when(waiting || self.zoom.overlaid, |pane| {
@@ -660,9 +649,7 @@ impl Render for ThreadPanel {
             )
             .on_action(cx.listener(|this, to: &MoveThreadToPane, _, cx| {
                 this.act(PaneCommand::Move(to.0), cx)
-            }))
-            .child(
-                div()
+            })), div()
                     .overflow_hidden()
                     .map(|content| match held.size.width {
                         Some(width) => content.w(width).flex_none(),
@@ -676,10 +663,7 @@ impl Render for ThreadPanel {
                     .child(crate::motion::faded::faded(
                         held.opacity,
                         self.split.clone(),
-                    )),
-            )
-            .when(self.closing, |pane| pane.child(crate::motion::shield()))
-            .child(self.press_catcher(cx))
+                    )), if self.closing => crate::motion::shield(), self.press_catcher(cx))
     }
 }
 

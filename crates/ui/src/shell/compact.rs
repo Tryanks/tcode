@@ -34,56 +34,51 @@ fn nav_bar(
         .px_0()
         .gap(Pixels::ZERO)
         .pl(traffic_lights);
-    v_flex()
-        .flex_none()
-        .w_full()
-        .bg(crate::material::content_surface(cx))
-        .child(
-            window_drag_area("compact-nav-drag", strip, window, cx)
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .flex_basis(px(0.))
-                        .min_w(px(NAV_CONTROL_WIDTH))
-                        .h_full()
-                        .items_center()
-                        .when(traffic_lights == Pixels::ZERO, |side| side.pl(dense))
-                        .pr(tight)
-                        .children(back)
-                        .child(window_caption::drag_region(div().flex_1().h_full())),
-                )
-                .child(
-                    v_flex()
-                        .min_w_0()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .max_w_full()
-                                .clip_min()
-                                .text_title(cx)
-                                .child(fade_text(title)),
-                        )
-                        .children(subtitle),
-                )
-                .child(
-                    h_flex()
-                        .flex_1()
-                        .flex_basis(px(0.))
-                        .min_w(px(NAV_CONTROL_WIDTH))
-                        .h_full()
-                        .items_center()
-                        .justify_end()
-                        .gap(tight)
-                        .when(!hosts_caption, |side| side.pr(dense))
-                        .child(window_caption::drag_region(div().flex_1().h_full()))
-                        .children(actions)
-                        .children(
-                            hosts_caption.then(|| window_caption::caption_controls(window, cx)),
-                        ),
-                ),
-        )
-        .child(crate::material::faded_hairline(cx))
+    kids!(
+        v_flex()
+            .flex_none()
+            .w_full()
+            .bg(crate::material::content_surface(cx)),
+        kids!(
+            window_drag_area("compact-nav-drag", strip, window, cx),
+            kids!(
+                h_flex()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w(px(NAV_CONTROL_WIDTH))
+                    .h_full()
+                    .items_center()
+                    .when(traffic_lights == Pixels::ZERO, |side| side.pl(dense))
+                    .pr(tight),
+                ..back,
+                window_caption::drag_region(div().flex_1().h_full())
+            ),
+            kids!(
+                v_flex().min_w_0().items_center().justify_center(),
+                div()
+                    .max_w_full()
+                    .clip_min()
+                    .text_title(cx)
+                    .child(fade_text(title)),
+                ..subtitle
+            ),
+            kids!(
+                h_flex()
+                    .flex_1()
+                    .flex_basis(px(0.))
+                    .min_w(px(NAV_CONTROL_WIDTH))
+                    .h_full()
+                    .items_center()
+                    .justify_end()
+                    .gap(tight)
+                    .when(!hosts_caption, |side| side.pr(dense)),
+                window_caption::drag_region(div().flex_1().h_full()),
+                ..actions,
+                ..hosts_caption.then(|| window_caption::caption_controls(window, cx))
+            )
+        ),
+        crate::material::faded_hairline(cx)
+    )
 }
 
 pub(super) fn back_button(
@@ -386,13 +381,11 @@ impl AppShell {
         frame
             .render(layers)
             .when(holding.is_some(), |body| {
-                body.child(
-                    div()
-                        .fill_abs()
-                        .opacity(0.)
-                        .child(chat_frame.clone())
-                        .child(crate::motion::shield()),
-                )
+                body.child(kids!(
+                    div().fill_abs().opacity(0.),
+                    chat_frame.clone(),
+                    crate::motion::shield()
+                ))
             })
             .into_any_element()
     }
@@ -462,9 +455,9 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let body = self.hosts_surface(false, window, cx);
-        page_surface(window, cx)
-            .dbg("hosts-page")
-            .child(nav_bar(
+        kids!(
+            page_surface(window, cx).dbg("hosts-page"),
+            nav_bar(
                 back,
                 tr!("hosts.title").into(),
                 None,
@@ -475,9 +468,10 @@ impl AppShell {
                     .collect(),
                 window,
                 cx,
-            ))
-            .child(body)
-            .into_any_element()
+            ),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_pair_page(
@@ -487,17 +481,19 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let body = self.hosts_surface(true, window, cx);
-        page_surface(window, cx)
-            .child(nav_bar(
+        kids!(
+            page_surface(window, cx),
+            nav_bar(
                 back,
                 tr!("hosts.pair.page_title").into(),
                 None,
                 vec![],
                 window,
                 cx,
-            ))
-            .child(body)
-            .into_any_element()
+            ),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn open_requested_settings_section(&mut self, cx: &mut Context<Self>) {
@@ -561,17 +557,12 @@ impl AppShell {
                 page.render_compact_list(cx)
             }
         });
-        page_surface(window, cx)
-            .child(nav_bar(
-                back,
-                title,
-                None,
-                vec![self.palette_action(cx)],
-                window,
-                cx,
-            ))
-            .child(body)
-            .into_any_element()
+        kids!(
+            page_surface(window, cx),
+            nav_bar(back, title, None, vec![self.palette_action(cx)], window, cx,),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_arrange_page(
@@ -596,11 +587,12 @@ impl AppShell {
             )
             .into_any_element();
         let body = sidebar.update(cx, |sidebar, cx| sidebar.render_arrange(window, cx));
-        page_surface(window, cx)
-            .dbg("compact-arrange-page")
-            .child(nav_bar(None, "".into(), None, vec![done], window, cx))
-            .child(body)
-            .into_any_element()
+        kids!(
+            page_surface(window, cx).dbg("compact-arrange-page"),
+            nav_bar(None, "".into(), None, vec![done], window, cx),
+            body
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_threads_page(
@@ -611,18 +603,12 @@ impl AppShell {
         let back = self.back_control(cx);
         let Some(link) = self.current_link(cx) else {
             let body = self.no_hosts(cx);
-            return page_surface(window, cx)
-                .dbg("compact-threads-page")
-                .child(nav_bar(
-                    back,
-                    tr!("mobile.threads").into(),
-                    None,
-                    vec![],
-                    window,
-                    cx,
-                ))
-                .child(body)
-                .into_any_element();
+            return kids!(
+                page_surface(window, cx).dbg("compact-threads-page"),
+                nav_bar(back, tr!("mobile.threads").into(), None, vec![], window, cx,),
+                body
+            )
+            .into_any_element();
         };
         let store = link.store.read(cx);
         let (title, subtitle): (SharedString, Option<SharedString>) =
@@ -686,64 +672,53 @@ impl AppShell {
             }))
             .into_any_element()])
             .collect();
-        page_surface(window, cx)
-            .dbg("compact-threads-page")
-            .child(nav_bar(
+        kids!(
+            page_surface(window, cx).dbg("compact-threads-page"),
+            nav_bar(
                 back,
                 title,
                 subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
                 actions,
                 window,
                 cx,
-            ))
-            .child(
-                div()
-                    .grow_min_h()
-                    .child(self.layout_part("sidebar", sidebar)),
-            )
-            .into_any_element()
+            ),
+            div()
+                .grow_min_h()
+                .child(self.layout_part("sidebar", sidebar))
+        )
+        .into_any_element()
     }
 
     pub(super) fn no_hosts(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use crate::widgets::button::{Button, ButtonVariants as _};
         let pairs = !self.client.fixed_machine();
-        v_flex()
-            .dbg("no-hosts")
-            .grow_min_h()
-            .items_center()
-            .justify_center()
-            .gap_md(cx)
-            .px(px(crate::material::COMPACT_PAGE_INSET))
-            .child(crate::typography::title(tr!("mobile.no_hosts"), cx))
-            .child(
-                div()
-                    .text_secondary(self.compact(cx), cx)
-                    .text_center()
-                    .child(tr!("mobile.no_hosts_help")),
-            )
-            .child(
-                h_flex()
-                    .gap_sm(cx)
-                    .when(pairs, |row| {
-                        row.child(
-                            Button::new_dbg("no-hosts-pair")
-                                .primary()
-                                .label(tr!("hosts.pair.page_title"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.go(Destination::Pair, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new_dbg("no-hosts-machines")
-                            .ghost()
-                            .outline()
-                            .label(tr!("hosts.title"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.go(Destination::Hosts, cx);
-                            })),
-                    ),
-            )
+        kids!(
+            v_flex()
+                .dbg("no-hosts")
+                .grow_min_h()
+                .items_center()
+                .justify_center()
+                .gap_md(cx)
+                .px(px(crate::material::COMPACT_PAGE_INSET)),
+            crate::typography::title(tr!("mobile.no_hosts"), cx),
+            div()
+                .text_secondary(self.compact(cx), cx)
+                .text_center()
+                .child(tr!("mobile.no_hosts_help")),
+            kids!(h_flex()
+            .gap_sm(cx), if pairs => Button::new_dbg("no-hosts-pair")
+                        .primary()
+                        .label(tr!("hosts.pair.page_title"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.go(Destination::Pair, cx);
+                        })), Button::new_dbg("no-hosts-machines")
+                    .ghost()
+                    .outline()
+                    .label(tr!("hosts.title"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.go(Destination::Hosts, cx);
+                    })))
+        )
     }
 
     pub(super) fn on_start_draft_for_project(
@@ -883,9 +858,9 @@ impl AppShell {
                     "new_thread"
                 })
             });
-        page_surface(window, cx)
-            .dbg("compact-thread-page")
-            .child(nav_bar(
+        kids!(
+            page_surface(window, cx).dbg("compact-thread-page"),
+            nav_bar(
                 Some(back),
                 title.into(),
                 subtitle.map(|subtitle| nav_subtitle(subtitle, cx)),
@@ -899,9 +874,10 @@ impl AppShell {
                 ],
                 window,
                 cx,
-            ))
-            .child(div().grow_min_h().child(self.layout_part("chat", body)))
-            .into_any_element()
+            ),
+            div().grow_min_h().child(self.layout_part("chat", body))
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_panel_page(
@@ -1052,25 +1028,18 @@ impl AppShell {
                 )
             });
 
-        page_surface(window, cx)
-            .child(nav_bar(
-                back,
-                tr!("chat.panels").into(),
-                None,
-                vec![],
-                window,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(crate::material::COMPACT_PAGE_INSET))
-                    .py(cx.theme().tokens.spacing.sm)
-                    .child(segments),
-            )
-            .children(checkout)
-            .child(div().grow_min_h().child(body))
-            .into_any_element()
+        kids!(
+            page_surface(window, cx),
+            nav_bar(back, tr!("chat.panels").into(), None, vec![], window, cx,),
+            div()
+                .flex_none()
+                .px(px(crate::material::COMPACT_PAGE_INSET))
+                .py(cx.theme().tokens.spacing.sm)
+                .child(segments),
+            ..checkout,
+            div().grow_min_h().child(body)
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_pull_request_page(
@@ -1100,10 +1069,12 @@ impl AppShell {
             });
         }
         let (title, actions) = view.update(cx, |view, cx| (view.nav_title(), view.nav_actions(cx)));
-        page_surface(window, cx)
-            .child(nav_bar(back, title, None, actions, window, cx))
-            .child(div().grow_min_h().child(view))
-            .into_any_element()
+        kids!(
+            page_surface(window, cx),
+            nav_bar(back, title, None, actions, window, cx),
+            div().grow_min_h().child(view)
+        )
+        .into_any_element()
     }
 
     pub(super) fn open_panels(&mut self, cx: &mut Context<Self>) {
@@ -1403,35 +1374,30 @@ impl AppShell {
         let stack = if let Some((previous, current, progress)) = interactive {
             let offset = crate::edge_back::BackProgress::offset(progress, width);
             let underneath = (offset - width) * 0.25;
-            div()
-                .relative()
-                .size_full()
-                .overflow_hidden()
-                .child(
+            kids!(
+                div().relative().size_full().overflow_hidden(),
+                kids!(
                     div()
                         .absolute()
                         .top_0()
                         .bottom_0()
                         .left(underneath)
-                        .right(-underneath)
-                        .child(previous)
-                        .child(
-                            div()
-                                .fill_abs()
-                                .bg(gpui::black().opacity(0.15 * (1. - progress))),
-                        ),
-                )
-                .child(
+                        .right(-underneath),
+                    previous,
                     div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(offset)
-                        .right(-offset)
-                        .child(current),
-                )
-                .child(div().fill_abs().occlude())
-                .into_any_element()
+                        .fill_abs()
+                        .bg(gpui::black().opacity(0.15 * (1. - progress)))
+                ),
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(offset)
+                    .right(-offset)
+                    .child(current),
+                div().fill_abs().occlude()
+            )
+            .into_any_element()
         } else {
             let pages_changing = self.pages_changing.clone();
             NavStack::new(&self.nav)
@@ -1462,7 +1428,7 @@ impl AppShell {
                 })
                 .into_any_element()
         };
-        Self::bind_shell_actions(
+        kids!(Self::bind_shell_actions(
             v_flex()
                 .id("app-shell")
                 .relative()
@@ -1471,11 +1437,7 @@ impl AppShell {
                 .fg(cx)
                 .text_token(&cx.theme().tokens.typography.md),
             cx,
-        )
-        .child(stack)
-        .when(self.current_link(cx).is_some(), |el| {
-            el.child(self.palette.clone())
-        })
+        ), stack, if self.current_link(cx).is_some() => self.palette.clone())
         .into_any_element()
     }
 }

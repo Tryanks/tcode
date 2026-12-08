@@ -476,11 +476,13 @@ impl RenderOnce for TabBar {
                     .clone(),
             )
         });
-        let list = Tabs::new(id.clone())
-            .when_some(aria_label, |this, label| this.aria_label(label))
-            .relative()
-            .children(pill)
-            .children(rail);
+        let list = crate::kids!(
+            Tabs::new(id.clone())
+                .when_some(aria_label, |this, label| this.aria_label(label))
+                .relative(),
+            ..pill,
+            ..rail
+        );
         match form {
             Form::Underline => {
                 let list = list
@@ -497,27 +499,21 @@ impl RenderOnce for TabBar {
                     .overflow_x_scroll_area()
                     .wheel_sideways()
                     .child(tabs.followed_by(underline).render(list));
-                div()
+                crate::kids!(div()
                     .debug_selector(|| id.to_string())
                     .relative()
                     .min_w_0()
                     .max_w_full()
                     .h(px(m.bar))
-                    .min_h(px(m.bar))
-                    .when(hairline, |bar| {
-                        bar.child(
-                            div()
+                    .min_h(px(m.bar)), if hairline => div()
                                 .absolute()
                                 .left_0()
                                 .right_0()
                                 .bottom_0()
                                 .h(px(1.))
-                                .bg(cx.theme().border),
-                        )
-                    })
-                    .child(viewport)
-                    .refine_style(&style)
-                    .into_any_element()
+                                .bg(cx.theme().border), viewport)
+                .refine_style(&style)
+                .into_any_element()
             }
             Form::Segmented => {
                 let list = tabs.render(segment_list(list));
@@ -675,29 +671,31 @@ fn render_item(
         };
         return crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx).into_any_element();
     };
-    let row = surface(
-        div().id((id, "surface")).text_color(fg),
-        form,
-        selected,
-        hover_fill,
-        compact,
-        icon_only,
-        true,
-        m,
-        cx,
-    )
-    .when(form != Form::Rail, |row| {
-        row.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
-    })
-    .child({
-        let mut tab = tab
-            .h_full()
-            .rounded(surface_radius(form, cx))
-            .when(form == Form::Rail, |tab| tab.grow_min().justify_start());
-        let corners = tab.style().corner_radii.clone();
-        crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
-    })
-    .child(div().flex_none().flex().items_center().child(trailing));
+    let row = crate::kids!(
+        surface(
+            div().id((id, "surface")).text_color(fg),
+            form,
+            selected,
+            hover_fill,
+            compact,
+            icon_only,
+            true,
+            m,
+            cx,
+        )
+        .when(form != Form::Rail, |row| {
+            row.on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
+        }),
+        {
+            let mut tab = tab
+                .h_full()
+                .rounded(surface_radius(form, cx))
+                .when(form == Form::Rail, |tab| tab.grow_min().justify_start());
+            let corners = tab.style().corner_radii.clone();
+            crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
+        },
+        div().flex_none().flex().items_center().child(trailing)
+    );
     let row = glide.measure(key.clone(), row);
     match context_menu {
         Some(builder) => row

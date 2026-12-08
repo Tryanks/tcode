@@ -441,19 +441,14 @@ impl Desktop<'_> {
                 .full_min()
                 .debug_selector(move || selector.clone())
                 .child(
-                    h_flex()
+                    kids!(h_flex()
                         .full_min()
-                        .gap_2()
-                        .child(
-                            div()
+                        .gap_2(), div()
                                 .flex_none()
                                 .w(px(16.))
                                 .text_right()
                                 .text_meta_mono(false, cx)
-                                .child(number.to_string()),
-                        )
-                        .child(
-                            div()
+                                .child(number.to_string()), div()
                                 .flex_none()
                                 .font_medium()
                                 .text_color(if skipped {
@@ -461,16 +456,10 @@ impl Desktop<'_> {
                                 } else {
                                     theme.foreground
                                 })
-                                .child(fade_text(action.verb().text(status))),
-                        )
-                        .when(!target.is_empty(), |row| {
-                            row.child(
-                                div()
+                                .child(fade_text(action.verb().text(status))), if !target.is_empty() => div()
                                     .clip_min()
                                     .text_color(theme.foreground.opacity(0.85))
-                                    .child(fade_text(target)),
-                            )
-                        })
+                                    .child(fade_text(target)))
                         .when_some(label, |row, label| {
                             row.child(div().flex_none().text_color(color).child(fade_text(label)))
                         }),
@@ -500,32 +489,31 @@ impl Desktop<'_> {
                 "failed" => (tr!("tools.expect.failed"), theme.danger),
                 _ => (tr!("tools.expect.pending"), theme.muted_foreground),
             };
-            h_flex()
-                .full_min()
-                .gap_2()
-                .pl(px(24.))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_color(theme.muted_foreground)
-                        .child(fade_text(tr!("tools.expect.label"))),
-                )
-                .child(fade_box(condition.describe()))
-                .child(div().flex_none().text_color(color).child(fade_text(label)))
-                .into_any_element()
+            kids!(
+                h_flex().full_min().gap_2().pl(px(24.)),
+                div()
+                    .flex_none()
+                    .text_color(theme.muted_foreground)
+                    .child(fade_text(tr!("tools.expect.label"))),
+                fade_box(condition.describe()),
+                div().flex_none().text_color(color).child(fade_text(label))
+            )
+            .into_any_element()
         });
         section(
             &tr!("tools.steps_caption"),
-            v_flex()
-                .full_min()
-                .gap_1()
-                .text_secondary(false, cx)
-                .debug_selector({
-                    let id = call.id().to_owned();
-                    move || format!("tool-steps-{id}")
-                })
-                .children(rows)
-                .children(expect),
+            kids!(
+                v_flex()
+                    .full_min()
+                    .gap_1()
+                    .text_secondary(false, cx)
+                    .debug_selector({
+                        let id = call.id().to_owned();
+                        move || format!("tool-steps-{id}")
+                    }),
+                ..rows,
+                ..expect
+            ),
             cx,
         )
         .into_any_element()

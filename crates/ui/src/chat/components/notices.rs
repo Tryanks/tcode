@@ -31,17 +31,19 @@ fn capsule(id: SharedString, capsule: Capsule, warning: bool, cx: &App) -> AnyEl
     let fill = tint.opacity(if warning { 0.12 } else { 0.06 });
     let Capsule { glyph, label, back } = capsule;
     let content = |pill: Div| {
-        pill.min_w_0()
-            .items_center()
-            .gap(spacing.xs + px(2.))
-            .px(spacing.sm + px(5.))
-            .py(px(3.))
-            .rounded_full()
-            .bg(fill)
-            .text_color(theme.foreground)
-            .font_medium()
-            .children(glyph.map(|glyph| glyph.flex_none()))
-            .child(fade_box(label))
+        kids!(
+            pill.min_w_0()
+                .items_center()
+                .gap(spacing.xs + px(2.))
+                .px(spacing.sm + px(5.))
+                .py(px(3.))
+                .rounded_full()
+                .bg(fill)
+                .text_color(theme.foreground)
+                .font_medium(),
+            ..glyph.map(|glyph| glyph.flex_none()),
+            fade_box(label)
+        )
     };
     match back {
         None => content(h_flex()).into_any_element(),
@@ -81,25 +83,29 @@ pub(crate) fn capsule_row(
     let muted = theme.muted_foreground;
     let from_id = ss!("{id}-from");
     let to_id = ss!("{id}-to");
-    h_flex()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
-        .w_full()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .text_token(&theme.tokens.typography.xs)
-        .text_color(muted)
-        .when_some(from, |row, from| {
-            row.child(capsule(from_id, from, warning, cx)).child(
-                Icon::new(IconName::ArrowRight)
-                    .size(px(15.))
-                    .text_color(muted),
-            )
-        })
-        .child(capsule(to_id, to, warning, cx))
-        .children(trailing)
+    kids!(
+        h_flex()
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .w_full()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_token(&theme.tokens.typography.xs)
+            .text_color(muted)
+            .when_some(from, |row, from| {
+                kids!(
+                    row,
+                    capsule(from_id, from, warning, cx),
+                    Icon::new(IconName::ArrowRight)
+                        .size(px(15.))
+                        .text_color(muted)
+                )
+            }),
+        capsule(to_id, to, warning, cx),
+        ..trailing
+    )
 }
 
 pub(crate) fn capsule_note(
@@ -161,13 +167,7 @@ fn on_machine(row: gpui::Div, link: impl gpui::IntoElement, machine: Option<&str
         return row.child(link);
     };
     let (before, after) = crate::machines::on_machine_parts(machine);
-    row.when(!before.trim().is_empty(), |row| {
-        row.child(before.trim_end().to_owned())
-    })
-    .child(link)
-    .when(!after.trim().is_empty(), |row| {
-        row.child(after.trim_start().to_owned())
-    })
+    kids!(row, if !before.trim().is_empty() => before.trim_end().to_owned(), link, if !after.trim().is_empty() => after.trim_start().to_owned())
 }
 
 pub(crate) struct Incoming<'a> {
@@ -260,38 +260,38 @@ pub(crate) fn incoming(message: Incoming<'_>, window: &mut Window, cx: &App) -> 
         },
     );
     let selector = format!("incoming-{id}");
-    v_flex()
-        .debug_selector(move || selector)
-        .w_full()
-        .items_start()
-        .gap(px(2.))
-        .child(
+    kids!(
+        v_flex()
+            .debug_selector(move || selector)
+            .w_full()
+            .items_start()
+            .gap(px(2.)),
+        kids!(
             h_flex()
                 .max_w_full()
                 .min_w_0()
                 .px(padding_x)
                 .items_center()
                 .gap_2()
-                .text_secondary(compact, cx)
-                .child(caption)
-                .children(steering),
-        )
-        .child(
-            div()
-                .w((text_width + padding_x * 2.).ceil() + px(3.))
-                .flex_none()
-                .max_w_3_4()
-                .px(padding_x)
-                .py(padding_y)
-                .rounded(crate::material::radius_user_bubble())
-                .border_1()
-                .border_color(primary.opacity(0.22))
-                .bg(primary.opacity(0.08))
-                .text_color(theme.foreground)
-                .text_token(&prose)
-                .child(content),
-        )
-        .into_any_element()
+                .text_secondary(compact, cx),
+            caption,
+            ..steering
+        ),
+        div()
+            .w((text_width + padding_x * 2.).ceil() + px(3.))
+            .flex_none()
+            .max_w_3_4()
+            .px(padding_x)
+            .py(padding_y)
+            .rounded(crate::material::radius_user_bubble())
+            .border_1()
+            .border_color(primary.opacity(0.22))
+            .bg(primary.opacity(0.08))
+            .text_color(theme.foreground)
+            .text_token(&prose)
+            .child(content)
+    )
+    .into_any_element()
 }
 
 pub(crate) struct ModelChange {
@@ -363,21 +363,21 @@ pub(crate) fn relay_handoff(
                 .aria_expanded(expanded)
                 .on_click(on_toggle)
                 .debug_selector(move || selector)
-                .child(
+                .child(kids!(
                     h_flex()
                         .items_center()
                         .gap_0p5()
                         .text_token(&cx.theme().tokens.typography.xs)
-                        .text_color(primary)
-                        .child(label)
-                        .child(crate::widgets::Chevron::owned_icon(
-                            &motion,
-                            ss!("relay-chevron-{id}"),
-                            expanded,
-                            window,
-                            cx,
-                        )),
-                )
+                        .text_color(primary),
+                    label,
+                    crate::widgets::Chevron::owned_icon(
+                        &motion,
+                        ss!("relay-chevron-{id}"),
+                        expanded,
+                        window,
+                        cx,
+                    )
+                ))
                 .into_any_element()
         });
         let body = relayed.and_then(|relayed| {
@@ -460,7 +460,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
             } else {
                 cx.theme().foreground.opacity(0.06)
             };
-            h_flex()
+            kids!(h_flex()
                 .id(ss!("message-tag-{entry_id}-{index}"))
                 .debug_selector(selector(format!("message-tag-{name}-{entry_id}")))
                 .flex_none()
@@ -471,11 +471,7 @@ pub(crate) fn message_tags(entry_id: &str, tags: &[MessageTag], cx: &App) -> Any
                 .rounded(crate::material::radius_chip(cx))
                 .bg(fill)
                 .text_token(&cx.theme().tokens.typography.xs)
-                .text_color(tint)
-                .child(label)
-                .when(warning, |tag| {
-                    tag.child(Icon::new(IconName::Info).xsmall().text_color(tint))
-                })
+                .text_color(tint), label, if warning => Icon::new(IconName::Info).xsmall().text_color(tint))
                 .with_text_tooltip(tooltip)
         }))
         .into_any_element()
@@ -582,38 +578,40 @@ pub(crate) fn said_line(
         let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
             super::disclosure::disclosure_body(&key, &detail, cx)
         });
-        v_flex()
-            .id(SharedString::from(key.clone()))
-            .debug_selector(selector(key.clone()))
-            .w_full()
-            .gap_1()
-            .child(
-                h_flex()
-                    .w_full()
-                    .justify_center()
-                    .px_4()
-                    .text_token(&cx.theme().tokens.typography.xs)
-                    .muted_fg(cx)
-                    .child(line),
-            )
-            .children(body)
-            .into_any_element()
+        kids!(
+            v_flex()
+                .id(SharedString::from(key.clone()))
+                .debug_selector(selector(key.clone()))
+                .w_full()
+                .gap_1(),
+            h_flex()
+                .w_full()
+                .justify_center()
+                .px_4()
+                .text_token(&cx.theme().tokens.typography.xs)
+                .muted_fg(cx)
+                .child(line),
+            ..body
+        )
+        .into_any_element()
     })
     .into_any_element()
 }
 
 pub(crate) fn alert_line(id: String, label: String, cx: &App) -> AnyElement {
-    h_flex()
-        .id(SharedString::from(id.clone()))
-        .debug_selector(selector(id))
-        .w_full()
-        .gap_1p5()
-        .items_start()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(cx.theme().warning)
-        .child(alert_mark(cx))
-        .child(div().min_w_0().flex_1().child(label))
-        .into_any_element()
+    kids!(
+        h_flex()
+            .id(SharedString::from(id.clone()))
+            .debug_selector(selector(id))
+            .w_full()
+            .gap_1p5()
+            .items_start()
+            .text_token(&cx.theme().tokens.typography.xs)
+            .text_color(cx.theme().warning),
+        alert_mark(cx),
+        div().min_w_0().flex_1().child(label)
+    )
+    .into_any_element()
 }
 
 fn alert_mark(cx: &App) -> impl gpui::IntoElement {
@@ -648,38 +646,36 @@ pub(crate) fn expandable_alert(
     crate::motion::Sampled::new(move |window, cx| {
         let warning = cx.theme().warning;
         let radius = crate::material::radius_card(cx);
-        let header = crate::material::accessible_clickable(
-            h_flex(),
-            ss!("{key}-toggle"),
-            Role::Button,
-            label.clone(),
-            cx,
-        )
-        .debug_selector(selector(format!("{key}-toggle")))
-        .aria_expanded(expanded)
-        .full_min()
-        .gap_1p5()
-        .items_center()
-        .cursor_pointer()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(warning)
-        .px(px(11.))
-        .py(px(7.))
-        .rounded(radius)
-        .bg(warning.opacity(0.09))
-        .on_click(on_toggle)
-        .child(Icon::new(IconName::TriangleAlert).xsmall())
-        .child(
+        let header = kids!(
+            crate::material::accessible_clickable(
+                h_flex(),
+                ss!("{key}-toggle"),
+                Role::Button,
+                label.clone(),
+                cx,
+            )
+            .debug_selector(selector(format!("{key}-toggle")))
+            .aria_expanded(expanded)
+            .full_min()
+            .gap_1p5()
+            .items_center()
+            .cursor_pointer()
+            .text_token(&cx.theme().tokens.typography.xs)
+            .text_color(warning)
+            .px(px(11.))
+            .py(px(7.))
+            .rounded(radius)
+            .bg(warning.opacity(0.09))
+            .on_click(on_toggle),
+            Icon::new(IconName::TriangleAlert).xsmall(),
             div()
                 .min_w_0()
                 .flex_shrink_1()
                 .overflow_hidden()
                 .child(fade_text(label.clone())),
-        )
-        .child(
             crate::widgets::Chevron::new(ss!("{key}-chevron"), expanded)
                 .owned(&motion)
-                .text_color(warning),
+                .text_color(warning)
         );
         let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
             div()
@@ -698,12 +694,7 @@ pub(crate) fn expandable_alert(
                         .children(texts.iter().map(|text| div().w_full().child(text.clone()))),
                 )
         });
-        v_flex()
-            .w_full()
-            .gap_1()
-            .child(header)
-            .children(body)
-            .into_any_element()
+        kids!(v_flex().w_full().gap_1(), header, ..body).into_any_element()
     })
     .into_any_element()
 }
@@ -724,27 +715,27 @@ pub(crate) fn control_actions_line(
         cx,
     );
     let actor = on_machine(h_flex().min_w_0().gap_1p5().items_center(), link, machine);
-    h_flex()
-        .id(ss!("control-actions-{id}"))
-        .debug_selector(selector(format!("control-actions-{id}")))
-        .full_min()
-        .gap_1p5()
-        .items_center()
-        .text_token(&cx.theme().tokens.typography.xs)
-        .muted_fg(cx)
-        .child(actor)
-        .child(
-            div()
-                .id(ss!("control-actions-label-{id}"))
-                .flex_none()
-                .max_w_full()
-                .child(actions)
-                .when(!details.is_empty(), |label| {
-                    let details = details.join("\n");
-                    label.with_text_tooltip(details)
-                }),
-        )
-        .into_any_element()
+    kids!(
+        h_flex()
+            .id(ss!("control-actions-{id}"))
+            .debug_selector(selector(format!("control-actions-{id}")))
+            .full_min()
+            .gap_1p5()
+            .items_center()
+            .text_token(&cx.theme().tokens.typography.xs)
+            .muted_fg(cx),
+        actor,
+        div()
+            .id(ss!("control-actions-label-{id}"))
+            .flex_none()
+            .max_w_full()
+            .child(actions)
+            .when(!details.is_empty(), |label| {
+                let details = details.join("\n");
+                label.with_text_tooltip(details)
+            })
+    )
+    .into_any_element()
 }
 
 pub(crate) enum WithheldRead {
@@ -776,22 +767,23 @@ pub(crate) fn withheld_placeholder(
             Some((tr!("chat.load_record"), load)),
         ),
     };
-    h_flex()
-        .id(ss!("withheld-{id}"))
-        .debug_selector(selector(format!("withheld-{id}")))
-        .w_full()
-        .gap(px(10.))
-        .items_center()
-        .px(px(12.))
-        .py(px(8.))
-        .rounded(crate::material::radius_card(cx))
-        .border_1()
-        .border_dashed()
-        .border_color(cx.theme().border)
-        .text_token(&cx.theme().tokens.typography.sm)
-        .muted_fg(cx)
-        .child(div().min_w_0().flex_1().child(label.into_owned()))
-        .children(control.map(|(action, on_click)| {
+    kids!(
+        h_flex()
+            .id(ss!("withheld-{id}"))
+            .debug_selector(selector(format!("withheld-{id}")))
+            .w_full()
+            .gap(px(10.))
+            .items_center()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(crate::material::radius_card(cx))
+            .border_1()
+            .border_dashed()
+            .border_color(cx.theme().border)
+            .text_token(&cx.theme().tokens.typography.sm)
+            .muted_fg(cx),
+        div().min_w_0().flex_1().child(label.into_owned()),
+        ..control.map(|(action, on_click)| {
             let action = SharedString::from(action.into_owned());
             Button::new(SharedString::from(control_id.clone()))
                 .ghost()
@@ -803,5 +795,6 @@ pub(crate) fn withheld_placeholder(
                 .text_token(&cx.theme().tokens.typography.xs)
                 .on_click(on_click)
                 .child(action)
-        }))
+        })
+    )
 }

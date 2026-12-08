@@ -198,16 +198,18 @@ impl ProviderModelPicker {
             ),
             None => (self.unchosen.to_string(), None),
         };
-        Button::new(self.trigger_id).ghost_outline_compact().child(
-            h_flex()
-                .w(px(230.))
-                .items_center()
-                .gap_2()
-                .text_body(false, cx)
-                .children(glyph)
-                .child(div().grow_min().child(fade_text(display)))
-                .child(crate::muted_icon(IconName::ChevronDown, cx)),
-        )
+        Button::new(self.trigger_id)
+            .ghost_outline_compact()
+            .child(kids!(
+                h_flex()
+                    .w(px(230.))
+                    .items_center()
+                    .gap_2()
+                    .text_body(false, cx),
+                ..glyph,
+                div().grow_min().child(fade_text(display)),
+                crate::muted_icon(IconName::ChevronDown, cx)
+            ))
     }
 }
 
@@ -315,34 +317,38 @@ impl Render for ProviderModelPicker {
                     .as_ref()
                     .and_then(account_caption);
 
-                v_flex()
-                    .w(crate::sizing::fit_viewport(
-                        390.,
-                        window.viewport_size().width,
-                    ))
-                    .child(tabs)
-                    .when_some(account, |this, account| {
-                        this.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .text_secondary(false, cx)
-                                .clip_min()
-                                .child(fade_text(account)),
-                        )
-                    })
-                    .child(crate::material::faded_hairline(cx))
-                    .child(rows)
-                    .when(startable, |this| {
-                        this.child(crate::material::faded_hairline(cx)).child(
-                            div()
-                                .px_2()
-                                .py_1p5()
-                                .text_caption(cx)
-                                .child(tr!("model_picker.startable_only")),
-                        )
-                    })
-                    .into_any_element()
+                kids!(
+                    v_flex()
+                        .w(crate::sizing::fit_viewport(
+                            390.,
+                            window.viewport_size().width,
+                        ))
+                        .child(tabs)
+                        .when_some(account, |this, account| {
+                            this.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .text_secondary(false, cx)
+                                    .clip_min()
+                                    .child(fade_text(account)),
+                            )
+                        }),
+                    crate::material::faded_hairline(cx),
+                    rows
+                )
+                .when(startable, |this| {
+                    kids!(
+                        this,
+                        crate::material::faded_hairline(cx),
+                        div()
+                            .px_2()
+                            .py_1p5()
+                            .text_caption(cx)
+                            .child(tr!("model_picker.startable_only"))
+                    )
+                })
+                .into_any_element()
             })
     }
 }
@@ -438,7 +444,7 @@ fn option_row(
     let picker = picker.clone();
     let popover = popover.clone();
     let selected = option.clone();
-    crate::material::accessible_clickable(
+    kids!(crate::material::accessible_clickable(
         crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx),
         ("settings-model-option", index),
         gpui::Role::MenuItem,
@@ -451,31 +457,17 @@ fn option_row(
     .w_full()
     .items_center()
     .text_body(false, cx)
-    .cursor_pointer()
-    .child(profile_glyph(
+    .cursor_pointer(), profile_glyph(
         picker.read(cx).store.read(cx),
         option.provider,
         option.profile_id.as_deref(),
-    ))
-    .child(
-        v_flex()
-            .grow_min()
-            .child(
-                div()
+    ), kids!(v_flex()
+            .grow_min(), div()
                     .overflow_hidden()
-                    .child(fade_text(option.name.clone())),
-            )
-            .child(
-                div()
+                    .child(fade_text(option.name.clone())), div()
                     .overflow_hidden()
                     .text_meta_mono(false, cx)
-                    .child(fade_text(option.id.clone())),
-            ),
-    )
-    .when(is_selected, |row| row.child(Icon::new(IconName::Check)))
-    .when(adding, |row| {
-        row.child(crate::muted_icon(IconName::Plus, cx))
-    })
+                    .child(fade_text(option.id.clone()))), if is_selected => Icon::new(IconName::Check), if adding => crate::muted_icon(IconName::Plus, cx))
     .on_click(move |_, window, cx| {
         picker.update(cx, |picker, cx| {
             picker.selected_profile = option_profile_id(&selected);

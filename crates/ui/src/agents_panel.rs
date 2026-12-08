@@ -1292,18 +1292,11 @@ impl Entries {
                                 .ok();
                         }
                     })
-                    .child(
-                        h_flex()
-                            .w_full()
-                            .gap_1p5()
-                            .items_center()
-                            .text_caption(cx)
-                            .child(crate::widgets::Chevron::new(
-                                "agents-settled-chevron",
-                                *expanded,
-                            ))
-                            .child(fade_text(label)),
-                    )
+                    .child(kids!(
+                        h_flex().w_full().gap_1p5().items_center().text_caption(cx),
+                        crate::widgets::Chevron::new("agents-settled-chevron", *expanded,),
+                        fade_text(label)
+                    ))
                     .into_any_element()
             }
         };
@@ -1418,20 +1411,17 @@ impl Entries {
             },
         )
         .render(h_flex().flex_none().items_center());
-        let line_one = h_flex()
-            .full_min()
-            .items_center()
-            .text_body(compact, cx)
-            .child(status_mark(&row.key, row.execution, window, cx))
-            .child(
-                div()
-                    .grow_min()
-                    .pl_2()
-                    .overflow_hidden()
-                    .child(fade_text(title.clone())),
-            )
-            .child(badges)
-            .children(trailing.map(|trailing| div().pl_2().child(trailing)));
+        let line_one = kids!(
+            h_flex().full_min().items_center().text_body(compact, cx),
+            status_mark(&row.key, row.execution, window, cx),
+            div()
+                .grow_min()
+                .pl_2()
+                .overflow_hidden()
+                .child(fade_text(title.clone())),
+            badges,
+            ..trailing.map(|trailing| div().pl_2().child(trailing))
+        );
         let line_two = h_flex()
             .full_min()
             .gap_1()
@@ -1449,11 +1439,13 @@ impl Entries {
             })
             .child(fade_box(row.detail()))
             .when_some(row.state(), |line, state| {
-                line.child(div().flex_none().child("·")).child(
+                kids!(
+                    line,
+                    div().flex_none().child("·"),
                     div()
                         .flex_none()
                         .text_color(state.color(cx))
-                        .child(fade_text(state.label())),
+                        .child(fade_text(state.label()))
                 )
             });
         let activity = activity_line("agent", &row.key, row.activity.clone(), window, cx);
@@ -1484,49 +1476,52 @@ impl Entries {
                     )
                 },
             );
-        let content = v_flex()
-            .grow_min()
-            .child(line_one)
-            .child(line_two.pt_0p5())
-            .children(activity)
-            .children(note)
-            .children(preview);
+        let content = kids!(
+            v_flex().grow_min(),
+            line_one,
+            line_two.pt_0p5(),
+            ..activity,
+            ..note,
+            ..preview
+        );
         let label = SharedString::from(title);
         let open = row.open.clone();
         let readonly = row.managed_by.and(row.agent_type.clone());
-        let base = material::panel_row(ss!("agent-{}", row.key), label, compact, cx)
-            .child(self.hover.hitbox(row.key.clone()))
-            .child(content)
-            .when(compact && !actions.is_empty(), |row_el| {
-                let actions: Vec<_> = row
-                    .open
-                    .iter()
-                    .map(|id| {
-                        (
-                            SharedString::from(ts!("open")),
-                            Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
-                        )
-                    })
-                    .chain(
-                        actions
-                            .iter()
-                            .map(|(_, label, action)| (label.clone(), action.boxed_clone())),
+        let base = kids!(
+            material::panel_row(ss!("agent-{}", row.key), label, compact, cx),
+            self.hover.hitbox(row.key.clone()),
+            content
+        )
+        .when(compact && !actions.is_empty(), |row_el| {
+            let actions: Vec<_> = row
+                .open
+                .iter()
+                .map(|id| {
+                    (
+                        SharedString::from(ts!("open")),
+                        Box::new(AgentOpen(id.clone())) as Box<dyn Action>,
                     )
-                    .collect();
-                row_el.child(
-                    material::toolbar_icon_button(
-                        ss!("agent-more-{}", row.key),
-                        IconName::Ellipsis,
-                        tr!("mobile.more_actions"),
-                        true,
-                    )
-                    .dropdown_menu(move |menu, _, _| {
-                        actions.iter().fold(menu, |menu, (label, action)| {
-                            menu.menu_boxed(label.clone(), action.boxed_clone())
-                        })
-                    }),
+                })
+                .chain(
+                    actions
+                        .iter()
+                        .map(|(_, label, action)| (label.clone(), action.boxed_clone())),
                 )
-            });
+                .collect();
+            row_el.child(
+                material::toolbar_icon_button(
+                    ss!("agent-more-{}", row.key),
+                    IconName::Ellipsis,
+                    tr!("mobile.more_actions"),
+                    true,
+                )
+                .dropdown_menu(move |menu, _, _| {
+                    actions.iter().fold(menu, |menu, (label, action)| {
+                        menu.menu_boxed(label.clone(), action.boxed_clone())
+                    })
+                }),
+            )
+        });
         let origins = self
             .session_id
             .as_deref()

@@ -120,82 +120,78 @@ impl RenderOnce for Slider {
             .h(px(THUMB_SIZE))
             .refine_style(&self.style)
             .opacity(opacity)
-            .child(
+            .child(kids!(
                 SliderTrack::new(&self.state)
                     .disabled(self.disabled)
                     .relative()
                     .size_full()
                     .flex()
                     .items_center()
-                    .when(!self.disabled, |this| this.cursor_pointer())
-                    .child(
+                    .when(!self.disabled, |this| this.cursor_pointer()),
+                kids!(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(TRACK_HEIGHT))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(foreground.opacity(0.1)),
+                    rail().child(
                         div()
-                            .relative()
-                            .w_full()
-                            .h(px(TRACK_HEIGHT))
-                            .rounded_full()
-                            .overflow_hidden()
-                            .bg(foreground.opacity(0.1))
-                            .child(
-                                rail().child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .left(px(-END_INSET))
-                                        .right(relative(1. - filled))
-                                        .rounded_l_full()
-                                        .bg(fill),
-                                ),
-                            )
-                            .child(rail().children(ticks)),
-                    )
-                    .child(
-                        SliderIndicator::new(&self.state)
                             .absolute()
                             .top_0()
                             .bottom_0()
-                            .left(px(END_INSET))
-                            .right(px(END_INSET))
-                            .child(
-                                SliderThumb::new(&self.state)
-                                    .disabled(self.disabled)
-                                    .absolute()
-                                    .top(px((THUMB_SIZE - thumb_size) / 2.))
-                                    .left(relative(filled))
-                                    .ml(px(-thumb_size / 2.))
-                                    .size(px(thumb_size))
-                                    .rounded_full()
-                                    .border(px(0.5))
-                                    .border_color(foreground.opacity(0.15))
-                                    .bg(gpui::white())
-                                    .shadow(vec![BoxShadow {
-                                        color: hsla(0., 0., 0., 0.1),
-                                        offset: point(px(0.), px(0.)),
-                                        blur_radius: px(2.),
-                                        spread_radius: px(0.),
-                                        inset: false,
-                                    }])
-                                    .when(!self.disabled, |this| {
-                                        let (hover, release) = (raised.clone(), raised.clone());
-                                        this.on_hover(move |hovered, _, cx| {
-                                            hover.update(cx, |raised, cx| {
-                                                *raised = *hovered;
-                                                cx.notify();
-                                            })
-                                        })
-                                        .on_mouse_up_out(
-                                            gpui::MouseButton::Left,
-                                            move |_, _, cx| {
-                                                release.update(cx, |raised, cx| {
-                                                    *raised = false;
-                                                    cx.notify();
-                                                })
-                                            },
-                                        )
-                                    }),
-                            ),
+                            .left(px(-END_INSET))
+                            .right(relative(1. - filled))
+                            .rounded_l_full()
+                            .bg(fill),
                     ),
-            )
+                    rail().children(ticks)
+                ),
+                SliderIndicator::new(&self.state)
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(END_INSET))
+                    .right(px(END_INSET))
+                    .child(
+                        SliderThumb::new(&self.state)
+                            .disabled(self.disabled)
+                            .absolute()
+                            .top(px((THUMB_SIZE - thumb_size) / 2.))
+                            .left(relative(filled))
+                            .ml(px(-thumb_size / 2.))
+                            .size(px(thumb_size))
+                            .rounded_full()
+                            .border(px(0.5))
+                            .border_color(foreground.opacity(0.15))
+                            .bg(gpui::white())
+                            .shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.1),
+                                offset: point(px(0.), px(0.)),
+                                blur_radius: px(2.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                            .when(!self.disabled, |this| {
+                                let (hover, release) = (raised.clone(), raised.clone());
+                                this.on_hover(move |hovered, _, cx| {
+                                    hover.update(cx, |raised, cx| {
+                                        *raised = *hovered;
+                                        cx.notify();
+                                    })
+                                })
+                                .on_mouse_up_out(
+                                    gpui::MouseButton::Left,
+                                    move |_, _, cx| {
+                                        release.update(cx, |raised, cx| {
+                                            *raised = false;
+                                            cx.notify();
+                                        })
+                                    },
+                                )
+                            }),
+                    )
+            ))
     }
 }
