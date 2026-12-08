@@ -116,6 +116,15 @@ fn compact_label(key: &str) -> String {
     tr_s!(format!("mobile.{key}"))
 }
 
+fn ensure_leased_open(store: &Entity<WorkspaceStore>, lease: &str, open: &str, cx: &mut App) {
+    store.update(cx, |store, cx| {
+        store.lease_timeline(lease);
+        if !store.is_thread_open(open) {
+            store.open_thread(open, cx);
+        }
+    });
+}
+
 impl AppShell {
     pub(super) fn top_thread_page(&self, cx: &App) -> Option<EntityId> {
         if !self.compact(cx)
@@ -166,12 +175,7 @@ impl AppShell {
             return false;
         }
         let session_id = thread.session_id;
-        store.update(cx, |store, cx| {
-            store.lease_timeline(&lead.session_id);
-            if !store.is_thread_open(&session_id) {
-                store.open_thread(&session_id, cx);
-            }
-        });
+        ensure_leased_open(&store, &lead.session_id, &session_id, cx);
         let state = window_state.clone();
         let chat =
             cx.new(|cx| ChatView::new(store.clone(), state, Some(session_id.clone()), window, cx));
@@ -203,12 +207,7 @@ impl AppShell {
         let Some((store, lead)) = self.agent_lead(cx) else {
             return;
         };
-        store.update(cx, |store, cx| {
-            store.lease_timeline(&lead);
-            if !store.is_thread_open(&lead) {
-                store.open_thread(&lead, cx);
-            }
-        });
+        ensure_leased_open(&store, &lead, &lead, cx);
         let thread = store.read(cx).thread_key(&lead);
         let window_state = self.window_state.clone();
         let state = window_state.clone();
