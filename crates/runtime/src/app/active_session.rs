@@ -576,6 +576,64 @@ impl ActiveSession {
         id
     }
 
+    pub(super) fn has_in_flight_work(&self) -> bool {
+        self.preparing_worktree
+            || matches!(self.runtime, Runtime::Starting { .. })
+            || self.turn_in_flight
+            || self.delivery_in_flight.is_some()
+    }
+
+    pub(super) fn has_live_run(&self) -> bool {
+        self.has_in_flight_work() || self.timeline.turn_running
+    }
+
+    pub(super) fn park_pending_relay(&mut self, source: PendingRelay) -> bool {
+        if has_meaningful_history(&self.timeline) {
+            self.pending_relay = Some(source);
+            false
+        } else {
+            self.resume_cursor_for_fresh_provider();
+            true
+        }
+    }
+
+    fn stamp_last(&mut self, default_window: Option<u64>) -> Option<&mut QueuedMessage> {
+        let win =
+            |s: &[OptionSelection]| agent::context_window::selected(&[], s).or(default_window);
+        let selected = matches!(self.runtime, Runtime::Live(_))
+            .then(|| win(&self.meta.option_selections))
+            .filter(|s| *s != win(&self.live_option_selections))
+            .flatten();
+        let m = self.queue.last_mut()?;
+        if selected.is_some() {
+            m.context_window_changed = selected;
+        }
+        Some(m)
+    }
+
+    pub(super) fn stamp_queued(&mut self, default_window: Option<u64>, cx: &HostCx) {
+        if let Some(m) = self.stamp_last(default_window) {
+            m.delivery_key = cx.delivery_key.clone();
+            m.author = cx.author.clone();
+            m.space = cx.space.clone();
+            m.origin = cx.origin.unwrap_or(m.origin);
+        }
+    }
+
+    pub(super) fn stamp_origin(
+        &mut self,
+        default_window: Option<u64>,
+        origin: MessageOrigin,
+        space: Option<String>,
+    ) {
+        if let Some(m) = self.stamp_last(default_window) {
+            m.origin = origin;
+            if space.is_some() {
+                m.space = space;
+            }
+        }
+    }
+
     pub(super) fn push_or_merge_orchestrate_callback(&mut self, text: String) -> u64 {
         self.idle_since = None;
         let delivery_in_flight = self.delivery_in_flight;
@@ -630,21 +688,6 @@ impl ActiveSession {
             kind,
         });
         id
-    }
-
-    pub(super) fn stamp_context_window_change(&mut self, default_window: Option<u64>) {
-        if !matches!(self.runtime, Runtime::Live(_)) {
-            return;
-        }
-        let window = |selections: &[OptionSelection]| {
-            agent::context_window::selected(&[], selections).or(default_window)
-        };
-        let selected = window(&self.meta.option_selections);
-        if selected != window(&self.live_option_selections)
-            && let Some(message) = self.queue.last_mut()
-        {
-            message.context_window_changed = selected;
-        }
     }
 
     pub(super) fn dispatch_next_pending(&mut self, now: SystemTime) -> Result<bool, ()> {

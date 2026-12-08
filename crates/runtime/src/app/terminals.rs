@@ -604,12 +604,7 @@ impl AppState {
 impl AppState {
     pub(super) fn close_settled_idle_terminals(&mut self, id: &str, cx: &mut HostCx) {
         let terminals: Vec<_> = self
-            .resident(id)
-            .map(|session| &session.terminal_workspace)
-            .or_else(|| {
-                self.terminal_workspaces
-                    .get(&ConversationDestination::Thread(id.to_owned()))
-            })
+            .thread_terminal_workspace(id)
             .into_iter()
             .flat_map(|workspace| &workspace.terminals)
             .map(|entry| {

@@ -350,8 +350,7 @@ impl AppState {
                             Vec::new(),
                             not_before,
                         );
-                        resident.stamp_context_window_change(default_window);
-                        resident.queue.last_mut().unwrap().origin = MessageOrigin::Server;
+                        resident.stamp_origin(default_window, MessageOrigin::Server, None);
                         true
                     });
                     if scheduled {

@@ -432,11 +432,7 @@ impl AppState {
 
     fn stop_moving_providers(&mut self, ids: &[String], cx: &mut HostCx) {
         for id in ids {
-            if self.residents.live.contains_key(id) {
-                self.shutdown_active(id, cx);
-            } else if let Some(parked) = self.residents.take_parked(id) {
-                parked.stop_provider();
-            }
+            self.stop_resident(id, cx);
         }
     }
 

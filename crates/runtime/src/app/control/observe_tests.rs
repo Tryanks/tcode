@@ -14,11 +14,7 @@ fn stored(
     ended_at: Option<u64>,
     edit: impl FnOnce(&mut SessionMeta),
 ) {
-    stored_thread(store, id, ProviderKind::ClaudeCode, store.root(), |m| {
-        m.project_id = Some(project.into());
-        m.title = format!("Thread {id}");
-        edit(m);
-    });
+    store.thread_in(id, ProviderKind::ClaudeCode, project, store.root(), edit);
     if let Some(at) = ended_at {
         store.append_event(id, at, &ev::turn_done("t")).unwrap();
     }

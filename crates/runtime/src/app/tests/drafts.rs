@@ -8,15 +8,6 @@ fn env_var(name: &str, value: &str, sensitive: bool) -> EnvVar {
     }
 }
 
-fn model_spec(id: &str, name: &str, is_default: bool) -> agent::ModelSpec {
-    agent::ModelSpec {
-        id: id.into(),
-        display_name: name.into(),
-        is_default,
-        options: Vec::new(),
-    }
-}
-
 #[test]
 fn send_turn_assembles_draft_context_and_attachment_paths() {
     let cx = &mut TestAppContext::default();
@@ -281,9 +272,7 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
             launch_args: None,
         },
     );
-    SettingsStore::new(store.root().clone())
-        .save(&settings)
-        .unwrap();
+    store.save_settings(&settings);
     store
         .save_models(
             ProviderKind::ClaudeCode,
@@ -300,10 +289,7 @@ fn draft_defaults_follow_history_within_current_account_and_model_settings() {
         project_id: p.id.clone(),
         cwd,
     };
-    let draft = |r| match r {
-        CommandResponse::SessionId(Some(id)) => id,
-        other => panic!("{other:?}"),
-    };
+    let draft = |r| extract!(r, CommandResponse::SessionId(Some(id)) => id);
     let has_opt = |s: &SessionStatus, id: &str, val: Option<&str>| {
         s.provider_option_requested_selections
             .iter()

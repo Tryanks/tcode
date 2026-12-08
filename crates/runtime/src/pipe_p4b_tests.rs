@@ -112,7 +112,7 @@ fn preview_fixture() -> (PipeHost, String, agent::McpRegistration) {
 }
 
 struct AgentCall {
-    answer: async_channel::Receiver<Result<preview_mcp::PreviewReply, String>>,
+    answer: smol::channel::Receiver<serde_json::Value>,
     registration: agent::McpRegistration,
     session: Option<String>,
 }
@@ -129,8 +129,10 @@ impl AgentCall {
 
     fn recv_blocking(
         &self,
-    ) -> Result<Result<preview_mcp::PreviewReply, String>, async_channel::RecvError> {
-        self.answer.recv_blocking()
+    ) -> Result<Result<preview_mcp::PreviewReply, String>, smol::channel::RecvError> {
+        self.answer
+            .recv_blocking()
+            .map(|r| crate::app::parse_mcp_reply(&r).map(preview_mcp::PreviewReply::Json))
     }
 }
 
@@ -143,44 +145,7 @@ fn agent_call(registration: &agent::McpRegistration, op: preview_mcp::PreviewOp)
         }
         other => panic!("no call made for {other:?}"),
     };
-    let (url, token) = (&registration.url, &registration.bearer_token);
-    let (_, session) = crate::app::rpc(
-        url,
-        token,
-        None,
-        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-provider","version":"1"}}}),
-    );
-    crate::app::rpc(
-        url,
-        token,
-        session.as_deref(),
-        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    );
-    let (reply, answer) = async_channel::bounded(1);
-    let call = (url.clone(), token.clone(), session.clone());
-    std::thread::spawn(move || {
-        let (url, token, session) = call;
-        let (response, _) = crate::app::rpc(
-            &url,
-            &token,
-            session.as_deref(),
-            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
-        );
-        if response.is_null() {
-            return;
-        }
-        let text = response["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        let _ = reply.send_blocking(if response["result"]["isError"] == true {
-            Err(text)
-        } else {
-            Ok(preview_mcp::PreviewReply::Json(
-                serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)),
-            ))
-        });
-    });
+    let (session, answer) = crate::app::mcp_call(registration, tool, arguments);
     AgentCall {
         answer,
         registration: registration.clone(),

@@ -370,15 +370,7 @@ impl AppState {
         attachments: Vec<Attachment>,
         cx: &mut HostCx,
     ) -> String {
-        self.thread_activity
-            .insert(meta.id.clone(), Default::default());
-        self.enqueue_store_write(
-            StoreWrite::UpsertMeta {
-                meta: Box::new(meta.clone()),
-                initial: true,
-            },
-            cx,
-        );
+        self.record_new_meta(&meta, cx);
         self.upsert_session_in_memory(meta.clone());
         let id = meta.id.clone();
         let provider_commands = self.cached_provider_commands_for(&meta);
@@ -536,10 +528,7 @@ impl AppState {
             let default_window = self.default_context_window(thread_id);
             let child = self.resident_mut(thread_id).unwrap();
             child.push_queued(message, Vec::new());
-            child.stamp_context_window_change(default_window);
-            let queued = child.queue.last_mut().unwrap();
-            queued.origin = MessageOrigin::Agent;
-            queued.space = cx.space.clone();
+            child.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
             let idle = matches!(child.runtime, Runtime::Idle);
             if self.dispatch_next_queued(thread_id, cx).is_err() {
                 return Err("child provider is unavailable".into());

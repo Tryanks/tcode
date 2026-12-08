@@ -22,15 +22,15 @@ fn profile_switch_within_one_provider_requires_a_relay() {
     let (state, _providers) = played_host(cx, &test_store);
     state.open(cx, "profile-relay");
     let choose = |cx: &mut TestAppContext, model: &str, profile_id: Option<&str>| {
-        state.cmd_ok(
-            cx,
-            Command::SetActiveModel {
-                session_id: "profile-relay".into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some(model.into()),
-                profile_id: profile_id.map(Into::into),
-            },
-        );
+        state
+            .set_model(
+                cx,
+                "profile-relay",
+                ProviderKind::ClaudeCode,
+                Some(model),
+                profile_id,
+            )
+            .unwrap();
     };
     choose(cx, "kimi-k3", Some("kimi"));
     let status = cx.seen().status("profile-relay");
@@ -77,15 +77,15 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
             due: tcode_protocol::TurnDue::AfterSecs(0),
         },
     );
-    state.cmd_ok(
-        cx,
-        Command::SetActiveModel {
-            session_id: "mid-turn-relay".into(),
-            provider: ProviderKind::ClaudeCode,
-            model: Some("claude-opus-5-5".into()),
-            profile_id: None,
-        },
-    );
+    state
+        .set_model(
+            cx,
+            "mid-turn-relay",
+            ProviderKind::ClaudeCode,
+            Some("claude-opus-5-5"),
+            None,
+        )
+        .unwrap();
     let queued = |cx: &TestAppContext| {
         cx.seen()
             .status("mid-turn-relay")
@@ -124,10 +124,7 @@ fn provider_switch_mid_turn_relays_the_partial_answer() {
         .find(|e| matches!(e.content, EntryContent::ProviderRelay { .. }))
         .unwrap();
     assert_eq!(relay.turn, 1);
-    let EntryContent::ProviderRelay { prompt, .. } = &relay.content else {
-        unreachable!()
-    };
-    let prompt = prompt.clone().unwrap();
+    let prompt = extract!(&relay.content, EntryContent::ProviderRelay { prompt, .. } => prompt.clone().unwrap());
     assert!(
         prompt.contains("They differ in")
             && prompt.contains("still running when the conversation was handed over")
@@ -320,17 +317,18 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
         s
     });
 
-    let Ok(CommandResponse::SessionId(Some(session_id))) = acked(
-        &state,
-        cx,
-        1,
-        Command::StartDraft {
-            project_id: quick_project.id,
-            cwd: quick.clone(),
-        },
-    ) else {
-        panic!("draft not started");
-    };
+    let session_id = extract!(
+        acked(
+            &state,
+            cx,
+            1,
+            Command::StartDraft {
+                project_id: quick_project.id,
+                cwd: quick.clone(),
+            },
+        ),
+        Ok(CommandResponse::SessionId(Some(session_id))) => session_id
+    );
     state.subscribe(cx, Topic::Index);
     state.open(cx, &session_id);
     acked(
@@ -359,11 +357,10 @@ fn moved_thread_continues_in_the_new_project_with_a_handoff() {
     }
     cx.run_until_seen(|v| v.status(&session_id).running_turn.is_some());
 
-    let Ok(CommandResponse::ProjectId(Some(demo_id))) =
-        acked(&state, cx, 3, Command::CreateProject { root: demo.clone() })
-    else {
-        panic!("project not created");
-    };
+    let demo_id = extract!(
+        acked(&state, cx, 3, Command::CreateProject { root: demo.clone() }),
+        Ok(CommandResponse::ProjectId(Some(demo_id))) => demo_id
+    );
     let move_to_demo = || Command::MoveSession {
         session_id: session_id.clone(),
         project_id: demo_id.clone(),

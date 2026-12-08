@@ -217,9 +217,7 @@ fn a_turn_refreshes_only_its_profiles_usage_from_its_running_harness() {
     );
     let mut settings = Settings::default();
     settings.provider_mut(ProviderKind::ClaudeCode).home_path = Some(account);
-    SettingsStore::new(test_store.root().clone())
-        .save(&settings)
-        .unwrap();
+    test_store.save_settings(&settings);
     stored_thread(
         &test_store,
         "thread",
@@ -311,9 +309,10 @@ fn another_claude_account_inherits_configuration_but_not_the_account() {
         state.cmd_err_code(cx, create(ProviderKind::Pi)),
         "no_account_login"
     );
-    let CommandResponse::ProfileId(id) = state.cmd_ok(cx, create(ProviderKind::ClaudeCode)) else {
-        panic!("profile")
-    };
+    let id = extract!(
+        state.cmd_ok(cx, create(ProviderKind::ClaudeCode)),
+        CommandResponse::ProfileId(id) => id
+    );
     let home = test_store.root().join("profile-homes").join(&id);
     let profile = state.read(|s| s.settings.resolved_profile(&id).unwrap());
     assert_eq!(
@@ -390,16 +389,17 @@ fn another_codex_account_inherits_configuration_but_not_the_account() {
     codex.home_path = Some(default);
     let cx = &mut TestAppContext::default();
     let state = cx.new_entity(host);
-    let CommandResponse::ProfileId(id) = state.cmd_ok(
-        cx,
-        Command::CreateAccountProfile {
-            provider: ProviderKind::Codex,
-            name: "Codex Work".into(),
-            inherit_config: true,
-        },
-    ) else {
-        panic!("profile")
-    };
+    let id = extract!(
+        state.cmd_ok(
+            cx,
+            Command::CreateAccountProfile {
+                provider: ProviderKind::Codex,
+                name: "Codex Work".into(),
+                inherit_config: true,
+            },
+        ),
+        CommandResponse::ProfileId(id) => id
+    );
     let home = test_store.root().join("profile-homes").join(&id);
     assert_eq!(
         state.read(|s| s.settings.resolved_profile(&id).unwrap().settings.home_path),

@@ -237,9 +237,7 @@ fn title_regeneration_uses_stored_history_and_preserves_intervening_changes() {
             },
         },
     );
-    SettingsStore::new(store.root().clone())
-        .save(&settings)
-        .unwrap();
+    store.save_settings(&settings);
     let image = store.root().join("qr.png");
     fs::write(&image, [1, 2, 3]).unwrap();
     let ids = cases.map(|_| {
@@ -476,9 +474,7 @@ fn a_thread_with_no_title_model_chosen_is_named_on_its_own_account() {
     settings
         .provider_mut(ProviderKind::ClaudeCode)
         .custom_models = vec!["claude-haiku-5-5".into()];
-    SettingsStore::new(store.root().clone())
-        .save(&settings)
-        .unwrap();
+    store.save_settings(&settings);
     let threads = [
         (
             ProviderKind::ClaudeCode,
@@ -678,9 +674,8 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
     ]);
     cx.run_until_seen(|v| v.activity("busy").unwrap().fork == ForkAvailability::Available);
 
-    let CommandResponse::SessionId(Some(fork_id)) = fork_of(cx, "source").unwrap() else {
-        panic!("source forks");
-    };
+    let fork_id =
+        extract!(fork_of(cx, "source").unwrap(), CommandResponse::SessionId(Some(id)) => id);
     state.open(cx, &fork_id);
     cx.run_until_seen(|v| v.records(&fork_id).len() == 3);
     let fork = cx.seen().session(&fork_id).unwrap().clone();
@@ -704,9 +699,8 @@ fn fork_thread_clones_timeline_and_provider_cursor() {
         }
     ));
 
-    let CommandResponse::SessionId(Some(fork_id)) = fork_of(cx, "empty-source").unwrap() else {
-        panic!("empty source forks");
-    };
+    let fork_id =
+        extract!(fork_of(cx, "empty-source").unwrap(), CommandResponse::SessionId(Some(id)) => id);
     state.open(cx, &fork_id);
     let fork = cx.seen().session(&fork_id).unwrap().clone();
     assert_eq!(fork.pending_fork, Some(agent::ForkPoint::Tail));

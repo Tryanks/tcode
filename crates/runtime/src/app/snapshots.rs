@@ -604,11 +604,7 @@ impl<'a> ActivityProjection<'a> {
         let execution = if asking {
             AgentExecution::Waiting
         } else if resident.is_some_and(|session| {
-            session.turn_in_flight
-                || session.delivery_in_flight.is_some()
-                || (!session.queue.is_empty() && !session.queue_stranded())
-                || session.preparing_worktree
-                || matches!(session.runtime, Runtime::Starting { .. })
+            session.has_in_flight_work() || (!session.queue.is_empty() && !session.queue_stranded())
         }) {
             AgentExecution::Working
         } else if resident.is_some_and(|session| session.background_task_count > 0)
@@ -642,10 +638,7 @@ impl<'a> ActivityProjection<'a> {
             self.state.open_requests(&meta.id, session)
         });
         let working = resident.is_some_and(|session| {
-            session.preparing_worktree
-                || matches!(session.runtime, Runtime::Starting { .. })
-                || session.turn_in_flight
-                || session.delivery_in_flight.is_some()
+            session.has_in_flight_work()
                 || (meta.native_subagent.is_some() && session.timeline.turn_running)
                 || (!session.queue_stranded()
                     && session

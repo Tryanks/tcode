@@ -253,13 +253,7 @@ impl AppState {
                 .is_some_and(|session| !session.timeline.pending_approvals.is_empty()),
             pending_input: resident
                 .is_some_and(|session| session.timeline.pending_user_input.is_some()),
-            live_run: resident.is_some_and(|session| {
-                session.preparing_worktree
-                    || matches!(session.runtime, Runtime::Starting { .. })
-                    || session.turn_in_flight
-                    || session.delivery_in_flight.is_some()
-                    || session.timeline.turn_running
-            }),
+            live_run: resident.is_some_and(ActiveSession::has_live_run),
             background_work: resident.is_some_and(|session| session.background_task_count > 0),
             unsettled_children: projection.children_hold(&meta.id)
                 || super::machines::running_remote_children(meta)

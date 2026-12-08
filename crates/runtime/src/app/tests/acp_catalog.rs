@@ -45,18 +45,12 @@ fn select(
     }
 }
 
-fn model_spec(id: &str, is_default: bool) -> agent::ModelSpec {
-    agent::ModelSpec {
-        id: id.into(),
-        display_name: id.to_uppercase(),
-        is_default,
-        options: Vec::new(),
-    }
-}
-
 fn catalog() -> agent::AcpCatalog {
     agent::AcpCatalog {
-        models: vec![model_spec("model-a", true), model_spec("model-b", false)],
+        models: vec![
+            model_spec("model-a", "MODEL-A", true),
+            model_spec("model-b", "MODEL-B", false),
+        ],
         options: vec![
             select(
                 agent::ACP_MODE_OPTION_ID,
@@ -83,9 +77,7 @@ fn acp_store(prefix: &str) -> (TestStore, Project) {
     for id in [AGENT, OTHER] {
         settings.acp_agents.insert(id.into(), installed(id));
     }
-    SettingsStore::new(store.root().clone())
-        .save(&settings)
-        .unwrap();
+    store.save_settings(&settings);
     store.save_acp_catalog(AGENT, &catalog()).unwrap();
     (store, project)
 }
@@ -243,15 +235,15 @@ fn the_models_a_session_reports_become_its_agents() {
     let provider = first_turn(&state, cx, &providers, "thread", 0);
     provider.play([AgentEvent::ProviderModels {
         models: vec![
-            model_spec("model-a", false),
-            model_spec("model-b", true),
-            model_spec("model-c", false),
+            model_spec("model-a", "MODEL-A", false),
+            model_spec("model-b", "MODEL-B", true),
+            model_spec("model-c", "MODEL-C", false),
         ],
     }]);
     let offered = vec![
-        model_spec("model-a", true),
-        model_spec("model-b", false),
-        model_spec("model-c", false),
+        model_spec("model-a", "MODEL-A", true),
+        model_spec("model-b", "MODEL-B", false),
+        model_spec("model-c", "MODEL-C", false),
     ];
     cx.run_until_seen(|v| v.providers().acp_models[AGENT] == offered);
     assert_eq!(

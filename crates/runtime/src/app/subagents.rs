@@ -324,15 +324,7 @@ impl AppState {
             |(agent_type, description)| mirror_title(agent_type, description),
         );
 
-        self.thread_activity
-            .insert(meta.id.clone(), Default::default());
-        self.enqueue_store_write(
-            StoreWrite::UpsertMeta {
-                meta: Box::new(meta.clone()),
-                initial: true,
-            },
-            cx,
-        );
+        self.record_new_meta(&meta, cx);
         self.upsert_session_in_memory(meta.clone());
 
         let id = meta.id.clone();

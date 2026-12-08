@@ -137,19 +137,20 @@ fn the_index_leaves_settled_threads_to_pages_and_families() {
     assert_eq!(active, listed);
     assert_eq!(snapshot.summary.settled_counts["project"], 3);
 
-    let page = |cx: &mut TestAppContext, before: Option<SettledCursor>| match state
-        .query(
-            cx,
-            tcode_protocol::Query::SettledSessions {
-                scope: SettledScope::default(),
-                before,
-                limit: 2,
-            },
+    let page = |cx: &mut TestAppContext, before: Option<SettledCursor>| {
+        extract!(
+            state
+                .query(
+                    cx,
+                    tcode_protocol::Query::SettledSessions {
+                        scope: SettledScope::default(),
+                        before,
+                        limit: 2,
+                    },
+                )
+                .unwrap(),
+            QueryResponse::SettledSessions(p) => p
         )
-        .unwrap()
-    {
-        QueryResponse::SettledSessions(p) => p,
-        other => panic!("{other:?}"),
     };
     let first = page(cx, None);
     assert_eq!(ids(&first.sessions), ["newest", "old"]);
@@ -162,17 +163,17 @@ fn the_index_leaves_settled_threads_to_pages_and_families() {
         }),
     );
     assert_eq!(ids(&rest.sessions), ["older"]);
-    let QueryResponse::ThreadFamily(family) = state
-        .query(
-            cx,
-            tcode_protocol::Query::ThreadFamily {
-                session_id: "old-child".into(),
-            },
-        )
-        .unwrap()
-    else {
-        panic!("family")
-    };
+    let family = extract!(
+        state
+            .query(
+                cx,
+                tcode_protocol::Query::ThreadFamily {
+                    session_id: "old-child".into(),
+                },
+            )
+            .unwrap(),
+        QueryResponse::ThreadFamily(family) => family
+    );
     assert_eq!(ids(&family.sessions), ["old", "old-child"]);
 }
 
@@ -837,12 +838,10 @@ fn settling_detaches_only_its_own_provider_and_releases_its_parent() {
             },
         );
     }
-    SettingsStore::new(store.root().clone())
-        .save(&Settings {
-            auto_settle_after_days: None,
-            ..Default::default()
-        })
-        .unwrap();
+    store.save_settings(&Settings {
+        auto_settle_after_days: None,
+        ..Default::default()
+    });
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
     let spawn = |owner: &str| {
@@ -1119,14 +1118,15 @@ fn settle_all_children_delivers_finished_results_and_skips_running_children() {
     state.subscribe(cx, Topic::Index);
     first_turn(&state, cx, &providers, "running", 0);
     state.leave(cx, "running");
-    let CommandResponse::ChildrenSettled(mut result) = state.cmd_ok(
-        cx,
-        Command::SettleChildren {
-            session_id: "lead".into(),
-        },
-    ) else {
-        panic!("settled")
-    };
+    let mut result = extract!(
+        state.cmd_ok(
+            cx,
+            Command::SettleChildren {
+                session_id: "lead".into(),
+            },
+        ),
+        CommandResponse::ChildrenSettled(result) => result
+    );
     let entry = |id: &str, delivery| ChildSettlement {
         thread_id: id.into(),
         delivery,

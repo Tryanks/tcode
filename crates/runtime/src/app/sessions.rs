@@ -322,11 +322,7 @@ impl AppState {
             if self.resident(id).is_some_and(ActiveSession::queue_stranded) {
                 continue;
             }
-            if self.residents.live.contains_key(id) {
-                self.shutdown_active(id, cx);
-            } else if let Some(parked) = self.residents.take_parked(id) {
-                parked.stop_provider();
-            }
+            self.stop_resident(id, cx);
         }
         let worktrees = self
             .sessions
@@ -1158,13 +1154,38 @@ impl AppState {
                 .is_some_and(|session| !session.queue.is_empty())
     }
 
+    pub(super) fn record_new_meta(&mut self, meta: &SessionMeta, cx: &mut HostCx) {
+        self.thread_activity
+            .insert(meta.id.clone(), Default::default());
+        self.enqueue_store_write(
+            StoreWrite::UpsertMeta {
+                meta: Box::new(meta.clone()),
+                initial: true,
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn stop_resident(&mut self, id: &str, cx: &mut HostCx) {
+        if self.residents.live.contains_key(id) {
+            self.shutdown_active(id, cx);
+        } else if let Some(parked) = self.residents.take_parked(id) {
+            parked.stop_provider();
+        }
+    }
+
+    pub(super) fn thread_terminal_workspace(&self, id: &str) -> Option<&TerminalWorkspace> {
+        self.resident(id)
+            .map(|session| &session.terminal_workspace)
+            .or_else(|| {
+                self.terminal_workspaces
+                    .get(&ConversationDestination::Thread(id.to_owned()))
+            })
+    }
+
     pub(super) fn thread_busy(&self, id: &str) -> bool {
         self.resident(id).is_some_and(|session| {
-            session.preparing_worktree
-                || matches!(session.runtime, Runtime::Starting { .. })
-                || session.turn_in_flight
-                || session.delivery_in_flight.is_some()
-                || session.timeline.turn_running
+            session.has_live_run()
                 || session.background_task_count > 0
                 || !session.timeline.pending_approvals.is_empty()
                 || session
@@ -1198,12 +1219,8 @@ impl AppState {
                     .filter(|link| link.watch.is_some())
                     .count()
             }),
-            terminals_checked: resident
-                .map(|session| &session.terminal_workspace)
-                .or_else(|| {
-                    self.terminal_workspaces
-                        .get(&ConversationDestination::Thread(id.to_owned()))
-                })
+            terminals_checked: self
+                .thread_terminal_workspace(id)
                 .map_or(0, |workspace| workspace.terminals.len()),
             unpinned: meta.as_ref().is_some_and(|meta| meta.pinned_at.is_some()),
             input_closed: resident
@@ -1884,15 +1901,7 @@ impl AppState {
         {
             return;
         }
-        self.thread_activity
-            .insert(meta.id.clone(), Default::default());
-        self.enqueue_store_write(
-            StoreWrite::UpsertMeta {
-                meta: Box::new(meta.clone()),
-                initial: true,
-            },
-            cx,
-        );
+        self.record_new_meta(&meta, cx);
         let commands = self.cached_provider_commands_for(&meta);
         let mut draft = ActiveSession::new(meta, true, commands);
         self.seed_acp_session(&mut draft);

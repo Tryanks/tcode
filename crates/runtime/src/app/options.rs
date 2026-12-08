@@ -100,11 +100,8 @@ impl AppState {
             } else if let Some(home) = session_home {
                 active.pending_relay = None;
                 active.meta.session_transfer_from = (home != target_home).then_some(home);
-            } else if has_meaningful_history(&active.timeline) {
-                active.pending_relay = Some(source);
             } else {
-                active.resume_cursor_for_fresh_provider();
-                abandoned = true;
+                abandoned = active.park_pending_relay(source);
             }
             active.meta.provider = provider;
             active.meta.acp_agent_id = None;

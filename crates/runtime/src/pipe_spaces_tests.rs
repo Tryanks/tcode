@@ -141,12 +141,10 @@ impl SpaceHost {
     }
 
     fn start_next_turn(&mut self, turn_id: &str) -> String {
-        let SessionCommand::SendTurn {
-            delivery_id, text, ..
-        } = crate::app::next_command_blocking(&self.provider.commands).unwrap()
-        else {
-            panic!("send command")
-        };
+        let (delivery_id, text) = crate::app::extract!(
+            crate::app::next_command_blocking(&self.provider.commands).unwrap(),
+            SessionCommand::SendTurn { delivery_id, text, .. } => (delivery_id, text)
+        );
         self.provider
             .events
             .send_blocking(AgentEvent::TurnAccepted { delivery_id })
@@ -237,16 +235,16 @@ impl SpaceHost {
     }
 
     fn draft(&mut self, principal: Principal, project: Project, cwd: PathBuf) -> String {
-        match self.command(
-            principal,
-            Command::StartDraft {
-                project_id: project.id,
-                cwd,
-            },
-        ) {
-            CommandResponse::SessionId(Some(id)) => id,
-            reply => panic!("draft response: {reply:?}"),
-        }
+        crate::app::extract!(
+            self.command(
+                principal,
+                Command::StartDraft {
+                    project_id: project.id,
+                    cwd,
+                },
+            ),
+            CommandResponse::SessionId(Some(id)) => id
+        )
     }
 
     fn finish(mut self) -> Vec<tcode_core::session::StoredEvent> {
@@ -282,16 +280,10 @@ fn space_index_and_scope_project_only_the_members_projects() {
         space_id: "space-a".into(),
     };
     host.subscribe(member.clone(), topic.clone());
-    let ServerEvent::IndexSnapshot(IndexSnapshot {
-        projects,
-        sessions,
-        summary,
-    }) = host
-        .event(|e| e.topic == topic && e.request_id.is_some())
-        .event
-    else {
-        panic!("index snapshot")
-    };
+    let (projects, sessions, summary) = crate::app::extract!(
+        host.event(|e| e.topic == topic && e.request_id.is_some()).event,
+        ServerEvent::IndexSnapshot(IndexSnapshot { projects, sessions, summary }) => (projects, sessions, summary)
+    );
     assert_eq!(projects, [host.a.clone()]);
     assert_eq!(
         sessions.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
@@ -308,17 +300,10 @@ fn space_index_and_scope_project_only_the_members_projects() {
 
     host.subscribe(member.clone(), Topic::Scope);
     let scope = host.event(|e| e.topic == Topic::Scope && e.request_id.is_some());
-    let ServerEvent::ScopeSnapshot {
-        scope: Scope::Space {
-            projects,
-            providers,
-            ..
-        },
-        ..
-    } = &scope.event
-    else {
-        panic!("space scope")
-    };
+    let (projects, providers) = crate::app::extract!(
+        &scope.event,
+        ServerEvent::ScopeSnapshot { scope: Scope::Space { projects, providers, .. }, .. } => (projects, providers)
+    );
     assert_eq!(projects, &[host.a.clone()]);
     let profile = providers
         .iter()
@@ -417,19 +402,16 @@ fn space_index_and_scope_project_only_the_members_projects() {
         host.events.clear();
         host.command(Principal::Full, command);
         let project_id = host.a.id.clone();
-        let ServerEvent::IndexSummaryReplaced(summary) = host
-            .event(|e| e.topic == topic && matches!(&e.event, ServerEvent::IndexSummaryReplaced(s) if s.archived_counts.get(&project_id) == Some(&count)))
-            .event
-        else {
-            panic!("space archive summary")
-        };
+        let summary = crate::app::extract!(
+            host.event(|e| e.topic == topic && matches!(&e.event, ServerEvent::IndexSummaryReplaced(s) if s.archived_counts.get(&project_id) == Some(&count))).event,
+            ServerEvent::IndexSummaryReplaced(summary) => summary
+        );
         assert!(summary.archived_revision > revision);
         revision = summary.archived_revision;
-        let QueryResponse::ArchivedSessions(archive) =
-            host.query(host.member("one"), Query::ArchivedSessions)
-        else {
-            panic!("space archive")
-        };
+        let archive = crate::app::extract!(
+            host.query(host.member("one"), Query::ArchivedSessions),
+            QueryResponse::ArchivedSessions(archive) => archive
+        );
         assert_eq!(archive.revision, revision);
     }
     host.request(
@@ -437,12 +419,10 @@ fn space_index_and_scope_project_only_the_members_projects() {
         ClientPayload::Unsubscribe(Subscription::new(topic.clone())),
     );
     host.subscribe(host.member("one"), topic.clone());
-    let ServerEvent::IndexSnapshot(index) = host
-        .event(|e| e.topic == topic && e.request_id.is_some())
-        .event
-    else {
-        panic!("reconnected index")
-    };
+    let index = crate::app::extract!(
+        host.event(|e| e.topic == topic && e.request_id.is_some()).event,
+        ServerEvent::IndexSnapshot(index) => index
+    );
     assert!(index.summary.archived_revision >= revision && index.projects == [host.a.clone()]);
     host.finish();
 }

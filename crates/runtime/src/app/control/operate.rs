@@ -722,10 +722,7 @@ impl AppState {
             target,
             |session| {
                 session.push_queued(text, attachments);
-                session.stamp_context_window_change(default_window);
-                let queued = session.queue.last_mut().unwrap();
-                queued.origin = MessageOrigin::Agent;
-                queued.space = space;
+                session.stamp_origin(default_window, MessageOrigin::Agent, space);
             },
             cx,
         );
@@ -744,10 +741,7 @@ impl AppState {
             return;
         };
         session.push_scheduled(text, attachments, UNIX_EPOCH + Duration::from_secs(at));
-        session.stamp_context_window_change(default_window);
-        let queued = session.queue.last_mut().unwrap();
-        queued.origin = MessageOrigin::Agent;
-        queued.space = cx.space.clone();
+        session.stamp_origin(default_window, MessageOrigin::Agent, cx.space.clone());
         let idle = matches!(session.runtime, Runtime::Idle);
         self.reactivate_session(target, cx);
         if idle {

@@ -426,29 +426,18 @@ fn session_history_snapshot_pages_and_absolute_tail_cursors() {
             .event_records
             .insert("large".into(), session_log(records.clone()));
         let sub = sub_session("large", None);
-        let ServerEvent::SessionSnapshot {
-            from,
-            records: tail,
-            total,
-            truncated,
-            ..
-        } = events_reply(state, &sub).event
-        else {
-            panic!("snapshot");
-        };
+        let (from, tail, total, truncated) = extract!(
+            events_reply(state, &sub).event,
+            ServerEvent::SessionSnapshot { from, records: tail, total, truncated, .. } => (from, tail, total, truncated)
+        );
         assert_eq!((from, total, truncated), (1600, 2000, false));
         assert_eq!(tail, records[1600..]);
         let (mut before, mut loaded) = (from, tail);
         while before > 0 {
-            let QueryResponse::SessionHistoryPage {
-                records: page,
-                from,
-                end,
-                truncated,
-            } = state.event_records["large"].history_page(before, 200, None)
-            else {
-                panic!("page");
-            };
+            let (page, from, end, truncated) = extract!(
+                state.event_records["large"].history_page(before, 200, None),
+                QueryResponse::SessionHistoryPage { records: page, from, end, truncated } => (page, from, end, truncated)
+            );
             assert!(!truncated);
             assert_eq!((end, from + page.len() as u64), (before, before));
             loaded.splice(0..0, page);
@@ -456,14 +445,10 @@ fn session_history_snapshot_pages_and_absolute_tail_cursors() {
         }
         assert_eq!(loaded, records);
         for after in [0, 17, 1800, 1999, 2000] {
-            let ServerEvent::SessionSnapshot {
-                from,
-                records: tail,
-                ..
-            } = events_reply(state, &sub_session("large", Some(after))).event
-            else {
-                panic!("tail");
-            };
+            let (from, tail) = extract!(
+                events_reply(state, &sub_session("large", Some(after))).event,
+                ServerEvent::SessionSnapshot { from, records: tail, .. } => (from, tail)
+            );
             assert_eq!(from, after);
             assert_eq!(tail, records[after as usize..]);
         }
@@ -487,25 +472,17 @@ fn history_snapshot_and_pages_start_at_turn_boundaries() {
         state
             .event_records
             .insert("streamed".into(), session_log(records.clone()));
-        let ServerEvent::SessionSnapshot { from, .. } =
-            events_reply(state, &sub_session("streamed", None)).event
-        else {
-            panic!("snapshot");
-        };
+        let from = extract!(
+            events_reply(state, &sub_session("streamed", None)).event,
+            ServerEvent::SessionSnapshot { from, .. } => from
+        );
         assert_eq!(from, 909, "400th-from-last falls in turn 3, loaded whole");
-        let QueryResponse::SessionHistoryPage {
-            from: page_from,
-            end,
-            records: page,
-            truncated,
-        } = state.event_records["streamed"].history_page(from, 200, None)
-        else {
-            panic!("page");
-        };
+        let (page_from, end, page, truncated) = extract!(
+            state.event_records["streamed"].history_page(from, 200, None),
+            QueryResponse::SessionHistoryPage { from: page_from, end, records: page, truncated } => (page_from, end, page, truncated)
+        );
         assert_eq!((page_from, end), (606, 909));
-        let AgentEvent::Delta { text, .. } = &page[2].event else {
-            panic!("merged delta");
-        };
+        let text = extract!(&page[2].event, AgentEvent::Delta { text, .. } => text);
         assert_eq!(
             (page.len(), text.as_str()),
             (4, "word ".repeat(300).as_str())
@@ -546,11 +523,10 @@ fn an_appended_record_reaches_the_window_and_the_pages_after_it() {
         before: persisted + 1,
         limit: 1,
     });
-    let QueryResponse::SessionHistoryPage { from, records, .. } =
-        query_reply(&through_pipe(&state, cx, 3, page), 3)
-    else {
-        panic!("page");
-    };
+    let (from, records) = extract!(
+        query_reply(&through_pipe(&state, cx, 3, page), 3),
+        QueryResponse::SessionHistoryPage { from, records, .. } => (from, records)
+    );
     assert_eq!((from, records.len()), (persisted, 1));
 }
 
@@ -585,7 +561,6 @@ fn index_and_visit_changes_cross_the_wire_one_thread_at_a_time() {
             })
             .collect()
     };
-
     state.dispatch_command(
         cx,
         1,
@@ -726,31 +701,22 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
         state
             .event_records
             .insert("outputs".into(), session_log(records.clone()));
-        let ServerEvent::SessionSnapshot { records: sent, .. } =
-            events_reply(state, &sub_session("outputs", None)).event
-        else {
-            panic!("snapshot");
-        };
-        let AgentEvent::ItemCompleted(ThreadItem {
-            content: ItemContent::ToolCall {
-                output: Some(head), ..
-            },
-            ..
-        }) = &sent[0].event
-        else {
-            panic!("tool call");
-        };
+        let sent = extract!(
+            events_reply(state, &sub_session("outputs", None)).event,
+            ServerEvent::SessionSnapshot { records: sent, .. } => sent
+        );
+        let head = extract!(
+            &sent[0].event,
+            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { output: Some(head), .. }, .. }) => head
+        );
         assert_eq!(
             (head.as_str(), sent[0].elided),
             ("a".repeat(preview).as_str(), Some(tool_output.len() as u64))
         );
-        let AgentEvent::ItemCompleted(ThreadItem {
-            content: ItemContent::CommandExecution { output: tail, .. },
-            ..
-        }) = &sent[1].event
-        else {
-            panic!("command");
-        };
+        let tail = extract!(
+            &sent[1].event,
+            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::CommandExecution { output: tail, .. }, .. }) => tail
+        );
         assert_eq!(
             (tail.as_str(), sent[1].elided),
             (
@@ -759,13 +725,10 @@ fn history_sends_output_previews_and_reads_whole_outputs_on_request() {
             )
         );
         assert_eq!(sent[2], records[2]);
-        let AgentEvent::ItemCompleted(ThreadItem {
-            content: ItemContent::ToolCall { image_reads, .. },
-            ..
-        }) = &sent[3].event
-        else {
-            panic!("image tool");
-        };
+        let image_reads = extract!(
+            &sent[3].event,
+            AgentEvent::ItemCompleted(ThreadItem { content: ItemContent::ToolCall { image_reads, .. }, .. }) => image_reads
+        );
         assert!(!serde_json::to_string(&sent[3]).unwrap().contains("AQID"));
         let log = &state.event_records["outputs"];
         assert_eq!(
@@ -885,14 +848,12 @@ fn superseded_turn_changes_cross_without_diffs() {
         state
             .event_records
             .insert("changes".into(), session_log(records.clone()));
-        let QueryResponse::SessionHistoryPage { records: sent, .. } =
-            state.event_records["changes"].history_page(4, 200, None)
-        else {
-            panic!("page");
-        };
-        let AgentEvent::TurnChangesUpdated { changes, .. } = &sent[1].event else {
-            panic!("first update");
-        };
+        let sent = extract!(
+            state.event_records["changes"].history_page(4, 200, None),
+            QueryResponse::SessionHistoryPage { records: sent, .. } => sent
+        );
+        let changes =
+            extract!(&sent[1].event, AgentEvent::TurnChangesUpdated { changes, .. } => changes);
         assert!(changes.iter().all(|c| c.diff.is_none()));
         assert_eq!(sent[3], records[3]);
         assert_eq!(Timeline::fold_events(sent), Timeline::fold_events(records));
@@ -1168,16 +1129,10 @@ fn history_windows_are_byte_budgeted() {
         snapshot.request_id = Some(u64::MAX);
         let line = tcode_protocol::encode_line(&HostMessage::Event(snapshot.clone())).unwrap();
         assert!(line.len() <= tcode_protocol::SESSION_WINDOW_BYTES);
-        let ServerEvent::SessionSnapshot {
-            from,
-            end,
-            records: sent,
-            truncated,
-            ..
-        } = snapshot.event
-        else {
-            panic!("snapshot");
-        };
+        let (from, end, sent, truncated) = extract!(
+            snapshot.event,
+            ServerEvent::SessionSnapshot { from, end, records: sent, truncated, .. } => (from, end, sent, truncated)
+        );
         assert!(truncated && end == 200 && sent.len() > 40);
         assert_eq!(sent, records[from as usize..]);
         let mut huge = records;
@@ -1185,34 +1140,18 @@ fn history_windows_are_byte_budgeted() {
         state
             .event_records
             .insert("wide".into(), session_log(huge.clone()));
-        let QueryResponse::SessionHistoryPage {
-            from,
-            records: sent,
-            ..
-        } = state.event_records["wide"].history_page(
-            200,
-            200,
-            Some(tcode_protocol::MAX_LINE_BYTES),
-        )
-        else {
-            panic!("page");
-        };
+        let (from, sent) = extract!(
+            state.event_records["wide"].history_page(200, 200, Some(tcode_protocol::MAX_LINE_BYTES)),
+            QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
+        );
         assert_eq!((from, sent.len()), (199, 1));
         let huge_len = serde_json::to_vec(&state.event_records["wide"].records()[199])
             .unwrap()
             .len() as u64;
-        let QueryResponse::SessionHistoryPage {
-            from,
-            records: sent,
-            ..
-        } = state.event_records["wide"].history_page(
-            200,
-            200,
-            Some(2 * tcode_protocol::SESSION_WINDOW_BYTES),
-        )
-        else {
-            panic!("page");
-        };
+        let (from, sent) = extract!(
+            state.event_records["wide"].history_page(200, 200, Some(2 * tcode_protocol::SESSION_WINDOW_BYTES)),
+            QueryResponse::SessionHistoryPage { from, records: sent, .. } => (from, sent)
+        );
         assert!(sent.len() > 40);
         assert_eq!(
             sent.last().unwrap(),
@@ -1391,12 +1330,10 @@ fn pages_and_outputs_of_a_thread_nobody_opened_are_read_from_its_log() {
     records.push(tool);
     let total = records.len() as u64;
     let state = cx.new_entity(TestClientState::new((*store).clone()));
-    let QueryResponse::SessionHistoryPage {
-        end, records: page, ..
-    } = query_reply(&through_pipe(&state, cx, 1, history_page("cold", total)), 1)
-    else {
-        panic!("page");
-    };
+    let (end, page) = extract!(
+        query_reply(&through_pipe(&state, cx, 1, history_page("cold", total)), 1),
+        QueryResponse::SessionHistoryPage { end, records: page, .. } => (end, page)
+    );
     assert_eq!(end, total);
     assert!(matches!(&page.last().unwrap().event, AgentEvent::ItemCompleted(i) if i.id == "tool"));
     assert_eq!(
@@ -1473,9 +1410,10 @@ fn message_origins_survive_queue_acknowledgement_and_callback_steering() {
         report_result_event("rep-1", "agent completion"),
         completed_turn("turn-1"),
     ]);
-    let SessionCommand::Steer { request_id, .. } = fleet.lead.next_command(cx) else {
-        panic!("report steered into lead");
-    };
+    let request_id = extract!(
+        fleet.lead.next_command(cx),
+        SessionCommand::Steer { request_id, .. } => request_id
+    );
     fleet.lead.play([
         AgentEvent::SteerAccepted { request_id },
         AgentEvent::SteerRequested {

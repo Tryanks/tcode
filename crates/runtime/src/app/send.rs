@@ -49,13 +49,7 @@ impl AppState {
             return;
         };
         active.push_scheduled(text, attachments, not_before);
-        active.stamp_context_window_change(default_window);
-        if let Some(message) = active.queue.last_mut() {
-            message.delivery_key = cx.delivery_key.clone();
-            message.author = cx.author.clone();
-            message.space = cx.space.clone();
-            message.origin = cx.origin.unwrap_or(message.origin);
-        }
+        active.stamp_queued(default_window, cx);
         let should_start = matches!(active.runtime, Runtime::Idle)
             && !(active.draft
                 && matches!(active.draft_workspace, WorkspaceMode::NewWorktree { .. }));
@@ -212,13 +206,7 @@ impl AppState {
         };
 
         active.push_queued(text, attachments);
-        active.stamp_context_window_change(default_window);
-        if let Some(message) = active.queue.last_mut() {
-            message.delivery_key = cx.delivery_key.clone();
-            message.author = cx.author.clone();
-            message.space = cx.space.clone();
-            message.origin = cx.origin.unwrap_or(message.origin);
-        }
+        active.stamp_queued(default_window, cx);
         if relay_pending {
             return;
         }
@@ -414,13 +402,7 @@ impl AppState {
             return;
         };
         active.push_queued(text, attachments);
-        active.stamp_context_window_change(default_window);
-        if let Some(message) = active.queue.last_mut() {
-            message.delivery_key = cx.delivery_key.clone();
-            message.author = cx.author.clone();
-            message.space = cx.space.clone();
-            message.origin = cx.origin.unwrap_or(message.origin);
-        }
+        active.stamp_queued(default_window, cx);
         if let Some(mut message) = active.queue.pop() {
             message.relay_transcript = Some(transcript);
             active.queue.insert(0, message);

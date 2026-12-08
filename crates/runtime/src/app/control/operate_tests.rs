@@ -108,15 +108,16 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
     let (state, providers) = played_host(cx, &store);
     state.subscribe(cx, Topic::Index);
     state.open(cx, "caller");
-    let CommandResponse::SessionId(Some(draft)) = state.cmd_ok(
-        cx,
-        Command::StartDraft {
-            project_id: "a".into(),
-            cwd: root.clone(),
-        },
-    ) else {
-        panic!("expected draft session id");
-    };
+    let draft = crate::app::extract!(
+        state.cmd_ok(
+            cx,
+            Command::StartDraft {
+                project_id: "a".into(),
+                cwd: root.clone(),
+            },
+        ),
+        CommandResponse::SessionId(Some(draft)) => draft
+    );
     state.open(cx, &draft);
 
     let shot = cx.seen().status("caller").attachments_dir.join("shot.png");
@@ -177,15 +178,10 @@ fn start_thread_makes_one_ordinary_thread_across_retries_and_restarts() {
 
     providers.let_go();
     let provider = providers.started(cx, 0);
-    let SessionCommand::SendTurn {
-        delivery_id,
-        text,
-        attachments,
-        ..
-    } = provider.next_command(cx)
-    else {
-        panic!("expected the first message to reach the provider");
-    };
+    let (delivery_id, text, attachments) = crate::app::extract!(
+        provider.next_command(cx),
+        SessionCommand::SendTurn { delivery_id, text, attachments, .. } => (delivery_id, text, attachments)
+    );
     assert_eq!(text, MESSAGE);
     assert_eq!(attachments.len(), 1);
     provider.play([AgentEvent::TurnAccepted { delivery_id }]);

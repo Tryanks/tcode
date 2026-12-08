@@ -3,6 +3,16 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
+macro_rules! extract {
+    ($expr:expr, $pat:pat => $out:expr) => {
+        match $expr {
+            $pat => $out,
+            __other => panic!("expected {}, got {__other:?}", stringify!($pat)),
+        }
+    };
+}
+pub(crate) use extract;
+
 use crate::host::HostFn;
 use tcode_protocol::{
     ClientMessage, ClientPayload, Command, CommandResponse, HostMessage, Principal, Query,
@@ -197,6 +207,27 @@ impl TestStore {
     pub(super) fn new(prefix: &str) -> Self {
         let root = std::env::temp_dir().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         Self(SessionStore::open_at(root).unwrap())
+    }
+
+    pub(super) fn thread_in(
+        &self,
+        id: &str,
+        provider: ProviderKind,
+        project: &str,
+        cwd: &Path,
+        edit: impl FnOnce(&mut SessionMeta),
+    ) -> SessionMeta {
+        stored_thread(self, id, provider, cwd, |m| {
+            m.project_id = Some(project.into());
+            m.title = format!("Thread {id}");
+            edit(m);
+        })
+    }
+
+    pub(super) fn save_settings(&self, settings: &Settings) {
+        tcode_services::settings::SettingsStore::new(self.root().clone())
+            .save(settings)
+            .unwrap();
     }
 }
 
@@ -600,6 +631,25 @@ impl TestEntity {
         self.cmd_ok(cx, Command::PatchSettings { patch });
     }
 
+    pub(super) fn set_model(
+        &self,
+        cx: &mut TestAppContext,
+        session_id: &str,
+        provider: ProviderKind,
+        model: Option<&str>,
+        profile_id: Option<&str>,
+    ) -> Result<CommandResponse, ProtocolError> {
+        self.command(
+            cx,
+            Command::SetActiveModel {
+                session_id: session_id.into(),
+                provider,
+                model: model.map(str::to_owned),
+                profile_id: profile_id.map(str::to_owned),
+            },
+        )
+    }
+
     pub(super) fn control_op(
         &self,
         cx: &mut TestAppContext,
@@ -635,27 +685,27 @@ impl TestEntity {
         );
         cx.run_until_parked();
         if index {
-            let settled = self.query(
-                cx,
-                Query::SettledSessions {
-                    scope: Default::default(),
-                    before: None,
-                    limit: u32::MAX,
-                },
-            );
-            let Ok(QueryResponse::SettledSessions(settled)) = settled else {
-                panic!("the settled threads could not be read: {settled:?}");
-            };
-            for meta in &settled.sessions {
-                let family = self.query(
+            let settled = extract!(
+                self.query(
                     cx,
-                    Query::ThreadFamily {
-                        session_id: meta.id.clone(),
+                    Query::SettledSessions {
+                        scope: Default::default(),
+                        before: None,
+                        limit: u32::MAX,
                     },
+                ),
+                Ok(QueryResponse::SettledSessions(settled)) => settled
+            );
+            for meta in &settled.sessions {
+                let family = extract!(
+                    self.query(
+                        cx,
+                        Query::ThreadFamily {
+                            session_id: meta.id.clone(),
+                        },
+                    ),
+                    Ok(QueryResponse::ThreadFamily(family)) => family
                 );
-                let Ok(QueryResponse::ThreadFamily(family)) = family else {
-                    panic!("the family of {} could not be read: {family:?}", meta.id);
-                };
                 cx.view.hold(family);
             }
         }
@@ -927,19 +977,11 @@ impl Played {
     }
 
     pub(super) fn next_steer(&self, cx: &mut TestAppContext) -> String {
-        match self.next_command(cx) {
-            SessionCommand::Steer { text, .. } => text,
-            other => panic!("expected a steer, got {other:?}"),
-        }
+        extract!(self.next_command(cx), SessionCommand::Steer { text, .. } => text)
     }
 
     pub(super) fn next_turn(&self, cx: &mut TestAppContext) -> (u64, String) {
-        match self.next_command(cx) {
-            SessionCommand::SendTurn {
-                delivery_id, text, ..
-            } => (delivery_id, text),
-            other => panic!("expected a turn, got {other:?}"),
-        }
+        extract!(self.next_command(cx), SessionCommand::SendTurn { delivery_id, text, .. } => (delivery_id, text))
     }
 
     pub(super) fn play(&self, events: impl IntoIterator<Item = AgentEvent>) {
@@ -999,45 +1041,59 @@ impl Played {
             .mcp_servers
             .iter()
             .find(|server| server.name == "tcode_control")
-            .expect("the provider was given tcode_control")
-            .clone();
-        let (answer, answered) = smol::channel::bounded(1);
-        let tool = tool.to_owned();
-        std::thread::spawn(move || {
-            let (url, token) = (&registration.url, &registration.bearer_token);
-            let (_, session) = rpc(
-                url,
-                token,
-                None,
-                serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-provider","version":"1"}}}),
-            );
-            rpc(
-                url,
-                token,
-                session.as_deref(),
-                serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-            );
-            let (reply, _) = rpc(
-                url,
-                token,
-                session.as_deref(),
-                serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
-            );
-            let _ = answer.send_blocking(reply);
-        });
+            .expect("the provider was given tcode_control");
+        let (_, answered) = mcp_call(registration, tool, arguments);
         let reply = cx.run_until_recv(&answered);
-        if let Some(error) = reply.get("error") {
-            return Err(error["message"].as_str().unwrap_or_default().to_owned());
+        parse_mcp_reply(&reply)
+    }
+}
+
+pub(crate) fn mcp_call(
+    registration: &agent::McpRegistration,
+    tool: &str,
+    arguments: serde_json::Value,
+) -> (Option<String>, smol::channel::Receiver<serde_json::Value>) {
+    let (url, token) = (&registration.url, &registration.bearer_token);
+    let (_, session) = rpc(
+        url,
+        token,
+        None,
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"played-provider","version":"1"}}}),
+    );
+    rpc(
+        url,
+        token,
+        session.as_deref(),
+        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    );
+    let (answer, answered) = smol::channel::bounded(1);
+    let (url, token, sess, tool) = (url.clone(), token.clone(), session.clone(), tool.to_owned());
+    std::thread::spawn(move || {
+        let (reply, _) = rpc(
+            &url,
+            &token,
+            sess.as_deref(),
+            serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":tool,"arguments":arguments}}),
+        );
+        if !reply.is_null() {
+            let _ = answer.send_blocking(reply);
         }
-        let text = reply["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        if reply["result"]["isError"] == true {
-            Err(text)
-        } else {
-            Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
-        }
+    });
+    (session, answered)
+}
+
+pub(crate) fn parse_mcp_reply(reply: &serde_json::Value) -> Result<serde_json::Value, String> {
+    if let Some(error) = reply.get("error") {
+        return Err(error["message"].as_str().unwrap_or_default().to_owned());
+    }
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    if reply["result"]["isError"] == true {
+        Err(text)
+    } else {
+        Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
     }
 }
 
@@ -1104,6 +1160,15 @@ pub(super) fn stored_thread(
     edit(&mut meta);
     store.upsert_meta(&meta).unwrap();
     meta
+}
+
+pub(super) fn model_spec(id: &str, name: &str, is_default: bool) -> agent::ModelSpec {
+    agent::ModelSpec {
+        id: id.into(),
+        display_name: name.into(),
+        is_default,
+        options: Vec::new(),
+    }
 }
 
 pub(crate) fn rpc(

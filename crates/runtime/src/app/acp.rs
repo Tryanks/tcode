@@ -460,11 +460,8 @@ impl AppState {
                 active.pending_relay = None;
                 model = model.or(source.from_model);
                 option_selections = source.from_options;
-            } else if has_meaningful_history(&active.timeline) {
-                active.pending_relay = Some(source);
             } else {
-                active.resume_cursor_for_fresh_provider();
-                abandoned = true;
+                abandoned = active.park_pending_relay(source);
             }
         }
         active.meta.provider = ProviderKind::Acp;

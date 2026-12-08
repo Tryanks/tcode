@@ -312,16 +312,14 @@ fn set_option(
     id: &str,
     value: serde_json::Value,
 ) {
-    state
-        .command(
-            cx,
-            Command::SetActiveOption {
-                session_id: session_id.into(),
-                id: id.into(),
-                value: Some(value),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::SetActiveOption {
+            session_id: session_id.into(),
+            id: id.into(),
+            value: Some(value),
+        },
+    );
 }
 
 const HANDED: &str = "handed-over";
@@ -383,26 +381,22 @@ fn handed_over(cx: &mut TestAppContext, test_store: &TestStore) -> (TestEntity, 
     state.send(cx, HANDED, "second");
     turn(cx, &codex, "codex-2");
     state
-        .command(
+        .set_model(
             cx,
-            Command::SetActiveModel {
-                session_id: HANDED.into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some("claude-opus-5-5".into()),
-                profile_id: None,
-            },
+            HANDED,
+            ProviderKind::ClaudeCode,
+            Some("claude-opus-5-5"),
+            None,
         )
         .unwrap();
-    state
-        .command(
-            cx,
-            Command::ConfirmRelayAndSend {
-                session_id: HANDED.into(),
-                text: "third".into(),
-                attachment_paths: Vec::new(),
-            },
-        )
-        .unwrap();
+    state.cmd_ok(
+        cx,
+        Command::ConfirmRelayAndSend {
+            session_id: HANDED.into(),
+            text: "third".into(),
+            attachment_paths: Vec::new(),
+        },
+    );
     let claude = providers.started(cx, 1);
     assert_eq!(claude.provider, ProviderKind::ClaudeCode);
     started(&claude, "claude-native");
@@ -581,17 +575,18 @@ impl AccountSwitch {
         }
         let state = cx.new_entity(host);
 
-        let Ok(CommandResponse::SessionId(Some(session_id))) = acked(
-            &state,
-            cx,
-            1,
-            Command::StartDraft {
-                project_id: project.id.clone(),
-                cwd,
-            },
-        ) else {
-            panic!("draft not started");
-        };
+        let session_id = extract!(
+            acked(
+                &state,
+                cx,
+                1,
+                Command::StartDraft {
+                    project_id: project.id.clone(),
+                    cwd,
+                },
+            ),
+            Ok(CommandResponse::SessionId(Some(session_id))) => session_id
+        );
         let switch = Self {
             _store: store,
             state,
@@ -604,43 +599,45 @@ impl AccountSwitch {
         switch.send(cx, 3, "plan the release").unwrap();
         let (delivery_id, _, events) = next_turn(cx, &switch.launches, 0);
         if on_disk {
-            let project = Path::new("projects").join(CLI_PROJECT_DIR);
-            for (path, content) in [
-                (
-                    project.join("native-1.jsonl"),
-                    "{\"turn\":1}\n{\"turn\":1,\"slug\":\"quiet-release-plan\"}\n",
-                ),
-                (
-                    project.join("native-1/subagents/agent-a.jsonl"),
-                    "{\"agent\":\"a\"}\n",
-                ),
-                (project.join("native-1/subagents/agent-a.meta.json"), "{}"),
-                (
-                    project.join("native-1/tool-results/toolu_1.txt"),
-                    "release notes",
-                ),
-                (
-                    project.join("other-session.jsonl"),
-                    "{\"other\":true,\"slug\":\"other-plan\"}\n",
-                ),
-                ("file-history/native-1/9c1e@v1".into(), "before"),
-                ("tasks/native-1/1.json".into(), "{\"subject\":\"Tag v1\"}"),
-                (
-                    "session-env/native-1/sessionstart-hook-0.sh".into(),
-                    "export STAGE=release\n",
-                ),
-                ("todos/native-1-agent-native-1.json".into(), "[]"),
-                ("todos/native-1-agent-a.json".into(), "[]"),
-                ("plans/quiet-release-plan.md".into(), "# Release"),
-                ("plans/quiet-release-plan-agent-a.md".into(), "# Notes"),
-                ("tasks/other-session/1.json".into(), "{}"),
-                ("todos/other-session-agent-other-session.json".into(), "[]"),
-                ("plans/other-plan.md".into(), "# Other"),
-            ] {
-                let path = switch.default_home.join(path);
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(path, content).unwrap();
-            }
+            let p = CLI_PROJECT_DIR;
+            write_files(
+                &switch.default_home,
+                &[
+                    (
+                        &format!("projects/{p}/native-1.jsonl"),
+                        "{\"turn\":1}\n{\"turn\":1,\"slug\":\"quiet-release-plan\"}\n",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/subagents/agent-a.jsonl"),
+                        "{\"agent\":\"a\"}\n",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/subagents/agent-a.meta.json"),
+                        "{}",
+                    ),
+                    (
+                        &format!("projects/{p}/native-1/tool-results/toolu_1.txt"),
+                        "release notes",
+                    ),
+                    (
+                        &format!("projects/{p}/other-session.jsonl"),
+                        "{\"other\":true,\"slug\":\"other-plan\"}\n",
+                    ),
+                    ("file-history/native-1/9c1e@v1", "before"),
+                    ("tasks/native-1/1.json", "{\"subject\":\"Tag v1\"}"),
+                    (
+                        "session-env/native-1/sessionstart-hook-0.sh",
+                        "export STAGE=release\n",
+                    ),
+                    ("todos/native-1-agent-native-1.json", "[]"),
+                    ("todos/native-1-agent-a.json", "[]"),
+                    ("plans/quiet-release-plan.md", "# Release"),
+                    ("plans/quiet-release-plan-agent-a.md", "# Notes"),
+                    ("tasks/other-session/1.json", "{}"),
+                    ("todos/other-session-agent-other-session.json", "[]"),
+                    ("plans/other-plan.md", "# Other"),
+                ],
+            );
         }
         switch.run_turn(cx, &events, delivery_id, "Tag v1 on Friday.");
         switch
@@ -748,9 +745,7 @@ impl AccountSwitch {
 }
 
 fn native_session() -> Option<agent::ResumeCursor> {
-    Some(agent::ResumeCursor(
-        serde_json::json!({ "session_id": "native-1" }),
-    ))
+    Some(native("native-1"))
 }
 
 fn settings_scene(
@@ -777,15 +772,7 @@ fn settings_scene(
     ]);
     cx.run_until_seen(|view| view.status(id).running_turn.is_none());
     state
-        .command(
-            cx,
-            Command::SetActiveModel {
-                session_id: id.into(),
-                provider: ProviderKind::ClaudeCode,
-                model: Some(chosen.into()),
-                profile_id: None,
-            },
-        )
+        .set_model(cx, id, ProviderKind::ClaudeCode, Some(chosen), None)
         .unwrap();
     (state, providers, provider)
 }
@@ -1320,14 +1307,14 @@ impl IndexHost {
     }
 
     fn settled_threads(&self) -> tcode_protocol::SessionPage {
-        match smol::block_on(self.link.query(tcode_protocol::Query::SettledSessions {
-            scope: Default::default(),
-            before: None,
-            limit: u32::MAX,
-        })) {
-            Ok(QueryResponse::SettledSessions(page)) => page,
-            other => panic!("the settled threads could not be read: {other:?}"),
-        }
+        extract!(
+            smol::block_on(self.link.query(tcode_protocol::Query::SettledSessions {
+                scope: Default::default(),
+                before: None,
+                limit: u32::MAX,
+            })),
+            Ok(QueryResponse::SettledSessions(page)) => page
+        )
     }
 
     fn shutdown(self) {
