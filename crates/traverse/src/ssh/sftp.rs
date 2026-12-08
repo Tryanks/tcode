@@ -256,23 +256,11 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn lstat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let metadata = tokio::fs::symlink_metadata(self.local(&path))
-            .await
-            .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        attrs_reply(id, tokio::fs::symlink_metadata(self.local(&path)).await)
     }
 
     async fn stat(&mut self, id: u32, path: SftpString) -> Result<Attrs, Self::Error> {
-        let metadata = tokio::fs::metadata(self.local(&path))
-            .await
-            .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        attrs_reply(id, tokio::fs::metadata(self.local(&path)).await)
     }
 
     async fn fstat(&mut self, id: u32, handle: SftpHandle) -> Result<Attrs, Self::Error> {
@@ -280,12 +268,8 @@ impl russh_sftp::server::Handler for Sftp {
             Some(Open::File(file)) => file.metadata().await,
             Some(Open::Dir { path, .. }) => tokio::fs::metadata(path).await,
             None => return Err(StatusCode::Failure.with_message("no such handle")),
-        }
-        .map_err(failure)?;
-        Ok(Attrs {
-            id,
-            attrs: FileAttributes::from(&metadata),
-        })
+        };
+        attrs_reply(id, metadata)
     }
 
     async fn setstat(
@@ -431,4 +415,12 @@ impl russh_sftp::server::Handler for Sftp {
             files: vec![File::dummy(name(target.into_os_string()))],
         })
     }
+}
+
+fn attrs_reply(id: u32, res: io::Result<std::fs::Metadata>) -> Result<Attrs, StatusReply> {
+    res.map(|metadata| Attrs {
+        id,
+        attrs: FileAttributes::from(&metadata),
+    })
+    .map_err(failure)
 }

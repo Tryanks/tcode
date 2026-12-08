@@ -1,7 +1,6 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -96,6 +95,14 @@ impl AuthStore {
         }
     }
 
+    fn mutate<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> io::Result<R> {
+        let mut updated = self.clone();
+        let out = f(&mut updated);
+        updated.save()?;
+        *self = updated;
+        Ok(out)
+    }
+
     pub fn set_password(&mut self, password: &str, revoke_tokens: bool) -> io::Result<()> {
         if password.chars().count() < 8 || password.len() > 1024 {
             return Err(io::Error::new(
@@ -107,20 +114,18 @@ impl AuthStore {
         getrandom::fill(&mut salt).map_err(io::Error::other)?;
         let mut hash = [0; 32];
         pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt, 600_000, &mut hash);
-        let mut updated = self.clone();
-        updated.password = Some(PasswordHash {
-            salt,
-            hash,
-            iterations: 600_000,
-        });
-        updated.failures = 0;
-        updated.locked_until = None;
-        if revoke_tokens {
-            updated.devices.clear();
-        }
-        updated.save()?;
-        *self = updated;
-        Ok(())
+        self.mutate(|updated| {
+            updated.password = Some(PasswordHash {
+                salt,
+                hash,
+                iterations: 600_000,
+            });
+            updated.failures = 0;
+            updated.locked_until = None;
+            if revoke_tokens {
+                updated.devices.clear();
+            }
+        })
     }
 
     pub fn verify_password(&mut self, password: &str) -> bool {
@@ -160,28 +165,27 @@ impl AuthStore {
         getrandom::fill(&mut bytes).map_err(io::Error::other)?;
         let token = URL_SAFE_NO_PAD.encode(bytes);
         let token_sha256_hex = hex_hash(token.as_bytes());
-        let mut updated = self.clone();
-        let existing = updated
-            .devices
-            .iter_mut()
-            .find(|device| device.client_id.as_ref() == Some(&client_id));
-        match existing {
-            Some(device) => {
-                device.token_sha256_hex = token_sha256_hex;
-                device.name = details.name;
-                device.platform = details.platform;
+        self.mutate(|updated| {
+            let existing = updated
+                .devices
+                .iter_mut()
+                .find(|device| device.client_id.as_ref() == Some(&client_id));
+            match existing {
+                Some(device) => {
+                    device.token_sha256_hex = token_sha256_hex;
+                    device.name = details.name;
+                    device.platform = details.platform;
+                }
+                None => updated.devices.push(Device {
+                    id: Uuid::new_v4(),
+                    name: details.name,
+                    token_sha256_hex,
+                    created_unix: crate::identity::now_unix(),
+                    client_id: Some(client_id),
+                    platform: details.platform,
+                }),
             }
-            None => updated.devices.push(Device {
-                id: Uuid::new_v4(),
-                name: details.name,
-                token_sha256_hex,
-                created_unix: unix_now(),
-                client_id: Some(client_id),
-                platform: details.platform,
-            }),
-        }
-        updated.save()?;
-        *self = updated;
+        })?;
         Ok(token)
     }
 
@@ -193,13 +197,11 @@ impl AuthStore {
         if device.name == details.name && device.platform == details.platform {
             return Ok(());
         }
-        let mut updated = self.clone();
-        let device = &mut updated.devices[index];
-        device.name = details.name;
-        device.platform = details.platform;
-        updated.save()?;
-        *self = updated;
-        Ok(())
+        self.mutate(|updated| {
+            let device = &mut updated.devices[index];
+            device.name = details.name;
+            device.platform = details.platform;
+        })
     }
 
     pub fn token_is_valid(&self, token: &str) -> bool {
@@ -215,10 +217,7 @@ impl AuthStore {
         if !self.devices.iter().any(|device| device.id == id) {
             return Ok(false);
         }
-        let mut updated = self.clone();
-        updated.devices.retain(|device| device.id != id);
-        updated.save()?;
-        *self = updated;
+        self.mutate(|updated| updated.devices.retain(|device| device.id != id))?;
         Ok(true)
     }
 
@@ -239,13 +238,6 @@ impl AuthStore {
         let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
         crate::identity::write_private(&self.path, &bytes)
     }
-}
-
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 pub(crate) fn hex_hash(bytes: &[u8]) -> String {

@@ -403,143 +403,63 @@ pub fn keycode_for_name(name: &str) -> Option<u16> {
     macos_keycode_for_name(name)
 }
 
-/// US ANSI virtual key codes. Key names are layout-independent controls or
-/// physical letter/number keys; text entry uses Unicode events instead.
-pub fn macos_keycode_for_name(name: &str) -> Option<u16> {
-    Some(match name.trim().to_ascii_lowercase().as_str() {
-        "a" => 0x00,
-        "s" => 0x01,
-        "d" => 0x02,
-        "f" => 0x03,
-        "h" => 0x04,
-        "g" => 0x05,
-        "z" => 0x06,
-        "x" => 0x07,
-        "c" => 0x08,
-        "v" => 0x09,
-        "b" => 0x0B,
-        "q" => 0x0C,
-        "w" => 0x0D,
-        "e" => 0x0E,
-        "r" => 0x0F,
-        "y" => 0x10,
-        "t" => 0x11,
-        "1" => 0x12,
-        "2" => 0x13,
-        "3" => 0x14,
-        "4" => 0x15,
-        "6" => 0x16,
-        "5" => 0x17,
-        "=" | "equal" => 0x18,
-        "9" => 0x19,
-        "7" => 0x1A,
-        "-" | "minus" => 0x1B,
-        "8" => 0x1C,
-        "0" => 0x1D,
-        "]" | "right_bracket" => 0x1E,
-        "o" => 0x1F,
-        "u" => 0x20,
-        "[" | "left_bracket" => 0x21,
-        "i" => 0x22,
-        "p" => 0x23,
-        "enter" | "return" => 0x24,
-        "l" => 0x25,
-        "j" => 0x26,
-        "'" | "quote" => 0x27,
-        "k" => 0x28,
-        ";" | "semicolon" => 0x29,
-        "\\" | "backslash" => 0x2A,
-        "," | "comma" => 0x2B,
-        "/" | "slash" => 0x2C,
-        "n" => 0x2D,
-        "m" => 0x2E,
-        "." | "period" => 0x2F,
-        "tab" => 0x30,
-        "space" => 0x31,
-        "`" | "grave" => 0x32,
-        "delete" | "backspace" => 0x33,
-        "escape" | "esc" => 0x35,
-        "f17" => 0x40,
-        "f18" => 0x4F,
-        "f19" => 0x50,
-        "f20" => 0x5A,
-        "f5" => 0x60,
-        "f6" => 0x61,
-        "f7" => 0x62,
-        "f3" => 0x63,
-        "f8" => 0x64,
-        "f9" => 0x65,
-        "f11" => 0x67,
-        "f13" => 0x69,
-        "f16" => 0x6A,
-        "f14" => 0x6B,
-        "f10" => 0x6D,
-        "f12" => 0x6F,
-        "f15" => 0x71,
-        "help" | "insert" => 0x72,
-        "home" => 0x73,
-        "page_up" | "pageup" => 0x74,
-        "forward_delete" => 0x75,
-        "f4" => 0x76,
-        "end" => 0x77,
-        "f2" => 0x78,
-        "page_down" | "pagedown" => 0x79,
-        "f1" => 0x7A,
-        "left" | "left_arrow" => 0x7B,
-        "right" | "right_arrow" => 0x7C,
-        "down" | "down_arrow" => 0x7D,
-        "up" | "up_arrow" => 0x7E,
-        _ => return None,
-    })
+macro_rules! keycodes {
+    ($(($($k:literal)|+ => ($m:expr, $w:expr)),)*) => {
+        pub fn macos_keycode_for_name(name: &str) -> Option<u16> {
+            let name = name.trim().to_ascii_lowercase();
+            Some(match name.as_str() {
+                $($($k)|+ => $m,)*
+                "f1" => 0x7A, "f2" => 0x78, "f3" => 0x63, "f4" => 0x76, "f5" => 0x60,
+                "f6" => 0x61, "f7" => 0x62, "f8" => 0x64, "f9" => 0x65, "f10" => 0x6D,
+                "f11" => 0x67, "f12" => 0x6F, "f13" => 0x69, "f14" => 0x6B, "f15" => 0x71,
+                "f16" => 0x6A, "f17" => 0x40, "f18" => 0x4F, "f19" => 0x50, "f20" => 0x5A,
+                _ => return None,
+            })
+        }
+
+        pub fn windows_keycode_for_name(name: &str) -> Option<u16> {
+            let name = name.trim().to_ascii_lowercase();
+            let b = name.as_bytes();
+            if b.len() == 1 && b[0].is_ascii_alphanumeric() {
+                return Some(b[0].to_ascii_uppercase().into());
+            }
+            if let Some(n) = name.strip_prefix('f').and_then(|v| v.parse::<u16>().ok())
+                && (1..=20).contains(&n)
+            {
+                return Some(0x70 + n - 1);
+            }
+            Some(match name.as_str() {
+                $($($k)|+ => $w,)*
+                _ => return None,
+            })
+        }
+    };
 }
 
-/// Windows virtual-key codes. Printable names identify the corresponding
-/// physical US keyboard keys; text entry uses `KEYEVENTF_UNICODE` instead.
-pub fn windows_keycode_for_name(name: &str) -> Option<u16> {
-    let name = name.trim().to_ascii_lowercase();
-    let bytes = name.as_bytes();
-    if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
-        return Some(bytes[0].to_ascii_uppercase().into());
-    }
-    if bytes.len() == 1 && bytes[0].is_ascii_digit() {
-        return Some(bytes[0].into());
-    }
-    if let Some(number) = name
-        .strip_prefix('f')
-        .and_then(|value| value.parse::<u16>().ok())
-        && (1..=20).contains(&number)
-    {
-        return Some(0x70 + number - 1);
-    }
-    Some(match name.as_str() {
-        "enter" | "return" => 0x0D,
-        "tab" => 0x09,
-        "space" => 0x20,
-        "delete" | "backspace" => 0x08,
-        "forward_delete" => 0x2E,
-        "escape" | "esc" => 0x1B,
-        "help" | "insert" => 0x2D,
-        "home" => 0x24,
-        "page_up" | "pageup" => 0x21,
-        "end" => 0x23,
-        "page_down" | "pagedown" => 0x22,
-        "left" | "left_arrow" => 0x25,
-        "up" | "up_arrow" => 0x26,
-        "right" | "right_arrow" => 0x27,
-        "down" | "down_arrow" => 0x28,
-        ";" | "semicolon" => 0xBA,
-        "=" | "equal" => 0xBB,
-        "," | "comma" => 0xBC,
-        "-" | "minus" => 0xBD,
-        "." | "period" => 0xBE,
-        "/" | "slash" => 0xBF,
-        "`" | "grave" => 0xC0,
-        "[" | "left_bracket" => 0xDB,
-        "\\" | "backslash" => 0xDC,
-        "]" | "right_bracket" => 0xDD,
-        "'" | "quote" => 0xDE,
-        _ => return None,
-    })
+keycodes! {
+    ("a" => (0x00, 0x41)), ("b" => (0x0B, 0x42)), ("c" => (0x08, 0x43)), ("d" => (0x02, 0x44)),
+    ("e" => (0x0E, 0x45)), ("f" => (0x03, 0x46)), ("g" => (0x05, 0x47)), ("h" => (0x04, 0x48)),
+    ("i" => (0x22, 0x49)), ("j" => (0x26, 0x4A)), ("k" => (0x28, 0x4B)), ("l" => (0x25, 0x4C)),
+    ("m" => (0x2E, 0x4D)), ("n" => (0x2D, 0x4E)), ("o" => (0x1F, 0x4F)), ("p" => (0x23, 0x50)),
+    ("q" => (0x0C, 0x51)), ("r" => (0x0F, 0x52)), ("s" => (0x01, 0x53)), ("t" => (0x11, 0x54)),
+    ("u" => (0x20, 0x55)), ("v" => (0x09, 0x56)), ("w" => (0x0D, 0x57)), ("x" => (0x07, 0x58)),
+    ("y" => (0x10, 0x59)), ("z" => (0x06, 0x5A)),
+    ("0" => (0x1D, 0x30)), ("1" => (0x12, 0x31)), ("2" => (0x13, 0x32)), ("3" => (0x14, 0x33)),
+    ("4" => (0x15, 0x34)), ("5" => (0x17, 0x35)), ("6" => (0x16, 0x36)), ("7" => (0x1A, 0x37)),
+    ("8" => (0x1C, 0x38)), ("9" => (0x19, 0x39)),
+    ("=" | "equal" => (0x18, 0xBB)), ("-" | "minus" => (0x1B, 0xBD)),
+    ("]" | "right_bracket" => (0x1E, 0xDD)), ("[" | "left_bracket" => (0x21, 0xDB)),
+    ("enter" | "return" => (0x24, 0x0D)), ("'" | "quote" => (0x27, 0xDE)),
+    (";" | "semicolon" => (0x29, 0xBA)), ("\\" | "backslash" => (0x2A, 0xDC)),
+    ("," | "comma" => (0x2B, 0xBC)), ("/" | "slash" => (0x2C, 0xBF)),
+    ("." | "period" => (0x2F, 0xBE)), ("tab" => (0x30, 0x09)),
+    ("space" => (0x31, 0x20)), ("`" | "grave" => (0x32, 0xC0)),
+    ("delete" | "backspace" => (0x33, 0x08)), ("escape" | "esc" => (0x35, 0x1B)),
+    ("help" | "insert" => (0x72, 0x2D)), ("home" => (0x73, 0x24)),
+    ("page_up" | "pageup" => (0x74, 0x21)), ("forward_delete" => (0x75, 0x2E)),
+    ("end" => (0x77, 0x23)), ("page_down" | "pagedown" => (0x79, 0x22)),
+    ("left" | "left_arrow" => (0x7B, 0x25)), ("right" | "right_arrow" => (0x7C, 0x27)),
+    ("down" | "down_arrow" => (0x7D, 0x28)), ("up" | "up_arrow" => (0x7E, 0x26)),
 }
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]

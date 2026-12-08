@@ -861,7 +861,7 @@ async fn connection_loop(
             })
             .await;
         let deadline = tokio::time::Instant::now() + Duration::from_millis(delay);
-        if buffer_during_backoff(&outgoing, &mut buffered, deadline).await == Some(Wake::Park) {
+        if park_or_backoff(&outgoing, &mut buffered, Some(deadline)).await == Some(Wake::Park) {
             parked(&device, &outgoing, &mut buffered).await;
         }
     }
@@ -1148,13 +1148,11 @@ async fn relay_connected(
     lost
 }
 
-async fn buffer_during_backoff(
+async fn park_or_backoff(
     outgoing: &OutgoingReceiver,
     buffered: &mut VecDeque<String>,
-    deadline: tokio::time::Instant,
+    deadline: Option<tokio::time::Instant>,
 ) -> Option<Wake> {
-    let done = tokio::time::sleep_until(deadline);
-    tokio::pin!(done);
     loop {
         tokio::select! {
             line = outgoing.recv() => match line {
@@ -1165,8 +1163,17 @@ async fn buffer_during_backoff(
                 }
                 Err(_) => return None,
             },
-            _ = &mut done => return None,
-            wake = outgoing.wake.recv() => return wake.ok(),
+            () = async {
+                match deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            } => return None,
+            wake = outgoing.wake.recv() => match (deadline.is_some(), wake) {
+                (true, wake) => return wake.ok(),
+                (false, Ok(Wake::Probe | Wake::Park)) => {}
+                (false, Ok(Wake::Reconnect) | Err(_)) => return None,
+            },
         }
     }
 }
@@ -1177,22 +1184,7 @@ async fn parked(
     buffered: &mut VecDeque<String>,
 ) {
     device.close_client().await;
-    loop {
-        tokio::select! {
-            line = outgoing.recv() => match line {
-                Ok(line) => {
-                    if subscription_key(&line).is_none() {
-                        buffered.push_back(line);
-                    }
-                }
-                Err(_) => return,
-            },
-            wake = outgoing.wake.recv() => match wake {
-                Ok(Wake::Probe | Wake::Park) => {}
-                Ok(Wake::Reconnect) | Err(_) => return,
-            },
-        }
-    }
+    let _ = park_or_backoff(outgoing, buffered, None).await;
 }
 
 fn jitter_sample() -> f64 {

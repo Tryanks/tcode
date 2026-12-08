@@ -114,57 +114,38 @@ struct GridListener {
 
 impl EventListener for GridListener {
     fn send_event(&self, event: RioEvent, _window_id: WindowId) {
-        match event {
+        let outgoing = match event {
             RioEvent::Title(_, title) => {
                 *self.osc_title.lock_recover() = Some(title.clone());
-                let _ = self
-                    .notifications
-                    .try_send(GridEvent::TitleChanged(Some(title)));
+                GridEvent::TitleChanged(Some(title))
             }
             RioEvent::ResetTitle => {
                 *self.osc_title.lock_recover() = None;
-                let _ = self.notifications.try_send(GridEvent::TitleChanged(None));
+                GridEvent::TitleChanged(None)
             }
             RioEvent::CursorBlinkingChange | RioEvent::CursorBlinkingChangeOnRoute(_) => {
-                let _ = self
-                    .notifications
-                    .try_send(GridEvent::CursorBlinkingChanged);
+                GridEvent::CursorBlinkingChanged
             }
-            RioEvent::Bell(_) => {
-                let _ = self.notifications.try_send(GridEvent::Bell);
-            }
+            RioEvent::Bell(_) => GridEvent::Bell,
             RioEvent::Render
             | RioEvent::RenderRoute(_)
             | RioEvent::TerminalDamaged(_)
             | RioEvent::PrepareRender(_)
-            | RioEvent::PrepareRenderOnRoute(_, _) => {
-                let _ = self.notifications.try_send(GridEvent::Wakeup);
-            }
-            RioEvent::PtyWrite(_, text) => {
-                let _ = self
-                    .notifications
-                    .try_send(GridEvent::Input(text.into_bytes()));
-            }
+            | RioEvent::PrepareRenderOnRoute(_, _) => GridEvent::Wakeup,
+            RioEvent::PtyWrite(_, text) => GridEvent::Input(text.into_bytes()),
             RioEvent::ColorRequest(_, index, format) => {
-                let bytes = format(query_color(index)).into_bytes();
-                let _ = self.notifications.try_send(GridEvent::Input(bytes));
+                GridEvent::Input(format(query_color(index)).into_bytes())
             }
             RioEvent::TextAreaSizeRequest(_, format) => {
-                let bytes = format(self.size.window_size()).into_bytes();
-                let _ = self.notifications.try_send(GridEvent::Input(bytes));
+                GridEvent::Input(format(self.size.window_size()).into_bytes())
             }
-            RioEvent::ClipboardStore(kind, text) => {
-                let _ = self
-                    .notifications
-                    .try_send(GridEvent::ClipboardStore { kind, text });
-            }
+            RioEvent::ClipboardStore(kind, text) => GridEvent::ClipboardStore { kind, text },
             RioEvent::ClipboardLoad(_, _, formatter) => {
-                let _ = self
-                    .notifications
-                    .try_send(GridEvent::Input(formatter("").into_bytes()));
+                GridEvent::Input(formatter("").into_bytes())
             }
-            _ => {}
-        }
+            _ => return,
+        };
+        let _ = self.notifications.try_send(outgoing);
     }
 }
 

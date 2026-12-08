@@ -542,7 +542,7 @@ pub(crate) mod live {
                     Ok(()) => TraverseLookupState::Ok,
                     Err(_) => TraverseLookupState::Failed,
                 },
-                checked_unix: Some(now_unix()),
+                checked_unix: Some(crate::identity::now_unix()),
                 error: result.err(),
             };
             self.outcomes.lock().unwrap().insert(url.clone(), status);
@@ -666,10 +666,6 @@ pub(crate) mod live {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_micros() as u64)
-    }
-
-    fn now_unix() -> u64 {
-        now_micros() / 1_000_000
     }
 }
 

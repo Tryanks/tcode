@@ -117,11 +117,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
         let mut position = 0_u64;
         let mut held = Vec::new();
         while position < len {
-            let block = tokio::time::timeout(IDLE, source.blocks.recv())
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?
-                .map_err(|error| io::Error::other(error.message))?;
+            let block = recv_block(&source.blocks).await?;
             if block.is_empty() {
                 return Err(io::Error::other("original ended short"));
             }
@@ -140,11 +136,7 @@ pub(super) async fn serve<S: AsyncRead + AsyncWrite + Unpin>(
             position = next;
         }
         if len > 0 {
-            let completion = tokio::time::timeout(IDLE, source.blocks.recv())
-                .await
-                .map_err(io::Error::other)?
-                .map_err(io::Error::other)?
-                .map_err(|error| io::Error::other(error.message))?;
+            let completion = recv_block(&source.blocks).await?;
             if !completion.is_empty() {
                 return Err(io::Error::other("missing original completion"));
             }
@@ -187,6 +179,16 @@ fn parse_range(value: &str, len: u64) -> Option<(u64, u64)> {
         end.parse::<u64>().ok()?.saturating_add(1).min(len)
     };
     (end > start).then_some((start, end))
+}
+
+async fn recv_block(
+    blocks: &async_channel::Receiver<Result<Vec<u8>, ProtocolError>>,
+) -> io::Result<Vec<u8>> {
+    tokio::time::timeout(IDLE, blocks.recv())
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?
+        .map_err(|error| io::Error::other(error.message))
 }
 
 async fn write_progress<S: AsyncWrite + Unpin>(stream: &mut S, mut bytes: &[u8]) -> io::Result<()> {

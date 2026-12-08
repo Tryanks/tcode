@@ -293,30 +293,20 @@ where
             .next()
             .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
     }) {
-        return json_response(
+        return json_error(
             stream,
             "415 Unsupported Media Type",
-            &serde_json::json!({"error":"application/json required"}),
+            "application/json required",
         )
         .await;
     }
     let setup = request.path == "/auth/setup";
     let Ok(request) = serde_json::from_slice::<PasswordRequest>(&request.body) else {
-        return json_response(
-            stream,
-            "400 Bad Request",
-            &serde_json::json!({"error":"malformed request"}),
-        )
-        .await;
+        return json_error(stream, "400 Bad Request", "malformed request").await;
     };
     let device = request.device.filter(|device| !setup && device.is_valid());
     if request.password.len() > 1024 || (!setup && device.is_none()) {
-        return json_response(
-            stream,
-            "400 Bad Request",
-            &serde_json::json!({"error":"malformed request"}),
-        )
-        .await;
+        return json_error(stream, "400 Bad Request", "malformed request").await;
     }
     let (status, value) = tokio::task::spawn_blocking(move || -> io::Result<_> {
         let mut auth = shared.auth.lock().unwrap();
@@ -343,6 +333,14 @@ where
     .await
     .map_err(|_| io::Error::other("password worker exited"))??;
     json_response(stream, status, &value).await
+}
+
+async fn json_error<S: AsyncWrite + Unpin>(
+    stream: &mut S,
+    status: &str,
+    message: &str,
+) -> io::Result<()> {
+    json_response(stream, status, &serde_json::json!({ "error": message })).await
 }
 
 async fn json_response<S, T>(stream: &mut S, status: &str, value: &T) -> io::Result<()>

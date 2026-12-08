@@ -600,6 +600,10 @@ fn main() {
     settings::apply_locale(None);
 
     let open_latest = std::env::args().any(|arg| arg == "--open-latest");
+    fn die(msg: impl std::fmt::Display) -> ! {
+        eprintln!("tcode: {msg}");
+        std::process::exit(1);
+    }
     let args: Vec<String> = std::env::args().collect();
     let data_dir =
         tcode_services::store::data_dir().unwrap_or_else(|error| exit_with_startup_failure(error));
@@ -619,25 +623,16 @@ fn main() {
                 .map(|previous| previous.map(std::path::Path::to_path_buf))
         }) {
             Ok(None) => {}
-            Ok(Some(previous)) => {
-                eprintln!(
-                    "tcode: {} has not been moved into {} yet; start Tcode once first, then pair",
-                    previous.display(),
-                    data_dir.display()
-                );
-                std::process::exit(1);
-            }
-            Err(error) => {
-                eprintln!("tcode: {error}");
-                std::process::exit(1);
-            }
+            Ok(Some(previous)) => die(format_args!(
+                "{} has not been moved into {} yet; start Tcode once first, then pair",
+                previous.display(),
+                data_dir.display()
+            )),
+            Err(error) => die(error),
         }
         match pair_command(&args[index + 1..], &native_client) {
             Ok(host_id) => println!("{host_id}"),
-            Err(error) => {
-                eprintln!("tcode: {error}");
-                std::process::exit(1);
-            }
+            Err(error) => die(error),
         }
         return;
     }
@@ -648,16 +643,14 @@ fn main() {
         let data_dir = data_dir.clone();
         move || {
             connect.map(|host_id| {
-                let saved = native_client.load_hosts().unwrap_or_else(|error| {
-                    eprintln!("tcode: could not read {}/{error}", data_dir.display());
-                    std::process::exit(1);
-                });
+                let saved = native_client
+                    .load_hosts()
+                    .unwrap_or_else(|error| die(format_args!("could not read {}/{error}", data_dir.display())));
                 let Some(host) = saved.into_iter().find(|host| host.host_id == host_id) else {
-                    eprintln!(
-                        "tcode: no added machine with id {host_id:?} in {}/hosts.json; add it first (the sidebar's Machines row, or tcode --pair <tcode://pair?...>)",
+                    die(format_args!(
+                        "no added machine with id {host_id:?} in {}/hosts.json; add it first (the sidebar's Machines row, or tcode --pair <tcode://pair?...>)",
                         data_dir.display()
-                    );
-                    std::process::exit(1);
+                    ));
                 };
                 AttachmentTarget::Remote(Box::new(host))
             })

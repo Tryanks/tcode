@@ -371,49 +371,55 @@ impl Inner {
     }
 
     async fn browse(&self, id: EndpointId, sender: &async_channel::Sender<Item>) {
+        if matches!(self.options.browse, Browse::Off) {
+            return;
+        }
+        let _lock = self
+            .options
+            .multicast_lock
+            .clone()
+            .map(MulticastLock::acquire);
         match &self.options.browse {
-            Browse::Off => {}
-            Browse::DnsSd => {
-                let _lock = self
-                    .options
-                    .multicast_lock
-                    .clone()
-                    .map(MulticastLock::acquire);
-                browse_dns_sd(id, sender).await;
-            }
+            Browse::DnsSd => browse_dns_sd(id, sender).await,
             Browse::System(browser) => {
-                let _lock = self
-                    .options
-                    .multicast_lock
-                    .clone()
-                    .map(MulticastLock::acquire);
                 let (_request, results) = browser.begin();
-                let deadline = tokio::time::Instant::now() + BROWSE_TIME;
-                let mut seen: Vec<SocketAddr> = Vec::new();
-                loop {
-                    let result = tokio::select! {
-                        result = results.recv() => result,
-                        _ = tokio::time::sleep_until(deadline) => break,
-                    };
-                    let Ok((claimed, addrs)) = result else {
-                        break;
-                    };
-                    if claimed != id {
-                        continue;
-                    }
-                    let fresh: Vec<_> = addrs
-                        .into_iter()
-                        .filter(|addr| !seen.contains(addr))
-                        .collect();
-                    if fresh.is_empty() {
-                        continue;
-                    }
-                    seen.extend(fresh.iter().copied());
-                    if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
-                        break;
-                    }
-                }
+                browse_stream(id, sender, || async { results.recv().await.ok() }).await;
             }
+            Browse::Off => {}
+        }
+    }
+}
+
+async fn browse_stream<Fut>(
+    id: EndpointId,
+    sender: &async_channel::Sender<Item>,
+    mut next_batch: impl FnMut() -> Fut,
+) where
+    Fut: std::future::Future<Output = Option<(EndpointId, Vec<SocketAddr>)>>,
+{
+    let deadline = tokio::time::Instant::now() + BROWSE_TIME;
+    let mut seen: Vec<SocketAddr> = Vec::new();
+    loop {
+        let batch = tokio::select! {
+            batch = next_batch() => batch,
+            _ = tokio::time::sleep_until(deadline) => None,
+        };
+        let Some((claimed, addrs)) = batch else {
+            break;
+        };
+        if claimed != id {
+            continue;
+        }
+        let fresh: Vec<_> = addrs
+            .into_iter()
+            .filter(|addr| !seen.contains(addr))
+            .collect();
+        if fresh.is_empty() {
+            continue;
+        }
+        seen.extend(fresh.iter().copied());
+        if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
+            break;
         }
     }
 }
@@ -448,37 +454,28 @@ async fn browse_dns_sd(id: EndpointId, sender: &async_channel::Sender<Item>) {
             return;
         }
     };
-    let deadline = tokio::time::Instant::now() + BROWSE_TIME;
-    let mut seen: Vec<SocketAddr> = Vec::new();
-    loop {
-        let event = tokio::select! {
-            event = events.recv_async() => event,
-            _ = tokio::time::sleep_until(deadline) => break,
-        };
-        let Ok(event) = event else {
-            break;
-        };
-        let ServiceEvent::ServiceResolved(info) = event else {
-            continue;
-        };
-        if advertised_id(info.get_properties()) != Some(id) || info.get_port() == 0 {
-            continue;
+    browse_stream(id, sender, || async {
+        while let Ok(event) = events.recv_async().await {
+            let ServiceEvent::ServiceResolved(info) = event else {
+                continue;
+            };
+            if advertised_id(info.get_properties()) != Some(id) || info.get_port() == 0 {
+                continue;
+            }
+            let fresh: Vec<_> = info
+                .get_addresses()
+                .iter()
+                .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), info.get_port()))
+                .filter(|addr| usable_address(addr.ip()))
+                .collect();
+            if !fresh.is_empty() {
+                log::debug!("DNS-SD found {} at {fresh:?}", id.fmt_short());
+                return Some((id, fresh));
+            }
         }
-        let fresh: Vec<_> = info
-            .get_addresses()
-            .iter()
-            .map(|scoped| SocketAddr::new(scoped.to_ip_addr(), info.get_port()))
-            .filter(|addr| usable_address(addr.ip()) && !seen.contains(addr))
-            .collect();
-        if fresh.is_empty() {
-            continue;
-        }
-        seen.extend(fresh.iter().copied());
-        log::debug!("DNS-SD found {} at {fresh:?}", id.fmt_short());
-        if sender.send(item(id, "lan-dns-sd", fresh)).await.is_err() {
-            break;
-        }
-    }
+        None
+    })
+    .await;
 }
 
 struct Browsing(ServiceDaemon);
