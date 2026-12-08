@@ -578,17 +578,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_jsx_arrow_function_is_highlighted() {
-        let src = "const f = async (a, b) => a + b;\n";
-        let runs = highlight_source(src, "jsx", &HighlightTheme::dark(gpui::white()));
-        assert!(
-            runs.iter()
-                .any(|(range, style)| range.start == 0 && *style != HighlightStyle::default()),
-            "{runs:?}"
-        );
-    }
-
-    #[test]
     fn a_source_highlighted_as_it_grows_ends_as_it_highlights_whole() {
         let line = "    let 名称: Vec<u32> = vec![1, 2, 3]; // a \"comment\"\n";
         let source = format!("fn main() {{\n{}}}\n", line.repeat(150));

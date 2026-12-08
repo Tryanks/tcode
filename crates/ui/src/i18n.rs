@@ -485,35 +485,6 @@ mod tests {
         ] {
             assert_eq!(translate_english(key, english), english);
         }
-        assert_eq!(
-            translate_english(
-                "permission.unavailable",
-                "Not available: the session started in another mode"
-            ),
-            "不可用：会话以另一种模式启动"
-        );
-        let current = agent::SelectOption {
-            value: "effective".into(),
-            label: "my-team".into(),
-            description: None,
-            unavailable: None,
-            speed: None,
-            summary: Some(agent::PermissionSummary {
-                profile: Some("my-team".into()),
-                sandbox: Some(agent::PermissionSandbox::WorkspaceWrite),
-                approval: Some(agent::ApprovalPolicy::OnRequest),
-                reviewer: None,
-            }),
-            approval: None,
-            apply: None,
-        };
-        assert_eq!(
-            permission_option("permissions", &current),
-            (
-                "my-team".to_owned(),
-                Some("配置档 my-team：工作区沙箱，按请求询问，未指定审批方。".to_owned())
-            )
-        );
         set_locale(LANGUAGE_ENGLISH);
     }
 

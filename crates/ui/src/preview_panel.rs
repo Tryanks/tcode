@@ -773,21 +773,8 @@ mod tests {
     fn switching_language_relocalizes_the_address_placeholder(cx: &mut gpui::TestAppContext) {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
         crate::settings::apply_locale(Some(crate::LANGUAGE_SIMPLIFIED_CHINESE));
-        cx.update(crate::test_client::init);
-        let (to_host, _outgoing) = async_channel::unbounded();
-        let (incoming, from_host) = async_channel::unbounded();
-        let deferred = std::iter::from_fn(|| from_host.try_recv().ok()).collect();
-        let link = tcode_client::HostLink::new(to_host, from_host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                link,
-                crate::store::WorkspaceAttachment::Local,
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::seed_full_scope(&store, &incoming, deferred, cx);
+        let (store, _out, _in, _link, _pump) =
+            crate::test_client::scripted_store(crate::store::WorkspaceAttachment::Local, cx);
         let window_state = cx.new(|_| WindowState::default());
         let (panel, cx) = cx.add_window_view(|window, cx| {
             PreviewPanel::new(store.clone(), window_state, window, cx)

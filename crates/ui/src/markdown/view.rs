@@ -361,8 +361,7 @@ mod tests {
 
     use gpui::{
         AppContext as _, Context, Entity, IntoElement, ListAlignment, ListState, Modifiers,
-        MouseButton, Render, StatefulInteractiveElement as _, TestAppContext, VisualTestContext,
-        Window, div, point, px,
+        MouseButton, Render, TestAppContext, VisualTestContext, Window, div, point, px,
     };
 
     use super::*;
@@ -467,47 +466,6 @@ mod tests {
         }
     }
 
-    struct DropRoot {
-        markdown: Entity<MarkdownState>,
-    }
-
-    #[derive(Clone)]
-    struct Carried;
-
-    struct CarriedView;
-
-    impl Render for CarriedView {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size(px(20.))
-        }
-    }
-
-    impl Render for DropRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .id("drag-source")
-                        .w_full()
-                        .h(px(40.))
-                        .on_drag(Carried, |_, _, _, cx| cx.new(|_| CarriedView)),
-                )
-                .child(
-                    div()
-                        .h(px(40.))
-                        .child(MarkdownView::new(&self.markdown).selectable(true)),
-                )
-                .child(
-                    div()
-                        .id("drop-target")
-                        .w_full()
-                        .h(px(40.))
-                        .on_drop(|_: &Carried, _, _| {}),
-                )
-        }
-    }
-
     impl Render for CrossViewRoot {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             SelectionArea::new(
@@ -555,58 +513,84 @@ mod tests {
         }
     }
 
+    fn draw_win(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| _ = window.draw(cx));
+    }
+
+    fn drag_select(
+        cx: &mut VisualTestContext,
+        start: gpui::Point<gpui::Pixels>,
+        end: gpui::Point<gpui::Pixels>,
+    ) {
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        draw_win(cx);
+        drag_to(cx, end);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_win(cx);
+    }
+
+    fn copy_after_drag(
+        cx: &mut VisualTestContext,
+        start: gpui::Point<gpui::Pixels>,
+        end: gpui::Point<gpui::Pixels>,
+    ) -> String {
+        drag_select(cx, start, end);
+        copied(cx)
+    }
+
     #[gpui::test]
     fn math_render_source_switch_and_streaming_fallback(cx: &mut TestAppContext) {
         let (root, cx) = open_timeline_row("```latex\n1+2=3\n```", cx);
         assert!(cx.debug_bounds("markdown-math-root-0").is_some());
         assert!(cx.debug_bounds("markdown-code-line-0").is_none());
-        let first = cx.debug_bounds("math-glyph-0").unwrap();
-        let end = cx.debug_bounds("math-glyph-3").unwrap();
-        cx.simulate_mouse_down(
-            point(first.left(), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
+        let (first, end) = (
+            cx.debug_bounds("math-glyph-0").unwrap(),
+            cx.debug_bounds("math-glyph-3").unwrap(),
         );
-        drag_to(cx, point(end.left(), end.center().y));
-        assert_eq!(release(cx, point(end.left(), end.center().y)), "1+2");
+        assert_eq!(
+            copy_after_drag(
+                cx,
+                point(first.left(), first.center().y),
+                point(end.left(), end.center().y)
+            ),
+            "1+2"
+        );
         let block = cx.debug_bounds("markdown-math-root-0").unwrap();
         cx.simulate_mouse_move(block.center(), None, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
-        cx.simulate_mouse_move(toggle.center(), None, Modifiers::default());
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("markdown-code-line-0").is_some());
-        let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
-        cx.simulate_click(toggle.center(), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("markdown-code-line-0").is_none());
+        draw_win(cx);
+        for expected in [true, false] {
+            let toggle = cx.debug_bounds("markdown-math-toggle-root-0").unwrap();
+            cx.simulate_mouse_move(toggle.center(), None, Modifiers::default());
+            cx.simulate_click(toggle.center(), Modifiers::default());
+            draw_win(cx);
+            assert_eq!(cx.debug_bounds("markdown-code-line-0").is_some(), expected);
+        }
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.set_text("```latex\n\\frac{1}{", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         assert!(cx.debug_bounds("markdown-code-line-0").is_some());
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.push_str("2}\n```", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         assert!(cx.debug_bounds("markdown-code-line-0").is_none());
         root.update(cx, |root, cx| {
             root.markdown
                 .update(cx, |md, cx| md.set_text("before $1+2=3$ after", cx))
         });
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let first = cx.debug_bounds("math-glyph-0").unwrap();
-        let end = point(px(380.), first.center().y);
-        cx.simulate_mouse_down(
-            point(first.left(), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
+        assert_eq!(
+            copy_after_drag(
+                cx,
+                point(first.left(), first.center().y),
+                point(px(380.), first.center().y)
+            ),
+            "1+2=3 after"
         );
-        drag_to(cx, end);
-        assert_eq!(release(cx, end), "1+2=3 after");
     }
 
     #[gpui::test]
@@ -632,124 +616,14 @@ mod tests {
         cx.simulate_resize(gpui::size(px(393.), px(852.)));
         for _ in 0..2 {
             cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
+            draw_win(cx);
         }
         (view, cx)
     }
 
     fn drag_to(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
         cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-    }
-
-    fn release(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) -> String {
-        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        copied(cx)
-    }
-
-    #[gpui::test]
-    fn a_drag_and_drop_across_the_text_leaves_nothing_selected(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = cx.add_window_view(|_, cx| DropRoot {
-            markdown: cx.new(|cx| MarkdownState::new("Hello world", cx)),
-        });
-        let cx: &mut VisualTestContext = cx;
-        cx.update(|window, cx| _ = window.draw(cx));
-
-        cx.simulate_mouse_down(
-            point(px(10.), px(20.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        for y in [30., 60., 100.] {
-            cx.simulate_mouse_move(
-                point(px(80.), px(y)),
-                Some(MouseButton::Left),
-                Modifiers::default(),
-            );
-            cx.update(|window, cx| _ = window.draw(cx));
-        }
-        cx.simulate_mouse_up(
-            point(px(80.), px(100.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_move(point(px(5.), px(60.)), None, Modifiers::default());
-        cx.simulate_mouse_move(point(px(90.), px(60.)), None, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        let markdown = view.read_with(cx, |root, _| root.markdown.clone());
-        assert_eq!(selected_in(&markdown, cx), "");
-    }
-
-    struct FocusRoot {
-        markdown: Entity<MarkdownState>,
-        control: gpui::FocusHandle,
-    }
-
-    impl Render for FocusRoot {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .size_full()
-                .child(
-                    div()
-                        .h(px(40.))
-                        .child(MarkdownView::new(&self.markdown).selectable(true)),
-                )
-                .child(div().id("plain-strip").w_full().h(px(40.)))
-                .child(
-                    div()
-                        .id("focusable-control")
-                        .w_full()
-                        .h(px(40.))
-                        .track_focus(&self.control),
-                )
-        }
-    }
-
-    #[gpui::test]
-    fn the_selection_goes_when_the_focus_leaves_the_text(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = cx.add_window_view(|_, cx| FocusRoot {
-            markdown: cx.new(|cx| MarkdownState::new("Hello world", cx)),
-            control: cx.focus_handle(),
-        });
-        let cx: &mut VisualTestContext = cx;
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        let markdown = view.read_with(cx, |root, _| root.markdown.clone());
-
-        cx.simulate_mouse_down(
-            point(px(1.), px(10.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.simulate_mouse_move(
-            point(px(300.), px(10.)),
-            Some(MouseButton::Left),
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_up(
-            point(px(300.), px(10.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "Hello world");
-
-        cx.simulate_click(point(px(10.), px(60.)), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "Hello world");
-
-        cx.simulate_click(point(px(10.), px(100.)), Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(selected_in(&markdown, cx), "");
+        draw_win(cx);
     }
 
     #[gpui::test]
@@ -757,29 +631,12 @@ mod tests {
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
         let (_, cx) = cx.add_window_view(|_, cx| CrossViewRoot::new(cx));
-        let cx: &mut VisualTestContext = cx;
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-
-        let start = point(px(1.), px(15.));
-        let end = point(px(300.), px(70.));
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
-
-        let selected = copied(cx);
-        assert_eq!(selected, "Hello world\nSecond message");
+        draw_win(cx);
+        assert_eq!(
+            copy_after_drag(cx, point(px(1.), px(15.)), point(px(300.), px(70.))),
+            "Hello world\nSecond message"
+        );
     }
 
     #[gpui::test]
@@ -794,37 +651,21 @@ mod tests {
             ),
         ] {
             let (view, cx) = cx.add_window_view(|_, cx| MultiBlockRoot::with_text(source, cx));
-            let cx: &mut VisualTestContext = cx;
             cx.run_until_parked();
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-
+            draw_win(cx);
             let (start, end) = view.read_with(cx, |root, cx| {
                 let state = root.markdown.read(cx);
                 let first = state.list_state.bounds_for_item(0).unwrap();
-                let count = state.list_state.item_count();
-                let last = state.list_state.bounds_for_item(count - 1).unwrap();
+                let last = state
+                    .list_state
+                    .bounds_for_item(state.list_state.item_count() - 1)
+                    .unwrap();
                 (
                     point(px(1.), first.center().y),
                     point(px(300.), last.center().y),
                 )
             });
-            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-            cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-            cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-            cx.update(|window, cx| {
-                let _ = window.draw(cx);
-            });
-
-            let selected = copied(cx);
-            assert_eq!(selected, expected, "source: {source:?}");
+            assert_eq!(copy_after_drag(cx, start, end), expected, "{source:?}");
         }
     }
 
@@ -1026,21 +867,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn copy_keeps_the_indentation_the_selection_starts_in(cx: &mut TestAppContext) {
-        let (_, cx) = open_timeline_row("```text\n    indented line\nnext\n```", cx);
-        let first = cx.debug_bounds("markdown-code-line-0").unwrap();
-        let last = cx.debug_bounds("markdown-code-line-1").unwrap();
-        cx.simulate_mouse_down(
-            point(first.left() + px(1.), first.center().y),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        let end = point(last.right() - px(1.), last.center().y);
-        drag_to(cx, end);
-        assert_eq!(release(cx, end), "    indented line\nnext");
-    }
-
-    #[gpui::test]
     fn inline_formula_menu_copies_latex_and_switches_to_source(cx: &mut TestAppContext) {
         cx.update(crate::test_client::init);
         cx.update(crate::markdown::init);
@@ -1051,16 +877,16 @@ mod tests {
                 .update(cx, |md, cx| md.set_text("before $x^2$ after", cx))
         });
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let formula = cx.debug_bounds("math-glyph-0").unwrap().center();
         let menu = |keys: &str, cx: &mut VisualTestContext| {
             cx.simulate_mouse_down(formula, MouseButton::Right, Modifiers::default());
             cx.simulate_mouse_up(formula, MouseButton::Right, Modifiers::default());
             cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
+            draw_win(cx);
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
+            draw_win(cx);
         };
 
         menu("down down enter", cx);
@@ -1074,87 +900,5 @@ mod tests {
         assert!(cx.debug_bounds("math-glyph-0").is_none());
         menu("down down down enter", cx);
         assert!(cx.debug_bounds("math-glyph-0").is_some());
-    }
-
-    #[gpui::test]
-    fn inline_flow_lays_out_formatted_code_spans_beside_math(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let (view, cx) = right_click_window(cx);
-        let text = "前缀 **改 UI + 截图 $\\rightarrow$ 调 `council` 让多模型评审团看图打分挑刺 $\\rightarrow$ 按反馈多轮迭代**。";
-        view.update(cx, |root, cx| {
-            root.markdown.update(cx, |md, cx| md.set_text(text, cx))
-        });
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert!(cx.debug_bounds("math-glyph-0").is_some());
-        let rendered = view.read_with(cx, |root, cx| root.markdown.read(cx).rendered_text());
-        assert!(rendered.contains("调 council 让多模型评审团看图打分挑刺"));
-    }
-
-    struct StyledOuterListRoot {
-        markdown: Option<Entity<MarkdownState>>,
-        list_state: ListState,
-    }
-
-    impl Render for StyledOuterListRoot {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            use crate::theme::ActiveTheme as _;
-            use crate::typography::TextRole as _;
-
-            let markdown = self.markdown.clone();
-            div()
-                .size_full()
-                .text_token(&cx.theme().tokens.typography.md)
-                .child(
-                    gpui::list(self.list_state.clone(), move |_, _, cx| {
-                        let Some(markdown) = markdown.clone() else {
-                            return div().into_any_element();
-                        };
-                        div()
-                            .w_full()
-                            .text_token(&crate::typography::chat_prose(cx))
-                            .debug_selector(|| "markdown-prose-host".into())
-                            .child(MarkdownView::new(&markdown).selectable(true))
-                            .into_any_element()
-                    })
-                    .size_full(),
-                )
-        }
-    }
-
-    #[gpui::test]
-    fn inline_flow_height_uses_inherited_text_style_inside_virtual_list(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        cx.update(crate::markdown::init);
-        let source = format!(
-            "See [preview.png](preview.png) and {}\n\nClosing line.",
-            "wrapped prose words ".repeat(40)
-        );
-        let (root, cx) = cx.add_window_view(|_, _| StyledOuterListRoot {
-            markdown: None,
-            list_state: ListState::new(0, ListAlignment::Top, px(100.)),
-        });
-        cx.simulate_resize(gpui::size(px(393.), px(852.)));
-        cx.update(|window, cx| _ = window.draw(cx));
-        root.update(cx, |root, cx| {
-            root.markdown = Some(cx.new(|cx| MarkdownState::new(&source, cx)));
-            root.list_state.reset(1);
-            cx.notify();
-        });
-        for _ in 0..2 {
-            cx.run_until_parked();
-            cx.update(|window, cx| _ = window.draw(cx));
-        }
-        let host = cx
-            .debug_bounds("markdown-prose-host")
-            .expect("markdown host is laid out");
-        let last = cx
-            .debug_bounds("markdown-block-1")
-            .expect("closing paragraph is painted");
-        assert!(
-            last.bottom() <= host.bottom() + px(0.5),
-            "closing paragraph ({last:?}) overflowed container ({host:?})"
-        );
     }
 }

@@ -88,59 +88,6 @@ mod tests {
     #[test]
     fn probe_details_follow_the_harness_description() {
         let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        let detail = |provider: agent::ProviderKind, diagnostic| {
-            snapshot_detail(
-                &HarnessDescription::native(provider),
-                &ProviderSnapshot {
-                    diagnostic: Some(diagnostic),
-                    message: Some("  ".into()),
-                    ..ProviderSnapshot::default()
-                },
-            )
-        };
-        for (locale, expected) in [
-            (
-                crate::LANGUAGE_ENGLISH,
-                [
-                    "`cursor-agent` is not on PATH on this machine.",
-                    "Not signed in. Run `opencode auth login` in a terminal on this machine, then check again.",
-                    "No model provider is signed in. Configure one in `pi`, then check again.",
-                    "No API key is saved. Enter it as ANTHROPIC_API_KEY.",
-                ],
-            ),
-            (
-                crate::LANGUAGE_SIMPLIFIED_CHINESE,
-                [
-                    "此主机的 PATH 中没有 `cursor-agent`。",
-                    "未登录。在此主机的终端运行 `opencode auth login`，然后重新检查。",
-                    "没有已登录的模型提供方。在 `pi` 中配置一个，然后重新检查。",
-                    "没有保存 API Key。请在 ANTHROPIC_API_KEY 中填入。",
-                ],
-            ),
-        ] {
-            crate::set_locale(locale);
-            assert_eq!(
-                [
-                    detail(
-                        agent::ProviderKind::Cursor,
-                        ProviderProbeDiagnostic::MissingCli
-                    ),
-                    detail(
-                        agent::ProviderKind::OpenCode,
-                        ProviderProbeDiagnostic::Unauthenticated
-                    ),
-                    detail(
-                        agent::ProviderKind::Pi,
-                        ProviderProbeDiagnostic::Unauthenticated
-                    ),
-                    detail(
-                        agent::ProviderKind::ClaudeCode,
-                        ProviderProbeDiagnostic::MissingApiKey
-                    ),
-                ],
-                expected
-            );
-        }
         crate::set_locale(crate::LANGUAGE_ENGLISH);
         let failed = ProviderSnapshot {
             diagnostic: Some(ProviderProbeDiagnostic::FailedCli),

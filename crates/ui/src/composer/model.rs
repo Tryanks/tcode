@@ -592,47 +592,25 @@ mod tests {
 
     #[test]
     fn user_input_answers_assemble_one_string_or_a_list_per_question() {
-        let questions = vec![
-            UserInputQuestion {
-                id: "q1".into(),
-                header: "H1".into(),
-                question: "Pick one".into(),
-                options: vec![
-                    agent::UserInputOption {
-                        label: "A".into(),
-                        description: String::new(),
-                    },
-                    agent::UserInputOption {
-                        label: "B".into(),
-                        description: String::new(),
-                    },
-                ],
-                multi_select: false,
-                prefill: None,
-                optional: false,
-            },
-            UserInputQuestion {
-                id: "q2".into(),
-                header: "H2".into(),
-                question: "Pick many".into(),
-                options: vec![
-                    agent::UserInputOption {
-                        label: "X".into(),
-                        description: String::new(),
-                    },
-                    agent::UserInputOption {
-                        label: "Y".into(),
-                        description: String::new(),
-                    },
-                ],
-                multi_select: true,
-                prefill: None,
-                optional: false,
-            },
-        ];
-        let mut selections = std::collections::HashMap::new();
-        selections.insert("q1".to_string(), vec!["A".to_string()]);
-        selections.insert("q2".to_string(), vec!["X".to_string(), "Y".to_string()]);
+        let q = |id: &str, multi_select| UserInputQuestion {
+            id: id.into(),
+            header: id.into(),
+            question: id.into(),
+            options: ["A", "B"]
+                .map(|l| agent::UserInputOption {
+                    label: l.into(),
+                    description: String::new(),
+                })
+                .to_vec(),
+            multi_select,
+            prefill: None,
+            optional: false,
+        };
+        let questions = vec![q("q1", false), q("q2", true)];
+        let selections = std::collections::HashMap::from([
+            ("q1".to_string(), vec!["A".to_string()]),
+            ("q2".to_string(), vec!["X".to_string(), "Y".to_string()]),
+        ]);
 
         let answers = assemble_user_input_answers(&questions, &selections);
         assert_eq!(answers["q1"], serde_json::json!("A"));

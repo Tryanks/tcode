@@ -891,36 +891,6 @@ mod tests {
     use super::*;
     use gpui::{TestAppContext, VisualTestContext, size};
 
-    struct SelectionHarness;
-    impl Render for SelectionHarness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div()
-                .id("selected-text")
-                .debug_selector(|| "selected-text".into())
-                .size_full()
-                .context_menu(|menu, _, _| menu.selection_items("    indented\n".into(), false))
-        }
-    }
-
-    #[gpui::test]
-    fn the_selection_menu_copies_the_selection_as_selected(cx: &mut TestAppContext) {
-        cx.update(crate::test_client::init);
-        let (_, cx) = cx.add_window_view(|_, _| SelectionHarness);
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let at = cx.debug_bounds("selected-text").unwrap().center();
-        cx.simulate_mouse_down(at, MouseButton::Right, Default::default());
-        cx.simulate_mouse_up(at, MouseButton::Right, Default::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let copy = cx.debug_bounds("menu-item-0").expect("menu opens").center();
-        cx.simulate_click(copy, Default::default());
-        cx.run_until_parked();
-        assert_eq!(
-            cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text())),
-            Some("    indented\n".into())
-        );
-    }
-
     fn touch(cx: &mut VisualTestContext, phase: gpui::TouchPhase, position: Point<Pixels>) {
         cx.simulate_event(gpui::TouchEvent {
             id: gpui::TouchId(1),

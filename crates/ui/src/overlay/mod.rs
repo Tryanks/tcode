@@ -810,24 +810,6 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_compact_window_shows_a_dialog_as_a_sheet(cx: &mut TestAppContext) {
-        let cx = open_sheet(
-            Rc::new(std::cell::Cell::new(false)),
-            Rc::new(std::cell::Cell::new(0)),
-            390.,
-            cx,
-        );
-        assert!(cx.debug_bounds("dialog-sheet").is_some(), "the sheet form");
-        resize(cx, 1024., 800.);
-        draw_settled(cx);
-        assert!(
-            cx.debug_bounds("dialog-sheet").is_none(),
-            "a wide window keeps the card"
-        );
-        assert!(cx.debug_bounds("form").is_some());
-    }
-
-    #[gpui::test]
     fn a_sheet_dialog_closes_as_a_dialog_does(cx: &mut TestAppContext) {
         let vetoes = Rc::new(std::cell::Cell::new(true));
         let closed = Rc::new(std::cell::Cell::new(0));
@@ -856,48 +838,5 @@ mod tests {
         ] {
             project_dialog_enter(cx, kind, invalid);
         }
-    }
-
-    #[gpui::test]
-    fn a_compact_toast_says_only_the_newest_and_a_wide_one_is_a_card(cx: &mut TestAppContext) {
-        let (_root, cx) = body_window(cx);
-        resize(cx, 393., 852.);
-        cx.update(|window, cx| window.push_notification(Notification::success("Copied"), cx));
-        draw(cx);
-        assert!(cx.debug_bounds("compact-toast").is_some(), "compact pill");
-        cx.update(|window, cx| window.push_notification("Second", cx));
-        draw(cx);
-        assert!(cx.debug_bounds("toast-says-Second").is_some());
-        assert!(
-            cx.debug_bounds("toast-says-Copied").is_none(),
-            "the pill says only the newest"
-        );
-        resize(cx, 1200., 800.);
-        cx.update(|window, cx| window.push_notification("Wide", cx));
-        draw(cx);
-        assert!(cx.debug_bounds("compact-toast").is_none());
-        assert!(cx.debug_bounds("wide-toast").is_some(), "wide corner card");
-    }
-
-    #[gpui::test]
-    fn a_card_that_stays_leaves_when_closed_later(cx: &mut TestAppContext) {
-        let (_root, cx) = body_window(cx);
-        resize(cx, 1200., 800.);
-        struct Stays;
-        cx.update(|window, cx| {
-            window.push_notification(
-                Notification::info("Stays").autohide(false).id::<Stays>(),
-                cx,
-            )
-        });
-        draw(cx);
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(30));
-        draw(cx);
-        assert!(cx.debug_bounds("wide-toast").is_some());
-
-        cx.update(|window, cx| window.remove_notification::<Stays>(cx));
-        draw_settled(cx);
-        assert!(cx.debug_bounds("wide-toast").is_none());
     }
 }

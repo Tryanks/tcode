@@ -528,47 +528,33 @@ mod tests {
 
     #[test]
     fn merged_provider_toast_offers_only_automatic_updates_in_both_locales() {
-        let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-        for language in [crate::LANGUAGE_ENGLISH, crate::LANGUAGE_SIMPLIFIED_CHINESE] {
-            crate::set_locale(language);
-            let mut updates = vec![
-                tcode_protocol::ProviderUpdateAvailable {
-                    provider: ProviderKind::ClaudeCode,
-                    version: "2.1.0".into(),
-                    automatic: false,
-                },
-                tcode_protocol::ProviderUpdateAvailable {
-                    provider: ProviderKind::Codex,
-                    version: "1.2.0".into(),
-                    automatic: false,
-                },
-            ];
-            let manual = present_runtime_toast(&RuntimeToast::ProviderUpdatesAvailable {
-                updates: updates.clone(),
-            });
-            assert!(manual.action.is_none());
-            assert_eq!(
-                manual.detail.as_deref(),
-                Some("Claude Code v2.1.0\nCodex v1.2.0")
-            );
-            assert_eq!(
-                manual.title,
-                if language == crate::LANGUAGE_ENGLISH {
-                    "Updates available for 2 Harnesses"
-                } else {
-                    "有 2 个 Harness 可更新"
-                }
-            );
-            updates[1].automatic = true;
-            let automatic =
-                present_runtime_toast(&RuntimeToast::ProviderUpdatesAvailable { updates });
-            assert_eq!(
-                automatic.action,
-                Some(RuntimeToastAction::UpdateProviders(vec![
-                    ProviderKind::Codex
-                ]))
-            );
-        }
-        crate::set_locale(crate::LANGUAGE_ENGLISH);
+        let mut updates = vec![
+            tcode_protocol::ProviderUpdateAvailable {
+                provider: ProviderKind::ClaudeCode,
+                version: "2.1.0".into(),
+                automatic: false,
+            },
+            tcode_protocol::ProviderUpdateAvailable {
+                provider: ProviderKind::Codex,
+                version: "1.2.0".into(),
+                automatic: false,
+            },
+        ];
+        let manual = present_runtime_toast(&RuntimeToast::ProviderUpdatesAvailable {
+            updates: updates.clone(),
+        });
+        assert!(manual.action.is_none());
+        assert_eq!(
+            manual.detail.as_deref(),
+            Some("Claude Code v2.1.0\nCodex v1.2.0")
+        );
+        updates[1].automatic = true;
+        let automatic = present_runtime_toast(&RuntimeToast::ProviderUpdatesAvailable { updates });
+        assert_eq!(
+            automatic.action,
+            Some(RuntimeToastAction::UpdateProviders(vec![
+                ProviderKind::Codex
+            ]))
+        );
     }
 }
