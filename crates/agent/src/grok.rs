@@ -1126,7 +1126,7 @@ fn rewound(
     checkpoint_id: &str,
     mode: RewindMode,
 ) -> Result<AgentEvent, RewindFailure> {
-    if response.get("success").and_then(Value::as_bool) != Some(true) {
+    if !response.flag("success") {
         let error = response.str_at("error").unwrap_or("Grok did not rewind");
         return Err(if list(response, "conflicts").next().is_some() {
             RewindFailure::new(RewindFailureReason::Conflicts, error.to_owned())

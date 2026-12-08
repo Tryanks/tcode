@@ -189,16 +189,15 @@ async fn run_actor(
         })
         .await;
     for message in setup.warnings {
-        actor.events.emit(AgentEvent::Warning { message }).await;
+        actor.events.warn(message).await;
     }
     if opts.launch_env.home.is_some() {
         actor
             .events
-            .emit(AgentEvent::Warning {
-                message: "OpenCode has no supported single-directory home override; custom \
-                          environment variables still apply"
-                    .into(),
-            })
+            .warn(
+                "OpenCode has no supported single-directory home override; custom \
+                 environment variables still apply",
+            )
             .await;
     }
     if ready.send(Ok(())).await.is_err() {
@@ -270,10 +269,7 @@ fn open_session(http: &Http, opts: &SessionOptions) -> Result<SessionSetup, Agen
         .as_str()
         .ok_or_else(|| AgentError::Protocol("OpenCode session response omitted id".into()))?
         .to_owned();
-    let http = match session
-        .pointer("/location/directory")
-        .and_then(Value::as_str)
-    {
+    let http = match session.str_ptr("/location/directory") {
         Some(directory) => {
             let directory = Path::new(directory);
             if resumed.is_some() && !crate::same_directory(directory, &opts.cwd) {
@@ -632,7 +628,7 @@ impl SessionActor for OpenCodeActor {
                     .http
                     .post(&self.session_path("prompt"), &body)
                     .map_err(|err| err.to_string())?;
-                if let Some(inbox_id) = inbox.pointer("/data/id").and_then(Value::as_str) {
+                if let Some(inbox_id) = inbox.str_ptr("/data/id") {
                     self.steers.insert(inbox_id.to_owned(), request_id);
                 }
             }
@@ -820,7 +816,7 @@ impl OpenCodeActor {
         let mut body = prompt_body(text, &attachments, "queue");
         self.attach_skill(&mut body);
         let inbox = self.http.post(&self.session_path("prompt"), &body)?;
-        if let Some(inbox_id) = inbox.pointer("/data/id").and_then(Value::as_str) {
+        if let Some(inbox_id) = inbox.str_ptr("/data/id") {
             self.prompts.insert(inbox_id.to_owned());
         }
         Ok(())
@@ -1094,10 +1090,7 @@ impl OpenCodeActor {
         Ok(AgentEvent::RewindCompleted {
             checkpoint_id: checkpoint_id.to_owned(),
             mode,
-            prefill: message
-                .pointer("/data/text")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            prefill: message.str_ptr_owned("/data/text"),
             prefill_attachments: local_attachments(&message["data"]["files"]),
             later_history: LaterHistory::HiddenUntilNextSend,
             files: mode
@@ -1113,10 +1106,7 @@ impl OpenCodeActor {
             .http
             .get(&format!("/api/session/{}", self.mapper.root))
             .map_err(rewind_failure)?;
-        Ok(session
-            .pointer("/data/revert/messageID")
-            .and_then(Value::as_str)
-            .map(str::to_owned))
+        Ok(session.str_ptr_owned("/data/revert/messageID"))
     }
 
     async fn finish_running_turn(&mut self) -> Result<(), RewindFailure> {
@@ -1210,7 +1200,7 @@ impl OpenCodeActor {
             "mcp.status.changed" => self.refresh_mcp_servers().await,
             "agent.updated" => self.refresh_agents().await,
             "session.moved" if data["sessionID"] == self.mapper.root.as_str() => {
-                if let Some(to) = data.pointer("/location/directory").and_then(Value::as_str) {
+                if let Some(to) = data.str_ptr("/location/directory") {
                     let moved = self.http.at(Path::new(to));
                     let from = std::mem::replace(&mut self.http, moved);
                     self.events
@@ -1331,7 +1321,7 @@ impl OpenCodeActor {
                     )),
                 };
                 if let Some(message) = message {
-                    self.events.emit(AgentEvent::Warning { message }).await;
+                    self.events.warn(message).await;
                 }
             }
             Action::FetchDiff => {
@@ -1412,11 +1402,7 @@ impl OpenCodeActor {
     }
 
     async fn read_failed(&self, what: &str, err: &AgentError) {
-        self.events
-            .emit(AgentEvent::Warning {
-                message: read_failure(what, err),
-            })
-            .await;
+        self.events.warn(read_failure(what, err)).await;
     }
 
     async fn permission_asked(&mut self, data: &Value) {
@@ -2076,10 +2062,7 @@ impl Mapper {
                     && let Some(shell_id) = metadata["shellID"].as_str()
                 {
                     tool.shell_id = Some(shell_id.to_owned());
-                    tool.shell_directory = event
-                        .pointer("/location/directory")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
+                    tool.shell_directory = event.str_ptr_owned("/location/directory");
                     tool.polling = true;
                     mapped.actions.push(Action::PollShell {
                         item_id: item_id.clone(),
@@ -2424,8 +2407,8 @@ impl Mapper {
             .collect();
         let reason = data["message"].as_str().map(str::to_owned);
         let tool = match (
-            data.pointer("/source/messageID").and_then(Value::as_str),
-            data.pointer("/source/id").and_then(Value::as_str),
+            data.str_ptr("/source/messageID"),
+            data.str_ptr("/source/id"),
         ) {
             (Some(message_id), Some(id)) => self.tools.get(&format!("{message_id}:{id}")),
             _ => None,

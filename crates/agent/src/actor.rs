@@ -5,6 +5,21 @@ use crate::{AgentEvent, SessionCommand};
 
 pub(crate) trait EventSenderExt {
     async fn emit(&self, event: AgentEvent);
+
+    async fn warn(&self, message: impl Into<String>) {
+        self.emit(AgentEvent::Warning {
+            message: message.into(),
+        })
+        .await;
+    }
+
+    async fn error(&self, message: impl Into<String>, fatal: bool) {
+        self.emit(AgentEvent::Error {
+            message: message.into(),
+            fatal,
+        })
+        .await;
+    }
 }
 
 impl EventSenderExt for Sender<AgentEvent> {
@@ -69,13 +84,7 @@ pub(crate) async fn run<A: SessionActor>(mut actor: A, commands: &Receiver<Sessi
         match input {
             Input::Wake => {
                 if let Err(message) = actor.wake().await {
-                    actor
-                        .events()
-                        .emit(AgentEvent::Error {
-                            message: message.clone(),
-                            fatal: true,
-                        })
-                        .await;
+                    actor.events().error(message.clone(), true).await;
                     break Some(message);
                 }
             }
@@ -85,13 +94,7 @@ pub(crate) async fn run<A: SessionActor>(mut actor: A, commands: &Receiver<Sessi
             }
             Input::Command(Ok(command)) => {
                 if let Err(message) = actor.handle_command(command).await {
-                    let _ = actor
-                        .events()
-                        .send(AgentEvent::Error {
-                            message,
-                            fatal: true,
-                        })
-                        .await;
+                    actor.events().error(message, true).await;
                     break Some(actor.command_failure_reason().into());
                 }
             }
@@ -99,13 +102,7 @@ pub(crate) async fn run<A: SessionActor>(mut actor: A, commands: &Receiver<Sessi
                 TransportOutcome::Continue => {}
                 TransportOutcome::Closed(reason) => break Some(reason),
                 TransportOutcome::Fatal(message) => {
-                    let _ = actor
-                        .events()
-                        .send(AgentEvent::Error {
-                            message: message.clone(),
-                            fatal: true,
-                        })
-                        .await;
+                    actor.events().error(message.clone(), true).await;
                     break Some(message);
                 }
             },

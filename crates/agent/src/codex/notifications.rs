@@ -55,7 +55,7 @@ impl Actor {
                 }
             }
             "turn/started" => {
-                if let Some(id) = params.pointer("/turn/id").and_then(Value::as_str) {
+                if let Some(id) = params.str_ptr("/turn/id") {
                     if std::mem::take(&mut self.continuing) {
                         self.continuations.insert(id.to_owned());
                     }
@@ -85,10 +85,7 @@ impl Actor {
                 };
                 if status == TurnStatus::Failed
                     && !self.interrupted
-                    && turn
-                        .pointer("/error/codexErrorInfo")
-                        .and_then(Value::as_str)
-                        == Some("serverOverloaded")
+                    && turn.str_ptr("/error/codexErrorInfo") == Some("serverOverloaded")
                 {
                     self.retry = Some(crate::TurnRetry {
                         turn_id: id.clone(),
@@ -162,11 +159,9 @@ impl Actor {
                 let read = file_changes_from_unified_diff(diff);
                 for unread in &read.unread {
                     self.events
-                        .emit(AgentEvent::Warning {
-                            message: format!(
-                                "Codex sent part of the turn's diff that names no file:\n{unread}"
-                            ),
-                        })
+                        .warn(format!(
+                            "Codex sent part of the turn's diff that names no file:\n{unread}"
+                        ))
                         .await;
                 }
                 self.events
@@ -183,10 +178,7 @@ impl Actor {
             }
             "item/started" | "item/updated" | "item/completed" => {
                 let item_value = params.get("item");
-                match item_value
-                    .and_then(|item| item.get("type"))
-                    .and_then(Value::as_str)
-                {
+                match item_value.and_then(|item| item.str_at("type")) {
                     Some("userMessage") => {
                         if let Some(item) = item_value {
                             self.accept_echoed_steer(item).await;
@@ -309,14 +301,9 @@ impl Actor {
             }
             "error" => {
                 let message = params
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .str_ptr_owned("/error/message")
                     .unwrap_or_else(|| format!("Codex reported an error: {params}"));
-                let retried = params
-                    .get("willRetry")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                let retried = params.bool_at("willRetry").unwrap_or(false);
                 self.events
                     .emit(if retried {
                         AgentEvent::RequestRetry { message }
@@ -372,11 +359,7 @@ impl Actor {
     }
 
     async fn warn(&self, message: impl Into<String>) {
-        self.events
-            .emit(AgentEvent::Warning {
-                message: message.into(),
-            })
-            .await;
+        self.events.warn(message.into()).await;
     }
 }
 

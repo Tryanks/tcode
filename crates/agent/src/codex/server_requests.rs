@@ -6,7 +6,7 @@ impl Actor {
         let id = value.get("id").cloned().unwrap_or(Value::Null);
         let key = request_id_string(&id);
         let params = value.get("params").unwrap_or(&Value::Null);
-        let turn_id = params.str_at("turnId").map(str::to_owned);
+        let turn_id = params.str_owned("turnId");
         let item_id = params.str_at("itemId").unwrap_or_default();
 
         if method == "item/tool/requestUserInput" {
@@ -31,7 +31,7 @@ impl Actor {
         let kind = match method {
             "item/commandExecution/requestApproval" => ApprovalKind::ExecCommand {
                 command: shell_script(&string_field(params, "command")),
-                cwd: params.str_at("cwd").map(str::to_owned),
+                cwd: params.str_owned("cwd"),
                 description: None,
             },
             "item/fileChange/requestApproval" => ApprovalKind::FileChange {
@@ -58,9 +58,7 @@ impl Actor {
                     &json!({ "id": id, "error": { "code": -32601, "message": format!("unsupported server request: {method}") } }),
                 );
                 self.events
-                    .emit(AgentEvent::Warning {
-                        message: format!("unsupported Codex server request: {method}"),
-                    })
+                    .warn(format!("unsupported Codex server request: {method}"))
                     .await;
                 return;
             }
@@ -80,16 +78,10 @@ impl Actor {
         );
         self.events
             .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
-                id: key,
-                parent_item_id: None,
-                turn_id,
                 reason: (!matches!(kind, ApprovalKind::ToolUse { .. }))
-                    .then(|| params.str_at("reason"))
-                    .flatten()
-                    .map(str::to_owned),
-                blocked_path: None,
-                kind,
-                options,
+                    .then(|| params.str_owned("reason"))
+                    .flatten(),
+                ..ApprovalRequest::new(key, turn_id, kind, options)
             }))
             .await;
     }
@@ -118,7 +110,7 @@ impl Actor {
                 ApprovalOptionKind::AllowOnce,
                 json!({"action":"accept", "content":{}}),
             )];
-            if let Some(scopes) = params.pointer("/_meta/persist").and_then(Value::as_array) {
+            if let Some(scopes) = params.arr_ptr("/_meta/persist") {
                 for scope in scopes.iter().filter_map(Value::as_str) {
                     let label = match scope {
                         "session" => "Allow for this session",
@@ -158,11 +150,10 @@ impl Actor {
                 },
             );
             self.events
-                .emit(AgentEvent::ApprovalRequested(ApprovalRequest {
-                    id: request_id,
-                    parent_item_id: None,
-                    turn_id: params.str_at("turnId").map(str::to_owned),
-                    kind: ApprovalKind::ToolUse {
+                .emit(AgentEvent::ApprovalRequested(ApprovalRequest::new(
+                    request_id,
+                    params.str_owned("turnId"),
+                    ApprovalKind::ToolUse {
                         name: server_name.into(),
                         input: params
                             .pointer("/_meta/tool_params")
@@ -170,10 +161,8 @@ impl Actor {
                             .unwrap_or(Value::Null),
                         detail: params.str_at("message").unwrap_or("MCP approval").into(),
                     },
-                    reason: None,
-                    blocked_path: None,
                     options,
-                }))
+                )))
                 .await;
             return;
         }
@@ -199,7 +188,7 @@ impl Actor {
                     "codex: MCP server {server_name} sent an unsupported \"{mode}\" elicitation; declined"
                 )
             };
-            self.events.emit(AgentEvent::Warning { message }).await;
+            self.events.warn(message).await;
             return;
         };
 

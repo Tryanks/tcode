@@ -114,6 +114,18 @@ pub(crate) struct ClaudeCodeProfile {
     fixed_context_window_tokens: Option<u64>,
 }
 
+impl ClaudeCodeProfile {
+    pub(crate) fn tokens(&self, value: &str) -> Option<u64> {
+        self.fixed_context_window_tokens
+            .or_else(|| self.context_window_tokens.get(value).copied())
+    }
+
+    pub(crate) fn largest(&self) -> Option<u64> {
+        self.fixed_context_window_tokens
+            .or_else(|| self.context_window_tokens.values().copied().max())
+    }
+}
+
 #[derive(Deserialize)]
 struct ModelFile {
     slug: String,
@@ -186,9 +198,7 @@ impl CatalogModel {
     }
 
     pub(crate) fn largest_context_window(&self) -> Option<u64> {
-        self.runtime
-            .fixed_context_window_tokens
-            .or_else(|| self.runtime.context_window_tokens.values().copied().max())
+        self.runtime.largest()
     }
 
     pub(crate) fn context_window_suffix(&self, window: u64) -> &str {
@@ -273,15 +283,10 @@ fn descriptor(option: &Value, skipped: &mut Vec<String>) -> Option<OptionDescrip
                     (role == crate::OptionRole::ContextWindow).then_some(AUTO_COMPACT_MINIMUM),
                 )
         }
-        OptionFile::Boolean { id, label } => OptionDescriptor::Boolean {
-            role: option_role(&id),
-            id: option_id(&non_empty(&id)?).to_owned(),
-            label: non_empty(&label)?,
-            default_value: false,
-            apply: crate::ApplyTiming::Live,
-            recommended: None,
-            permissive: None,
-        },
+        OptionFile::Boolean { id, label } => {
+            OptionDescriptor::boolean(option_id(&non_empty(&id)?), non_empty(&label)?)
+                .with_role(option_role(&id))
+        }
         OptionFile::Unknown => return None,
     })
 }
@@ -301,15 +306,10 @@ fn offer_auto_window(options: &mut [OptionDescriptor], runtime: &ClaudeCodeProfi
     else {
         return;
     };
-    let tokens = |value: &str| {
-        runtime
-            .fixed_context_window_tokens
-            .or_else(|| runtime.context_window_tokens.get(value).copied())
-    };
-    let largest = runtime
-        .fixed_context_window_tokens
-        .or_else(|| runtime.context_window_tokens.values().copied().max());
-    let default = default_value.as_deref().and_then(tokens);
+    let largest = runtime.largest();
+    let default = default_value
+        .as_deref()
+        .and_then(|value| runtime.tokens(value));
     if default.is_none() || default != largest {
         return;
     }

@@ -1,3 +1,4 @@
+use crate::JsonValueExt as _;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -60,7 +61,7 @@ fn opencode_listed(documents: &[Value]) -> Vec<NativeMcpServer> {
                 name: name.clone(),
                 remote,
                 target,
-                enabled: server.get("disabled").and_then(Value::as_bool) != Some(true),
+                enabled: !server.flag("disabled"),
             })
         })
         .collect()
@@ -114,7 +115,7 @@ fn parse(config: NativeMcpConfig, text: &str) -> Result<Vec<NativeMcpServer>, St
                 remote,
                 target,
                 enabled: server.get("enabled").and_then(Value::as_bool) != Some(false)
-                    && server.get("disabled").and_then(Value::as_bool) != Some(true),
+                    && !server.flag("disabled"),
             })
         })
         .collect())

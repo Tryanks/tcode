@@ -17,36 +17,26 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
             status: ItemStatus::Completed,
             family: question_family(ASYNC_QUESTION_TOOL, item, None).map(Box::new),
         },
-        "plan" | "proposed_plan" => ItemContent::Plan {
-            markdown: string_field(item, "text"),
-        },
-        "agentMessage" => ItemContent::AssistantMessage {
-            text: string_field(item, "text"),
-            summarized: false,
-        },
+        "plan" | "proposed_plan" => ItemContent::plan(string_field(item, "text")),
+        "agentMessage" => ItemContent::assistant(string_field(item, "text")),
         "reasoning" => {
             let mut parts = strings(item.get("summary"));
             parts.extend(strings(item.get("content")));
-            ItemContent::Reasoning {
-                text: parts.join("\n"),
-            }
+            ItemContent::reasoning(parts.join("\n"))
         }
-        "commandExecution" => ItemContent::CommandExecution {
-            command: shell_script(&string_field(item, "command")),
-            input: Vec::new(),
-            output: string_field(item, "aggregatedOutput"),
-            exit_code: item.i64_at("exitCode").and_then(|n| i32::try_from(n).ok()),
-            status: map_status(item.str_at("status")),
-        },
-        "fileChange" => ItemContent::FileChange {
-            changes: item
-                .array_at("changes")
-                .map(|changes| changes.iter().filter_map(map_file_change).collect())
-                .unwrap_or_default(),
-            status: map_status(item.str_at("status")),
-            output: None,
-            command: None,
-        },
+        "commandExecution" => ItemContent::command(
+            shell_script(&string_field(item, "command")),
+            string_field(item, "aggregatedOutput"),
+            item.i32_at("exitCode"),
+            map_status(item.str_at("status")),
+        ),
+        "fileChange" => ItemContent::file_change(
+            item.arr_slice("changes")
+                .iter()
+                .filter_map(map_file_change)
+                .collect(),
+            map_status(item.str_at("status")),
+        ),
         "mcpToolCall" | "dynamicToolCall" => {
             let result = item
                 .get(if provider_kind == "mcpToolCall" {
@@ -70,26 +60,20 @@ pub(super) fn map_item(item: &Value) -> Option<ThreadItem> {
                 },
                 input: item.get("arguments").cloned().unwrap_or(Value::Null),
                 output: item
-                    .pointer("/error/message")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
+                    .str_ptr_owned("/error/message")
                     .or(result.map(|_| text)),
                 status: map_status(item.str_at("status")),
                 family: None,
             }
         }
-        "collabAgentToolCall" => ItemContent::ToolCall {
-            image_reads: Vec::new(),
-            name: string_field(item, "tool"),
-            input: collab_tool_input(item),
-            output: item
-                .get("agentsStates")
-                .and_then(Value::as_object)
+        "collabAgentToolCall" => ItemContent::tool_call(
+            string_field(item, "tool"),
+            collab_tool_input(item),
+            item.obj_at("agentsStates")
                 .filter(|states| !states.is_empty())
                 .map(|_| item["agentsStates"].to_string()),
-            status: map_status(item.str_at("status")),
-            family: None,
-        },
+            map_status(item.str_at("status")),
+        ),
         "imageView" => ItemContent::ImageRead {
             path: string_field(item, "path"),
             image: None,
@@ -148,25 +132,20 @@ pub(super) fn lifecycle_item(method: &str, value: &Value) -> Option<ThreadItem> 
 }
 
 pub fn image_generation(item: &Value) -> ItemContent {
-    let text = |key: &str| {
-        item.get(key)
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-    };
-    let picture = text("result")
+    let picture = item
+        .non_empty_str("result")
         .and_then(|data| crate::tool_output::image(Some("image/png"), data))
         .map(|picture| Attachment {
-            source_path: text("savedPath").map(str::to_owned),
+            source_path: item.non_empty_owned("savedPath"),
             ..picture
         });
     let mut input = serde_json::Map::new();
-    if let Some(prompt) = text("revisedPrompt") {
+    if let Some(prompt) = item.non_empty_str("revisedPrompt") {
         input.insert("revised_prompt".into(), prompt.into());
     }
     let inputs: Vec<Value> = item
-        .array_at("inputImages")
-        .into_iter()
-        .flatten()
+        .arr_slice("inputImages")
+        .iter()
         .filter_map(|image| image.get("path").cloned())
         .collect();
     if !inputs.is_empty() {
@@ -185,22 +164,21 @@ pub fn image_generation(item: &Value) -> ItemContent {
         output: failure.map(Value::to_string),
         status,
         family: Some(Box::new(ToolFamily::ImageGeneration {
-            prompt: text("revisedPrompt").map(str::to_owned),
+            prompt: item.non_empty_owned("revisedPrompt"),
         })),
     }
 }
 
 pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Option<ToolFamily> {
-    let asked = input.get("questions")?.as_array()?;
+    let asked = input.array_at("questions")?;
     let answered: Option<Value> = output.and_then(|output| serde_json::from_str(output).ok());
-    let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).map(str::to_owned);
     let questions =
         match name {
             "request_user_input" => asked
                 .iter()
                 .filter_map(|question| {
                     Some(AskedQuestion {
-                        question: text(question, "question")?,
+                        question: question.str_owned("question")?,
                         options: crate::tool_output::parse_user_input_options(question),
                         answers: crate::tool_output::value_strings(question.str_at("id").and_then(
                             |id| answered.as_ref()?.get("answers")?.get(id)?.get("answers"),
@@ -212,7 +190,7 @@ pub fn question_family(name: &str, input: &Value, output: Option<&str>) -> Optio
                 .iter()
                 .filter_map(|question| {
                     Some(AskedQuestion {
-                        question: text(question, "title")?,
+                        question: question.str_owned("title")?,
                         options: crate::tool_output::value_strings(question.get("options"))
                             .into_iter()
                             .map(crate::elicitation::plain_option)
@@ -254,15 +232,12 @@ pub fn rollout_command(item: &Value) -> ItemContent {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    ItemContent::CommandExecution {
-        command: shell_script(&shell_words::join(argv)),
-        input: Vec::new(),
-        output: string_field(item, "aggregated_output"),
-        exit_code: item
-            .i64_at("exit_code")
-            .and_then(|code| i32::try_from(code).ok()),
-        status: map_status(item.str_at("status")),
-    }
+    ItemContent::command(
+        shell_script(&shell_words::join(argv)),
+        string_field(item, "aggregated_output"),
+        item.i32_at("exit_code"),
+        map_status(item.str_at("status")),
+    )
 }
 
 pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
@@ -271,12 +246,14 @@ pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
         .into_iter()
         .flatten()
         .filter_map(|(path, change)| {
-            let text = |key: &str| change.get(key).and_then(Value::as_str).unwrap_or_default();
             let move_path = change.str_at("move_path");
             let diff = match (change.str_at("type"), move_path) {
-                (Some("update"), Some(to)) => format!("{}\n\nMoved to: {to}", text("unified_diff")),
-                (Some("update"), None) => text("unified_diff").to_owned(),
-                _ => text("content").to_owned(),
+                (Some("update"), Some(to)) => format!(
+                    "{}\n\nMoved to: {to}",
+                    change.str_at("unified_diff").unwrap_or_default()
+                ),
+                (Some("update"), None) => change.str_owned("unified_diff").unwrap_or_default(),
+                _ => change.str_owned("content").unwrap_or_default(),
             };
             map_file_change(&json!({
                 "path": path,
@@ -292,8 +269,7 @@ pub fn rollout_file_changes(changes: &Value) -> Vec<FileChange> {
 pub fn rollout_patch_output(record: &Value) -> Option<String> {
     let printed: Vec<&str> = ["stdout", "stderr"]
         .into_iter()
-        .filter_map(|stream| record.get(stream).and_then(Value::as_str))
-        .filter(|text| !text.is_empty())
+        .filter_map(|stream| record.non_empty_str(stream))
         .collect();
     (!printed.is_empty()).then(|| printed.join("\n"))
 }
@@ -315,20 +291,16 @@ pub(super) fn collab_tool_input(item: &Value) -> Value {
             input.insert(key.to_owned(), value.clone());
         }
     }
-    let summary = item
-        .str_at("prompt")
-        .filter(|prompt| !prompt.is_empty())
-        .map(str::to_owned)
-        .or_else(|| {
-            item.array_at("receiverThreadIds")
-                .map(|ids| {
-                    ids.iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                })
-                .filter(|ids| !ids.is_empty())
-        });
+    let summary = item.non_empty_owned("prompt").or_else(|| {
+        item.array_at("receiverThreadIds")
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|ids| !ids.is_empty())
+    });
     if let Some(summary) = summary {
         input.insert("summary".into(), Value::String(summary));
     }
@@ -381,14 +353,11 @@ pub(super) fn string_field(value: &Value, field: &str) -> String {
 }
 
 pub(super) fn notification_turn_id(params: &Value, active_turn: &Option<String>) -> Option<String> {
-    params
-        .str_at("turnId")
-        .map(str::to_owned)
-        .or_else(|| active_turn.clone())
+    params.str_owned("turnId").or_else(|| active_turn.clone())
 }
 
 pub(super) fn map_goal(goal: &Value) -> Option<Goal> {
-    let status = match goal.get("status")?.as_str()? {
+    let status = match goal.str_at("status")? {
         "active" => GoalStatus::Active,
         "paused" => GoalStatus::Paused,
         "blocked" => GoalStatus::Blocked,
@@ -397,13 +366,12 @@ pub(super) fn map_goal(goal: &Value) -> Option<Goal> {
         "complete" => GoalStatus::Complete,
         _ => return None,
     };
-    let count = |field: &str| goal.get(field).and_then(Value::as_u64);
     Some(Goal {
-        objective: goal.get("objective")?.as_str()?.to_owned(),
+        objective: goal.str_owned("objective")?,
         status,
-        tokens_used: count("tokensUsed"),
-        token_budget: count("tokenBudget"),
-        time_used_secs: count("timeUsedSeconds"),
+        tokens_used: goal.u64_at("tokensUsed"),
+        token_budget: goal.u64_at("tokenBudget"),
+        time_used_secs: goal.u64_at("timeUsedSeconds"),
         checks: None,
         last_check: None,
     })
@@ -426,7 +394,7 @@ pub fn rollout_plan(arguments: &Value) -> Option<(Option<String>, Vec<PlanStep>)
         .iter()
         .filter_map(|step| parse_plan_step(step, "in_progress"))
         .collect();
-    let explanation = arguments.str_at("explanation").map(str::to_owned);
+    let explanation = arguments.str_owned("explanation");
     Some((explanation, steps))
 }
 
@@ -471,7 +439,7 @@ pub(super) fn map_file_change(change: &Value) -> Option<FileChange> {
     let mut change = FileChange {
         path: change.str_at("path")?.to_owned(),
         kind,
-        diff: change.str_at("diff").map(str::to_owned),
+        diff: change.str_owned("diff"),
     };
     normalize_file_change_diff(&mut change);
     Some(change)
@@ -511,11 +479,10 @@ pub(super) fn notice_text(summary: &str, params: &Value) -> String {
 
 pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
     let last = value.get("last")?;
-    let total_processed_tokens = value.pointer("/total/totalTokens").and_then(Value::as_u64);
     Some(TokenUsage {
         freshness: crate::ContextFreshness::Current,
         context_window: value.u64_at("modelContextWindow"),
-        total_processed_tokens,
+        total_processed_tokens: value.u64_ptr("/total/totalTokens"),
         input_tokens: last.u64_at("inputTokens"),
         cached_input_tokens: last.u64_at("cachedInputTokens"),
         output_tokens: last.u64_at("outputTokens"),
@@ -525,11 +492,9 @@ pub(super) fn map_usage(value: &Value) -> Option<TokenUsage> {
 }
 
 pub(super) fn model_reroute(params: &Value) -> Option<AgentEvent> {
-    let to = params.str_at("toModel")?.to_owned();
-    let field = |name| params.get(name).and_then(Value::as_str).map(str::to_owned);
     Some(AgentEvent::ServedModel {
-        model: to,
-        from: field("fromModel"),
-        reason: field("reason"),
+        model: params.str_owned("toModel")?,
+        from: params.str_owned("fromModel"),
+        reason: params.str_owned("reason"),
     })
 }

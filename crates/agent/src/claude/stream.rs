@@ -8,11 +8,7 @@ impl Mapper {
         };
         match event.str_at("type") {
             Some("message_start") => {
-                self.current_message_id = event
-                    .get("message")
-                    .and_then(|m| m.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_string);
+                self.current_message_id = event.str_ptr_owned("/message/id");
                 let message = &event["message"];
                 let mut events = self.observe_served_model(message, None);
                 events.extend(self.observe_request_usage(
@@ -23,15 +19,12 @@ impl Mapper {
                 events
             }
             Some("content_block_start")
-                if event.pointer("/content_block/type").and_then(Value::as_str)
-                    == Some("thinking") =>
+                if event.str_ptr("/content_block/type") == Some("thinking") =>
             {
                 let index = event.u64_at("index").unwrap_or(0);
                 vec![AgentEvent::ItemStarted(ThreadItem::new(
                     self.block_item_id(index),
-                    ItemContent::Reasoning {
-                        text: String::new(),
-                    },
+                    ItemContent::reasoning(String::new()),
                 ))]
             }
             Some("content_block_delta") => {
@@ -59,9 +52,7 @@ impl Mapper {
                 }]
             }
             Some("message_delta") => {
-                let mut events = self.observe_stop_reason(
-                    event.pointer("/delta/stop_reason").and_then(Value::as_str),
-                );
+                let mut events = self.observe_stop_reason(event.str_ptr("/delta/stop_reason"));
                 if let Some(usage) = event.get("usage") {
                     let id = self.current_message_id.clone();
                     events.extend(self.observe_request_usage(id.as_deref(), Some(usage), false));
@@ -191,28 +182,17 @@ impl Mapper {
                     let text = block.str_at("text").unwrap_or("");
                     out.push(AgentEvent::ItemCompleted(ThreadItem::new(
                         format!("{msg_id}:{index}"),
-                        ItemContent::AssistantMessage {
-                            text: text.to_string(),
-                            summarized: false,
-                        },
+                        ItemContent::assistant(text),
                     )));
                 }
                 Some("thinking") => {
-                    let text = block
-                        .str_at("thinking")
-                        .or_else(|| block.str_at("text"))
-                        .unwrap_or("");
+                    let text = block.first_str(&["thinking", "text"]).unwrap_or("");
                     let content = if text.trim().is_empty() {
                         None
                     } else if narration.contains(&(offset as u64)) {
-                        Some(ItemContent::AssistantMessage {
-                            text: text.to_string(),
-                            summarized: true,
-                        })
+                        Some(ItemContent::assistant_summarized(text, true))
                     } else {
-                        Some(ItemContent::Reasoning {
-                            text: text.to_string(),
-                        })
+                        Some(ItemContent::reasoning(text))
                     };
                     if let Some(content) = content {
                         out.push(AgentEvent::ItemCompleted(ThreadItem::new(
@@ -329,15 +309,9 @@ impl Mapper {
                 None => continue,
             };
             if matches!(item, ToolItem::Subagent { .. })
-                && msg
-                    .pointer("/tool_use_result/status")
-                    .and_then(Value::as_str)
-                    == Some("async_launched")
+                && msg.str_ptr("/tool_use_result/status") == Some("async_launched")
             {
-                if let Some(agent_id) = msg
-                    .pointer("/tool_use_result/agentId")
-                    .and_then(Value::as_str)
-                {
+                if let Some(agent_id) = msg.str_ptr("/tool_use_result/agentId") {
                     self.task_tools
                         .insert(agent_id.to_owned(), tool_use_id.clone());
                     out.extend(self.link_background_tasks());
@@ -354,13 +328,9 @@ impl Mapper {
                 });
                 continue;
             }
-            let is_error = block
-                .get("is_error")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let is_error = block.flag("is_error");
             let result_path = |key: &str| {
-                msg.pointer(&format!("/tool_use_result/{key}"))
-                    .and_then(Value::as_str)
+                msg.str_ptr(&format!("/tool_use_result/{key}"))
                     .map(PathBuf::from)
             };
             let moved_to = match &item {
@@ -386,8 +356,7 @@ impl Mapper {
             let mut parent_item_id = None;
             let backgrounded = launched_in_background && matches!(item, ToolItem::Command { .. });
             if let Some(task_id) = msg
-                .pointer("/tool_use_result/backgroundTaskId")
-                .and_then(Value::as_str)
+                .str_ptr("/tool_use_result/backgroundTaskId")
                 .filter(|_| backgrounded)
             {
                 self.task_tools
@@ -404,13 +373,7 @@ impl Mapper {
                             output: output.clone(),
                         },
                     );
-                    ItemContent::CommandExecution {
-                        command,
-                        input: Vec::new(),
-                        output,
-                        exit_code: None,
-                        status: ItemStatus::InProgress,
-                    }
+                    ItemContent::command(command, output, None, ItemStatus::InProgress)
                 }
                 item @ (ToolItem::Command { .. }
                 | ToolItem::File { .. }

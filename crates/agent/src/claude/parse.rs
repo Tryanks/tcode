@@ -20,10 +20,7 @@ pub(crate) fn spawned_subagent(input: &Value) -> ItemContent {
         description: subagent_description(input),
         status: ItemStatus::InProgress,
         summary: None,
-        model: input
-            .str_at("model")
-            .filter(|model| !model.is_empty())
-            .map(str::to_owned),
+        model: input.non_empty_owned("model"),
         effort: None,
     }
 }
@@ -89,9 +86,7 @@ pub(super) enum PendingUserInput {
 
 pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
     let path = input
-        .get("file_path")
-        .or_else(|| input.get("notebook_path"))
-        .and_then(Value::as_str)
+        .first_str(&["file_path", "notebook_path"])
         .unwrap_or("")
         .to_string();
 
@@ -134,17 +129,15 @@ pub(super) fn file_changes(name: &str, input: &Value) -> Vec<FileChange> {
 
 pub fn command_changes(command_id: &str, tool_use_result: Option<&Value>) -> Option<ThreadItem> {
     let edit_diff = tool_use_result?.get("bashEditDiff")?;
-    let list = |key: &str| edit_diff.get(key).and_then(Value::as_array);
-    let flag = |file: &Value, key: &str| file.get(key).and_then(Value::as_bool) == Some(true);
-    let mut changes: Vec<FileChange> = list("files")
-        .into_iter()
-        .flatten()
+    let mut changes: Vec<FileChange> = edit_diff
+        .arr_slice("files")
+        .iter()
         .filter_map(|file| {
             Some(FileChange {
-                path: file.get("filePath")?.as_str()?.to_owned(),
-                kind: if flag(file, "created") {
+                path: file.str_owned("filePath")?,
+                kind: if file.flag("created") {
                     FileChangeKind::Create
-                } else if flag(file, "deleted") {
+                } else if file.flag("deleted") {
                     FileChangeKind::Delete
                 } else {
                     FileChangeKind::Modify
@@ -153,9 +146,9 @@ pub fn command_changes(command_id: &str, tool_use_result: Option<&Value>) -> Opt
             })
         })
         .collect();
-    for path in list("changedFiles")
-        .into_iter()
-        .flatten()
+    for path in edit_diff
+        .arr_slice("changedFiles")
+        .iter()
         .filter_map(Value::as_str)
     {
         if !changes.iter().any(|change| change.path == path) {
@@ -201,9 +194,7 @@ pub(super) fn render_structured_patch(value: &Value) -> Option<String> {
 }
 
 pub(super) fn result_status(msg: &Value) -> TurnStatus {
-    if msg.str_at("subtype") == Some("success")
-        && msg.get("is_error").and_then(Value::as_bool) != Some(true)
-    {
+    if msg.str_at("subtype") == Some("success") && !msg.flag("is_error") {
         TurnStatus::Completed
     } else {
         TurnStatus::Failed
@@ -211,11 +202,10 @@ pub(super) fn result_status(msg: &Value) -> TurnStatus {
 }
 
 pub(super) fn map_usage(usage: &Value, model_usage: Option<&Value>) -> TokenUsage {
-    let get = |k: &str| usage.get(k).and_then(Value::as_u64);
-    let input = get("input_tokens");
-    let cache_read = get("cache_read_input_tokens");
-    let cache_creation = get("cache_creation_input_tokens");
-    let output = get("output_tokens");
+    let input = usage.u64_at("input_tokens");
+    let cache_read = usage.u64_at("cache_read_input_tokens");
+    let cache_creation = usage.u64_at("cache_creation_input_tokens");
+    let output = usage.u64_at("output_tokens");
 
     let used = [input, cache_read, cache_creation, output]
         .into_iter()

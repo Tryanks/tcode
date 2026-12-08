@@ -44,9 +44,7 @@ impl Actor {
                         .unwrap_or_else(|| path.rsplit('/').next().unwrap_or("subagent"))
                         .to_owned(),
                     input
-                        .get("description")
-                        .or_else(|| input.get("prompt"))
-                        .and_then(Value::as_str)
+                        .first_str(&["description", "prompt"])
                         .unwrap_or(path)
                         .to_owned(),
                 )
@@ -57,15 +55,12 @@ impl Actor {
                     path.to_owned(),
                 )
             });
-        let override_str = |key: &str| {
-            spawn_input
-                .and_then(|input| input.get(key))
-                .and_then(Value::as_str)
-                .filter(|text| !text.is_empty())
-                .map(str::to_owned)
-        };
-        let model = override_str("model");
-        let effort = override_str("reasoning_effort").or_else(|| override_str("reasoningEffort"));
+        let model = spawn_input.and_then(|input| input.non_empty_owned("model"));
+        let effort = spawn_input.and_then(|input| {
+            input
+                .non_empty_owned("reasoning_effort")
+                .or_else(|| input.non_empty_owned("reasoningEffort"))
+        });
         let needs_metadata = !self.subagents.contains_key(&parent_id);
         let subagent = self
             .subagents
@@ -120,8 +115,8 @@ impl Actor {
         let Some(subagent) = self.subagents.get_mut(parent_id) else {
             return;
         };
-        subagent.model = thread.str_at("model").map(str::to_owned);
-        subagent.effort = thread.str_at("reasoningEffort").map(str::to_owned);
+        subagent.model = thread.str_owned("model");
+        subagent.effort = thread.str_owned("reasoningEffort");
         let Some(parent) = self.items.get_mut(parent_id) else {
             return;
         };
@@ -146,9 +141,7 @@ impl Actor {
         };
         let Some(turn_id) = self.active_turn.clone() else {
             self.events
-                .emit(AgentEvent::Warning {
-                    message: "cannot answer: the Codex turn that asked has ended".into(),
-                })
+                .warn("cannot answer: the Codex turn that asked has ended")
                 .await;
             return Ok(());
         };

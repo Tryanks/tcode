@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 #[cfg(feature = "process")]
 pub mod acp;
 #[cfg(feature = "process")]
@@ -61,10 +63,10 @@ mod tool_output;
 pub use tool_output::ToolOutput;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+mod wire;
 
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
 #[cfg(feature = "process")]
 use smol::channel::{Receiver, Sender};
 
@@ -133,8 +135,48 @@ pub trait JsonValueExt {
         self.array_at(key).map_or(&[], Vec::as_slice)
     }
 
+    fn str_owned(&self, key: &str) -> Option<String> {
+        self.str_at(key).map(str::to_owned)
+    }
+
+    fn non_empty_str(&self, key: &str) -> Option<&str> {
+        self.str_at(key).filter(|value| !value.is_empty())
+    }
+
+    fn non_empty_owned(&self, key: &str) -> Option<String> {
+        self.non_empty_str(key).map(str::to_owned)
+    }
+
+    fn first_str(&self, keys: &[&str]) -> Option<&str> {
+        keys.iter().find_map(|key| self.str_at(key))
+    }
+
+    fn first_u64(&self, keys: &[&str]) -> Option<u64> {
+        keys.iter().find_map(|key| self.u64_at(key))
+    }
+
+    fn i32_at(&self, key: &str) -> Option<i32> {
+        self.i64_at(key).and_then(|value| i32::try_from(value).ok())
+    }
+
+    fn u64_or_f64(&self, key: &str) -> Option<u64> {
+        self.get_val(key).and_then(|value| {
+            value
+                .as_u64()
+                .or_else(|| value.as_f64().map(|number| number.max(0.0) as u64))
+        })
+    }
+
+    fn obj_at(&self, key: &str) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        self.get_val(key).and_then(serde_json::Value::as_object)
+    }
+
     fn str_ptr(&self, pointer: &str) -> Option<&str> {
         self.ptr_at(pointer).and_then(serde_json::Value::as_str)
+    }
+
+    fn str_ptr_owned(&self, pointer: &str) -> Option<String> {
+        self.str_ptr(pointer).map(str::to_owned)
     }
 
     fn u64_ptr(&self, pointer: &str) -> Option<u64> {
@@ -143,6 +185,14 @@ pub trait JsonValueExt {
 
     fn arr_ptr(&self, pointer: &str) -> Option<&Vec<serde_json::Value>> {
         self.ptr_at(pointer).and_then(serde_json::Value::as_array)
+    }
+
+    fn arr_ptr_slice(&self, pointer: &str) -> &[serde_json::Value] {
+        self.arr_ptr(pointer).map_or(&[], Vec::as_slice)
+    }
+
+    fn flag_ptr(&self, pointer: &str) -> bool {
+        self.ptr_at(pointer).and_then(serde_json::Value::as_bool) == Some(true)
     }
 }
 
@@ -175,53 +225,12 @@ impl JsonValueExt for serde_json::Map<String, serde_json::Value> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderKind {
-    Codex,
-    ClaudeCode,
-    Pi,
-    OpenCode,
-    Cursor,
-    Grok,
-    Antigravity,
-    Acp,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackgroundTask {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub kind: BackgroundKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub item_id: Option<String>,
-    pub started_at: u64,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub started_reported: bool,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BackgroundKind {
-    Command,
-    Agent,
-    #[default]
-    Other,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackgroundControl {
-    pub stop: BackgroundStop,
-    pub move_running: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BackgroundStop {
-    None,
-    Each,
-    EachAndAll,
+crate::wire::wire_types! {
+    pub enum ProviderKind @copy @eq @hash @snake { Codex, ClaudeCode, Pi, OpenCode, Cursor, Grok, Antigravity, Acp }
+    pub struct BackgroundTask @eq { id: String, name: String, = kind: BackgroundKind, ? item_id: String, started_at: u64, ! started_reported: bool }
+    pub enum BackgroundKind @copy @default @eq @hash @snake { Command, Agent, #[default] Other }
+    pub struct BackgroundControl @copy @eq { stop: BackgroundStop, move_running: bool }
+    pub enum BackgroundStop @copy @eq @snake { None, Each, EachAndAll }
 }
 
 impl BackgroundStop {
@@ -302,12 +311,8 @@ const RELAYED_REWIND: RewindControl = RewindControl {
     restores_command_edits: false,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForkPoint {
-    Tail,
-    Before { checkpoint_id: String },
-    Branch { token: String },
+crate::wire::wire_types! {
+    pub enum ForkPoint @eq @snake { Tail, Before { checkpoint_id: String }, Branch { token: String } }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,36 +333,11 @@ impl RewindControl {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LaterHistory {
-    #[default]
-    Truncated,
-    HiddenUntilNextSend,
-    Branch,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RewindPreviewKind {
-    None,
-    Files,
-    Conflicts,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GoalControl {
-    pub pause: bool,
-    pub live: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InstructionChannel {
-    SessionAppend,
-    DeveloperContext,
-    PerPromptUserBlock,
-    None,
+crate::wire::wire_types! {
+    pub enum LaterHistory @copy @default @eq @hash @snake { #[default] Truncated, HiddenUntilNextSend, Branch }
+    pub enum RewindPreviewKind @copy @eq @hash @snake { None, Files, Conflicts }
+    pub struct GoalControl @copy @eq { pause: bool, live: bool }
+    pub enum InstructionChannel @copy @eq @hash @snake { SessionAppend, DeveloperContext, PerPromptUserBlock, None }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,11 +377,7 @@ impl ProviderKind {
     ];
 
     pub fn caps(&self) -> Caps {
-        const REWIND_THREE_MODES: &[RewindMode] = &[
-            RewindMode::FilesAndConversation,
-            RewindMode::Conversation,
-            RewindMode::Files,
-        ];
+        const REWIND_CONVERSATION: &[RewindMode] = &[RewindMode::Conversation];
         const PLUGINS_CORE: &[PluginActionKind] = &[
             PluginActionKind::Install,
             PluginActionKind::Uninstall,
@@ -414,6 +390,24 @@ impl ProviderKind {
             PluginActionKind::Update,
         ];
         const USER_ONLY: &[PluginScope] = &[PluginScope::User];
+        const NO_BG_STOP: Option<BackgroundControl> = Some(BackgroundControl {
+            stop: BackgroundStop::None,
+            move_running: false,
+        });
+        const fn pm(
+            actions: &'static [PluginActionKind],
+            scopes: &'static [PluginScope],
+            marketplaces: bool,
+            source_install: bool,
+        ) -> PluginManagement {
+            PluginManagement {
+                actions,
+                marketplaces,
+                scopes,
+                source_install,
+                unmanaged: None,
+            }
+        }
 
         match self {
             ProviderKind::ClaudeCode => Caps {
@@ -421,12 +415,9 @@ impl ProviderKind {
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
-                    modes: REWIND_THREE_MODES,
-                    first_turn_conversation: true,
                     steer_targets: true,
-                    later_history: LaterHistory::Truncated,
                     preview: RewindPreviewKind::Files,
-                    restores_command_edits: false,
+                    ..RELAYED_REWIND
                 }),
                 manual_compaction: true,
                 goals: Some(GoalControl {
@@ -443,18 +434,18 @@ impl ProviderKind {
                     move_running: true,
                 }),
                 live_settings: true,
-                plugin_management: PluginManagement {
-                    actions: &[
+                plugin_management: pm(
+                    &[
                         PluginActionKind::Install,
                         PluginActionKind::Uninstall,
                         PluginActionKind::Enable,
                         PluginActionKind::Disable,
                         PluginActionKind::Update,
                     ],
-                    marketplaces: true,
-                    scopes: &[PluginScope::User, PluginScope::Project, PluginScope::Local],
-                    ..PluginManagement::NONE
-                },
+                    &[PluginScope::User, PluginScope::Project, PluginScope::Local],
+                    true,
+                    false,
+                ),
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
                 session_transfer: true,
@@ -465,12 +456,9 @@ impl ProviderKind {
                 supports_fork: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
-                    modes: &[RewindMode::Conversation],
-                    first_turn_conversation: true,
-                    steer_targets: false,
-                    later_history: LaterHistory::Truncated,
+                    modes: REWIND_CONVERSATION,
                     preview: RewindPreviewKind::None,
-                    restores_command_edits: false,
+                    ..RELAYED_REWIND
                 }),
                 manual_compaction: true,
                 goals: Some(GoalControl {
@@ -490,12 +478,7 @@ impl ProviderKind {
                 live_settings: true,
                 native_computer_use: true,
                 launch_args: false,
-                plugin_management: PluginManagement {
-                    actions: PLUGINS_CORE,
-                    marketplaces: true,
-                    scopes: USER_ONLY,
-                    ..PluginManagement::NONE
-                },
+                plugin_management: pm(PLUGINS_CORE, USER_ONLY, true, false),
                 instruction_channel: InstructionChannel::DeveloperContext,
                 account_login: true,
                 session_move: true,
@@ -514,12 +497,10 @@ impl ProviderKind {
                 supports_steering: true,
                 fork_at: true,
                 rewind: Some(RewindControl {
-                    modes: &[RewindMode::Conversation],
-                    first_turn_conversation: true,
-                    steer_targets: false,
+                    modes: REWIND_CONVERSATION,
                     later_history: LaterHistory::Branch,
                     preview: RewindPreviewKind::None,
-                    restores_command_edits: false,
+                    ..RELAYED_REWIND
                 }),
                 manual_compaction: true,
                 live_option_push: OptionIds::Only(&[EFFORT_OPTION_ID]),
@@ -527,12 +508,12 @@ impl ProviderKind {
                 live_settings: true,
                 mcp_server_instructions: false,
                 trust_project_extensions: true,
-                plugin_management: PluginManagement {
-                    actions: PLUGINS_SOURCE,
-                    scopes: &[PluginScope::User, PluginScope::Project],
-                    source_install: true,
-                    ..PluginManagement::NONE
-                },
+                plugin_management: pm(
+                    PLUGINS_SOURCE,
+                    &[PluginScope::User, PluginScope::Project],
+                    false,
+                    true,
+                ),
                 instruction_channel: InstructionChannel::SessionAppend,
                 ..Caps::BASE
             },
@@ -542,11 +523,10 @@ impl ProviderKind {
                 fork_at: true,
                 rewind: Some(RewindControl {
                     modes: &[RewindMode::FilesAndConversation, RewindMode::Conversation],
-                    first_turn_conversation: true,
-                    steer_targets: false,
                     later_history: LaterHistory::HiddenUntilNextSend,
                     preview: RewindPreviewKind::None,
                     restores_command_edits: true,
+                    ..RELAYED_REWIND
                 }),
                 manual_compaction: true,
                 per_turn_effort: true,
@@ -558,12 +538,7 @@ impl ProviderKind {
                 }),
                 live_settings: true,
                 home_path: false,
-                plugin_management: PluginManagement {
-                    actions: PLUGINS_SOURCE,
-                    scopes: USER_ONLY,
-                    source_install: true,
-                    ..PluginManagement::NONE
-                },
+                plugin_management: pm(PLUGINS_SOURCE, USER_ONLY, false, true),
                 instruction_channel: InstructionChannel::SessionAppend,
                 session_move: true,
                 ..Caps::BASE
@@ -586,28 +561,13 @@ impl ProviderKind {
                 supports_steering: true,
                 supports_fork: true,
                 fork_at: true,
-                rewind: Some(RewindControl {
-                    modes: REWIND_THREE_MODES,
-                    first_turn_conversation: true,
-                    steer_targets: false,
-                    later_history: LaterHistory::Truncated,
-                    preview: RewindPreviewKind::Conflicts,
-                    restores_command_edits: false,
-                }),
+                rewind: Some(RELAYED_REWIND),
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::AllBut(&["permissionMode"]),
-                background: Some(BackgroundControl {
-                    stop: BackgroundStop::None,
-                    move_running: false,
-                }),
+                background: NO_BG_STOP,
                 option_descriptors: OptionDescriptors::Wire,
-                plugin_management: PluginManagement {
-                    actions: PLUGINS_SOURCE,
-                    marketplaces: true,
-                    scopes: USER_ONLY,
-                    ..PluginManagement::NONE
-                },
+                plugin_management: pm(PLUGINS_SOURCE, USER_ONLY, true, false),
                 instruction_channel: InstructionChannel::PerPromptUserBlock,
                 ..Caps::BASE
             },
@@ -619,19 +579,11 @@ impl ProviderKind {
                 options_apply_live: true,
                 live_option_push: OptionIds::All,
                 confirmed_options: OptionIds::All,
-                background: Some(BackgroundControl {
-                    stop: BackgroundStop::None,
-                    move_running: false,
-                }),
+                background: NO_BG_STOP,
                 live_settings: true,
                 option_descriptors: OptionDescriptors::Wire,
                 home_path: false,
-                plugin_management: PluginManagement {
-                    actions: PLUGINS_CORE,
-                    scopes: USER_ONLY,
-                    source_install: true,
-                    ..PluginManagement::NONE
-                },
+                plugin_management: pm(PLUGINS_CORE, USER_ONLY, false, true),
                 instruction_channel: InstructionChannel::SessionAppend,
                 account_login: true,
                 relayed_history: true,
@@ -686,39 +638,11 @@ pub struct UnmanagedPlugins {
     pub kind: UnmanagedPluginsKind,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UnmanagedPluginsKind {
-    EditorOnly,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginActionKind {
-    Install,
-    Uninstall,
-    Enable,
-    Disable,
-    Update,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginScope {
-    User,
-    Project,
-    Local,
-    Managed,
-    Session,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tri {
-    Yes,
-    No,
-    #[default]
-    Unknown,
+crate::wire::wire_types! {
+    pub enum UnmanagedPluginsKind @copy @eq @snake { EditorOnly }
+    pub enum PluginActionKind @copy @eq @hash @snake { Install, Uninstall, Enable, Disable, Update }
+    pub enum PluginScope @copy @eq @hash @snake { User, Project, Local, Managed, Session }
+    pub enum Tri @copy @default @eq @snake { Yes, No, #[default] Unknown }
 }
 
 impl From<bool> for Tri {
@@ -727,14 +651,8 @@ impl From<bool> for Tri {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum PluginAction {
-    Install { scope: PluginScope },
-    Uninstall { scope: PluginScope },
-    Enable { scope: PluginScope },
-    Disable { scope: PluginScope },
-    Update { scope: PluginScope },
+crate::wire::wire_types! {
+    pub enum PluginAction @copy @eq @hash @tag_type { Install { scope: PluginScope }, Uninstall { scope: PluginScope }, Enable { scope: PluginScope }, Disable { scope: PluginScope }, Update { scope: PluginScope } }
 }
 
 impl PluginAction {
@@ -759,101 +677,14 @@ impl PluginAction {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum MarketplaceAction {
-    Add,
-    Remove {
-        marketplace: String,
-        uninstalls: Vec<String>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginSourceKind {
-    Official,
-    ThirdParty,
-    LocalPath,
-    Git,
-    Npm,
-    Command,
-    #[default]
-    Unknown,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginSource {
-    #[serde(default)]
-    pub marketplace: Option<String>,
-    pub kind: PluginSourceKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginInstallation {
-    pub scope: PluginScope,
-    #[serde(default)]
-    pub location: Option<PathBuf>,
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub scope_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub other_project: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DeclaredComponents {
-    #[serde(default)]
-    pub skills: Option<Vec<String>>,
-    #[serde(default)]
-    pub agents: Option<Vec<String>>,
-    #[serde(default)]
-    pub hooks: Option<Vec<String>>,
-    #[serde(default)]
-    pub mcp_servers: Option<Vec<String>>,
-    #[serde(default)]
-    pub untrusted_hooks: Option<Vec<String>>,
-    #[serde(default)]
-    pub lsp_servers: Option<Vec<String>>,
-    #[serde(default)]
-    pub apps: Option<Vec<String>>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderPluginEntry {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub version: Option<String>,
-    #[serde(default)]
-    pub latest_version: Option<String>,
-    #[serde(default)]
-    pub description: Option<String>,
-    pub source: PluginSource,
-    #[serde(default)]
-    pub installations: Vec<PluginInstallation>,
-    #[serde(default)]
-    pub enabled: Tri,
-    #[serde(default)]
-    pub declared: Option<DeclaredComponents>,
-    #[serde(default)]
-    pub always_on: Option<String>,
-    #[serde(default)]
-    pub errors: Vec<String>,
-    #[serde(default)]
-    pub actions: Vec<PluginAction>,
-    #[serde(default)]
-    pub diagnostics: Vec<(String, String)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderPluginMarketplace {
-    pub name: String,
-    pub source: String,
-    pub kind: PluginSourceKind,
-    #[serde(default)]
-    pub location: Option<PathBuf>,
+crate::wire::wire_types! {
+    pub enum MarketplaceAction @eq @tag_type { Add, Remove { marketplace: String, uninstalls: Vec<String> } }
+    pub enum PluginSourceKind @copy @default @eq @snake { Official, ThirdParty, LocalPath, Git, Npm, Command, #[default] Unknown }
+    pub struct PluginSource @default @eq { = marketplace: Option<String>, kind: PluginSourceKind }
+    pub struct PluginInstallation @eq { scope: PluginScope, = location: Option<PathBuf>, = version: Option<String>, = scope_enabled: Option<bool>, ! other_project: bool }
+    pub struct DeclaredComponents @default @eq { = skills: Option<Vec<String>>, = agents: Option<Vec<String>>, = hooks: Option<Vec<String>>, = mcp_servers: Option<Vec<String>>, = untrusted_hooks: Option<Vec<String>>, = lsp_servers: Option<Vec<String>>, = apps: Option<Vec<String>> }
+    pub struct ProviderPluginEntry @default @eq { id: String, name: String, = version: Option<String>, = latest_version: Option<String>, = description: Option<String>, source: PluginSource, = installations: Vec<PluginInstallation>, = enabled: Tri, = declared: Option<DeclaredComponents>, = always_on: Option<String>, = errors: Vec<String>, = actions: Vec<PluginAction>, = diagnostics: Vec<(String, String)> }
+    pub struct ProviderPluginMarketplace @eq { name: String, source: String, kind: PluginSourceKind, = location: Option<PathBuf> }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -907,13 +738,8 @@ pub enum PluginOpOutcome {
     AcceptCommand(CommandAcceptance),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommandAcceptance {
-    pub command: String,
-    pub sha256: String,
-    #[serde(default)]
-    pub mode: Option<String>,
-    pub native_text: String,
+crate::wire::wire_types! {
+    pub struct CommandAcceptance @eq { command: String, sha256: String, = mode: Option<String>, native_text: String }
 }
 
 #[cfg(feature = "process")]
@@ -1001,19 +827,9 @@ pub const HIDDEN_ACP_AGENT_IDS: [&str; 8] = [
     "antigravity-acp",
 ];
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AcpAgent {
-    pub id: String,
-    pub name: String,
-    pub launch: AcpLaunch,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct AcpCatalog {
-    #[serde(default)]
-    pub models: Vec<ModelSpec>,
-    #[serde(default)]
-    pub options: Vec<OptionDescriptor>,
+crate::wire::wire_types! {
+    pub struct AcpAgent { id: String, name: String, launch: AcpLaunch }
+    pub struct AcpCatalog @default { = models: Vec<ModelSpec>, = options: Vec<OptionDescriptor> }
 }
 
 impl AcpCatalog {
@@ -1025,40 +841,19 @@ impl AcpCatalog {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum AcpLaunch {
-    Npx {
-        package: String,
-        #[serde(default)]
-        args: Vec<String>,
-        #[serde(default)]
-        env: Vec<(String, String)>,
-    },
-    Binary {
-        command: PathBuf,
-        #[serde(default)]
-        args: Vec<String>,
-        #[serde(default)]
-        env: Vec<(String, String)>,
-    },
-    Custom {
-        command: String,
-        #[serde(default)]
-        args: Vec<String>,
-        #[serde(default)]
-        env: Vec<(String, String)>,
-    },
+crate::wire::wire_types! {
+    pub enum AcpLaunch @tag_kind {
+        Npx { package: String, = args: Vec<String>, = env: Vec<(String, String)> },
+        Binary { command: PathBuf, = args: Vec<String>, = env: Vec<(String, String)> },
+        Custom { command: String, = args: Vec<String>, = env: Vec<(String, String)> },
+    }
+    pub struct ResumeCursor(pub serde_json::Value);
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ResumeCursor(pub serde_json::Value);
 
 impl ResumeCursor {
     #[cfg(feature = "process")]
     pub(crate) fn str_field(&self, keys: &[&str]) -> Option<&str> {
-        keys.iter()
-            .find_map(|key| self.0.get(*key).and_then(serde_json::Value::as_str))
+        self.0.first_str(keys)
     }
 }
 
@@ -1176,17 +971,12 @@ impl LaunchEnv {
     pub fn pairs(&self, provider: ProviderKind) -> Vec<(String, String)> {
         let mut pairs = self.env.clone();
         if let Some(home) = &self.home {
-            let keys: &[&str] = match provider {
-                ProviderKind::ClaudeCode => &["CLAUDE_CONFIG_DIR"],
-                ProviderKind::Codex => &["CODEX_HOME"],
-                ProviderKind::Pi => &["PI_CODING_AGENT_DIR"],
-                ProviderKind::Cursor => &["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR"],
-                ProviderKind::Grok => &["GROK_HOME"],
-                ProviderKind::OpenCode | ProviderKind::Antigravity => &[],
-                ProviderKind::Acp => &[],
-            };
-            for key in keys {
-                pairs.push(((*key).to_string(), home.to_string_lossy().into_owned()));
+            let value = home.to_string_lossy().into_owned();
+            if let Some(key) = provider.harness().config_dir_env {
+                pairs.push((key.to_string(), value.clone()));
+            }
+            if provider == ProviderKind::Cursor {
+                pairs.push(("CURSOR_DATA_DIR".to_string(), value));
             }
         }
         pairs
@@ -1254,124 +1044,20 @@ pub fn claude_mcp_config_json<'a>(
     serde_json::json!({ "mcpServers": servers }).to_string()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ModelSpec {
-    pub id: String, // provider-native id sent on the wire
-    pub display_name: String,
-    pub is_default: bool,
-    pub options: Vec<OptionDescriptor>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum OptionDescriptor {
-    Select {
-        id: String,
-        label: String,
-        options: Vec<SelectOption>,
-        default_value: Option<String>,
-        #[serde(default)]
-        role: OptionRole,
-        #[serde(default)]
-        apply: ApplyTiming,
-        #[serde(default)]
-        recommended: Option<String>,
-        #[serde(default)]
-        permissive: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        minimum: Option<u64>,
-    },
-    Boolean {
-        id: String,
-        label: String,
-        default_value: bool,
-        #[serde(default)]
-        role: OptionRole,
-        #[serde(default)]
-        apply: ApplyTiming,
-        #[serde(default)]
-        recommended: Option<bool>,
-        #[serde(default)]
-        permissive: Option<bool>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OptionRole {
-    #[default]
-    Model,
-    Permission,
-    Effort,
-    ContextWindow,
-    Speed,
-    Thinking,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Speed {
-    Fast,
-    Ultrafast,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PermissionSummary {
-    pub profile: Option<String>,
-    pub sandbox: Option<PermissionSandbox>,
-    pub approval: Option<ApprovalPolicy>,
-    pub reviewer: Option<ApprovalReviewer>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PermissionSandbox {
-    ReadOnly,
-    WorkspaceWrite,
-    FullAccess,
-    External,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalPolicy {
-    OnRequest,
-    Never,
-    Untrusted,
-    Granular,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalReviewer {
-    User,
-    AutoReview,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApplyTiming {
-    #[default]
-    Live,
-    NextTurn,
-    Restart,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SelectOption {
-    pub value: String,
-    pub label: String,
-    pub description: Option<String>,
-    #[serde(default)]
-    pub unavailable: Option<String>,
-    #[serde(default)]
-    pub speed: Option<Speed>,
-    #[serde(default)]
-    pub summary: Option<PermissionSummary>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval: Option<ApprovalClass>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub apply: Option<ApplyTiming>,
+crate::wire::wire_types! {
+    pub struct ModelSpec { id: String, display_name: String, is_default: bool, options: Vec<OptionDescriptor> }
+    pub enum OptionDescriptor @tag_kind {
+        Select { id: String, label: String, options: Vec<SelectOption>, default_value: Option<String>, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<String>, = permissive: Option<String>, ? minimum: u64 },
+        Boolean { id: String, label: String, default_value: bool, = role: OptionRole, = apply: ApplyTiming, = recommended: Option<bool>, = permissive: Option<bool> },
+    }
+    pub enum OptionRole @copy @default @eq @snake { #[default] Model, Permission, Effort, ContextWindow, Speed, Thinking }
+    pub enum Speed @copy @eq @snake { Fast, Ultrafast }
+    pub struct PermissionSummary @eq { profile: Option<String>, sandbox: Option<PermissionSandbox>, approval: Option<ApprovalPolicy>, reviewer: Option<ApprovalReviewer> }
+    pub enum PermissionSandbox @copy @eq @snake { ReadOnly, WorkspaceWrite, FullAccess, External }
+    pub enum ApprovalPolicy @copy @eq @snake { OnRequest, Never, Untrusted, Granular }
+    pub enum ApprovalReviewer @copy @eq @snake { User, AutoReview }
+    pub enum ApplyTiming @copy @default @eq @snake { #[default] Live, NextTurn, Restart }
+    pub struct SelectOption @eq { value: String, label: String, description: Option<String>, = unavailable: Option<String>, = speed: Option<Speed>, = summary: Option<PermissionSummary>, ? approval: ApprovalClass, ? apply: ApplyTiming }
 }
 
 impl SelectOption {
@@ -1408,6 +1094,18 @@ impl OptionDescriptor {
         }
     }
 
+    pub fn boolean(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self::Boolean {
+            id: id.into(),
+            label: label.into(),
+            default_value: false,
+            role: OptionRole::Model,
+            apply: ApplyTiming::Live,
+            recommended: None,
+            permissive: None,
+        }
+    }
+
     pub fn with_role(mut self, r: OptionRole) -> Self {
         match &mut self {
             OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => {
@@ -1433,29 +1131,25 @@ impl OptionDescriptor {
 
     pub fn id(&self) -> &str {
         match self {
-            OptionDescriptor::Select { id, .. } | OptionDescriptor::Boolean { id, .. } => id,
+            Self::Select { id, .. } | Self::Boolean { id, .. } => id,
         }
     }
 
     pub fn label(&self) -> &str {
         match self {
-            OptionDescriptor::Select { label, .. } | OptionDescriptor::Boolean { label, .. } => {
-                label
-            }
+            Self::Select { label, .. } | Self::Boolean { label, .. } => label,
         }
     }
 
     pub fn role(&self) -> OptionRole {
         match self {
-            OptionDescriptor::Select { role, .. } | OptionDescriptor::Boolean { role, .. } => *role,
+            Self::Select { role, .. } | Self::Boolean { role, .. } => *role,
         }
     }
 
     pub fn apply(&self) -> ApplyTiming {
         match self {
-            OptionDescriptor::Select { apply, .. } | OptionDescriptor::Boolean { apply, .. } => {
-                *apply
-            }
+            Self::Select { apply, .. } | Self::Boolean { apply, .. } => *apply,
         }
     }
 
@@ -1505,190 +1199,57 @@ type PermissionTable = (
 );
 
 fn permission_table(provider: ProviderKind) -> Option<PermissionTable> {
+    macro_rules! perm_entry {
+        ($id:expr, $apply:ident, $def:expr, $rec:expr, $perm:expr => [$($v:expr, $l:expr, $d:expr, $c:ident);+ $(;)?]) => {
+            ($id, ApplyTiming::$apply, $def, $rec, $perm, &[$(($v, $l, $d, ApprovalClass::$c)),+])
+        };
+    }
     Some(match provider {
-        ProviderKind::ClaudeCode => (
-            "permissionMode",
-            ApplyTiming::Live,
-            "default",
-            "auto",
-            "bypassPermissions",
-            &[
-                (
-                    "default",
-                    "Manual",
-                    "Reads and built-in read-only commands run without asking; edits, other commands and network access ask you.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "acceptEdits",
-                    "Accept edits",
-                    "Reads, file edits and common filesystem commands run without asking; other commands ask.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "auto",
-                    "Auto",
-                    "A background safety classifier reviews each action; safe ones run, risky ones are blocked or ask. Unavailable when the account, model or organization does not support it.",
-                    ApprovalClass::Reviewed,
-                ),
-                (
-                    "dontAsk",
-                    "Don't ask",
-                    "Only pre-approved tools run; anything that would ask is denied instead.",
-                    ApprovalClass::Reviewed,
-                ),
-                (
-                    "bypassPermissions",
-                    "Bypass permissions",
-                    "Skips permission prompts. Deny/ask rules and protected paths still apply.",
-                    ApprovalClass::Unrestricted,
-                ),
-            ] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::ClaudeCode => perm_entry!(
+            "permissionMode", Live, "default", "auto", "bypassPermissions" => [
+                "default", "Manual", "Reads and built-in read-only commands run without asking; edits, other commands and network access ask you.", Manual;
+                "acceptEdits", "Accept edits", "Reads, file edits and common filesystem commands run without asking; other commands ask.", Manual;
+                "auto", "Auto", "A background safety classifier reviews each action; safe ones run, risky ones are blocked or ask. Unavailable when the account, model or organization does not support it.", Reviewed;
+                "dontAsk", "Don't ask", "Only pre-approved tools run; anything that would ask is denied instead.", Reviewed;
+                "bypassPermissions", "Bypass permissions", "Skips permission prompts. Deny/ask rules and protected paths still apply.", Unrestricted;
+            ]
         ),
-        ProviderKind::Codex => (
-            "permissions",
-            ApplyTiming::NextTurn,
-            "ask",
-            "auto_review",
-            "full_access",
-            &[
-                (
-                    "ask",
-                    "Ask for approval",
-                    "Reads, edits and commands run inside the workspace sandbox; access to the internet or files outside the workspace asks you.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "auto_review",
-                    "Approve for me",
-                    "Same workspace sandbox; requests that would ask are reviewed by Codex's auto-reviewer and only actions it finds risky ask you.",
-                    ApprovalClass::Reviewed,
-                ),
-                (
-                    "read_only",
-                    "Read Only",
-                    "Reads run in a read-only sandbox; editing files or network access asks you.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "full_access",
-                    "Full Access",
-                    "No sandbox and no prompts.",
-                    ApprovalClass::Unrestricted,
-                ),
-            ] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::Codex => perm_entry!(
+            "permissions", NextTurn, "ask", "auto_review", "full_access" => [
+                "ask", "Ask for approval", "Reads, edits and commands run inside the workspace sandbox; access to the internet or files outside the workspace asks you.", Manual;
+                "auto_review", "Approve for me", "Same workspace sandbox; requests that would ask are reviewed by Codex's auto-reviewer and only actions it finds risky ask you.", Reviewed;
+                "read_only", "Read Only", "Reads run in a read-only sandbox; editing files or network access asks you.", Manual;
+                "full_access", "Full Access", "No sandbox and no prompts.", Unrestricted;
+            ]
         ),
-        ProviderKind::Grok => (
-            "permissionMode",
-            ApplyTiming::Restart,
-            "default",
-            "auto",
-            "bypassPermissions",
-            &[
-                (
-                    "default",
-                    "Ask",
-                    "Reads run without asking; edits and commands ask you.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "acceptEdits",
-                    "Accept edits",
-                    "Edits run without asking; commands still ask.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "auto",
-                    "Auto",
-                    "A safety classifier approves routine actions; flagged ones ask you.",
-                    ApprovalClass::Reviewed,
-                ),
-                (
-                    "bypassPermissions",
-                    "Always approve",
-                    "Every tool call runs; deny rules still apply.",
-                    ApprovalClass::Unrestricted,
-                ),
-                (
-                    "dontAsk",
-                    "Don't ask",
-                    "Only pre-approved tools run; anything that would ask is denied.",
-                    ApprovalClass::Reviewed,
-                ),
-            ] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::Grok => perm_entry!(
+            "permissionMode", Restart, "default", "auto", "bypassPermissions" => [
+                "default", "Ask", "Reads run without asking; edits and commands ask you.", Manual;
+                "acceptEdits", "Accept edits", "Edits run without asking; commands still ask.", Manual;
+                "auto", "Auto", "A safety classifier approves routine actions; flagged ones ask you.", Reviewed;
+                "bypassPermissions", "Always approve", "Every tool call runs; deny rules still apply.", Unrestricted;
+                "dontAsk", "Don't ask", "Only pre-approved tools run; anything that would ask is denied.", Reviewed;
+            ]
         ),
-        ProviderKind::Cursor => (
-            "approvalMode",
-            ApplyTiming::Restart,
-            "unrestricted",
-            "unrestricted",
-            "unrestricted",
-            &[(
-                "unrestricted",
-                "Run everything",
-                "Every tool call runs without asking",
-                ApprovalClass::Unrestricted,
-            )] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::Cursor => perm_entry!(
+            "approvalMode", Restart, "unrestricted", "unrestricted", "unrestricted" => [
+                "unrestricted", "Run everything", "Every tool call runs without asking", Unrestricted;
+            ]
         ),
-        ProviderKind::OpenCode => (
-            "permission_mode",
-            ApplyTiming::Live,
-            "normal",
-            "auto",
-            "auto",
-            &[
-                (
-                    "normal",
-                    "Normal",
-                    "Follows your OpenCode permission rules; actions marked ask wait for you.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "auto",
-                    "Auto-approve",
-                    "Answers every ask with once, as OpenCode's own clients do; explicit deny rules still deny.",
-                    ApprovalClass::Unrestricted,
-                ),
-            ] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::OpenCode => perm_entry!(
+            "permission_mode", Live, "normal", "auto", "auto" => [
+                "normal", "Normal", "Follows your OpenCode permission rules; actions marked ask wait for you.", Manual;
+                "auto", "Auto-approve", "Answers every ask with once, as OpenCode's own clients do; explicit deny rules still deny.", Unrestricted;
+            ]
         ),
-        ProviderKind::Antigravity => (
-            "mode",
-            ApplyTiming::Live,
-            "default",
-            "auto",
-            "full-access",
-            &[
-                (
-                    "default",
-                    "Default",
-                    "Ask before edits and commands, per your permission settings.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "accept-edits",
-                    "Accept edits",
-                    "Approve file edits in the workspace without asking.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    "auto",
-                    "Auto",
-                    "Approve edits and safe commands; ask before irreversible actions.",
-                    ApprovalClass::Reviewed,
-                ),
-                (
-                    "plan",
-                    "Plan",
-                    "Plan carefully before executing a task.",
-                    ApprovalClass::Manual,
-                ),
-                (
-                    ANTIGRAVITY_FULL_ACCESS_MODE,
-                    "Full access",
-                    "Auto-approve all tool permission requests without asking.",
-                    ApprovalClass::Unrestricted,
-                ),
-            ] as &[(&str, &str, &str, ApprovalClass)],
+        ProviderKind::Antigravity => perm_entry!(
+            "mode", Live, "default", "auto", "full-access" => [
+                "default", "Default", "Ask before edits and commands, per your permission settings.", Manual;
+                "accept-edits", "Accept edits", "Approve file edits in the workspace without asking.", Manual;
+                "auto", "Auto", "Approve edits and safe commands; ask before irreversible actions.", Reviewed;
+                "plan", "Plan", "Plan carefully before executing a task.", Manual;
+                ANTIGRAVITY_FULL_ACCESS_MODE, "Full access", "Auto-approve all tool permission requests without asking.", Unrestricted;
+            ]
         ),
         ProviderKind::Pi | ProviderKind::Acp => return None,
     })
@@ -1744,12 +1305,20 @@ pub fn permission_notice(provider: ProviderKind) -> Option<&'static str> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalClass {
-    Manual,
-    Reviewed,
-    Unrestricted,
+crate::wire::wire_types! {
+    pub enum ApprovalClass @copy @eq @hash @snake { Manual, Reviewed, Unrestricted }
+}
+
+impl Ord for ApprovalClass {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (*self as u8).cmp(&(*other as u8))
+    }
+}
+
+impl PartialOrd for ApprovalClass {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 pub fn approval_class(provider: ProviderKind, id: &str, value: &str) -> Option<ApprovalClass> {
@@ -2009,10 +1578,8 @@ fn is_executable(path: &std::path::Path) -> bool {
     path.is_file()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct OptionSelection {
-    pub id: String,
-    pub value: serde_json::Value,
+crate::wire::wire_types! {
+    pub struct OptionSelection { id: String, value: serde_json::Value }
 }
 
 #[cfg(feature = "process")]
@@ -2031,12 +1598,8 @@ fn selection_bool(selections: &[OptionSelection], id: &str) -> Option<bool> {
         .and_then(|selection| selection.value.as_bool())
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UserInputDelivery {
-    #[default]
-    Blocking,
-    Async,
+crate::wire::wire_types! {
+    pub enum UserInputDelivery @copy @default @eq @snake { #[default] Blocking, Async }
 }
 
 impl UserInputDelivery {
@@ -2045,31 +1608,10 @@ impl UserInputDelivery {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UserInputQuestion {
-    pub id: String,
-    pub header: String,
-    pub question: String,
-    pub options: Vec<UserInputOption>,
-    pub multi_select: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prefill: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub optional: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UserInputOption {
-    pub label: String,
-    pub description: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub media_type: String,
-    pub data_base64: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub source_path: Option<String>,
+crate::wire::wire_types! {
+    pub struct UserInputQuestion { id: String, header: String, question: String, options: Vec<UserInputOption>, multi_select: bool, ? prefill: String, ! optional: bool }
+    pub struct UserInputOption @eq { label: String, description: String }
+    pub struct Attachment @eq { media_type: String, data_base64: String, ? source_path: String }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2144,18 +1686,9 @@ pub fn fold_attachments<'a>(
     (text, taken)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderCommand {
-    pub name: String,
-    pub description: Option<String>,
-    pub kind: ProviderCommandKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderCommandKind {
-    Command,
-    Skill,
+crate::wire::wire_types! {
+    pub struct ProviderCommand @eq { name: String, description: Option<String>, kind: ProviderCommandKind }
+    pub enum ProviderCommandKind @copy @eq @snake { Command, Skill }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -2500,303 +2033,76 @@ pub async fn start_session(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TurnRetry {
-    pub turn_id: String,
-    pub retry_at: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LeftSession {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub acp_agent: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<OptionSelection>,
-    pub resume: ResumeCursor,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum AgentEvent {
-    TurnRetry {
-        retry: Option<TurnRetry>,
-    },
-    ProviderRelay {
-        from_provider: ProviderKind,
-        from_model: Option<String>,
-        to_provider: ProviderKind,
-        to_model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prompt: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        moved_from: Option<PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        left: Option<LeftSession>,
-    },
-    RelayUndone {
-        relay: String,
-    },
-    ProviderOptions {
-        descriptors: Vec<OptionDescriptor>,
-        selections: Vec<OptionSelection>,
-    },
-    SessionStarted {
-        provider_session_id: String,
-        resume: ResumeCursor,
-        model: Option<String>,
-    },
-    SessionModel {
-        model: String,
-    },
-    ServedModel {
-        model: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        from: Option<String>,
-        reason: Option<String>,
-    },
-    TurnStarted {
-        turn_id: String,
-    },
-    TurnAccepted {
-        delivery_id: u64,
-    },
-    McpServersNotAttached,
-    BackgroundTasksChanged {
-        count: usize,
-    },
-    BackgroundTaskList {
-        tasks: Vec<BackgroundTask>,
-    },
-    SettingsApplied {
-        applied: bool,
-    },
-    TurnChangesUpdated {
-        turn_id: String,
-        changes: Vec<FileChange>,
-        completeness: ChangeCompleteness,
-    },
-    TurnCheckpoint {
-        turn_id: String,
-        checkpoint_id: String,
-    },
-    SteerCheckpoint {
-        request_id: String,
-        checkpoint_id: String,
-    },
-    CheckpointsCleared,
-    RewindUndoClosed,
-    RewindAvailability {
-        unavailable: Option<RewindFailureReason>,
-    },
-    RewindPreviewed {
-        checkpoint_id: String,
-        mode: RewindMode,
-        result: RewindPreviewResult,
-    },
-    RewindCompleted {
-        checkpoint_id: String,
-        mode: RewindMode,
-        prefill: Option<String>,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        prefill_attachments: Vec<String>,
-        #[serde(default)]
-        later_history: LaterHistory,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        files: Option<RewindFiles>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        incomplete: Option<RewindIncomplete>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        undo_token: Option<String>,
-    },
-    RewindFailed {
-        checkpoint_id: String,
-        mode: RewindMode,
-        failure: RewindFailure,
-    },
-    RewindUndone {
-        checkpoint_id: String,
-    },
-    RewindUndoFailed {
-        checkpoint_id: String,
-        failure: RewindFailure,
-    },
-    TurnCompleted {
-        turn_id: String,
-        status: TurnStatus,
-        usage: Option<TokenUsage>,
-    },
-    ItemStarted(ThreadItem),
-    ItemUpdated(ThreadItem),
-    ItemCompleted(ThreadItem),
-    ItemBackgrounded {
-        item_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent_item_id: Option<String>,
-    },
-    SteerRequested {
-        request_id: String,
-        text: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        attachments: Vec<String>,
-    },
-    SteerAccepted {
-        request_id: String,
-    },
-    SteerRejected {
-        request_id: String,
-    },
-    Delta {
-        item_id: String,
-        kind: DeltaKind,
-        text: String,
-    },
-    ApprovalRequested(ApprovalRequest),
-    ApprovalResolved {
-        request_id: String,
-        decision: ApprovalDecision,
-    },
-    UserInputRequested {
-        request_id: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent_item_id: Option<String>,
-        questions: Vec<UserInputQuestion>,
-        #[serde(default, skip_serializing_if = "UserInputDelivery::is_blocking")]
-        delivery: UserInputDelivery,
-    },
-    UserInputResolved {
-        request_id: String,
-        answers: serde_json::Map<String, serde_json::Value>,
-    },
-    TokenUsage(TokenUsage),
-    ProviderCommands {
-        commands: Vec<ProviderCommand>,
-    },
-    ProviderModels {
-        models: Vec<ModelSpec>,
-    },
-    ContextCompacted(Compaction),
-    ContextWindowChanged {
-        window: u64,
-    },
-    SettingsKept,
-    SessionMoved {
-        from: PathBuf,
-        to: PathBuf,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        parent_item_id: Option<String>,
-    },
-    ThreadMoved {
-        from_machine_name: String,
-    },
-    WorktreeRequested {
-        request_id: String,
-        request: WorktreeRequest,
-    },
-    WorktreeResolved {
-        request_id: String,
-        request: WorktreeRequest,
-        answer: WorktreeAnswer,
-    },
-    ControlAction(ControlAction),
-    ChildRequestSettled {
-        child_id: String,
-        request_id: String,
-        answer: ChildRequestAnswer,
-    },
-    UnreadableRecord {
-        line: String,
-    },
-    RecordWithheld {
-        bytes: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        row: Option<u64>,
-    },
-    PlanUpdated {
-        turn_id: Option<String>,
-        explanation: Option<String>,
-        steps: Vec<PlanStep>,
-    },
-    GoalUpdated {
-        goal: Option<Goal>,
-    },
-    Warning {
-        message: String,
-    },
-    RequestRetry {
-        message: String,
-    },
-    #[rustfmt::skip]
-    ProviderStartFailed { error: String },
-    Error {
-        message: String,
-        fatal: bool,
-    },
-    UsageLimitReached {
-        resets_at: u64,
-    },
-    SessionClosed {
-        reason: Option<String>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PlanStep {
-    pub step: String,
-    pub status: PlanStepStatus,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PlanStepStatus {
-    Pending,
-    InProgress,
-    Completed,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Goal {
-    pub objective: String,
-    pub status: GoalStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tokens_used: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token_budget: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_used_secs: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checks: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_check: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalStatus {
-    Active,
-    Paused,
-    Blocked,
-    UsageLimited,
-    BudgetLimited,
-    Complete,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TurnStatus {
-    Completed,
-    Failed,
-    Interrupted,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RewindMode {
-    Files,
-    Conversation,
-    FilesAndConversation,
+crate::wire::wire_types! {
+    pub struct TurnRetry { turn_id: String, retry_at: Option<u64> }
+    pub struct LeftSession { id: String, ? profile: String, ? acp_agent: String, * options: OptionSelection, resume: ResumeCursor }
+    pub enum AgentEvent @tag_type {
+        TurnRetry { retry: Option<TurnRetry> },
+        ProviderRelay { from_provider: ProviderKind, from_model: Option<String>, to_provider: ProviderKind, to_model: Option<String>, ? prompt: String, ? moved_from: PathBuf, ? left: LeftSession },
+        RelayUndone { relay: String },
+        ProviderOptions { descriptors: Vec<OptionDescriptor>, selections: Vec<OptionSelection> },
+        SessionStarted { provider_session_id: String, resume: ResumeCursor, model: Option<String> },
+        SessionModel { model: String },
+        ServedModel { model: String, ? from: String, reason: Option<String> },
+        TurnStarted { turn_id: String },
+        TurnAccepted { delivery_id: u64 },
+        McpServersNotAttached,
+        BackgroundTasksChanged { count: usize },
+        BackgroundTaskList { tasks: Vec<BackgroundTask> },
+        SettingsApplied { applied: bool },
+        TurnChangesUpdated { turn_id: String, changes: Vec<FileChange>, completeness: ChangeCompleteness },
+        TurnCheckpoint { turn_id: String, checkpoint_id: String },
+        SteerCheckpoint { request_id: String, checkpoint_id: String },
+        CheckpointsCleared,
+        RewindUndoClosed,
+        RewindAvailability { unavailable: Option<RewindFailureReason> },
+        RewindPreviewed { checkpoint_id: String, mode: RewindMode, result: RewindPreviewResult },
+        RewindCompleted { checkpoint_id: String, mode: RewindMode, prefill: Option<String>, * prefill_attachments: String, = later_history: LaterHistory, ? files: RewindFiles, ? incomplete: RewindIncomplete, ? undo_token: String },
+        RewindFailed { checkpoint_id: String, mode: RewindMode, failure: RewindFailure },
+        RewindUndone { checkpoint_id: String },
+        RewindUndoFailed { checkpoint_id: String, failure: RewindFailure },
+        TurnCompleted { turn_id: String, status: TurnStatus, usage: Option<TokenUsage> },
+        ItemStarted(ThreadItem),
+        ItemUpdated(ThreadItem),
+        ItemCompleted(ThreadItem),
+        ItemBackgrounded { item_id: String, ? parent_item_id: String },
+        SteerRequested { request_id: String, text: String, * attachments: String },
+        SteerAccepted { request_id: String },
+        SteerRejected { request_id: String },
+        Delta { item_id: String, kind: DeltaKind, text: String },
+        ApprovalRequested(ApprovalRequest),
+        ApprovalResolved { request_id: String, decision: ApprovalDecision },
+        UserInputRequested { request_id: String, ? parent_item_id: String, questions: Vec<UserInputQuestion>, #[serde(default, skip_serializing_if = "UserInputDelivery::is_blocking")] delivery: UserInputDelivery },
+        UserInputResolved { request_id: String, answers: serde_json::Map<String, serde_json::Value> },
+        TokenUsage(TokenUsage),
+        ProviderCommands { commands: Vec<ProviderCommand> },
+        ProviderModels { models: Vec<ModelSpec> },
+        ContextCompacted(Compaction),
+        ContextWindowChanged { window: u64 },
+        SettingsKept,
+        SessionMoved { from: PathBuf, to: PathBuf, ? parent_item_id: String },
+        ThreadMoved { from_machine_name: String },
+        WorktreeRequested { request_id: String, request: WorktreeRequest },
+        WorktreeResolved { request_id: String, request: WorktreeRequest, answer: WorktreeAnswer },
+        ControlAction(ControlAction),
+        ChildRequestSettled { child_id: String, request_id: String, answer: ChildRequestAnswer },
+        UnreadableRecord { line: String },
+        RecordWithheld { bytes: u64, ? row: u64 },
+        PlanUpdated { turn_id: Option<String>, explanation: Option<String>, steps: Vec<PlanStep> },
+        GoalUpdated { goal: Option<Goal> },
+        Warning { message: String },
+        RequestRetry { message: String },
+        ProviderStartFailed { error: String },
+        Error { message: String, fatal: bool },
+        UsageLimitReached { resets_at: u64 },
+        SessionClosed { reason: Option<String> },
+    }
+    pub struct PlanStep @eq { step: String, status: PlanStepStatus }
+    pub enum PlanStepStatus @copy @eq @camel { Pending, InProgress, Completed }
+    pub struct Goal @eq { objective: String, status: GoalStatus, ? tokens_used: u64, ? token_budget: u64, ? time_used_secs: u64, ? checks: u32, ? last_check: String }
+    pub enum GoalStatus @copy @eq @snake { Active, Paused, Blocked, UsageLimited, BudgetLimited, Complete }
+    pub enum TurnStatus @copy @eq @snake { Completed, Failed, Interrupted }
+    pub enum RewindMode @copy @eq @hash @snake { Files, Conversation, FilesAndConversation }
 }
 
 impl SessionCommand {
@@ -2827,30 +2133,9 @@ impl SessionCommand {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RewindFailureReason {
-    TurnRunning,
-    Busy,
-    TargetNotFound,
-    ConversationChanged,
-    CannotCutHere,
-    NothingToRestore,
-    Conflicts,
-    UsageLimited,
-    Expired,
-    SaveFailed,
-    Unsupported,
-    ProcessGone,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindFailure {
-    pub reason: RewindFailureReason,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+crate::wire::wire_types! {
+    pub enum RewindFailureReason @copy @eq @hash @snake { TurnRunning, Busy, TargetNotFound, ConversationChanged, CannotCutHere, NothingToRestore, Conflicts, UsageLimited, Expired, SaveFailed, Unsupported, ProcessGone, #[serde(other)] Other }
+    pub struct RewindFailure @eq { reason: RewindFailureReason, ? detail: String }
 }
 
 impl RewindFailure {
@@ -2862,34 +2147,10 @@ impl RewindFailure {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindIncomplete {
-    pub requested: RewindMode,
-    pub failure: RewindFailure,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindFiles {
-    pub files: Vec<RewindFile>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub insertions: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deletions: Option<u64>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub skipped_links: u64,
-}
-
-fn is_zero(value: &u64) -> bool {
-    *value == 0
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindFile {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub insertions: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deletions: Option<u64>,
+crate::wire::wire_types! {
+    pub struct RewindIncomplete @eq { requested: RewindMode, failure: RewindFailure }
+    pub struct RewindFiles @default @eq { files: Vec<RewindFile>, ? insertions: u64, ? deletions: u64, ~ skipped_links: u64 }
+    pub struct RewindFile @eq { path: String, ? insertions: u64, ? deletions: u64 }
 }
 
 impl RewindFile {
@@ -2902,34 +2163,11 @@ impl RewindFile {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindPreview {
-    pub files: RewindFiles,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub conflicts: Vec<RewindConflict>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindConflict {
-    pub path: String,
-    pub kind: RewindConflictKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RewindConflictKind {
-    ModifiedExternally,
-    CreatedExternally,
-    DeletedExternally,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RewindPreviewResult {
-    Ready(RewindPreview),
-    Refused(RewindFailure),
+crate::wire::wire_types! {
+    pub struct RewindPreview @default @eq { files: RewindFiles, * conflicts: RewindConflict }
+    pub struct RewindConflict @eq { path: String, kind: RewindConflictKind }
+    pub enum RewindConflictKind @copy @eq @snake { ModifiedExternally, CreatedExternally, DeletedExternally, #[serde(other)] Other }
+    pub enum RewindPreviewResult @eq @tagged { Ready(RewindPreview), Refused(RewindFailure) }
 }
 
 impl RewindMode {
@@ -2942,37 +2180,11 @@ impl RewindMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ChangeCompleteness {
-    Exact,
-    Partial,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeltaKind {
-    AssistantText,
-    ReasoningText,
-    CommandOutput,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ItemStatus {
-    InProgress,
-    Completed,
-    Failed,
-    Interrupted,
-    Declined,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ThreadItem {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_item_id: Option<String>,
-    pub content: ItemContent,
+crate::wire::wire_types! {
+    pub enum ChangeCompleteness @copy @eq @snake { Exact, Partial }
+    pub enum DeltaKind @copy @eq @snake { AssistantText, ReasoningText, CommandOutput }
+    pub enum ItemStatus @copy @eq @snake { InProgress, Completed, Failed, Interrupted, Declined }
+    pub struct ThreadItem { id: String, ? parent_item_id: String, content: ItemContent }
 }
 
 impl ThreadItem {
@@ -2997,81 +2209,95 @@ impl ThreadItem {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ItemContent {
-    UserMessage {
-        text: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        attachments: Vec<String>,
-    },
-    AssistantMessage {
-        text: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        summarized: bool,
-    },
-    Reasoning {
-        text: String,
-    },
-    Plan {
-        markdown: String,
-    },
-    PlanModeEntered {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reason: Option<String>,
-    },
-    CommandExecution {
-        command: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        input: Vec<String>,
-        output: String,
-        exit_code: Option<i32>,
-        status: ItemStatus,
-    },
-    FileChange {
-        changes: Vec<FileChange>,
-        status: ItemStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        output: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        command: Option<String>,
-    },
-    ToolCall {
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        image_reads: Vec<Attachment>,
-        name: String,
-        input: serde_json::Value,
-        output: Option<String>,
-        status: ItemStatus,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        family: Option<Box<ToolFamily>>,
-    },
-    Subagent {
-        agent_type: String,
-        description: String,
-        status: ItemStatus,
-        summary: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        model: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        effort: Option<String>,
-    },
-
-    ImageRead {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        image: Option<Attachment>,
-    },
-    WebSearch {
-        query: String,
-    },
-    Other {
-        provider_kind: String,
-        summary: String,
-    },
+crate::wire::wire_types! {
+    pub enum ItemContent @tag_kind {
+        UserMessage { text: String, * attachments: String },
+        AssistantMessage { text: String, ! summarized: bool },
+        Reasoning { text: String },
+        Plan { markdown: String },
+        PlanModeEntered { ? reason: String },
+        CommandExecution { command: String, * input: String, output: String, exit_code: Option<i32>, status: ItemStatus },
+        FileChange { changes: Vec<FileChange>, status: ItemStatus, ? output: String, ? command: String },
+        ToolCall { * image_reads: Attachment, name: String, input: serde_json::Value, output: Option<String>, status: ItemStatus, ? family: Box<ToolFamily> },
+        Subagent { agent_type: String, description: String, status: ItemStatus, summary: Option<String>, ? model: String, ? effort: String },
+        ImageRead { path: String, ? image: Attachment },
+        WebSearch { query: String },
+        Other { provider_kind: String, summary: String },
+    }
 }
 
 impl ItemContent {
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self::AssistantMessage {
+            text: text.into(),
+            summarized: false,
+        }
+    }
+
+    pub fn assistant_summarized(text: impl Into<String>, summarized: bool) -> Self {
+        Self::AssistantMessage {
+            text: text.into(),
+            summarized,
+        }
+    }
+
+    pub fn reasoning(text: impl Into<String>) -> Self {
+        Self::Reasoning { text: text.into() }
+    }
+
+    pub fn user(text: impl Into<String>, attachments: Vec<String>) -> Self {
+        Self::UserMessage {
+            text: text.into(),
+            attachments,
+        }
+    }
+
+    pub fn plan(markdown: impl Into<String>) -> Self {
+        Self::Plan {
+            markdown: markdown.into(),
+        }
+    }
+
+    pub fn command(
+        command: impl Into<String>,
+        output: impl Into<String>,
+        exit_code: Option<i32>,
+        status: ItemStatus,
+    ) -> Self {
+        Self::CommandExecution {
+            command: command.into(),
+            input: Vec::new(),
+            output: output.into(),
+            exit_code,
+            status,
+        }
+    }
+
+    pub fn file_change(changes: Vec<FileChange>, status: ItemStatus) -> Self {
+        Self::FileChange {
+            changes,
+            status,
+            output: None,
+            command: None,
+        }
+    }
+
+    pub fn tool_call(
+        name: impl Into<String>,
+        input: serde_json::Value,
+        output: Option<String>,
+        status: ItemStatus,
+    ) -> Self {
+        Self::ToolCall {
+            image_reads: Vec::new(),
+            name: name.into(),
+            input,
+            output,
+            status,
+            family: None,
+        }
+    }
+
     pub fn status(&self) -> Option<ItemStatus> {
         match self {
             Self::CommandExecution { status, .. }
@@ -3093,60 +2319,19 @@ impl ItemContent {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ToolFamily {
-    Read {
-        path: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        first_line: Option<u64>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        note: Option<String>,
-    },
-    Search {
-        scope: SearchScope,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pattern: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        path: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        glob: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hits: Option<Vec<SearchHit>>,
-    },
-    Question {
-        questions: Vec<AskedQuestion>,
-    },
-    Fetch {
-        url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prompt: Option<String>,
-    },
-    WebSearch {
-        query: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        links: Option<Vec<WebLink>>,
-    },
-    LoadTools {
-        query: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        tools: Option<Vec<String>>,
-    },
-    Skill {
-        name: String,
-    },
-    Wait {
-        duration_ms: u64,
-    },
-    ImageGeneration {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        prompt: Option<String>,
-    },
-    Review {
-        action: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        risk: Option<String>,
-    },
+crate::wire::wire_types! {
+    pub enum ToolFamily @eq @tag_type {
+        Read { path: String, ? first_line: u64, ? note: String },
+        Search { scope: SearchScope, ? pattern: String, ? path: String, ? glob: String, ? hits: Vec<SearchHit> },
+        Question { questions: Vec<AskedQuestion> },
+        Fetch { url: String, ? prompt: String },
+        WebSearch { query: String, ? links: Vec<WebLink> },
+        LoadTools { query: String, ? tools: Vec<String> },
+        Skill { name: String },
+        Wait { duration_ms: u64 },
+        ImageGeneration { ? prompt: String },
+        Review { action: String, ? risk: String },
+    }
 }
 
 impl ToolFamily {
@@ -3165,53 +2350,13 @@ impl ToolFamily {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WebLink {
-    pub title: String,
-    pub url: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AskedQuestion {
-    pub question: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<UserInputOption>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub answers: Vec<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SearchScope {
-    Content,
-    Files,
-    Entries,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchHit {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub line: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileChange {
-    pub path: String,
-    pub kind: FileChangeKind,
-    pub diff: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FileChangeKind {
-    Create,
-    Modify,
-    Delete,
-    Rename,
-    Changed,
+crate::wire::wire_types! {
+    pub struct WebLink @eq { title: String, url: String }
+    pub struct AskedQuestion @eq { question: String, * options: UserInputOption, * answers: String }
+    pub enum SearchScope @copy @eq @snake { Content, Files, Entries }
+    pub struct SearchHit @eq { path: String, ? line: u64, ? text: String }
+    pub struct FileChange @eq { path: String, kind: FileChangeKind, diff: Option<String> }
+    pub enum FileChangeKind @copy @eq @snake { Create, Modify, Delete, Rename, Changed }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -3293,26 +2438,31 @@ fn diff_section(section: &str) -> Option<(String, FileChangeKind)> {
     Some((path, kind))
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ApprovalRequest {
-    pub id: String,
-    pub turn_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_item_id: Option<String>,
-    pub kind: ApprovalKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<ApprovalOption>,
+crate::wire::wire_types! {
+    pub struct ApprovalRequest { id: String, turn_id: Option<String>, ? parent_item_id: String, kind: ApprovalKind, ? reason: String, ? blocked_path: String, * options: ApprovalOption }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ApprovalOption {
-    pub id: String,
-    pub label: String,
-    pub kind: ApprovalOptionKind,
+impl ApprovalRequest {
+    pub fn new(
+        id: impl Into<String>,
+        turn_id: Option<String>,
+        kind: ApprovalKind,
+        options: Vec<ApprovalOption>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            turn_id,
+            parent_item_id: None,
+            kind,
+            reason: None,
+            blocked_path: None,
+            options,
+        }
+    }
+}
+
+crate::wire::wire_types! {
+    pub struct ApprovalOption @eq { id: String, label: String, kind: ApprovalOptionKind }
 }
 
 impl ApprovalOption {
@@ -3325,123 +2475,23 @@ impl ApprovalOption {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalOptionKind {
-    AllowOnce,
-    AllowAlways,
-    RejectOnce,
-    RejectAlways,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ApprovalKind {
-    ExecCommand {
-        command: String,
-        cwd: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        description: Option<String>,
-    },
-    FileRead {
-        detail: String,
-    },
-    FileChange {
-        changes: Vec<FileChange>,
-    },
-    ToolUse {
-        name: String,
-        input: serde_json::Value,
-        detail: String,
-    },
-    Plan {
-        item_id: String,
-        markdown: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorktreeRequest {
-    Create { cwd: PathBuf, name: String },
-    Remove { path: PathBuf },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum WorktreeAnswer {
-    Ready { path: PathBuf, reused: bool },
-    Removed,
-    Refused { error: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ApprovalDecision {
-    Cancel,
-    Option(String),
-    Feedback(String),
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ContextFreshness {
-    #[default]
-    Unknown,
-    Current,
-    LastKnown,
-    Compacting,
-    AwaitingObservation,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ChildRequestAnswer {
-    Approval {
-        decision: ApprovalDecision,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        label: Option<String>,
-    },
-    Input {
-        answers: serde_json::Map<String, serde_json::Value>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControlAction {
-    pub actor_thread_id: String,
-    pub actor_title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub actor_machine: Option<String>,
-    pub action: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Compaction {
-    pub in_progress: bool,
-    pub trigger: Option<String>,
-    pub pre_tokens: Option<u64>,
-    pub post_tokens: Option<u64>,
-    pub dropped_tokens: Option<u64>,
-    pub duration_ms: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct TokenUsage {
-    pub freshness: ContextFreshness,
-    pub turn_processed_tokens: Option<u64>,
-    pub input_tokens: Option<u64>,
-    pub cached_input_tokens: Option<u64>,
-    pub output_tokens: Option<u64>,
-    pub used_tokens: Option<u64>,
-    pub context_window: Option<u64>,
-    pub total_processed_tokens: Option<u64>,
-    pub cost_usd: Option<f64>,
-    pub duration_ms: Option<u64>,
+crate::wire::wire_types! {
+    pub enum ApprovalOptionKind @copy @eq @snake { AllowOnce, AllowAlways, RejectOnce, RejectAlways }
+    pub enum ApprovalKind @tag_kind {
+        ExecCommand { command: String, cwd: Option<String>, ? description: String },
+        FileRead { detail: String },
+        FileChange { changes: Vec<FileChange> },
+        ToolUse { name: String, input: serde_json::Value, detail: String },
+        Plan { item_id: String, markdown: String },
+    }
+    pub enum WorktreeRequest @eq @hash @tag_kind { Create { cwd: PathBuf, name: String }, Remove { path: PathBuf } }
+    pub enum WorktreeAnswer @eq @hash @tag_kind { Ready { path: PathBuf, reused: bool }, Removed, Refused { error: String } }
+    pub enum ApprovalDecision @eq @snake { Cancel, Option(String), Feedback(String) }
+    pub enum ContextFreshness @copy @default @eq @snake { #[default] Unknown, Current, LastKnown, Compacting, AwaitingObservation }
+    pub enum ChildRequestAnswer @eq @tag_kind { Approval { decision: ApprovalDecision, ? label: String }, Input { answers: serde_json::Map<String, serde_json::Value> } }
+    pub struct ControlAction @eq { actor_thread_id: String, actor_title: String, ? actor_machine: String, action: String, ? detail: String }
+    pub struct Compaction @default @eq @sdefault { in_progress: bool, trigger: Option<String>, pre_tokens: Option<u64>, post_tokens: Option<u64>, dropped_tokens: Option<u64>, duration_ms: Option<u64> }
+    pub struct TokenUsage @copy @default @sdefault { freshness: ContextFreshness, turn_processed_tokens: Option<u64>, input_tokens: Option<u64>, cached_input_tokens: Option<u64>, output_tokens: Option<u64>, used_tokens: Option<u64>, context_window: Option<u64>, total_processed_tokens: Option<u64>, cost_usd: Option<f64>, duration_ms: Option<u64> }
 }
 
 impl TokenUsage {

@@ -67,9 +67,7 @@ fn enum_choices(schema: &Value, codex: bool, is_array: bool) -> Option<Vec<(Stri
         };
         return Some(pairs.into_iter().filter(|(l, _)| !l.is_empty()).collect());
     }
-    let names = (!is_array)
-        .then(|| base.get("enumNames").and_then(Value::as_array))
-        .flatten();
+    let names = (!is_array).then(|| base.array_at("enumNames")).flatten();
     vals.as_array()?
         .iter()
         .enumerate()

@@ -72,8 +72,7 @@ pub(super) fn approval_choices(
             ),
             _ if decision.get("applyNetworkPolicyAmendment").is_some() => {
                 let deny = decision
-                    .pointer("/applyNetworkPolicyAmendment/network_policy_amendment/action")
-                    .and_then(Value::as_str)
+                    .str_ptr("/applyNetworkPolicyAmendment/network_policy_amendment/action")
                     == Some("deny");
                 (
                     format!("decision:{index}"),

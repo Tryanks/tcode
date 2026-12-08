@@ -48,7 +48,7 @@ impl TranscriptMapper {
     }
 
     fn map_assistant(&mut self, value: &Value) -> Vec<AgentEvent> {
-        let Some(blocks) = value.pointer("/message/content").and_then(Value::as_array) else {
+        let Some(blocks) = value.arr_ptr("/message/content") else {
             return Vec::new();
         };
         let message_id = value
@@ -92,10 +92,7 @@ impl TranscriptMapper {
                     let input = block.get("input").cloned().unwrap_or(Value::Null);
                     if is_agent_tool(&name.to_lowercase()) {
                         let content = spawned_subagent(&input);
-                        let background = input
-                            .get("run_in_background")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
+                        let background = input.bool_at("run_in_background").unwrap_or(false);
                         self.tools.insert(
                             id.to_owned(),
                             ChildTool::Subagent {
@@ -166,10 +163,7 @@ impl TranscriptMapper {
                     content,
                     background,
                 } => {
-                    let failed = block
-                        .get("is_error")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
+                    let failed = block.bool_at("is_error").unwrap_or(false);
                     let output = content_text(block.get("content"));
                     let status = if failed {
                         ItemStatus::Failed

@@ -21,9 +21,7 @@ impl Mapper {
                 });
             }
         }
-        if self.deferred_background_moves.remove(tool_use_id)
-            && msg.get("is_backgrounded").and_then(Value::as_bool) != Some(true)
-        {
+        if self.deferred_background_moves.remove(tool_use_id) && !msg.flag("is_backgrounded") {
             let request = self.move_to_background_request(tool_use_id.to_owned());
             self.outgoing.push(request);
         }
@@ -71,9 +69,8 @@ impl Mapper {
     pub(super) fn on_background_tasks_changed(&mut self, msg: &Value) -> Vec<AgentEvent> {
         let now = crate::now_unix_millis();
         let current = msg
-            .array_at("tasks")
-            .into_iter()
-            .flatten()
+            .arr_slice("tasks")
+            .iter()
             .filter_map(|task| {
                 let id = task.str_at("task_id")?;
                 let known = self.background_tasks.iter().find(|known| known.id == id);
@@ -118,7 +115,7 @@ impl Mapper {
         let Some(tool_use_id) = self.task_tools.get(task_id).cloned() else {
             return Vec::new();
         };
-        let Some(status) = msg.pointer("/patch/status").and_then(Value::as_str) else {
+        let Some(status) = msg.str_ptr("/patch/status") else {
             return Vec::new();
         };
         let status = match status {
@@ -131,15 +128,15 @@ impl Mapper {
     }
 
     pub(super) fn on_task_notification(&mut self, msg: &Value) -> Vec<AgentEvent> {
-        let task_id = msg.str_at("task_id").map(str::to_owned);
+        let task_id = msg.str_owned("task_id");
         let tool_use_id = task_id
             .as_ref()
             .and_then(|task_id| self.task_tools.get(task_id).cloned())
-            .or_else(|| msg.str_at("tool_use_id").map(str::to_owned));
+            .or_else(|| msg.str_owned("tool_use_id"));
         let Some(tool_use_id) = tool_use_id else {
             return Vec::new();
         };
-        if let Some(path) = msg.str_at("output_file").filter(|path| !path.is_empty()) {
+        if let Some(path) = msg.non_empty_str("output_file") {
             self.tail_requests.push(TailRequest::PreferPath {
                 parent_id: tool_use_id.clone(),
                 path: PathBuf::from(path),
@@ -156,7 +153,7 @@ impl Mapper {
         let summary = handback_summary(
             msg.get("handback"),
             msg.get("handback_report"),
-            msg.str_at("summary").map(str::to_owned),
+            msg.str_owned("summary"),
         );
         if matches!(
             self.tool_items.get(&tool_use_id),
@@ -188,13 +185,12 @@ impl Mapper {
         }
         vec![AgentEvent::ItemCompleted(ThreadItem::new(
             tool_use_id,
-            ItemContent::CommandExecution {
+            ItemContent::command(
                 command,
-                input: Vec::new(),
                 output,
-                exit_code: (status == ItemStatus::Completed).then_some(0),
+                (status == ItemStatus::Completed).then_some(0),
                 status,
-            },
+            ),
         ))]
     }
 

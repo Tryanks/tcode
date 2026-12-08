@@ -85,7 +85,7 @@ fn fold(goal: &mut Option<Goal>, record: &Value, live: bool) {
     let Some(objective) = status.str_at("condition") else {
         return;
     };
-    let reason = status.str_at("reason").map(str::to_owned);
+    let reason = status.str_owned("reason");
     if flag("sentinel") {
         *goal = (!flag("met")).then(|| Goal {
             objective: objective.to_owned(),

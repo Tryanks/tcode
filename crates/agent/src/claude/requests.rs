@@ -259,8 +259,7 @@ impl Mapper {
 
     pub(super) fn on_window_read(&mut self, response: &Value) -> Vec<AgentEvent> {
         let Some(window) = response
-            .pointer("/response/maxTokens")
-            .and_then(Value::as_u64)
+            .u64_ptr("/response/maxTokens")
             .filter(|_| response.str_at("subtype") == Some("success"))
         else {
             log::debug!("claude: get_context_usage gave no window: {response}");

@@ -54,7 +54,7 @@ impl Mapper {
                 }];
             }
             if response
-                .pointer("/response/backgrounded")
+                .ptr_at("/response/backgrounded")
                 .and_then(Value::as_bool)
                 == Some(false)
             {
@@ -72,9 +72,8 @@ impl Mapper {
         if let Some(mode) = self.pending_permission_modes.remove(request_id) {
             if response.str_at("subtype") == Some("success") {
                 self.applied_permission_mode = response
-                    .pointer("/response/permissionMode")
-                    .or_else(|| response.pointer("/response/mode"))
-                    .and_then(Value::as_str)
+                    .str_ptr("/response/permissionMode")
+                    .or_else(|| response.str_ptr("/response/mode"))
                     .unwrap_or(&mode)
                     .to_owned();
                 if self.applied_permission_mode == "auto" {
@@ -113,10 +112,8 @@ impl Mapper {
         let result = response.get("response").unwrap_or(&Value::Null);
         let error = || {
             response
-                .get("error")
-                .or_else(|| result.get("error"))
-                .and_then(Value::as_str)
-                .map(str::to_owned)
+                .str_owned("error")
+                .or_else(|| result.str_owned("error"))
         };
         match pending.step {
             RewindStep::Interrupt => {
@@ -144,7 +141,7 @@ impl Mapper {
                 }]
             }
             RewindStep::Files => {
-                if succeeded && result.get("canRewind").and_then(Value::as_bool) != Some(false) {
+                if succeeded && result.bool_at("canRewind") != Some(false) {
                     let mut files = self
                         .rewind_previews
                         .remove(&pending.checkpoint_id)
@@ -189,10 +186,7 @@ impl Mapper {
                     return vec![AgentEvent::RewindCompleted {
                         checkpoint_id: pending.checkpoint_id,
                         mode: restored,
-                        prefill: result
-                            .str_at("prefillText")
-                            .filter(|text| !text.is_empty())
-                            .map(str::to_owned),
+                        prefill: result.non_empty_owned("prefillText"),
                         prefill_attachments: Vec::new(),
                         later_history: LaterHistory::Truncated,
                         files: pending.files,
@@ -329,7 +323,7 @@ impl Mapper {
             ClaudeRequestType::FileRead => ApprovalKind::FileRead { detail },
             ClaudeRequestType::ExecCommand => ApprovalKind::ExecCommand {
                 command: input.str_at("command").unwrap_or("").to_string(),
-                cwd: input.str_at("cwd").map(str::to_string),
+                cwd: input.str_owned("cwd"),
                 description: input
                     .str_at("description")
                     .filter(|description| !description.trim().is_empty())
@@ -382,13 +376,10 @@ impl Mapper {
         self.pending_approvals
             .insert(request_id.clone(), PendingApproval { input, suggestions });
         vec![AgentEvent::ApprovalRequested(ApprovalRequest {
-            id: request_id,
-            turn_id: self.current_turn_id.clone(),
             parent_item_id: self.asking_subagent(request),
-            kind,
             reason,
             blocked_path,
-            options,
+            ..ApprovalRequest::new(request_id, self.current_turn_id.clone(), kind, options)
         })]
     }
 
@@ -400,8 +391,7 @@ impl Mapper {
     ) -> Vec<AgentEvent> {
         let markdown = plan_markdown(&input);
         let item_id = request
-            .str_at("tool_use_id")
-            .map(str::to_owned)
+            .str_owned("tool_use_id")
             .unwrap_or_else(|| format!("plan-{request_id}"));
         let mut events = Vec::new();
         let known = match self.tool_items.get(&item_id) {
@@ -415,12 +405,7 @@ impl Mapper {
                     markdown: markdown.clone(),
                 },
             );
-            let item = ThreadItem::new(
-                item_id.clone(),
-                ItemContent::Plan {
-                    markdown: markdown.clone(),
-                },
-            );
+            let item = ThreadItem::new(item_id.clone(), ItemContent::plan(markdown.clone()));
             events.push(if known.is_some() {
                 AgentEvent::ItemUpdated(item)
             } else {
@@ -435,16 +420,16 @@ impl Mapper {
             },
         );
         events.push(AgentEvent::ApprovalRequested(ApprovalRequest {
-            id: request_id,
-            turn_id: self.current_turn_id.clone(),
             parent_item_id: self.asking_subagent(request),
-            kind: ApprovalKind::Plan { item_id, markdown },
-            reason: None,
-            blocked_path: None,
-            options: vec![
-                ApprovalOption::new("allow", "Approve", ApprovalOptionKind::AllowOnce),
-                ApprovalOption::new("deny", "Keep planning", ApprovalOptionKind::RejectOnce),
-            ],
+            ..ApprovalRequest::new(
+                request_id,
+                self.current_turn_id.clone(),
+                ApprovalKind::Plan { item_id, markdown },
+                vec![
+                    ApprovalOption::new("allow", "Approve", ApprovalOptionKind::AllowOnce),
+                    ApprovalOption::new("deny", "Keep planning", ApprovalOptionKind::RejectOnce),
+                ],
+            )
         }));
         events
     }

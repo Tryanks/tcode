@@ -481,8 +481,7 @@ const USAGE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 fn usage_response(response: &Value) -> Result<Value, AgentError> {
     if response.str_at("subtype") == Some("error") {
         let error = response
-            .str_at("error")
-            .map(str::to_owned)
+            .str_owned("error")
             .unwrap_or_else(|| response.get("error").unwrap_or(response).to_string());
         return Err(AgentError::Provider(error));
     }
@@ -755,12 +754,9 @@ fn fork_anchor(
                 "message {checkpoint_id} is not in Claude Code's transcript of {session_id}"
             ))
         })?;
-    entry
-        .str_at("parentUuid")
-        .map(str::to_owned)
-        .ok_or_else(|| {
-            AgentError::Provider("Claude Code cannot fork before a session's first message".into())
-        })
+    entry.str_owned("parentUuid").ok_or_else(|| {
+        AgentError::Provider("Claude Code cannot fork before a session's first message".into())
+    })
 }
 
 fn resume_args(
@@ -1634,10 +1630,7 @@ impl ToolItem {
     }
 
     pub(crate) fn finished(self, block: &Value, tool_use_result: Option<&Value>) -> ItemContent {
-        let is_error = block
-            .get("is_error")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let is_error = block.bool_at("is_error").unwrap_or(false);
         let ToolOutput { text, images } =
             ToolOutput::from_content(block.get("content").unwrap_or(&Value::Null));
         let status = tool_result_status(is_error, &text);
@@ -1895,9 +1888,7 @@ impl Mapper {
     }
 
     async fn on_wire_message(&mut self, msg: Value, claude_dir: Option<&Path>) -> Vec<AgentEvent> {
-        let resumed = msg
-            .pointer("/tool_use_result/resumedAgentId")
-            .and_then(Value::as_str);
+        let resumed = msg.str_ptr("/tool_use_result/resumedAgentId");
         let task_id = resumed.or_else(|| {
             (msg.str_at("type") == Some("system"))
                 .then(|| msg.str_at("task_id"))
@@ -2053,22 +2044,11 @@ impl Mapper {
                 self.latest_usage.freshness = crate::ContextFreshness::AwaitingObservation;
                 return vec![AgentEvent::ContextCompacted(crate::Compaction {
                     in_progress: false,
-                    trigger: msg
-                        .pointer("/compact_metadata/trigger")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    pre_tokens: msg
-                        .pointer("/compact_metadata/pre_tokens")
-                        .and_then(Value::as_u64),
-                    post_tokens: msg
-                        .pointer("/compact_metadata/post_tokens")
-                        .and_then(Value::as_u64),
-                    dropped_tokens: msg
-                        .pointer("/compact_metadata/cumulative_dropped_tokens")
-                        .and_then(Value::as_u64),
-                    duration_ms: msg
-                        .pointer("/compact_metadata/duration_ms")
-                        .and_then(Value::as_u64),
+                    trigger: msg.str_ptr_owned("/compact_metadata/trigger"),
+                    pre_tokens: msg.u64_ptr("/compact_metadata/pre_tokens"),
+                    post_tokens: msg.u64_ptr("/compact_metadata/post_tokens"),
+                    dropped_tokens: msg.u64_ptr("/compact_metadata/cumulative_dropped_tokens"),
+                    duration_ms: msg.u64_ptr("/compact_metadata/duration_ms"),
                 })];
             }
             Some("status") if msg.str_at("status") == Some("compacting") => {
@@ -2212,7 +2192,7 @@ impl Mapper {
             return Vec::new();
         }
         if self.current_turn_id.is_some()
-            && msg.pointer("/origin/kind").and_then(Value::as_str) == Some("task-notification")
+            && msg.str_ptr("/origin/kind") == Some("task-notification")
             && msg.u64_at("num_turns") == Some(0)
         {
             self.background_drain_withheld = false;
@@ -2278,7 +2258,7 @@ impl Mapper {
             };
             usage.turn_processed_tokens = processed;
             usage.total_processed_tokens = None;
-            usage.cost_usd = msg.get("total_cost_usd").and_then(Value::as_f64);
+            usage.cost_usd = msg.f64_at("total_cost_usd");
             usage.duration_ms = msg.u64_at("duration_ms");
             self.latest_usage = usage;
             usage
@@ -2355,10 +2335,7 @@ fn api_retry_notice(msg: &Value) -> AgentEvent {
     if let Some(status) = count("error_status") {
         cause.push_str(&format!(", HTTP {status}"));
     }
-    if let Some(waited) = msg
-        .pointer("/no_response/waited_ms")
-        .and_then(Value::as_u64)
-    {
+    if let Some(waited) = msg.u64_ptr("/no_response/waited_ms") {
         cause.push_str(&format!(", no response in {}s", waited / 1000));
     }
     let attempt = count("attempt").map_or("?".into(), |n| n.to_string());

@@ -723,9 +723,7 @@ impl PiActor {
                         return Ok(message);
                     }
                     if let Some(warning) = extension_notice(&message) {
-                        self.events
-                            .emit(AgentEvent::Warning { message: warning })
-                            .await;
+                        self.events.warn(warning).await;
                     } else if message.str_at("type") == Some("extension_error") {
                         if self.refused_tcode_servers(&message) {
                             self.launch_files.instructions = None;
@@ -1044,9 +1042,7 @@ impl PiActor {
         }
         if method != "confirm" {
             if let Some(warning) = extension_notice(message) {
-                self.events
-                    .emit(AgentEvent::Warning { message: warning })
-                    .await;
+                self.events.warn(warning).await;
                 return;
             }
             if matches!(
@@ -1069,9 +1065,7 @@ impl PiActor {
         }
         let Some(id) = message.str_at("id") else {
             self.events
-                .emit(AgentEvent::Warning {
-                    message: "pi extension confirmation omitted its id".into(),
-                })
+                .warn("pi extension confirmation omitted its id")
                 .await;
             return;
         };
@@ -1220,7 +1214,7 @@ impl PiMapper {
                 self.start_turn()
             }
             "agent_end" => match &self.failure {
-                Some(reason) if message.get("willRetry").and_then(Value::as_bool) != Some(true) => {
+                Some(reason) if !message.flag("willRetry") => {
                     vec![AgentEvent::Error {
                         message: reason.clone(),
                         fatal: false,
