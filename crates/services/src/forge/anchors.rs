@@ -1,7 +1,31 @@
 use super::{Anchoring, Moved};
 use std::borrow::Borrow;
 use tcode_core::{pull_request::PullRequestReviewDraftComment, session::ReviewSide};
-use tcode_protocol::{PullRequestFile, PullRequestFileText, PullRequestFiles};
+use tcode_protocol::{PullRequestFile, PullRequestFileText, PullRequestFiles, PullRequestPatch};
+
+pub(crate) fn in_hunks(
+    files: &[PullRequestFile],
+    path: &str,
+    side: ReviewSide,
+    (start, end): (u32, u32),
+) -> bool {
+    let Some(PullRequestPatch::Hunks(hunks)) = files
+        .iter()
+        .find(|file| file.path == path)
+        .map(|file| &file.patch)
+    else {
+        return false;
+    };
+    hunks.lines().filter_map(parse_hunk_header).any(
+        |(old_first, old_count, new_first, new_count)| {
+            let (first, count) = match side {
+                ReviewSide::Old => (old_first, old_count),
+                ReviewSide::New => (new_first, new_count),
+            };
+            count > 0 && first <= start && end < first + count
+        },
+    )
+}
 
 pub(crate) fn parse_hunk_header(header: &str) -> Option<(u32, u32, u32, u32)> {
     let mut ranges = header.strip_prefix("@@ ")?.split_whitespace();
@@ -61,7 +85,7 @@ pub(crate) fn anchoring(
     if files.head != head {
         return Anchoring::Moved;
     }
-    if crate::github::pull_request_actions::in_hunks(&files.files, path, side, lines) {
+    if in_hunks(&files.files, path, side, lines) {
         Anchoring::InDiff
     } else {
         Anchoring::OutsideDiff
@@ -94,7 +118,7 @@ pub(crate) fn reanchor<B: Borrow<PullRequestFileText>, E>(
             ReviewSide::New => &head,
         };
         let kept = comment.placed
-            && crate::github::pull_request_actions::in_hunks(
+            && in_hunks(
                 files,
                 &comment.path,
                 comment.side,

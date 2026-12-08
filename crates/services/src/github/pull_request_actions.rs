@@ -5,7 +5,9 @@ use super::{
     pull_request_reads::{PullRequestReads, READ_TTL, Reader, is_revision, reaction_name},
     pull_request_watch,
 };
-use crate::forge::{Anchoring, Moved, Step, in_order, percent_encode};
+use crate::forge::{
+    Anchoring, Moved, Step, anchors::in_hunks, in_order, percent_encode, rest::check_non_empty,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::{
@@ -14,7 +16,7 @@ use tcode_core::{
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
-    PullRequestCapabilities, PullRequestFile, PullRequestMergeState, PullRequestPatch,
+    PullRequestCapabilities, PullRequestFile, PullRequestMergeState,
     PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewer,
     PullRequestReviewerKind,
 };
@@ -119,31 +121,6 @@ fn merge_outcome(pr: &Value) -> Outcome {
     } else {
         Outcome::Uncertain
     }
-}
-
-pub(crate) fn in_hunks(
-    files: &[PullRequestFile],
-    path: &str,
-    side: ReviewSide,
-    (start, end): (u32, u32),
-) -> bool {
-    let Some(PullRequestPatch::Hunks(hunks)) = files
-        .iter()
-        .find(|file| file.path == path)
-        .map(|file| &file.patch)
-    else {
-        return false;
-    };
-    hunks
-        .lines()
-        .filter_map(crate::forge::anchors::parse_hunk_header)
-        .any(|(old_first, old_count, new_first, new_count)| {
-            let (first, count) = match side {
-                ReviewSide::Old => (old_first, old_count),
-                ReviewSide::New => (new_first, new_count),
-            };
-            count > 0 && first <= start && end < first + count
-        })
 }
 
 pub fn rejection(error: GitHubError) -> Rejection {
@@ -484,9 +461,7 @@ impl PullRequestReads {
                 )
             }
             PullRequestAction::SetLabels { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let issue = format!("issues/{}/labels", key.number);
                 let adding = (!add.is_empty()).then(|| -> Step<'_> {
                     (
@@ -517,9 +492,7 @@ impl PullRequestReads {
                 in_order(adding.into_iter().chain(removing).collect())
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let path = format!("pulls/{}/requested_reviewers", key.number);
                 let names = |reviewers: &[PullRequestReviewer]| {
                     reviewers

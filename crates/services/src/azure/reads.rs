@@ -2,7 +2,11 @@ use super::{
     api::{Api, PREVIEW, Request},
     repository,
 };
-use crate::forge::{ForgeError, ForgeErrorKind};
+use crate::forge::{
+    ForgeError, ForgeErrorKind,
+    rest::{positive_u32, sort_timeline},
+};
+use agent::JsonValueExt as _;
 use serde_json::Value;
 use std::collections::HashMap;
 use tcode_core::{
@@ -215,17 +219,17 @@ pub(super) fn auto_complete(pr: &Value) -> Option<PullRequestMergeMethod> {
 
 pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
     let mut checks: Vec<(String, PullRequestCheck)> = Vec::new();
-    for status in statuses["value"].as_array().into_iter().flatten() {
+    for status in statuses.arr_slice("value") {
         let context = &status["context"];
         let Some(name) = text(context, "name") else {
             continue;
         };
-        let name = match text(context, "genre").filter(|genre| !genre.is_empty()) {
+        let name = match context.non_empty_owned("genre") {
             Some(genre) => format!("{genre}/{name}"),
             None => name,
         };
         let check = PullRequestCheck {
-            status: match status["state"].as_str().unwrap_or_default() {
+            status: match status.str_at("state").unwrap_or_default() {
                 "succeeded" => CheckStatus::Success,
                 "failed" | "error" => CheckStatus::Failure,
                 "pending" => CheckStatus::Pending,
@@ -245,19 +249,18 @@ pub(super) fn status_checks(statuses: &Value) -> Vec<PullRequestCheck> {
 }
 
 pub(super) fn policy_checks(evaluations: &Value) -> Vec<PullRequestCheck> {
-    evaluations["value"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|evaluation| evaluation["configuration"]["isEnabled"].as_bool() != Some(false))
+    evaluations
+        .arr_slice("value")
+        .iter()
+        .filter(|evaluation| evaluation["configuration"].bool_at("isEnabled") != Some(false))
         .filter_map(|evaluation| {
             let configuration = &evaluation["configuration"];
-            let name = text(&configuration["settings"], "displayName")
-                .filter(|name| !name.is_empty())
+            let name = configuration["settings"]
+                .non_empty_owned("displayName")
                 .or_else(|| text(&configuration["type"], "displayName"))?;
             Some(PullRequestCheck {
                 name,
-                status: match evaluation["status"].as_str().unwrap_or_default() {
+                status: match evaluation.str_at("status").unwrap_or_default() {
                     "approved" => CheckStatus::Success,
                     "rejected" | "broken" => CheckStatus::Failure,
                     "queued" | "running" => CheckStatus::Pending,
@@ -265,7 +268,7 @@ pub(super) fn policy_checks(evaluations: &Value) -> Vec<PullRequestCheck> {
                     _ => CheckStatus::Neutral,
                 },
                 url: None,
-                required: configuration["isBlocking"].as_bool(),
+                required: configuration.bool_at("isBlocking"),
             })
         })
         .collect()
@@ -284,7 +287,7 @@ pub(super) fn merge_state(
         .iter()
         .any(|check| !matches!(check.status, CheckStatus::Success | CheckStatus::Skipped));
     crate::forge::rest::simple_merge_state(
-        pr["isDraft"].as_bool() == Some(true),
+        pr.flag("isDraft"),
         state(pr) == Some(PullRequestState::Open),
         mergeability,
         blocked,
@@ -293,9 +296,9 @@ pub(super) fn merge_state(
 }
 
 pub(super) fn login(identity: &Value) -> Option<String> {
-    text(identity, "uniqueName")
-        .or_else(|| text(identity, "displayName"))
-        .filter(|login| !login.is_empty())
+    identity
+        .non_empty_owned("uniqueName")
+        .or_else(|| identity.non_empty_owned("displayName"))
 }
 
 fn avatar(identity: &Value) -> Option<String> {
@@ -350,9 +353,9 @@ pub(super) fn snapshot(
     Some(PullRequestSnapshot {
         state,
         title: text(pr, "title")?,
-        head_branch: branch(pr["sourceRefName"].as_str()?),
-        base_branch: branch(pr["targetRefName"].as_str()?),
-        is_draft: pr["isDraft"].as_bool().unwrap_or(false),
+        head_branch: branch(pr.str_at("sourceRefName")?),
+        base_branch: branch(pr.str_at("targetRefName")?),
+        is_draft: pr.flag("isDraft"),
         updated_at: None,
         synced_at,
         merged_at: closed.clone().filter(|_| state == PullRequestState::Merged),
@@ -381,7 +384,7 @@ fn edited_at(comment: &Value) -> Option<String> {
 }
 
 fn written(comment: &Value) -> bool {
-    comment["commentType"].as_str() == Some("text") && comment["isDeleted"].as_bool() != Some(true)
+    comment.str_at("commentType") == Some("text") && !comment.flag("isDeleted")
 }
 
 fn comment(
@@ -392,7 +395,7 @@ fn comment(
 ) -> Option<PullRequestComment> {
     written(raw).then_some(())?;
     Some(PullRequestComment {
-        id: format!("{}:{}", thread["id"].as_u64()?, raw["id"].as_u64()?),
+        id: format!("{}:{}", thread.u64_at("id")?, raw.u64_at("id")?),
         author: actor(&raw["author"]),
         body: text(raw, "content").unwrap_or_default(),
         created_at: text(raw, "publishedDate")?,
@@ -400,7 +403,7 @@ fn comment(
         url: thread_url(pr_url, thread),
         review_state: None,
         reactions: Vec::new(),
-        viewer_can_update: viewer.is_some() && raw["author"]["id"].as_str() == viewer,
+        viewer_can_update: viewer.is_some() && raw["author"].str_at("id") == viewer,
         viewer_can_react: false,
     })
 }
@@ -430,30 +433,22 @@ fn anchor(thread: &Value, iterations: &[Iteration]) -> Option<PullRequestReviewA
     let context = &thread["threadContext"];
     let latest = iterations.last()?.id;
     let compared = &thread["pullRequestThreadContext"]["iterationContext"];
-    let second = compared["secondComparingIteration"]
-        .as_u64()
+    let second = compared
+        .u64_at("secondComparingIteration")
         .unwrap_or(latest);
-    let first = compared["firstComparingIteration"]
-        .as_u64()
-        .unwrap_or(second);
+    let first = compared.u64_at("firstComparingIteration").unwrap_or(second);
     let at = |id: u64| iterations.iter().find(|iteration| iteration.id == id);
-    let line = |position: &Value| {
-        position["line"]
-            .as_u64()
-            .filter(|line| *line > 0)
-            .and_then(|line| u32::try_from(line).ok())
-    };
-    let (side, start, end, revision) = match line(&context["rightFileStart"]) {
+    let (side, start, end, revision) = match positive_u32(&context["rightFileStart"], "line") {
         Some(start) => (
             ReviewSide::New,
             start,
-            line(&context["rightFileEnd"]),
+            positive_u32(&context["rightFileEnd"], "line"),
             at(second)?.head.clone(),
         ),
         None => (
             ReviewSide::Old,
-            line(&context["leftFileStart"])?,
-            line(&context["leftFileEnd"]),
+            positive_u32(&context["leftFileStart"], "line")?,
+            positive_u32(&context["leftFileEnd"], "line"),
             if first == second {
                 at(second)?.base.clone()
             } else {
@@ -493,28 +488,26 @@ pub(super) fn conversation(
     let mut comments = Vec::new();
     let mut threads = Vec::new();
     for thread in raw {
-        if thread["isDeleted"].as_bool() == Some(true) {
+        if thread.flag("isDeleted") {
             continue;
         }
-        let shown: Vec<_> = thread["comments"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let shown: Vec<_> = thread
+            .arr_slice("comments")
+            .iter()
             .filter_map(|raw| comment(thread, raw, viewer, pr_url))
             .collect();
-        let path = thread["threadContext"]["filePath"]
-            .as_str()
+        let path = thread["threadContext"]
+            .str_at("filePath")
             .map(|path| path.trim_start_matches('/').to_owned());
-        let (Some(path), Some(id)) = (path, thread["id"].as_u64()) else {
+        let (Some(path), Some(id)) = (path, thread.u64_at("id")) else {
             comments.extend(shown);
             continue;
         };
         if shown.is_empty() {
             continue;
         }
-        let compared =
-            thread["pullRequestThreadContext"]["iterationContext"]["secondComparingIteration"]
-                .as_u64();
+        let compared = thread["pullRequestThreadContext"]["iterationContext"]
+            .u64_at("secondComparingIteration");
         threads.push(PullRequestReviewThread {
             id: id.to_string(),
             path,
@@ -529,12 +522,7 @@ pub(super) fn conversation(
             viewer_can_resolve: signed_in,
         });
     }
-    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
-    for thread in &mut threads {
-        thread
-            .comments
-            .sort_by(|left, right| left.created_at.cmp(&right.created_at));
-    }
+    sort_timeline(&mut comments, &mut threads);
     let description = PullRequestComment {
         id: PULL_REQUEST.into(),
         author: actor(&pr["createdBy"]),
@@ -566,7 +554,7 @@ pub(super) fn reviewer(identity: &Value) -> Option<PullRequestReviewer> {
     Some(PullRequestReviewer {
         id: text(identity, "id")?,
         login: login(identity)?,
-        kind: if identity["isContainer"].as_bool() == Some(true) {
+        kind: if identity.flag("isContainer") {
             PullRequestReviewerKind::Team
         } else {
             PullRequestReviewerKind::User
@@ -575,10 +563,8 @@ pub(super) fn reviewer(identity: &Value) -> Option<PullRequestReviewer> {
 }
 
 pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
-    pr["reviewers"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    pr.arr_slice("reviewers")
+        .iter()
         .filter_map(|identity| {
             Some(PullRequestReviewerState {
                 reviewer: reviewer(identity)?,
@@ -592,24 +578,24 @@ pub(super) fn reviewers(pr: &Value) -> Vec<PullRequestReviewerState> {
 pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark> {
     let mut remarks = Vec::new();
     for thread in threads {
-        if thread["isDeleted"].as_bool() == Some(true) {
+        if thread.flag("isDeleted") {
             continue;
         }
-        let Some(id) = thread["id"].as_u64() else {
+        let Some(id) = thread.u64_at("id") else {
             continue;
         };
         let properties = &thread["properties"];
-        if properties["CodeReviewThreadType"]["$value"].as_str() == Some("VoteUpdate") {
-            let state = match properties["CodeReviewVoteResult"]["$value"]
-                .as_str()
+        if properties["CodeReviewThreadType"].str_at("$value") == Some("VoteUpdate") {
+            let state = match properties["CodeReviewVoteResult"]
+                .str_at("$value")
                 .and_then(|vote| vote.parse::<i64>().ok())
             {
                 Some(vote) if vote > 0 => "APPROVED",
                 Some(vote) if vote < 0 => "CHANGES_REQUESTED",
                 _ => continue,
             };
-            let voter = properties["CodeReviewVotedByIdentity"]["$value"]
-                .as_str()
+            let voter = properties["CodeReviewVotedByIdentity"]
+                .str_at("$value")
                 .map(|index| &thread["identities"][index]);
             remarks.push(PullRequestRemark {
                 id: format!("vote:{id}"),
@@ -623,15 +609,14 @@ pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark>
             });
             continue;
         }
-        let path = thread["threadContext"]["filePath"]
-            .as_str()
+        let path = thread["threadContext"]
+            .str_at("filePath")
             .map(|path| path.trim_start_matches('/').to_owned());
-        for raw in thread["comments"].as_array().into_iter().flatten() {
+        for raw in thread.arr_slice("comments") {
             if !written(raw) {
                 continue;
             }
-            let (Some(comment), Some(created_at)) =
-                (raw["id"].as_u64(), text(raw, "publishedDate"))
+            let (Some(comment), Some(created_at)) = (raw.u64_at("id"), text(raw, "publishedDate"))
             else {
                 continue;
             };
@@ -651,11 +636,9 @@ pub(super) fn remarks(threads: &[Value], pr_url: &str) -> Vec<PullRequestRemark>
 }
 
 pub(super) fn votes(pr: &Value) -> HashMap<String, i64> {
-    pr["reviewers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|reviewer| Some((text(reviewer, "id")?, reviewer["vote"].as_i64()?)))
+    pr.arr_slice("reviewers")
+        .iter()
+        .filter_map(|reviewer| Some((text(reviewer, "id")?, reviewer.i64_at("vote")?)))
         .collect()
 }
 

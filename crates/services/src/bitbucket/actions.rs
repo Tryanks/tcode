@@ -4,8 +4,12 @@ use super::{
 };
 use crate::forge::{
     ForgeError, Step, answered, in_order,
-    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+    rest::{
+        blank, check_edit_comment, check_non_empty, parse_u64_id, require_non_blank, run_action,
+        step_one,
+    },
 };
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{PullRequestMergeMethod, PullRequestReviewDraftComment},
@@ -28,7 +32,7 @@ impl Pr<'_> {
     }
 
     fn at_head(&self, at: &str) -> Result<Value, Rejection> {
-        check_head_with(self.pr(), head, at)
+        crate::forge::rest::check_head_with(self.pr(), head, at)
     }
 
     fn set_reviewers(
@@ -37,10 +41,9 @@ impl Pr<'_> {
         remove: &[PullRequestReviewer],
     ) -> Result<Outcome, Rejection> {
         let pr = self.pr().map_err(ForgeError::rejection)?;
-        let mut wanted: Vec<String> = pr["reviewers"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut wanted: Vec<String> = pr
+            .arr_slice("reviewers")
+            .iter()
             .filter_map(|user| text(user, "uuid"))
             .filter(|uuid| !remove.iter().any(|reviewer| reviewer.id == *uuid))
             .collect();
@@ -121,7 +124,7 @@ fn content(body: &str) -> Value {
 }
 
 pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
                 require_non_blank(body)?;
@@ -147,9 +150,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) || comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
                 let id = parse_u64_id(comment_id)?;
                 answered(pr.write(
                     "PUT",
@@ -163,9 +164,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 answered(pr.write("PUT", pr.path(""), Some(Value::Object(fields)), "Edit"))
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_reviewers(add, remove)?
             }
             PullRequestAction::ReadyForReview | PullRequestAction::ConvertToDraft => {
@@ -197,8 +196,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
 pub(super) fn submit_review(
@@ -215,8 +213,7 @@ pub(super) fn submit_review(
     let mut steps: Vec<Step> = Vec::new();
     for comment in comments {
         let lines = (comment.start_line, comment.end_line);
-        if !crate::github::pull_request_actions::in_hunks(files, &comment.path, comment.side, lines)
-        {
+        if !crate::forge::anchors::in_hunks(files, &comment.path, comment.side, lines) {
             return Outcome::Rejected(Rejection::Invalid);
         }
         let mut request = content(&comment.body);
@@ -228,21 +225,18 @@ pub(super) fn submit_review(
         if comment.start_line < comment.end_line {
             request["inline"][start] = json!(comment.start_line);
         }
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || {
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || {
                 answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewComment"))
-            }),
+            },
         ));
     }
     if !blank(body) {
         let request = content(body);
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || {
-                answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewSummary"))
-            }),
-        ));
+        steps.push(step_one("summary", move || {
+            answered(pr.write("POST", pr.path("/comments"), Some(request), "ReviewSummary"))
+        }));
     }
     let vote = match verdict {
         PullRequestReviewVerdict::Approve => Some(("/approve", "approval", "Approve")),
@@ -252,10 +246,9 @@ pub(super) fn submit_review(
         PullRequestReviewVerdict::Comment => None,
     };
     if let Some((path, name, operation)) = vote {
-        steps.push((
-            vec![name.into()],
-            Box::new(move || answered(pr.write("POST", pr.path(path), None, operation))),
-        ));
+        steps.push(step_one(name, move || {
+            answered(pr.write("POST", pr.path(path), None, operation))
+        }));
     }
     in_order(steps)
 }

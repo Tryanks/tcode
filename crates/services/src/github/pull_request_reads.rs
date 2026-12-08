@@ -6,7 +6,7 @@ use super::{
     read_cache::{Fresh, ReadCache, ReadKey},
     repository::Repository,
 };
-use crate::forge::{diff_files, percent_encode};
+use crate::forge::{diff_files, percent_encode, rest::trim_diff_hunk};
 use agent::{FileChangeKind, JsonValueExt as _};
 use serde_json::{Value, json};
 use std::{
@@ -411,7 +411,7 @@ impl Reader<'_> {
                     "DISMISSED" => PullRequestViewedState::Dismissed,
                     _ => PullRequestViewedState::Unviewed,
                 };
-                Some((node["path"].as_str()?.to_owned(), state))
+                Some((node.str_owned("path")?, state))
             })
             .collect();
         Ok(PullRequestViewedFiles {
@@ -457,7 +457,7 @@ impl Reader<'_> {
             });
         Ok(PullRequestLabelCandidates {
             labels: missing.chain(listed.iter().cloned()).collect(),
-            complete: repository["labels"]["pageInfo"]["hasNextPage"].as_bool() != Some(true),
+            complete: !repository["labels"]["pageInfo"].flag("hasNextPage"),
         })
     }
 
@@ -500,8 +500,7 @@ impl Reader<'_> {
         }
         Ok(PullRequestReviewerCandidates {
             reviewers,
-            complete: repository["assignableUsers"]["pageInfo"]["hasNextPage"].as_bool()
-                != Some(true),
+            complete: !repository["assignableUsers"]["pageInfo"].flag("hasNextPage"),
         })
     }
 }
@@ -889,19 +888,20 @@ fn comment_from(
     raw: &Value,
     review_state: Option<PullRequestReviewState>,
 ) -> Option<PullRequestComment> {
-    let text = |field: &str| raw[field].as_str().map(str::to_owned);
     Some(PullRequestComment {
-        id: text("id")?,
-        author: raw["author"]["login"]
-            .as_str()
+        id: raw.str_owned("id")?,
+        author: raw["author"]
+            .str_owned("login")
             .map(|login| PullRequestActor {
-                login: login.to_owned(),
-                avatar_url: raw["author"]["avatarUrl"].as_str().map(str::to_owned),
+                login,
+                avatar_url: raw["author"].str_owned("avatarUrl"),
             }),
-        body: text("body").unwrap_or_default(),
-        created_at: text("submittedAt").or_else(|| text("createdAt"))?,
-        edited_at: text("lastEditedAt"),
-        url: text("url").filter(|url| !url.is_empty()),
+        body: raw.str_owned("body").unwrap_or_default(),
+        created_at: raw
+            .str_owned("submittedAt")
+            .or_else(|| raw.str_owned("createdAt"))?,
+        edited_at: raw.str_owned("lastEditedAt"),
+        url: raw.non_empty_owned("url"),
         review_state,
         viewer_can_update: raw.flag("viewerCanUpdate"),
         viewer_can_react: raw.flag("viewerCanReact"),
@@ -909,7 +909,7 @@ fn comment_from(
             .arr_slice("reactionGroups")
             .iter()
             .filter_map(|group| {
-                let count = group["reactors"]["totalCount"].as_u64()?;
+                let count = group["reactors"].u64_at("totalCount")?;
                 let content = PullRequestReactionContent::ALL
                     .into_iter()
                     .find(|content| Some(reaction_name(*content)) == group.str_at("content"))?;
@@ -924,14 +924,14 @@ fn comment_from(
 }
 
 fn review_from(raw: &Value) -> Option<PullRequestComment> {
-    let state = match raw["state"].as_str()? {
+    let state = match raw.str_at("state")? {
         "APPROVED" => PullRequestReviewState::Approved,
         "CHANGES_REQUESTED" => PullRequestReviewState::ChangesRequested,
         "DISMISSED" => PullRequestReviewState::Dismissed,
         "PENDING" => PullRequestReviewState::Pending,
         _ => PullRequestReviewState::Commented,
     };
-    if raw["body"].as_str().unwrap_or_default().trim().is_empty()
+    if raw.str_at("body").unwrap_or_default().trim().is_empty()
         && matches!(
             state,
             PullRequestReviewState::Commented | PullRequestReviewState::Pending
@@ -943,18 +943,14 @@ fn review_from(raw: &Value) -> Option<PullRequestComment> {
 }
 
 fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
-    let path = raw["path"].as_str()?.to_owned();
+    let path = raw.str_owned("path")?;
     let comments: Vec<_> = nodes(&raw["comments"]).collect();
-    let side = |field: &str| match raw[field].as_str() {
+    let side = match raw.str_at("diffSide") {
         Some("LEFT") => Some(ReviewSide::Old),
         Some("RIGHT") => Some(ReviewSide::New),
         _ => None,
     };
-    let line = |field: &str| {
-        raw[field]
-            .as_u64()
-            .and_then(|line| u32::try_from(line).ok())
-    };
+    let line = |field: &str| raw.u64_at(field).and_then(|l| u32::try_from(l).ok());
     let (end, start, commit) = match line("line") {
         Some(end) => (Some(end), line("startLine"), "commit"),
         None => (
@@ -965,34 +961,28 @@ fn thread_from(raw: &Value) -> Option<PullRequestReviewThread> {
     };
     let anchor = end.and_then(|end_line| {
         Some(PullRequestReviewAnchor {
-            revision: comments.first()?[commit]["oid"].as_str()?.to_owned(),
+            revision: comments.first()?[commit].str_owned("oid")?,
             path: path.clone(),
-            side: side("diffSide")?,
+            side: side?,
             start_line: start.unwrap_or(end_line).min(end_line),
             end_line,
         })
     });
     Some(PullRequestReviewThread {
-        id: raw["id"].as_str()?.to_owned(),
+        id: raw.str_owned("id")?,
         path,
         resolved: raw.flag("isResolved"),
         outdated: raw.flag("isOutdated"),
         anchor,
         diff_hunk: comments
             .first()
-            .and_then(|comment| comment["diffHunk"].as_str())
-            .map(|hunk| {
-                let lines: Vec<_> = hunk
-                    .lines()
-                    .filter(|line| !line.starts_with("@@"))
-                    .collect();
-                lines[lines.len().saturating_sub(4)..].join("\n")
-            }),
+            .and_then(|comment| comment.str_at("diffHunk"))
+            .map(trim_diff_hunk),
         comments: comments
             .into_iter()
             .filter_map(|raw| comment_from(raw, None))
             .collect(),
-        total_comments: raw["comments"]["totalCount"].as_u64()?,
+        total_comments: raw["comments"].u64_at("totalCount")?,
         replies_after: next_cursor(&raw["comments"]),
         viewer_can_reply: raw.flag("viewerCanReply"),
         viewer_can_resolve: raw.flag(if raw.flag("isResolved") {
@@ -1018,7 +1008,7 @@ fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
         });
     }
     for node in nodes(&pr["latestReviews"]) {
-        let verdict = match node["state"].as_str() {
+        let verdict = match node.str_at("state") {
             Some("APPROVED") => PullRequestReviewState::Approved,
             Some("CHANGES_REQUESTED") => PullRequestReviewState::ChangesRequested,
             Some("COMMENTED") => PullRequestReviewState::Commented,
@@ -1041,8 +1031,8 @@ fn reviewer_states(pr: &Value) -> Vec<PullRequestReviewerState> {
 }
 
 fn listed_file(row: &Value) -> Option<PullRequestFile> {
-    let path = row["filename"].as_str()?.to_owned();
-    let status = row["status"].as_str()?;
+    let path = row.str_owned("filename")?;
+    let status = row.str_at("status")?;
     let kind = match status {
         "added" | "copied" => FileChangeKind::Create,
         "removed" => FileChangeKind::Delete,
@@ -1050,19 +1040,19 @@ fn listed_file(row: &Value) -> Option<PullRequestFile> {
         "changed" => FileChangeKind::Changed,
         _ => FileChangeKind::Modify,
     };
-    let additions = row["additions"].as_u64()?;
-    let deletions = row["deletions"].as_u64()?;
-    let patch = match row["patch"].as_str().filter(|patch| !patch.is_empty()) {
-        Some(patch) => PullRequestPatch::Hunks(patch.to_owned()),
+    let additions = row.u64_at("additions")?;
+    let deletions = row.u64_at("deletions")?;
+    let patch = match row.non_empty_owned("patch") {
+        Some(patch) => PullRequestPatch::Hunks(patch),
         None if additions + deletions > 0 => PullRequestPatch::Oversized,
-        None if kind == FileChangeKind::Rename || row["sha"].as_str() == Some(EMPTY_BLOB) => {
+        None if kind == FileChangeKind::Rename || row.str_at("sha") == Some(EMPTY_BLOB) => {
             PullRequestPatch::Hunks(String::new())
         }
         None => PullRequestPatch::Withheld,
     };
     Some(PullRequestFile {
         previous_path: matches!(status, "renamed" | "copied")
-            .then(|| row["previous_filename"].as_str().map(str::to_owned))
+            .then(|| row.str_owned("previous_filename"))
             .flatten(),
         path,
         kind,

@@ -4,7 +4,9 @@ use super::{
 };
 use crate::forge::{
     ForgeError, ForgeErrorKind, Step, answered, in_order,
-    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+    rest::{
+        check_edit_comment, check_non_empty, parse_u64_id, require_non_blank, run_action, step_one,
+    },
 };
 use serde_json::{Value, json};
 use tcode_core::{
@@ -31,7 +33,7 @@ impl Pull<'_> {
     }
 
     fn at_head(&self, head: &str) -> Result<Value, Rejection> {
-        check_head_with(self.pull(), |pr| text(&pr["head"], "sha"), head)
+        crate::forge::rest::check_head_with(self.pull(), |pr| text(&pr["head"], "sha"), head)
     }
 
     fn own_comment(&self, id: &str) -> Result<u64, Rejection> {
@@ -126,7 +128,7 @@ impl Pull<'_> {
 
 pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
     let number = pull.key.number;
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
                 require_non_blank(body)?;
@@ -181,12 +183,7 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                 ))
             }
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) {
-                    return Err(Rejection::Invalid);
-                }
-                if comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
                 let id = pull.own_comment(comment_id)?;
                 answered(pull.write(
                     "PATCH",
@@ -206,15 +203,10 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             }
             PullRequestAction::SetLabels { add, remove } => {
                 let ids = |labels: &[String]| -> Result<Vec<u64>, Rejection> {
-                    labels
-                        .iter()
-                        .map(|id| id.parse().map_err(|_| Rejection::Invalid))
-                        .collect()
+                    labels.iter().map(|id| parse_u64_id(id)).collect()
                 };
                 let (added, removed) = (ids(add)?, ids(remove)?);
-                if added.is_empty() && removed.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(&added, &removed)?;
                 let mut steps: Vec<Step> = Vec::new();
                 if !added.is_empty() {
                     steps.push((
@@ -230,29 +222,21 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
                     ));
                 }
                 for (id, name) in removed.into_iter().zip(remove) {
-                    steps.push((
-                        vec![name.clone()],
-                        Box::new(move || {
-                            answered(pull.write(
-                                "DELETE",
-                                &format!("issues/{number}/labels/{id}"),
-                                None,
-                                "RemoveLabel",
-                            ))
-                        }),
-                    ));
+                    steps.push(step_one(name, move || {
+                        answered(pull.write(
+                            "DELETE",
+                            &format!("issues/{number}/labels/{id}"),
+                            None,
+                            "RemoveLabel",
+                        ))
+                    }));
                 }
                 in_order(steps)
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let logins = |reviewers: &[tcode_protocol::PullRequestReviewer]| -> Vec<String> {
-                    reviewers
-                        .iter()
-                        .map(|reviewer| reviewer.id.clone())
-                        .collect()
+                    reviewers.iter().map(|r| r.id.clone()).collect()
                 };
                 let mut steps: Vec<Step> = Vec::new();
                 for (method, reviewers, operation) in [
@@ -301,8 +285,7 @@ pub(super) fn act(pull: &Pull<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
 pub(super) fn submit_review(

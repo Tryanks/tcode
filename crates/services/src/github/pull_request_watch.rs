@@ -5,6 +5,7 @@ use super::{
     repository::Repository,
 };
 use crate::forge::{Fingerprint, Tail, Tails, percent_encode};
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use tcode_core::{
@@ -122,10 +123,10 @@ fn decode_fingerprints(
 fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
     let newest_edit = |connection: &Value| -> Option<String> {
         Some(
-            connection["nodes"]
-                .as_array()?
+            connection
+                .array_at("nodes")?
                 .iter()
-                .filter_map(|node| node["lastEditedAt"].as_str())
+                .filter_map(|node| node.str_at("lastEditedAt"))
                 .max()
                 .unwrap_or_default()
                 .to_owned(),
@@ -136,7 +137,7 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
             .as_array()
             .into_iter()
             .flatten()
-            .filter_map(|row| Some((row["state"].as_str()?, row["count"].as_i64()?)))
+            .filter_map(|row| Some((row.str_at("state")?, row.i64_at("count")?)))
             .filter(|(_, count)| *count > 0)
             .map(|(state, count)| format!("{state}:{count}"))
             .collect();
@@ -144,12 +145,12 @@ fn decode_fingerprint(pr: &Value) -> Option<Fingerprint> {
         parts.join(",")
     };
     let contexts = &pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"];
-    let count = |connection: &Value| connection["totalCount"].as_i64();
+    let count = |connection: &Value| connection.i64_at("totalCount");
     Some(Fingerprint {
         status: [
-            pr["state"].as_str()?.to_owned(),
-            pr["mergeable"].as_str().unwrap_or_default().to_owned(),
-            pr["headRefOid"].as_str()?.to_owned(),
+            pr.str_owned("state")?,
+            pr.str_owned("mergeable").unwrap_or_default(),
+            pr.str_owned("headRefOid")?,
             state_counts(&contexts["checkRunCountsByState"]),
             state_counts(&contexts["statusContextCountsByState"]),
         ]
@@ -209,17 +210,8 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
     }
     let data = first.ok_or(GitHubError::InvalidResponse)?;
     let pr = &data["repository"]["pullRequest"];
-    let state = if pr["mergedAt"].is_string() {
-        PullRequestState::Merged
-    } else {
-        match pr["state"].as_str() {
-            Some("OPEN") => PullRequestState::Open,
-            Some("CLOSED") => PullRequestState::Closed,
-            Some("MERGED") => PullRequestState::Merged,
-            _ => return Err(GitHubError::InvalidResponse),
-        }
-    };
-    let base_branch = pr["baseRefName"].as_str().unwrap_or_default().to_owned();
+    let state = super::pull_requests::state(pr).ok_or(GitHubError::InvalidResponse)?;
+    let base_branch = pr.str_owned("baseRefName").unwrap_or_default();
     let mut checks = if complete {
         checks(&contexts)
     } else {
@@ -234,15 +226,14 @@ pub fn detail(api: &GitHubApi, key: &PullRequestKey) -> Result<PullRequestWatchR
             &contexts,
         )?);
     }
-    let login = |value: &Value| value["login"].as_str().map(str::to_owned);
     Ok(PullRequestWatchRead {
         state,
-        head_sha: pr["headRefOid"].as_str().map(str::to_owned),
+        head_sha: pr.str_owned("headRefOid"),
         base_branch,
         checks,
-        mergeability: super::pull_requests::mergeability(pr["mergeable"].as_str()),
-        viewer: login(&data["viewer"]),
-        author: login(&pr["author"]),
+        mergeability: super::pull_requests::mergeability(pr.str_at("mergeable")),
+        viewer: data["viewer"].str_owned("login"),
+        author: pr["author"].str_owned("login"),
     })
 }
 
@@ -414,11 +405,11 @@ pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
 
 fn remark(raw: &Value, path: Option<&str>) -> Option<PullRequestRemark> {
     Some(PullRequestRemark {
-        id: raw["id"].as_str()?.to_owned(),
-        author: raw["author"]["login"].as_str().map(str::to_owned),
-        body: raw["body"].as_str().unwrap_or_default().to_owned(),
-        created_at: raw["createdAt"].as_str()?.to_owned(),
-        edited_at: raw["lastEditedAt"].as_str().map(str::to_owned),
+        id: raw.str_owned("id")?,
+        author: raw["author"].str_owned("login"),
+        body: raw.str_owned("body").unwrap_or_default(),
+        created_at: raw.str_owned("createdAt")?,
+        edited_at: raw.str_owned("lastEditedAt"),
         url: trimmed(&raw["url"]),
         path: path.map(str::to_owned),
         review_state: None,
@@ -433,15 +424,15 @@ fn review(raw: &Value) -> Option<PullRequestRemark> {
             "APPROVED" | "CHANGES_REQUESTED" | "DISMISSED"
         )
     });
-    if raw["body"].as_str().unwrap_or_default().trim().is_empty() && !verdict {
+    if raw.str_at("body").unwrap_or_default().trim().is_empty() && !verdict {
         return None;
     }
     Some(PullRequestRemark {
-        id: raw["id"].as_str()?.to_owned(),
-        author: raw["author"]["login"].as_str().map(str::to_owned),
-        body: raw["body"].as_str().unwrap_or_default().to_owned(),
+        id: raw.str_owned("id")?,
+        author: raw["author"].str_owned("login"),
+        body: raw.str_owned("body").unwrap_or_default(),
         created_at: trimmed(&raw["submittedAt"])?,
-        edited_at: raw["lastEditedAt"].as_str().map(str::to_owned),
+        edited_at: raw.str_owned("lastEditedAt"),
         url: trimmed(&raw["url"]),
         path: None,
         review_state: state,

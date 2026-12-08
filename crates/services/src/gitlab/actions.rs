@@ -4,7 +4,10 @@ use super::{
 };
 use crate::forge::{
     ForgeError, Step, answered, in_order,
-    rest::{blank, check_head_with, parse_u64_id as note_id, require_non_blank},
+    rest::{
+        blank, check_edit_comment, check_head_with, check_non_empty, parse_u64_id as note_id,
+        require_non_blank, run_action, step_one,
+    },
 };
 use serde_json::{Value, json};
 use tcode_core::{
@@ -209,7 +212,7 @@ fn discussion(id: &str) -> Result<&str, Rejection> {
 }
 
 pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
                 require_non_blank(body)?;
@@ -244,9 +247,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 reacted,
             } => mr.react(subject_id, award_name(*content), *reacted)?,
             PullRequestAction::EditComment { comment_id, body } => {
-                if blank(body) || comment_id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(comment_id, PULL_REQUEST, body)?;
                 let id = note_id(comment_id)?;
                 answered(mr.write(
                     "PUT",
@@ -260,11 +261,11 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "Edit"))
             }
             PullRequestAction::SetLabels { add, remove } => {
-                if (add.is_empty() && remove.is_empty())
-                    || add
-                        .iter()
-                        .chain(remove)
-                        .any(|label| blank(label) || label.contains(','))
+                check_non_empty(add, remove)?;
+                if add
+                    .iter()
+                    .chain(remove)
+                    .any(|label| blank(label) || label.contains(','))
                 {
                     return Err(Rejection::Invalid);
                 }
@@ -278,14 +279,9 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
                 answered(mr.write("PUT", mr.path(""), Some(Value::Object(fields)), "SetLabels"))
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 let logins = |reviewers: &[tcode_protocol::PullRequestReviewer]| -> Vec<String> {
-                    reviewers
-                        .iter()
-                        .map(|reviewer| reviewer.login.clone())
-                        .collect()
+                    reviewers.iter().map(|r| r.login.clone()).collect()
                 };
                 let changes = [("APPEND", logins(add)), ("REMOVE", logins(remove))];
                 let mut applied = Vec::new();
@@ -371,8 +367,7 @@ pub(super) fn act(mr: &Mr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
 pub(super) fn lines_at(
@@ -429,35 +424,29 @@ pub(super) fn submit_review(
             position["new_line"] = json!(line);
         }
         let request = json!({ "body": comment.body, "position": position });
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || {
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || {
                 answered(mr.write(
                     "POST",
                     mr.path("/discussions"),
                     Some(request),
                     "ReviewComment",
                 ))
-            }),
+            },
         ));
     }
     if !blank(body) {
         let request = json!({ "body": body });
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || {
-                answered(mr.write("POST", mr.path("/notes"), Some(request), "ReviewSummary"))
-            }),
-        ));
+        steps.push(step_one("summary", move || {
+            answered(mr.write("POST", mr.path("/notes"), Some(request), "ReviewSummary"))
+        }));
     }
     if verdict == PullRequestReviewVerdict::Approve {
         let request = json!({ "sha": head });
-        steps.push((
-            vec!["approval".into()],
-            Box::new(move || {
-                answered(mr.write("POST", mr.path("/approve"), Some(request), "Approve"))
-            }),
-        ));
+        steps.push(step_one("approval", move || {
+            answered(mr.write("POST", mr.path("/approve"), Some(request), "Approve"))
+        }));
     }
     in_order(steps)
 }

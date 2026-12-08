@@ -5,6 +5,7 @@ use super::{
     repository::Repository,
 };
 use crate::forge::Summary;
+use agent::JsonValueExt as _;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -152,10 +153,7 @@ impl PullRequests {
     }
 }
 
-fn string(raw: &Value, field: &str) -> Option<String> {
-    raw[field].as_str().map(str::to_owned)
-}
-fn state(raw: &Value) -> Option<PullRequestState> {
+pub(super) fn state(raw: &Value) -> Option<PullRequestState> {
     if raw
         .get("mergedAt")
         .or_else(|| raw.get("merged_at"))
@@ -163,7 +161,7 @@ fn state(raw: &Value) -> Option<PullRequestState> {
     {
         return Some(PullRequestState::Merged);
     }
-    match raw["state"].as_str()?.to_ascii_lowercase().as_str() {
+    match raw.str_at("state")?.to_ascii_lowercase().as_str() {
         "open" => Some(PullRequestState::Open),
         "merged" => Some(PullRequestState::Merged),
         "closed" => Some(PullRequestState::Closed),
@@ -193,29 +191,31 @@ fn decode_summary(raw: &Value) -> Option<Summary> {
     Some(Summary {
         snapshot: PullRequestSnapshot {
             state: state(raw)?,
-            title: string(raw, "title")?,
-            head_branch: string(raw, "headRefName")?,
-            base_branch: string(raw, "baseRefName")?,
-            is_draft: raw["isDraft"].as_bool().unwrap_or(false),
-            updated_at: Some(string(raw, "updatedAt")?),
+            title: raw.str_owned("title")?,
+            head_branch: raw.str_owned("headRefName")?,
+            base_branch: raw.str_owned("baseRefName")?,
+            is_draft: raw.flag("isDraft"),
+            updated_at: Some(raw.str_owned("updatedAt")?),
             synced_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs(),
-            closed_at: string(raw, "closedAt"),
-            merged_at: string(raw, "mergedAt"),
-            author: string(&raw["author"], "login").map(|login| PullRequestAuthor {
-                login,
-                avatar_url: string(&raw["author"], "avatarUrl"),
-            }),
-            additions: raw["additions"].as_u64(),
-            deletions: raw["deletions"].as_u64(),
-            changed_files: raw["changedFiles"].as_u64(),
+            closed_at: raw.str_owned("closedAt"),
+            merged_at: raw.str_owned("mergedAt"),
+            author: raw["author"]
+                .str_owned("login")
+                .map(|login| PullRequestAuthor {
+                    login,
+                    avatar_url: raw["author"].str_owned("avatarUrl"),
+                }),
+            additions: raw.u64_at("additions"),
+            deletions: raw.u64_at("deletions"),
+            changed_files: raw.u64_at("changedFiles"),
             review_decision: review_decision(raw),
             checks_state: checks,
-            mergeability: mergeability(raw["mergeable"].as_str()),
+            mergeability: mergeability(raw.str_at("mergeable")),
         },
-        stack_number: raw.get("stack").map(|stack| stack["number"].as_u64()),
+        stack_number: raw.get("stack").map(|stack| stack.u64_at("number")),
     })
 }
 fn summaries(response: &Value, count: usize) -> Vec<Result<Summary, GitHubError>> {
@@ -226,17 +226,18 @@ fn summaries(response: &Value, count: usize) -> Vec<Result<Summary, GitHubError>
 }
 
 pub(super) fn decode_stack(raw: &Value, repository: &Repository) -> Option<PullRequestStack> {
-    let number = raw["number"].as_u64()?;
-    let id = raw["id"].as_u64()?.to_string();
-    let base = string(&raw["base"], "ref")?;
-    let layers: Option<Vec<_>> = raw["pull_requests"]
-        .as_array()?
+    let number = raw.u64_at("number")?;
+    let id = raw.u64_at("id")?.to_string();
+    let base = raw["base"].str_owned("ref")?;
+    let layers: Option<Vec<_>> = raw
+        .array_at("pull_requests")?
         .iter()
         .map(|row| {
+            let num = row.u64_at("number")?;
             Some(PullRequestStackLayer {
-                url: repository.url(row["number"].as_u64()?),
-                number: row["number"].as_u64()?,
-                head_branch: string(&row["head"], "ref")?,
+                url: repository.url(num),
+                number: num,
+                head_branch: row["head"].str_owned("ref")?,
                 state: state(row)?,
             })
         })

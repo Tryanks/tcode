@@ -4,7 +4,10 @@ use super::{
 };
 use crate::forge::{
     ForgeError, Step, answered, in_order,
-    rest::{blank, check_head_with, parse_u64_id, require_non_blank},
+    rest::{
+        blank, check_edit_comment, check_head_with, check_non_empty, parse_u64_id,
+        require_non_blank, run_action, step_one,
+    },
 };
 use serde_json::{Value, json};
 use tcode_core::{
@@ -159,18 +162,15 @@ impl Pr<'_> {
         }
         for name in remove {
             let path = self.path(&format!("/labels/{}", crate::forge::percent_encode(name)));
-            steps.push((
-                vec![name.clone()],
-                Box::new(move || {
-                    answered(self.api.send(
-                        self.authority(),
-                        Request {
-                            version: PREVIEW,
-                            ..Request::write("DELETE", path, None, "RemoveLabel")
-                        },
-                    ))
-                }),
-            ));
+            steps.push(step_one(name, move || {
+                answered(self.api.send(
+                    self.authority(),
+                    Request {
+                        version: PREVIEW,
+                        ..Request::write("DELETE", path, None, "RemoveLabel")
+                    },
+                ))
+            }));
         }
         Ok(in_order(steps))
     }
@@ -244,7 +244,7 @@ fn comment_id(id: &str) -> Result<(u64, u64), Rejection> {
 }
 
 pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
-    let result = || -> Result<Outcome, Rejection> {
+    run_action(|| {
         Ok(match action {
             PullRequestAction::Comment { body } => {
                 require_non_blank(body)?;
@@ -276,9 +276,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 comment_id: id,
                 body,
             } => {
-                if blank(body) || id == PULL_REQUEST {
-                    return Err(Rejection::Invalid);
-                }
+                check_edit_comment(id, PULL_REQUEST, body)?;
                 let (thread, comment) = comment_id(id)?;
                 answered(pr.write(
                     "PATCH",
@@ -292,15 +290,11 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
                 answered(pr.update(Value::Object(fields), "Edit"))
             }
             PullRequestAction::SetLabels { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_labels(add, remove)?
             }
             PullRequestAction::SetReviewers { add, remove } => {
-                if add.is_empty() && remove.is_empty() {
-                    return Err(Rejection::Invalid);
-                }
+                check_non_empty(add, remove)?;
                 pr.set_reviewers(add, remove)?
             }
             PullRequestAction::ReadyForReview | PullRequestAction::ConvertToDraft => {
@@ -330,8 +324,7 @@ pub(super) fn act(pr: &Pr<'_>, action: &PullRequestAction) -> Outcome {
             | PullRequestAction::MergeStack { .. }
             | PullRequestAction::RebaseStack { .. } => return Err(Rejection::Invalid),
         })
-    };
-    result().unwrap_or_else(Outcome::Rejected)
+    })
 }
 
 fn line_length(
@@ -371,8 +364,7 @@ pub(super) fn submit_review(
         };
         let files = &latest.files.files;
         let lines = (comment.start_line, comment.end_line);
-        if !crate::github::pull_request_actions::in_hunks(files, &comment.path, comment.side, lines)
-        {
+        if !crate::forge::anchors::in_hunks(files, &comment.path, comment.side, lines) {
             return Outcome::Rejected(Rejection::Invalid);
         }
         let tracking = latest
@@ -381,16 +373,15 @@ pub(super) fn submit_review(
             .find(|change| change.path == comment.path)
             .and_then(|change| change.tracking);
         let opened = line_thread(comment, files, latest.iteration, tracking);
-        steps.push((
-            vec![format!("{}:{}", comment.path, comment.end_line)],
-            Box::new(move || pr.new_thread(opened, "ReviewComment")),
+        steps.push(step_one(
+            format!("{}:{}", comment.path, comment.end_line),
+            move || pr.new_thread(opened, "ReviewComment"),
         ));
     }
     if !blank(body) {
-        steps.push((
-            vec!["summary".into()],
-            Box::new(move || pr.new_thread(thread(body), "ReviewSummary")),
-        ));
+        steps.push(step_one("summary", move || {
+            pr.new_thread(thread(body), "ReviewSummary")
+        }));
     }
     if let Some((viewer, vote)) = voter {
         let name = match verdict {
@@ -398,12 +389,9 @@ pub(super) fn submit_review(
             _ => "request changes",
         };
         let path = pr.path(&format!("/reviewers/{viewer}"));
-        steps.push((
-            vec![name.into()],
-            Box::new(move || {
-                answered(pr.write("PUT", path, Some(json!({ "vote": vote })), "Vote"))
-            }),
-        ));
+        steps.push(step_one(name, move || {
+            answered(pr.write("PUT", path, Some(json!({ "vote": vote })), "Vote"))
+        }));
     }
     in_order(steps)
 }

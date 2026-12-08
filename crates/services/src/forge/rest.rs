@@ -22,11 +22,12 @@ use tcode_core::{
 };
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult as Outcome, PullRequestActionState,
-    PullRequestCapabilities, PullRequestConversation, PullRequestFileText, PullRequestFiles,
-    PullRequestLabelCandidates, PullRequestMedia, PullRequestMergeState, PullRequestReaction,
-    PullRequestReactionContent, PullRequestRead, PullRequestReadResponse,
-    PullRequestRejection as Rejection, PullRequestReviewVerdict, PullRequestReviewerCandidate,
-    PullRequestReviewerCandidates, PullRequestThreadReplies, PullRequestViewedFiles,
+    PullRequestCapabilities, PullRequestComment, PullRequestConversation, PullRequestFileText,
+    PullRequestFiles, PullRequestLabelCandidates, PullRequestMedia, PullRequestMergeState,
+    PullRequestReaction, PullRequestReactionContent, PullRequestRead, PullRequestReadResponse,
+    PullRequestRejection as Rejection, PullRequestReviewThread, PullRequestReviewVerdict,
+    PullRequestReviewerCandidate, PullRequestReviewerCandidates, PullRequestThreadReplies,
+    PullRequestViewedFiles,
 };
 
 const REDIRECTS: usize = 3;
@@ -1262,6 +1263,64 @@ pub(crate) fn aggregate_reactions<'a>(
             })
         })
         .collect()
+}
+
+pub(crate) fn positive_u32(raw: &serde_json::Value, field: &str) -> Option<u32> {
+    raw[field]
+        .as_u64()
+        .filter(|line| *line > 0)
+        .and_then(|line| u32::try_from(line).ok())
+}
+
+pub(crate) fn trim_diff_hunk(hunk: &str) -> String {
+    let lines: Vec<_> = hunk
+        .lines()
+        .filter(|line| !line.starts_with("@@"))
+        .collect();
+    lines[lines.len().saturating_sub(4)..].join("\n")
+}
+
+pub(crate) fn sort_timeline(
+    comments: &mut [PullRequestComment],
+    threads: &mut [PullRequestReviewThread],
+) {
+    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    for thread in threads {
+        thread
+            .comments
+            .sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    }
+}
+
+pub(crate) fn run_action(run: impl FnOnce() -> Result<Outcome, Rejection>) -> Outcome {
+    run().unwrap_or_else(Outcome::Rejected)
+}
+
+pub(crate) fn check_edit_comment(
+    comment_id: &str,
+    pull_request: &str,
+    body: &str,
+) -> Result<(), Rejection> {
+    if blank(body) || comment_id == pull_request {
+        Err(Rejection::Invalid)
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn check_non_empty<A, R>(add: &[A], remove: &[R]) -> Result<(), Rejection> {
+    if add.is_empty() && remove.is_empty() {
+        Err(Rejection::Invalid)
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn step_one<'a>(
+    label: impl Into<String>,
+    run: impl FnOnce() -> Outcome + 'a,
+) -> super::Step<'a> {
+    (vec![label.into()], Box::new(run))
 }
 
 pub(crate) trait RestBackend: Send + Sync {

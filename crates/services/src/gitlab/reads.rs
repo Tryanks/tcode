@@ -2,7 +2,11 @@ use super::{
     api::{Api, Request, error},
     repository,
 };
-use crate::forge::{ForgeError, ForgeErrorKind};
+use crate::forge::{
+    ForgeError, ForgeErrorKind,
+    rest::{positive_u32, sort_timeline},
+};
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use tcode_core::{
     pull_request::{
@@ -250,8 +254,8 @@ pub(super) fn state(mr: &Value) -> Option<PullRequestState> {
 }
 
 pub(super) fn mergeability(mr: &Value) -> Mergeability {
-    let detailed = mr["detailed_merge_status"].as_str().unwrap_or_default();
-    if mr["has_conflicts"].as_bool() == Some(true) || detailed == "conflict" {
+    let detailed = mr.str_at("detailed_merge_status").unwrap_or_default();
+    if mr.flag("has_conflicts") || detailed == "conflict" {
         Mergeability::Conflicting
     } else if matches!(
         detailed,
@@ -268,13 +272,13 @@ pub(super) fn merge_state(
     mergeability: Mergeability,
     checks: &[PullRequestCheck],
 ) -> PullRequestMergeState {
-    if mr["draft"].as_bool() == Some(true) {
+    if mr.flag("draft") {
         return PullRequestMergeState::Draft;
     }
     if mergeability == Mergeability::Conflicting {
         return PullRequestMergeState::Dirty;
     }
-    match mr["detailed_merge_status"].as_str().unwrap_or_default() {
+    match mr.str_at("detailed_merge_status").unwrap_or_default() {
         "mergeable"
             if checks
                 .iter()
@@ -330,7 +334,7 @@ pub(super) fn snapshot(
         title: text(mr, "title")?,
         head_branch: text(mr, "source_branch")?,
         base_branch: text(mr, "target_branch")?,
-        is_draft: mr["draft"].as_bool().unwrap_or(false),
+        is_draft: mr.flag("draft"),
         updated_at: Some(text(mr, "updated_at")?),
         synced_at,
         closed_at: text(mr, "closed_at"),
@@ -386,7 +390,7 @@ fn edited_at(raw: &Value) -> Option<String> {
         .is_object()
         .then(|| text(raw, "lastEditedAt"))
         .flatten()
-        .filter(|at| raw["createdAt"].as_str() != Some(at))
+        .filter(|at| raw.str_at("createdAt") != Some(at))
 }
 
 pub(super) fn award_name(content: PullRequestReactionContent) -> &'static str {
@@ -405,8 +409,8 @@ pub(super) fn award_name(content: PullRequestReactionContent) -> &'static str {
 fn reactions(awards: &Value, viewer: Option<&str>) -> Vec<PullRequestReaction> {
     crate::forge::rest::aggregate_reactions(nodes(awards), award_name, "name", |award| {
         viewer.is_some_and(|viewer| {
-            award["user"]["username"]
-                .as_str()
+            award["user"]
+                .str_at("username")
                 .is_some_and(|user| user.eq_ignore_ascii_case(viewer))
         })
     })
@@ -485,7 +489,7 @@ fn comment(
 ) -> Option<PullRequestComment> {
     let permissions = &note["userPermissions"];
     Some(PullRequestComment {
-        id: rest_id(note["id"].as_str()?)?,
+        id: rest_id(note.str_at("id")?)?,
         author: actor(authority, &note["author"]),
         body: absolute_uploads(&text(note, "body").unwrap_or_default(), authority, project),
         created_at: text(note, "createdAt")?,
@@ -493,29 +497,23 @@ fn comment(
         url: text(note, "url"),
         review_state: None,
         reactions: reactions(&note["awardEmoji"], viewer),
-        viewer_can_update: permissions["adminNote"].as_bool() == Some(true),
-        viewer_can_react: permissions["awardEmoji"].as_bool() == Some(true),
+        viewer_can_update: permissions.flag("adminNote"),
+        viewer_can_react: permissions.flag("awardEmoji"),
     })
 }
 
 fn notes(discussion: &Value) -> Vec<&Value> {
     nodes(&discussion["notes"])
-        .filter(|note| note["system"].as_bool() != Some(true))
+        .filter(|note| !note.flag("system"))
         .collect()
 }
 
 fn placement(position: &Value) -> Option<(String, ReviewSide, Option<u32>, Option<String>)> {
-    if position["positionType"].as_str() != Some("text") {
+    if position.str_at("positionType") != Some("text") {
         return None;
     }
-    let line = |field: &str| {
-        position[field]
-            .as_u64()
-            .filter(|line| *line > 0)
-            .and_then(|line| u32::try_from(line).ok())
-    };
     let refs = &position["diffRefs"];
-    Some(match line("newLine") {
+    Some(match positive_u32(position, "newLine") {
         Some(line) => (
             text(position, "newPath")?,
             ReviewSide::New,
@@ -525,7 +523,7 @@ fn placement(position: &Value) -> Option<(String, ReviewSide, Option<u32>, Optio
         None => (
             text(position, "oldPath")?,
             ReviewSide::Old,
-            line("oldLine"),
+            positive_u32(position, "oldLine"),
             text(refs, "baseSha"),
         ),
     })
@@ -548,7 +546,7 @@ pub(super) fn conversation(
     discussions: &[Value],
 ) -> Option<Conversation> {
     let permissions = &mr["userPermissions"];
-    let may = |field: &str| viewer.is_some() && permissions[field].as_bool() == Some(true);
+    let may = |field: &str| viewer.is_some() && permissions.flag(field);
     let mut comments = Vec::new();
     let mut threads = Vec::new();
     for discussion in discussions {
@@ -568,7 +566,7 @@ pub(super) fn conversation(
             .iter()
             .filter_map(|note| comment(authority, project, note, viewer))
             .collect();
-        let id = discussion["id"].as_str()?.rsplit('/').next()?.to_owned();
+        let id = discussion.str_at("id")?.rsplit('/').next()?.to_owned();
         threads.push(PullRequestReviewThread {
             id,
             anchor: line
@@ -581,7 +579,7 @@ pub(super) fn conversation(
                     end_line: line,
                 }),
             path,
-            resolved: discussion["resolved"].as_bool() == Some(true),
+            resolved: discussion.flag("resolved"),
             outdated: false,
             diff_hunk: None,
             total_comments: thread_comments.len() as u64,
@@ -589,11 +587,11 @@ pub(super) fn conversation(
             replies_after: None,
             viewer_can_reply: may("createNote"),
             viewer_can_resolve: viewer.is_some()
-                && discussion["resolvable"].as_bool() == Some(true)
-                && root["userPermissions"]["resolveNote"].as_bool() == Some(true),
+                && discussion.flag("resolvable")
+                && root["userPermissions"].flag("resolveNote"),
         });
     }
-    comments.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    sort_timeline(&mut comments, &mut []);
     let description = PullRequestComment {
         id: PULL_REQUEST.into(),
         author: actor(authority, &mr["author"]),
@@ -617,7 +615,7 @@ pub(super) fn conversation(
                 id: name.clone(),
                 name,
                 color: text(label, "color").map(|color| color.trim_start_matches('#').to_owned()),
-                description: text(label, "description").filter(|text| !text.is_empty()),
+                description: label.non_empty_owned("description"),
             })
         })
         .collect();
@@ -694,7 +692,7 @@ pub(super) fn remarks(discussions: &[Value]) -> Vec<PullRequestRemark> {
         .filter_map(|note| {
             let position = &note["position"];
             Some(PullRequestRemark {
-                id: rest_id(note["id"].as_str()?)?,
+                id: rest_id(note.str_at("id")?)?,
                 author: text(&note["author"], "username"),
                 body: text(note, "body").unwrap_or_default(),
                 created_at: text(note, "createdAt")?,
@@ -709,13 +707,12 @@ pub(super) fn remarks(discussions: &[Value]) -> Vec<PullRequestRemark> {
 
 pub(super) fn file(row: &Value) -> Option<PullRequestFile> {
     let path = text(row, "new_path")?;
-    let hunks = row["diff"].as_str().unwrap_or_default();
-    let flag = |field: &str| row[field].as_bool() == Some(true);
+    let hunks = row.str_at("diff").unwrap_or_default();
     let patch = if hunks.starts_with("Binary files ") {
         PullRequestPatch::Binary
-    } else if hunks.is_empty() && flag("too_large") {
+    } else if hunks.is_empty() && row.flag("too_large") {
         PullRequestPatch::Oversized
-    } else if hunks.is_empty() && flag("collapsed") {
+    } else if hunks.is_empty() && row.flag("collapsed") {
         PullRequestPatch::Withheld
     } else {
         PullRequestPatch::Hunks(hunks.to_owned())
@@ -725,12 +722,12 @@ pub(super) fn file(row: &Value) -> Option<PullRequestFile> {
             .then(|| hunks.lines().filter(|line| line.starts_with(sign)).count() as u64)
     };
     Some(PullRequestFile {
-        previous_path: text(row, "old_path").filter(|old| flag("renamed_file") && *old != path),
-        kind: if flag("new_file") {
+        previous_path: text(row, "old_path").filter(|old| row.flag("renamed_file") && *old != path),
+        kind: if row.flag("new_file") {
             agent::FileChangeKind::Create
-        } else if flag("deleted_file") {
+        } else if row.flag("deleted_file") {
             agent::FileChangeKind::Delete
-        } else if flag("renamed_file") {
+        } else if row.flag("renamed_file") {
             agent::FileChangeKind::Rename
         } else {
             agent::FileChangeKind::Modify
