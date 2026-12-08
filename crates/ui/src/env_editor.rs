@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -227,7 +228,7 @@ impl Render for EnvEditor {
                         .into_any_element();
                 };
                 let Some(row) = self.rows.iter().find(|row| row.key == key) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let value_placeholder = if row.stored {
                     crate::tr!("providers.env.stored_secret")
@@ -240,15 +241,14 @@ impl Render for EnvEditor {
                     .gap_2()
                     .items_center()
                     .child(
-                        div().flex_1().min_w_0().child(
+                        div().grow_min().child(
                             Input::new(&row.name)
                                 .placeholder(crate::tr!("providers.env.name_placeholder")),
                         ),
                     )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .child(Input::new(&row.value).placeholder(value_placeholder)),
                     )
                     .child(
@@ -281,8 +281,7 @@ impl Render for EnvEditor {
                     .items_center()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .text_secondary(false, cx)
                             .when(any_sensitive, |note| {
                                 note.child(crate::tr!("providers.env.security_help"))

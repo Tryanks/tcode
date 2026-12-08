@@ -154,7 +154,7 @@ impl Composer {
                 .ghost()
                 .with_size(px(BAR_ICON_SIZE))
                 .square()
-                .debug_selector(|| "voice-mic".into())
+                .dbg("voice-mic")
                 .disabled(!available)
                 .aria_tooltip(tooltip)
                 .child(mark)

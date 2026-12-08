@@ -1,3 +1,6 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -83,13 +86,7 @@ pub(crate) fn blocked_reason(blocked: tcode_protocol::RewindBlocked, harness: &s
     .into_owned()
 }
 
-fn counted(key_one: &str, key: &str, count: usize) -> String {
-    if count == 1 {
-        crate::i18n::translate(key_one).into_owned()
-    } else {
-        crate::i18n::translate_with_args(key, &["count"], &[count.to_string()]).into_owned()
-    }
-}
+use crate::counted;
 
 fn summary(panel: &Panel) -> String {
     let target = &panel.target;
@@ -244,8 +241,7 @@ fn panel_body(panel: Panel, actions: &PanelActions, compact: bool, cx: &App) -> 
             .then(|| crate::tr_s!("rewind.summary.prompt_back")),
     ];
     v_flex()
-        .id("rewind-panel")
-        .debug_selector(|| "rewind-panel".into())
+        .id_dbg("rewind-panel")
         .w_full()
         .gap_3()
         .child(div().w_full().text_body(compact, cx).child(summary(&panel)))
@@ -279,9 +275,7 @@ fn choice_row(
         .rounded_full()
         .border_1()
         .border_color(ring)
-        .flex()
-        .items_center()
-        .justify_center()
+        .center()
         .when(checked, |indicator| {
             indicator.child(div().size(px(6.)).rounded_full().bg(ring))
         });
@@ -370,7 +364,7 @@ fn preview_block(
         PreviewState::Checking => h_flex()
             .gap_2()
             .items_center()
-            .debug_selector(|| "rewind-preview-checking".into())
+            .dbg("rewind-preview-checking")
             .text_token(xs)
             .text_color(muted)
             .child(crate::widgets::Spinner::new().xsmall().color(muted))
@@ -411,7 +405,7 @@ fn preview_block(
                     .w_full()
                     .gap_2()
                     .items_center()
-                    .debug_selector(|| "rewind-preview-files".into())
+                    .dbg("rewind-preview-files")
                     .text_token(xs)
                     .child(crate::widgets::fade_text(counted(
                         "rewind.preview.files_one",
@@ -419,7 +413,7 @@ fn preview_block(
                         files.files.len(),
                     )))
                     .children(line_counts(files.insertions, files.deletions, cx))
-                    .child(div().flex_1())
+                    .spacer()
                     .child(toggle)
             });
             let list = (expanded && !files.files.is_empty()).then(|| {
@@ -452,7 +446,7 @@ fn preview_block(
                 v_flex()
                     .w_full()
                     .gap_0p5()
-                    .debug_selector(|| "rewind-preview-conflicts".into())
+                    .dbg("rewind-preview-conflicts")
                     .child(div().text_token(xs).text_color(cx.theme().warning).child(
                         crate::widgets::fade_text(counted(
                             "rewind.preview.conflicts_one",
@@ -491,7 +485,7 @@ fn preview_block(
             let skipped = (files.skipped_links > 0).then(|| {
                 div().text_token(xs).text_color(muted).child(crate::tr!(
                     "rewind.preview.skipped_links",
-                    count = files.skipped_links.to_string()
+                    count = files.skipped_links
                 ))
             });
             v_flex()
@@ -540,8 +534,7 @@ pub(crate) fn rewound_divider(
         let label_element = if removable {
             Button::new(crate::ss!("rewound-toggle-{key}"))
                 .motion(&motion)
-                .ghost()
-                .small()
+                .ghost_sm()
                 .aria_expanded(expanded)
                 .text_token(&cx.theme().tokens.typography.xs)
                 .icon(
@@ -624,7 +617,7 @@ pub(crate) fn rewound_divider(
             }
             DividerUndo::InProgress => div()
                 .text_token(&cx.theme().tokens.typography.xs)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::widgets::fade_text(crate::tr!("rewind.undoing")))
                 .into_any_element(),
         });
@@ -650,7 +643,7 @@ pub(crate) fn rewound_divider(
                 row.child(
                     div()
                         .text_token(&cx.theme().tokens.typography.xs)
-                        .text_color(cx.theme().muted_foreground)
+                        .muted_fg(cx)
                         .child("·"),
                 )
                 .child(undo)
@@ -687,7 +680,7 @@ fn removed_turns(key: &str, rewound: &Rewound, harness: &str, cx: &App) -> AnyEl
                     .child(if *work == 1 {
                         crate::tr_s!("chat.work_log_tool_one")
                     } else {
-                        crate::tr_s!("chat.work_log_tools", count = work.to_string())
+                        crate::tr_s!("chat.work_log_tools", count = work)
                     })
                     .into_any_element(),
             );

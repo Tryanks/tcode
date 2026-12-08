@@ -1,3 +1,4 @@
+use crate::dsl::DbgExt as _;
 use crate::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
@@ -8,8 +9,8 @@ use crate::typography::TextRole as _;
 use crate::widgets::button::Button;
 use crate::widgets::spinner::Spinner;
 use gpui::{
-    App, ClipboardItem, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    Styled as _, Window, div, prelude::FluentBuilder as _,
+    App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+    Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{h_flex, v_flex};
 
@@ -128,20 +129,17 @@ pub fn notification(
                     );
                 }
                 if kind == ToastKind::Error {
-                    content = content.child(
+                    use crate::dsl::ParentUiExt as _;
+                    content = content.child_if(true, || {
                         h_flex().justify_end().child(
                             Button::new(("toast-copy", id as usize))
-                                .debug_selector(|| "toast-copy".into())
+                                .dbg("toast-copy")
                                 .ghost_xs()
                                 .icon(IconName::Copy)
                                 .label(crate::tr!("toast.copy_error"))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                        detail.to_string(),
-                                    ));
-                                }),
-                        ),
-                    );
+                                .click_copy(detail),
+                        )
+                    });
                 }
             }
             content.into_any_element()
@@ -154,7 +152,7 @@ pub fn notification(
         notification = notification.action(move |_, _, _| {
             let handler = handler.clone();
             Button::new(("toast-action", id as usize))
-                .debug_selector(|| "toast-action".into())
+                .dbg("toast-action")
                 .outline()
                 .label(label.clone())
                 .on_click(move |_, window, cx| handler(window, cx))

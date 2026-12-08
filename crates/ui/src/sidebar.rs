@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{
     borrow::Cow,
@@ -371,7 +372,7 @@ fn collapse_chevron(progress: f32, cx: &App) -> Icon {
     Icon::new(IconName::ChevronRight)
         .rotate(gpui::radians(std::f32::consts::FRAC_PI_2 * progress))
         .flex_none()
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -515,11 +516,11 @@ crate::actions!(tcode_thread =>
     struct ThreadMergeWorktree(ThreadKey);
     struct ThreadMarkUnread(ThreadKey);
     struct ThreadMoveToProject(ThreadKey);
+    struct ThreadLinkPullRequest(ThreadKey);
 );
 
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct ThreadLinkPullRequest(ThreadKey);
+crate::actions!(tcode => pub(crate) struct ThreadUndo;);
+
 crate::actions!(tcode_thread =>
     struct ThreadCopyPath(ThreadKey);
     struct ThreadCopyId(ThreadKey);
@@ -532,10 +533,6 @@ crate::actions!(tcode_thread =>
     struct ThreadPark(ThreadKey, bool);
     struct ThreadStopWatches(ThreadKey);
 );
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) struct ThreadUndo;
 
 crate::actions!(tcode_thread =>
     struct ThreadPin(ThreadKey);
@@ -570,15 +567,8 @@ crate::actions!(tcode_project =>
     struct ProjectArchiveAll(ProjectKey);
     struct ProjectThreadRules(ProjectKey);
     struct ProjectDelete(ProjectKey);
-);
-
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Action)]
-#[action(namespace = tcode_project, no_json)]
-struct ChangeProjectIcon(ProjectKey);
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Action)]
-#[action(namespace = tcode_project, no_json)]
-struct ChangeProjectRoot(ProjectKey);
-crate::actions!(tcode_project =>
+    struct ChangeProjectIcon(ProjectKey);
+    struct ChangeProjectRoot(ProjectKey);
     struct ProjectReveal(ProjectKey);
     struct MoveProjectToMachine(ProjectKey);
 );
@@ -612,16 +602,10 @@ pub(super) fn confirm_remove_project(
     );
 }
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-struct FilterProject(Option<ProjectKey>);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-pub(crate) struct StartDraftForProject(pub(crate) ProjectKey);
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_sidebar, no_json)]
-pub(crate) struct QuickChat(pub(crate) HostKey);
 crate::actions!(tcode_sidebar =>
+    struct FilterProject(Option<ProjectKey>);
+    pub(crate) struct StartDraftForProject(pub(crate) ProjectKey);
+    pub(crate) struct QuickChat(pub(crate) HostKey);
     struct AddProject(HostKey);
     struct SortProjects(HostKey);
     struct ManageHosts;
@@ -641,40 +625,27 @@ impl HostMenu {
         let host = &self.host;
         let mut menu = menu;
         if let Some(projects) = &self.projects {
-            menu = menu.label(crate::tr!("sidebar.create_thread")).menu(
-                crate::tr!("sidebar.quick_chat"),
-                Box::new(QuickChat(host.clone())),
-            );
+            menu = menu
+                .label(crate::tr!("sidebar.create_thread"))
+                .menu(crate::tr!("sidebar.quick_chat"), QuickChat(host.clone()));
             for (project, name) in projects {
-                menu = menu.menu(
-                    name.clone(),
-                    Box::new(StartDraftForProject(project.clone())),
-                );
+                menu = menu.menu(name.clone(), StartDraftForProject(project.clone()));
             }
             menu = menu
                 .separator()
-                .menu(
-                    crate::tr!("sidebar.add_project"),
-                    Box::new(AddProject(host.clone())),
-                )
-                .menu(
-                    crate::tr!("settings.title"),
-                    Box::new(HostSettings(host.clone())),
-                );
+                .menu(crate::tr!("sidebar.add_project"), AddProject(host.clone()))
+                .menu(crate::tr!("settings.title"), HostSettings(host.clone()));
         }
         if let Some(sort) = &self.sort {
             menu = menu.menu(
                 crate::tr!("sidebar.sort", mode = sort.clone()),
-                Box::new(SortProjects(host.clone())),
+                SortProjects(host.clone()),
             );
         }
         let menu = menu.separator().when(*host != HostKey::Local, |menu| {
-            menu.menu(
-                crate::tr!("hosts.disconnect"),
-                Box::new(LeaveHost(host.clone())),
-            )
+            menu.menu(crate::tr!("hosts.disconnect"), LeaveHost(host.clone()))
         });
-        menu.menu(crate::tr!("sidebar.manage_hosts"), Box::new(ManageHosts))
+        menu.menu(crate::tr!("sidebar.manage_hosts"), ManageHosts)
     }
 }
 
@@ -1177,7 +1148,7 @@ impl SessionsSidebar {
                 this.window_state
                     .update(cx, |state, cx| state.open_settings(cx));
             }))
-            .child(Icon::new(IconName::Settings).text_color(cx.theme().muted_foreground))
+            .child(crate::muted_icon(IconName::Settings, cx))
             .child(crate::widgets::fade_text(crate::tr!("settings.title"))),
         )
     }
@@ -1195,20 +1166,14 @@ pub(crate) fn confirm_delete(
         open_delete_confirmation(store, session_id, title, ok_text, count, window, cx);
         return;
     }
+    use crate::WindowSpawnExt as _;
     let count = store.update(cx, |store, cx| store.fetch_deletion_count(&session_id, cx));
-    window
-        .spawn(cx, async move |cx| {
-            let count = count.await;
-            let _ = cx.update(|window, cx| match count {
-                Ok(count) => {
-                    open_delete_confirmation(store, session_id, title, ok_text, count, window, cx)
-                }
-                Err(error) => {
-                    window.notify_error(crate::tr!("settings.archived_failed", error = error), cx)
-                }
-            });
-        })
-        .detach();
+    window.spawn_then(cx, count, |count, window, cx| match count {
+        Ok(count) => open_delete_confirmation(store, session_id, title, ok_text, count, window, cx),
+        Err(error) => {
+            window.notify_error(crate::tr!("settings.archived_failed", error = error), cx)
+        }
+    });
 }
 
 fn open_delete_confirmation(
@@ -1290,8 +1255,7 @@ fn thread_list_scrollbar(
     estimated_row_height: f32,
 ) -> impl IntoElement {
     div()
-        .absolute()
-        .inset_0()
+        .fill_abs()
         .child(crate::scroll::list_height_hint(
             state,
             px(estimated_row_height),
@@ -1361,7 +1325,7 @@ impl Render for SessionsSidebar {
             self.compact_model_dirty = true;
         }
         let Some(lead) = self.hosts.first().map(|host| host.store.clone()) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         self.reveal_selected_settled(cx);
         self.want_settled(cx);
@@ -1404,12 +1368,7 @@ impl Render for SessionsSidebar {
             .span()
             .render(headers)
             .into_any_element();
-        let thread_list = fade
-            .fill()
-            .render(lists)
-            .flex_1()
-            .min_h_0()
-            .into_any_element();
+        let thread_list = fade.fill().render(lists).grow_min_h().into_any_element();
 
         let root = crate::window_seam::inset_from_seam(
             v_flex().size_full().bg(cx.theme().sidebar),
@@ -1422,69 +1381,78 @@ impl Render for SessionsSidebar {
             cx,
         )
         .text_color(cx.theme().sidebar_foreground);
-        Self::attach_thread_actions(root, cx)
-            .on_action(cx.listener(Self::on_project_archive_all))
-            .on_action(cx.listener(Self::on_project_thread_rules))
-            .on_action(cx.listener(Self::on_project_delete))
-            .on_action(cx.listener(Self::on_change_project_icon))
-            .on_action(cx.listener(Self::on_change_project_root))
-            .on_action(cx.listener(Self::on_project_reveal))
-            .on_action(cx.listener(Self::on_move_project_to_machine))
-            .on_action(cx.listener(Self::on_filter_project))
-            .on_action(cx.listener(Self::on_toggle_share))
-            .on_action(cx.listener(Self::on_new_space_and_share))
-            .child(self.render_app_row(window, cx))
-            .child(self.render_search_row(cx))
-            .child(self.render_machine_control(&lead, window, cx))
-            .child(header)
-            .child(self.loading_body(
+        let root = crate::on_actions!(
+            Self::attach_thread_actions(root, cx),
+            cx =>
+            Self::on_project_archive_all,
+            Self::on_project_thread_rules,
+            Self::on_project_delete,
+            Self::on_change_project_icon,
+            Self::on_change_project_root,
+            Self::on_project_reveal,
+            Self::on_move_project_to_machine,
+            Self::on_filter_project,
+            Self::on_toggle_share,
+            Self::on_new_space_and_share,
+        );
+        crate::kids!(
+            root,
+            self.render_app_row(window, cx),
+            self.render_search_row(cx),
+            self.render_machine_control(&lead, window, cx),
+            header,
+            self.loading_body(
                 |this, window, cx| {
                     v_flex()
-                        .flex_1()
-                        .min_h_0()
+                        .grow_min_h()
                         .child(this.pending_thread_rows(window, cx))
                         .child(thread_list)
                         .into_any_element()
                 },
                 window,
                 cx,
-            ))
-            .child(self.render_footer(cx))
-            .into_any_element()
+            ),
+            self.render_footer(cx),
+        )
+        .into_any_element()
     }
 }
 
 impl SessionsSidebar {
     pub(super) fn attach_thread_actions(el: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        el.on_action(cx.listener(Self::on_link_pull_request))
-            .on_action(cx.listener(Self::on_rename))
-            .on_action(cx.listener(Self::on_regenerate_title))
-            .on_action(cx.listener(Self::on_stop_title))
-            .on_action(cx.listener(Self::on_fork))
-            .on_action(cx.listener(Self::on_merge_worktree))
-            .on_action(cx.listener(Self::on_move_to_project))
-            .on_action(cx.listener(Self::on_mark_unread))
-            .on_action(cx.listener(Self::on_copy_path))
-            .on_action(cx.listener(Self::on_copy_id))
-            .on_action(cx.listener(Self::on_export_jsonl))
-            .on_action(cx.listener(Self::on_export_markdown))
-            .on_action(cx.listener(Self::on_settle))
-            .on_action(cx.listener(Self::on_auto_settle))
-            .on_action(cx.listener(Self::on_follow_up))
-            .on_action(cx.listener(Self::on_park))
-            .on_action(cx.listener(Self::on_stop_watches))
-            .on_action(cx.listener(Self::on_make_active))
-            .on_action(cx.listener(Self::on_pin))
-            .on_action(cx.listener(Self::on_unpin))
-            .on_action(cx.listener(Self::on_move))
-            .on_action(cx.listener(Self::on_arrange))
-            .on_action(cx.listener(Self::on_archive))
-            .on_action(cx.listener(Self::on_delete))
-            .on_action(cx.listener(Self::on_add_project))
-            .on_action(cx.listener(Self::on_sort_projects))
-            .on_action(cx.listener(Self::on_manage_hosts))
-            .on_action(cx.listener(Self::on_host_settings))
-            .on_action(cx.listener(Self::on_leave_host))
+        crate::on_actions!(
+            el,
+            cx =>
+            Self::on_link_pull_request,
+            Self::on_rename,
+            Self::on_regenerate_title,
+            Self::on_stop_title,
+            Self::on_fork,
+            Self::on_merge_worktree,
+            Self::on_move_to_project,
+            Self::on_mark_unread,
+            Self::on_copy_path,
+            Self::on_copy_id,
+            Self::on_export_jsonl,
+            Self::on_export_markdown,
+            Self::on_settle,
+            Self::on_auto_settle,
+            Self::on_follow_up,
+            Self::on_park,
+            Self::on_stop_watches,
+            Self::on_make_active,
+            Self::on_pin,
+            Self::on_unpin,
+            Self::on_move,
+            Self::on_arrange,
+            Self::on_archive,
+            Self::on_delete,
+            Self::on_add_project,
+            Self::on_sort_projects,
+            Self::on_manage_hosts,
+            Self::on_host_settings,
+            Self::on_leave_host,
+        )
     }
 }
 

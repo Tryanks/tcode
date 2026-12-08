@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 
 impl PluginsSettingsPanel {
@@ -41,8 +42,7 @@ impl PluginsSettingsPanel {
                             .gap_3()
                             .child(
                                 v_flex()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .grow_min()
                                     .gap_1()
                                     .child(crate::typography::body(
                                         if failed {
@@ -148,7 +148,7 @@ impl PluginsSettingsPanel {
                     .child(
                         div()
                             .text_secondary(self.touch, cx)
-                            .text_color(cx.theme().muted_foreground)
+                            .muted_fg(cx)
                             .child(crate::tr!(
                                 "providers.plugins.no_installed",
                                 name = kind.display_name()
@@ -193,8 +193,7 @@ impl PluginsSettingsPanel {
                         .child(material::status_dot(account.color))
                         .child(
                             div()
-                                .min_w_0()
-                                .overflow_hidden()
+                                .clip_min()
                                 .text_caption(cx)
                                 .child(crate::widgets::fade_text(account.name.clone())),
                         )
@@ -213,8 +212,7 @@ impl PluginsSettingsPanel {
                     .gap_2()
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .flex_wrap()
                             .items_center()
                             .gap_2()
@@ -230,7 +228,7 @@ impl PluginsSettingsPanel {
                     .pt_2()
                     .pl(px(material::CARD_INSET))
                     .text_secondary(self.touch, cx)
-                    .text_color(cx.theme().muted_foreground)
+                    .muted_fg(cx)
                     .child(note)
             }))
             .into_any_element()
@@ -291,8 +289,7 @@ impl PluginsSettingsPanel {
         let toggle_id = format!("plugin-details-{}-{}", scope_key(scope), entry.id);
         let muted = cx.theme().muted_foreground;
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_0p5()
             .child(
                 h_flex()
@@ -387,11 +384,7 @@ impl PluginsSettingsPanel {
                     .w_full()
                     .items_start()
                     .gap_3()
-                    .child(
-                        Icon::new(IconName::Puzzle)
-                            .text_color(cx.theme().muted_foreground)
-                            .mt_0p5(),
-                    )
+                    .child(crate::muted_icon(IconName::Puzzle, cx).mt_0p5())
                     .child(summary)
                     .child(right)
                     .child(self.row_menu(columns, row, project, scope, cx)),
@@ -442,7 +435,7 @@ impl PluginsSettingsPanel {
         if project {
             lines.push(
                 material::group_row(cx)
-                    .child(div().flex_1().min_w_0().text_body(self.touch, cx).child(
+                    .child(div().grow_min().text_body(self.touch, cx).child(
                         crate::widgets::fade_text(crate::tr!(
                             "providers.plugins.this_project_shared"
                         )),
@@ -464,9 +457,7 @@ impl PluginsSettingsPanel {
                         .child(material::status_dot(account.color))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
+                                .grow_clip()
                                 .text_body(self.touch, cx)
                                 .child(crate::widgets::fade_text(account.name.clone())),
                         )

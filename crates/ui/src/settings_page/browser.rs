@@ -86,14 +86,11 @@ impl SettingsPage {
             description: Some(crate::tr!(desc_key).into()),
             selected: value == mode,
         };
-        crate::settings_rows::select_row(
+        let page = cx.entity();
+        crate::settings_rows::SelectRow::new(
             "cu-image-mode-dropdown",
-            "cu-image-mode-popover",
-            "cu-image-mode-menu",
-            260.,
-            crate::tr_s!("computer_use.image_mode.title").into(),
-            Some(crate::tr_s!("computer_use.image_mode.description").into()),
-            label.into_owned().into(),
+            crate::tr_s!("computer_use.image_mode.title"),
+            label.into_owned(),
             vec![
                 option(
                     ImageMode::Auto,
@@ -111,20 +108,20 @@ impl SettingsPage {
                     "computer_use.image_mode.never_desc",
                 ),
             ],
-            reset,
-            self.flip_row("cu-image-mode-dropdown", cx),
-            {
-                let page = cx.entity();
-                move |mode, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(
-                            |store| store.patch_settings(SettingsPatch::ComputerUseImageMode(mode)),
-                            cx,
-                        )
-                    })
-                }
+            move |mode, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.dispatch_settings(
+                        |store| store.patch_settings(SettingsPatch::ComputerUseImageMode(mode)),
+                        cx,
+                    )
+                })
             },
-            cx,
         )
+        .popover_id("cu-image-mode-popover")
+        .menu_id("cu-image-mode-menu")
+        .menu_width(260.)
+        .description(crate::tr_s!("computer_use.image_mode.description"))
+        .reset(reset)
+        .render_with(self.flip_row("cu-image-mode-dropdown", cx), cx)
     }
 }

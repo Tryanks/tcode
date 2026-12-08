@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
 use agent::{BackgroundKind, BackgroundStop};
@@ -186,10 +188,8 @@ pub(in crate::chat) fn stop_all(
             .danger(),
         );
     });
-    let stop = Button::new("background-stop-all")
-        .debug_selector(|| "background-stop-all".into())
-        .outline()
-        .xsmall()
+    let stop = Button::new_dbg("background-stop-all")
+        .outline_xs()
         .text_secondary(false, cx)
         .label(crate::tr!("background.stop_all"))
         .on_click({
@@ -227,22 +227,21 @@ pub(in crate::chat) fn body(
         cx,
         |_, row, window, cx| self::row(background, row, place, window, cx),
     )
-    .render(v_flex().w_full().min_w_0());
+    .render(v_flex().full_min());
     let no_stop = (!background.stop.stops()).then(|| {
         div()
             .w_full()
             .px_1()
             .pt_1()
             .text_secondary(place.touch, cx)
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .child(crate::tr!(
                 "background.no_stop",
                 harness = background.harness.as_str()
             ))
     });
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .child(rows)
         .children(no_stop)
         .into_any_element()
@@ -361,7 +360,7 @@ pub(in crate::chat) fn controls(
         |standing, _, cx| {
             let theme = cx.theme();
             match standing {
-                Standing::Running | Standing::Unanswered => div().into_any_element(),
+                Standing::Running | Standing::Unanswered => crate::empty(),
                 Standing::Stopping => h_flex()
                     .gap_1()
                     .items_center()
@@ -408,7 +407,7 @@ pub(in crate::chat) fn controls(
             background.harness.clone(),
         );
         Button::new(crate::ss!("{key}-force"))
-            .debug_selector(|| "background-force-terminate".into())
+            .dbg("background-force-terminate")
             .danger()
             .xsmall()
             .touch(place.touch)
@@ -433,7 +432,7 @@ pub(in crate::chat) fn controls(
         .gap_1()
         .items_center()
         .text_secondary(place.touch, cx)
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .children(elapsed)
         .child(state)
         .children(stop)
@@ -468,8 +467,7 @@ fn row(
         })
         .flatten();
     let line = h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .items_center()
         .when(place.touch, |line| line.min_h(px(44.)))
@@ -481,9 +479,7 @@ fn row(
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .map(|name| {
                     if task.kind == BackgroundKind::Command {
                         name.text_meta_mono(place.touch, cx)
@@ -505,8 +501,7 @@ fn row(
     crate::material::accessible_clickable(v_flex(), crate::ss!("{key}-row"), Role::Button, name, cx)
         .debug_selector(move || format!("background-row-{selector}"))
         .relative()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .px_1()
         .py_1()
         .rounded(radius)

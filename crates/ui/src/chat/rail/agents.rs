@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -153,8 +154,7 @@ fn row(
         (None, None) => None,
     };
     let title_line = h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .items_center()
         .text_body(false, cx)
@@ -213,8 +213,7 @@ fn row(
         let separator = word.is_some() && !facts.is_empty();
         shown.fold(
             h_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1()
                 .text_secondary(false, cx)
                 .text_color(muted)
@@ -267,8 +266,7 @@ fn row(
         cx,
     )
     .relative()
-    .w_full()
-    .min_w_0()
+    .full_min()
     .px_1()
     .py_1()
     .rounded(radius)

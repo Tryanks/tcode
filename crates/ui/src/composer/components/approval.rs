@@ -110,7 +110,7 @@ impl Composer {
                 let changes = Rc::new(changes.clone());
                 let last = changes.len().saturating_sub(1);
                 div()
-                    .debug_selector(|| "approval-detail".into())
+                    .dbg("approval-detail")
                     .w_full()
                     .child(
                         crate::scroll::VirtualList::measured(
@@ -243,7 +243,7 @@ impl Composer {
                 .when_some(request.reason.clone(), |this, reason| {
                     this.child(
                         div()
-                            .debug_selector(|| "approval-reason".into())
+                            .dbg("approval-reason")
                             .text_body(self.compact, cx)
                             .child(reason),
                     )
@@ -258,7 +258,7 @@ impl Composer {
         );
 
         event_card::raised_event_card(CardTone::Waiting, cx)
-            .debug_selector(|| "approval-card".into())
+            .dbg("approval-card")
             .child(
                 crate::material::accessible_clickable(
                     event_card::header(true, cx),
@@ -351,7 +351,7 @@ impl Composer {
             .collect::<Vec<_>>()
             .join(" ");
         h_flex()
-            .debug_selector(|| "request-asker".into())
+            .dbg("request-asker")
             .w_full()
             .px(px(crate::material::CARD_INSET))
             .pb(cx.theme().tokens.spacing.sm)
@@ -375,7 +375,7 @@ impl Composer {
                 div()
                     .flex_none()
                     .font_medium()
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .child(asker.agent_type.clone()),
             )
             .when(!description.is_empty(), |line| {
@@ -428,12 +428,7 @@ pub(crate) fn approval_decisions(
     motion: &crate::motion::owned::Owned,
     decide: Decide,
 ) -> gpui::Div {
-    let mut options = h_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_2()
-        .items_center()
-        .flex_wrap();
+    let mut options = h_flex().grow_min().gap_2().items_center().flex_wrap();
     for option in &request.options {
         let request_id = request.id.clone();
         let option_id = option.id.clone();

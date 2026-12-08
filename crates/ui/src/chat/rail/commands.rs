@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -261,7 +263,7 @@ pub(super) fn body(
                 .into_any_element()
         },
     )
-    .render(v_flex().w_full().min_w_0());
+    .render(v_flex().full_min());
     let more = crate::motion::shown(
         "rail-commands-more",
         (more > 0).then_some(more),
@@ -282,7 +284,7 @@ pub(super) fn body(
                 })
                 .child(
                     div()
-                        .debug_selector(|| "rail-commands-more".into())
+                        .dbg("rail-commands-more")
                         .w_full()
                         .px_1()
                         .pt_1()
@@ -296,8 +298,7 @@ pub(super) fn body(
     });
     Some(
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .px(px(CARD_INSET))
             .pb(cx.theme().tokens.spacing.sm)
             .child(rows)
@@ -407,8 +408,7 @@ fn row(
     )
     .debug_selector(move || format!("rail-command-{selector}"))
     .relative()
-    .w_full()
-    .min_w_0()
+    .full_min()
     .px_1()
     .py_1()
     .gap_2()
@@ -419,9 +419,7 @@ fn row(
     .child(crate::material::row_hover(radius, cx))
     .child(
         div()
-            .flex_1()
-            .min_w_0()
-            .overflow_hidden()
+            .grow_clip()
             .map(|command| {
                 if line.mono {
                     command.text_meta_mono(false, cx)

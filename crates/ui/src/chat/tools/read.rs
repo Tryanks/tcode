@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
 use std::sync::Arc;
 
@@ -172,8 +173,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     let mono = theme.mono_font_family.clone();
     let block = h_flex()
         .id(SharedString::from(key.clone()))
-        .w_full()
-        .min_w_0()
+        .full_min()
         .items_start()
         .gap_3()
         .font_family(mono)
@@ -191,9 +191,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
         })
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .whitespace_nowrap()
                 .text_color(theme.foreground)
                 .child(
@@ -239,8 +237,7 @@ fn code(call: &Call<'_>, read: &Read<'_>, output: &str, ctx: &mut ToolCtx<'_, '_
     });
     let selector = key.clone();
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1()
         .debug_selector(move || selector.clone())
         .child(block)

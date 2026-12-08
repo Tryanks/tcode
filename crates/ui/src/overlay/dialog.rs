@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -10,7 +12,6 @@ use gpui_base::motion::PresenceSample;
 use crate::{
     icon::IconName,
     motion::{self, PresencePhase},
-    sizing::Sizable as _,
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{Button, ButtonVariant, ButtonVariants as _},
@@ -488,7 +489,7 @@ impl RenderOnce for Dialog {
             .refine_style(&self.style)
             .when(as_sheet, |el| {
                 el.role(gpui::Role::Dialog)
-                    .debug_selector(|| "dialog-sheet".into())
+                    .dbg("dialog-sheet")
                     .child(crate::material::sheet_grabber(cx))
             })
             .when_some(self.title, |el, title| {
@@ -511,8 +512,7 @@ impl RenderOnce for Dialog {
                         .right_2()
                         .child(
                             Button::new(("dialog-close-button", self.layer))
-                                .ghost()
-                                .small()
+                                .ghost_sm()
                                 .icon(IconName::Close),
                         ),
                 )
@@ -520,8 +520,7 @@ impl RenderOnce for Dialog {
         let popup = crate::material::raised(popup).when(exiting, |el| {
             el.child(
                 div()
-                    .absolute()
-                    .inset_0()
+                    .fill_abs()
                     .occlude()
                     .on_scroll(|_, _, cx| cx.stop_propagation()),
             )

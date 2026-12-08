@@ -187,6 +187,7 @@ impl Default for WindowState {
 }
 
 impl WindowState {
+    #[cfg(test)]
     pub fn with_compact(mut self, compact: bool) -> Self {
         self.compact = compact;
         self

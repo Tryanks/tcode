@@ -14,8 +14,7 @@ impl TerminalDrawer {
             .compact(compact)
             .label_max_w(px(160.))
             .aria_label(crate::tr!("terminal.tabs"))
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .mb(px(-1.));
         for (id, label, _, bell) in tabs {
             let id = *id;
@@ -57,13 +56,9 @@ impl TerminalDrawer {
                                 )
                                 .child(
                                     Button::new(("terminal-tab-close", close_id))
-                                        .ghost()
-                                        .compact()
+                                        .ghost_compact()
                                         .xsmall()
-                                        .icon(
-                                            Icon::new(IconName::Close)
-                                                .text_color(cx.theme().muted_foreground),
-                                        )
+                                        .icon(crate::muted_icon(IconName::Close, cx))
                                         .tooltip(crate::tr!("terminal.close_tab"))
                                         .on_click(move |_, _, cx| {
                                             _ = drawer.update(cx, |this, cx| {
@@ -87,7 +82,7 @@ impl TerminalDrawer {
                             .session_status_for(self.session_id.as_deref(), cx)
                             .is_some_and(|status| status.terminal_split_available);
                         move |menu, _, _| {
-                            let item = |kind| Box::new(TerminalTabMenu { id, kind });
+                            let item = |kind| TerminalTabMenu { id, kind };
                             menu.menu(
                                 crate::tr_s!("terminal.restart"),
                                 item(TerminalTabMenuKind::Restart),
@@ -174,24 +169,21 @@ impl TerminalDrawer {
                     .dropdown_menu(move |menu, _, _| {
                         menu.menu_with_enable(
                             crate::tr_s!("terminal.split_horizontal"),
-                            Box::new(TerminalOverflow::SplitHorizontal),
+                            TerminalOverflow::SplitHorizontal,
                             can_split,
                         )
                         .menu_with_enable(
                             crate::tr_s!("terminal.split_vertical"),
-                            Box::new(TerminalOverflow::SplitVertical),
+                            TerminalOverflow::SplitVertical,
                             can_split,
                         )
                         .menu_with_enable(
                             crate::tr_s!("terminal.restart"),
-                            Box::new(TerminalOverflow::Restart),
+                            TerminalOverflow::Restart,
                             active_exited,
                         )
                         .separator()
-                        .menu(
-                            crate::tr_s!("terminal.close"),
-                            Box::new(TerminalOverflow::Close),
-                        )
+                        .menu(crate::tr_s!("terminal.close"), TerminalOverflow::Close)
                     }),
                 );
         } else {
@@ -205,8 +197,7 @@ impl TerminalDrawer {
                             gap,
                             Button::new("terminal-restart")
                                 .flex_none()
-                                .ghost()
-                                .small()
+                                .ghost_sm()
                                 .label(crate::tr!("terminal.restart"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.workspace_store.update(cx, |store, _cx| {
@@ -221,9 +212,7 @@ impl TerminalDrawer {
                 .child(
                     Button::new("terminal-split-horizontal")
                         .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
+                        .ghost_sm_compact()
                         .label("↔")
                         .disabled(!can_split)
                         .tooltip(crate::tr!("terminal.split_horizontal"))
@@ -239,9 +228,7 @@ impl TerminalDrawer {
                 .child(
                     Button::new("terminal-split-vertical")
                         .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
+                        .ghost_sm_compact()
                         .label("↕")
                         .disabled(!can_split)
                         .tooltip(crate::tr!("terminal.split_vertical"))
@@ -257,9 +244,7 @@ impl TerminalDrawer {
                 .child(
                     Button::new("terminal-new")
                         .flex_none()
-                        .ghost()
-                        .small()
-                        .compact()
+                        .ghost_sm_compact()
                         .label("+")
                         .disabled(at_limit)
                         .tooltip(new_tooltip)

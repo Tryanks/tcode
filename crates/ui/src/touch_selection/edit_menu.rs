@@ -1,3 +1,4 @@
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 
@@ -167,8 +168,7 @@ impl RenderOnce for EditMenu {
                                     }))
                                 },
                             )
-                            .absolute()
-                            .inset_0(),
+                            .fill_abs(),
                         )
                         .into_any_element()
                 } else {
@@ -202,7 +202,7 @@ impl RenderOnce for EditMenu {
                                     cx,
                                 )
                                 .rounded(radius)
-                                .debug_selector(|| "edit-menu".into()),
+                                .dbg("edit-menu"),
                             ),
                         )
                         .when(!self.open, |menu| menu.child(crate::motion::shield())),

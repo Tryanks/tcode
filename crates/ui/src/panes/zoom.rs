@@ -1,7 +1,9 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use gpui::{
-    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Styled as _, Window, div, point, px,
+    AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, ParentElement as _,
+    Pixels, Styled as _, Window, div, point, px,
 };
 use gpui_base::FocusTrapElement as _;
 use gpui_base::motion::Interpolate as _;
@@ -97,12 +99,11 @@ impl Zoom {
         let at = from.interpolate(&to, zoomed.progress);
         Some(
             div()
-                .absolute()
-                .inset_0()
+                .fill_abs()
                 .child(crate::motion::shield())
                 .child(
                     div()
-                        .debug_selector(|| "zoomed-pane".into())
+                        .dbg("zoomed-pane")
                         .absolute()
                         .left(at.origin.x)
                         .top(at.origin.y)

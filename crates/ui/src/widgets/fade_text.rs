@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::ops::Range;
 
 use gpui::{
@@ -25,7 +26,7 @@ pub fn fade_text(text: impl Into<SharedString>) -> FadeText {
 }
 
 pub fn fade_box(text: impl Into<SharedString>) -> Div {
-    div().min_w_0().overflow_hidden().child(fade_text(text))
+    div().clip_min().child(fade_text(text))
 }
 
 pub fn fade_flex(text: impl Into<SharedString>) -> Div {

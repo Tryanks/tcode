@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::{
     App, Bounds, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, RenderOnce, Styled as _, TouchDragEvent, TouchPhase, Window,
-    canvas, deferred, div,
+    canvas, deferred,
 };
 use gpui_base::{SelectionEdge, TouchHandle};
 
@@ -180,7 +180,7 @@ impl RenderOnce for SelectionHandles {
             .clone();
         if !presence.should_render() {
             last.borrow_mut().clear();
-            return div().into_any_element();
+            return crate::empty();
         }
         let opacity = presence.progress;
         deferred(

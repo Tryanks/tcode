@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 
 impl SessionsSidebar {
@@ -445,12 +446,11 @@ impl SessionsSidebar {
                     format!("{}, {preview}", crate::tr!("chat.waiting_connection")).into(),
                     cx,
                 )
-                .debug_selector(|| "pending-thread-row".into())
+                .dbg("pending-thread-row")
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.xs)
+                        .grow_min()
+                        .gap_xs(cx)
                         .child(crate::typography::body(
                             crate::widgets::fade_text(crate::tr!("chat.waiting_connection")),
                             true,
@@ -536,7 +536,7 @@ impl SessionsSidebar {
                     div()
                         .id("threads-empty")
                         .opacity(empty.progress())
-                        .debug_selector(|| "threads-empty".into())
+                        .dbg("threads-empty")
                         .size_full()
                         .child(crate::material::empty_state(
                             Icon::new(IconName::Folder),
@@ -567,10 +567,8 @@ impl SessionsSidebar {
                     this.compact_presence
                         .settle(&this.compact_list_state, window, cx);
                     div()
-                        .id("compact-thread-list")
-                        .debug_selector(|| "compact-thread-list".into())
-                        .flex_1()
-                        .min_h_0()
+                        .id_dbg("compact-thread-list")
+                        .grow_min_h()
                         .relative()
                         .when_some(reveal, |list, index| {
                             list.child(
@@ -660,7 +658,7 @@ impl SessionsSidebar {
             v_flex()
                 .size_full()
                 .bg(crate::material::content_surface(cx))
-                .text_color(cx.theme().foreground),
+                .fg(cx),
             cx,
         )
         .child(self.render_compact_search(cx))
@@ -678,7 +676,7 @@ impl SessionsSidebar {
                 ))
                 .child(
                     div()
-                        .debug_selector(|| "compact-layout-toggle".into())
+                        .dbg("compact-layout-toggle")
                         .child(self.render_layout_toggle(layout, cx)),
                 ),
         )
@@ -712,7 +710,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(parts) = self.host_heading_parts(&row.host, true, window, cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = row.host.name().to_owned();
         let toggle = row.host.clone();
@@ -748,7 +746,7 @@ impl SessionsSidebar {
                         self.fold_progress(&fold_key(Fold::Host, &id), !collapsed),
                         cx,
                     )
-                    .text_color(cx.theme().foreground),
+                    .fg(cx),
                 )
         });
         v_flex()
@@ -785,7 +783,7 @@ impl SessionsSidebar {
             cx,
         )
         .aria_expanded(!collapsed)
-        .debug_selector(|| "compact-group-header".into())
+        .dbg("compact-group-header")
         .w_full()
         .px(px(COMPACT_PAGE_INSET))
         .pt(spacing.lg)
@@ -811,8 +809,7 @@ impl SessionsSidebar {
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .debug_selector({
                     let name = row.name.clone();
                     move || format!("compact-group-{name}")
@@ -827,7 +824,7 @@ impl SessionsSidebar {
                 self.fold_progress(&fold_key(Fold::Project, &row.id), !collapsed),
                 cx,
             )
-            .text_color(cx.theme().foreground),
+            .fg(cx),
         );
         v_flex().w_full().child(header).children(move_line)
     }
@@ -848,7 +845,7 @@ impl SessionsSidebar {
             ..cached.state.clone()
         };
         let Some(store) = self.store_of(&state.thread.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let working = cached.working;
         let name = state.name.clone();

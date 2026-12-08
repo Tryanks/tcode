@@ -1,3 +1,4 @@
+use crate::dsl::{DbgExt as _, StyledUiExt as _};
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
@@ -125,6 +126,10 @@ impl Button {
             motion: None,
         }
     }
+    pub fn new_dbg(id: impl Into<SharedString>) -> Self {
+        let id = id.into();
+        Self::new(id.clone()).dbg(id.as_ref())
+    }
     crate::builders!(flag => pub outline, pub square, pub compact);
     crate::builders!(val => pub touch(bool), pub loading(bool), pub disabled(bool), pub selected(bool));
     crate::builders!(opt_str => pub label, pub tooltip, pub aria_label);
@@ -133,9 +138,56 @@ impl Button {
     pub fn ghost_xs(self) -> Self {
         self.ghost().xsmall()
     }
+    pub fn ghost_sm(self) -> Self {
+        self.ghost().small()
+    }
+    pub fn ghost_compact(self) -> Self {
+        self.ghost().compact()
+    }
+    pub fn ghost_sm_compact(self) -> Self {
+        self.ghost().small().compact()
+    }
+    pub fn ghost_outline_compact(self) -> Self {
+        self.ghost().outline().compact()
+    }
+    pub fn outline_xs(self) -> Self {
+        self.outline().xsmall()
+    }
+    pub fn outline_sm(self) -> Self {
+        self.outline().small()
+    }
+    pub fn primary_xs(self) -> Self {
+        self.primary().xsmall()
+    }
+    pub fn primary_sm(self) -> Self {
+        self.primary().small()
+    }
     pub fn aria_tooltip(self, text: impl Into<SharedString>) -> Self {
         let text = text.into();
         self.aria_label(text.clone()).tooltip(text)
+    }
+    pub fn icon_tip(self, icon: impl Into<Icon>, tip: impl Into<SharedString>) -> Self {
+        self.icon(icon).tooltip(tip)
+    }
+    pub fn icon_aria_tip(self, icon: impl Into<Icon>, tip: impl Into<SharedString>) -> Self {
+        self.icon(icon).aria_tooltip(tip)
+    }
+    pub(crate) fn click<V: 'static>(
+        self,
+        cx: &mut gpui::Context<V>,
+        handler: impl Fn(&mut V, &ClickEvent, &mut Window, &mut gpui::Context<V>) + 'static,
+    ) -> Self {
+        self.on_click(cx.listener(handler))
+    }
+    pub(crate) fn click_copy(self, text: impl Into<String>) -> Self {
+        let text = text.into();
+        self.on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
+        })
+    }
+    pub(crate) fn click_url(self, url: impl Into<String>) -> Self {
+        let url = url.into();
+        self.on_click(move |_, _, cx| cx.open_url(&url))
     }
     pub fn touch_in_row(mut self, touch: bool) -> Self {
         self.touch = touch;
@@ -383,11 +435,8 @@ impl RenderOnce for Button {
                         |this| {
                             this.child(
                                 div()
-                                    .absolute()
-                                    .inset_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .fill_abs()
+                                    .center()
                                     .opacity(spinning)
                                     .child(Spinner::new().with_size(icon_size)),
                             )
@@ -474,16 +523,10 @@ impl RenderOnce for Button {
 }
 
 pub(crate) fn close_button(id: &'static str, tooltip: impl Into<SharedString>) -> Button {
-    let tooltip = tooltip.into();
-    Button::new(id)
-        .debug_selector(move || id.into())
+    Button::new_dbg(id)
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .ghost()
-        .small()
-        .compact()
-        .icon(crate::icon::IconName::Close)
-        .aria_label(tooltip.clone())
-        .tooltip(tooltip)
+        .ghost_sm_compact()
+        .icon_aria_tip(crate::icon::IconName::Close, tooltip)
 }
 
 pub(crate) fn tinted(fill: gpui::Hsla, tint: gpui::Hsla) -> gpui::Hsla {

@@ -272,7 +272,7 @@ impl PluginsSettingsPanel {
                     .tooltip(crate::tr!("providers.plugins.more", name = row.entry.name))
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &items {
-                            menu = menu.menu(label.clone(), Box::new(action.clone()));
+                            menu = menu.menu(label.clone(), action.clone());
                         }
                         menu
                     }),
@@ -295,10 +295,8 @@ impl PluginsSettingsPanel {
             .as_ref()
             .map(|project| project.name.clone())
             .unwrap_or_else(|| crate::tr_s!("providers.plugins.pick_project"));
-        let picker = Button::new("plugins-project-picker")
-            .debug_selector(|| "plugins-project-picker".into())
-            .outline()
-            .xsmall()
+        let picker = Button::new_dbg("plugins-project-picker")
+            .outline_xs()
             .icon(IconName::Folder)
             .label(label)
             .dropdown_menu(move |mut menu, _, _| {
@@ -306,9 +304,9 @@ impl PluginsSettingsPanel {
                     menu = menu.menu_with_check(
                         project.name.clone(),
                         picked.as_ref() == Some(&project.id),
-                        Box::new(ChooseProject {
+                        ChooseProject {
                             project_id: project.id.clone(),
-                        }),
+                        },
                     );
                 }
                 menu

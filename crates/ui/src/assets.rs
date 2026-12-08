@@ -16,96 +16,43 @@ pub const LILEX_BOLD_ITALIC: &[u8] =
 pub const TERMINAL_SYMBOLS: &[u8] =
     include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");
 
-const EXTRA_ICONS: &[(&str, &[u8])] = &[
-    (
-        "icons/image.svg",
-        include_bytes!("../../../assets/icons/image.svg"),
-    ),
-    (
-        "icons/folder-plus.svg",
-        include_bytes!("../../../assets/icons/folder-plus.svg"),
-    ),
-    (
-        "icons/box.svg",
-        include_bytes!("../../../assets/icons/box.svg"),
-    ),
-    (
-        "icons/forgejo.svg",
-        include_bytes!("../../../assets/icons/forgejo.svg"),
-    ),
-    (
-        "icons/gitlab.svg",
-        include_bytes!("../../../assets/icons/gitlab.svg"),
-    ),
-    (
-        "icons/bitbucket.svg",
-        include_bytes!("../../../assets/icons/bitbucket.svg"),
-    ),
-    (
-        "icons/azure-devops.svg",
-        include_bytes!("../../../assets/icons/azure-devops.svg"),
-    ),
-    (
-        "icons/ruler.svg",
-        include_bytes!("../../../assets/icons/ruler.svg"),
-    ),
-    (
-        "icons/download.svg",
-        include_bytes!("../../../assets/icons/download.svg"),
-    ),
-    (
-        "icons/git-branch.svg",
-        include_bytes!("../../../assets/icons/git-branch.svg"),
-    ),
-    (
-        "icons/openai.svg",
-        include_bytes!("../../../assets/icons/openai.svg"),
-    ),
-    (
-        "icons/claude.svg",
-        include_bytes!("../../../assets/icons/claude.svg"),
-    ),
-    (
-        "icons/pi.svg",
-        include_bytes!("../../../assets/icons/pi.svg"),
-    ),
-    (
-        "icons/opencode.svg",
-        include_bytes!("../../../assets/icons/opencode.svg"),
-    ),
-    (
-        "icons/cursor.svg",
-        include_bytes!("../../../assets/icons/cursor.svg"),
-    ),
-    (
-        "icons/grok.svg",
-        include_bytes!("../../../assets/icons/grok.svg"),
-    ),
-    (
-        "icons/antigravity.svg",
-        include_bytes!("../../../assets/icons/antigravity.svg"),
-    ),
-    (
-        "icons/wrench.svg",
-        include_bytes!("../../../assets/icons/wrench.svg"),
-    ),
-    (
-        "icons/sparkles.svg",
-        include_bytes!("../../../assets/icons/sparkles.svg"),
-    ),
-    (
-        "icons/zap.svg",
-        include_bytes!("../../../assets/icons/zap.svg"),
-    ),
-    (
-        "icons/zap-filled.svg",
-        include_bytes!("../../../assets/icons/zap-filled.svg"),
-    ),
-    (
-        "icons/zaps-filled.svg",
-        include_bytes!("../../../assets/icons/zaps-filled.svg"),
-    ),
-    ("icons/message-square.svg", MESSAGE_SQUARE_SVG.as_bytes()),
+macro_rules! include_icons {
+    ($($name:literal),* $(,)?) => {
+        &[
+            $(
+                (
+                    concat!("icons/", $name, ".svg"),
+                    include_bytes!(concat!("../../../assets/icons/", $name, ".svg")),
+                ),
+            )*
+            ("icons/message-square.svg", MESSAGE_SQUARE_SVG.as_bytes()),
+        ]
+    };
+}
+
+const EXTRA_ICONS: &[(&str, &[u8])] = include_icons![
+    "image",
+    "folder-plus",
+    "box",
+    "forgejo",
+    "gitlab",
+    "bitbucket",
+    "azure-devops",
+    "ruler",
+    "download",
+    "git-branch",
+    "openai",
+    "claude",
+    "pi",
+    "opencode",
+    "cursor",
+    "grok",
+    "antigravity",
+    "wrench",
+    "sparkles",
+    "zap",
+    "zap-filled",
+    "zaps-filled",
 ];
 
 const MESSAGE_SQUARE_SVG: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 17a2 2 0 0 1-2 2H6l-4 4V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/></svg>"#;

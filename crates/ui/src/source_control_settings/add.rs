@@ -1,13 +1,13 @@
 use super::{HostEditor, mark, slug};
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 use crate::{
     overlay::{DialogActions, OverlayExt as _},
-    sizing::Sizable as _,
     store::WorkspaceStore,
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{
-        button::{Button, ButtonVariants as _},
+        button::Button,
         input::{Input, InputEvent, InputState},
     },
 };
@@ -194,7 +194,7 @@ impl Render for AddHost {
                 )
                 .child(
                     div()
-                        .debug_selector(|| "source-control-address".into())
+                        .dbg("source-control-address")
                         .child(Input::new(&self.input).disabled(kind.fixed_host().is_some())),
                 )
                 .child(
@@ -220,7 +220,7 @@ impl Render for AddHost {
                         .min_h(theme.tokens.typography.xs.line_height)
                         .text_token(&theme.tokens.typography.xs)
                         .text_color(theme.danger)
-                        .debug_selector(|| "source-control-add-error".into())
+                        .dbg("source-control-add-error")
                         .children(error.map(|error| error.fade(div().child(error.value.clone())))),
                 ),
         )
@@ -265,11 +265,7 @@ pub(super) fn open(
         }
     });
     let focus = add.read(cx).input.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let content = add.clone();
-        let dialog = dialog
-            .sheet()
-            .content(move |el, _, _| el.child(content.clone()));
+    window.open_sheet_dialog(cx, add, |dialog, add, _, cx| {
         if let Some(editor) = add.read(cx).connecting.clone() {
             return dialog
                 .title(editor.read(cx).title(cx))
@@ -281,18 +277,14 @@ pub(super) fn open(
             .footer(
                 DialogActions::new()
                     .child(
-                        Button::new("source-control-add-cancel")
-                            .debug_selector(|| "source-control-add-cancel".into())
-                            .outline()
-                            .small()
+                        Button::new_dbg("source-control-add-cancel")
+                            .outline_sm()
                             .label(crate::tr!("settings.cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        Button::new("source-control-add-confirm")
-                            .debug_selector(|| "source-control-add-confirm".into())
-                            .primary()
-                            .small()
+                        Button::new_dbg("source-control-add-confirm")
+                            .primary_sm()
                             .label(crate::tr!("source_control.continue"))
                             .on_click(move |_, window, cx| {
                                 confirm.update(cx, |add, cx| add.add(window, cx))

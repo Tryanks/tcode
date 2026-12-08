@@ -2,15 +2,14 @@ use std::rc::Rc;
 
 use crate::widgets::kbd::Kbd;
 use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Modifiers, NoAction};
-use serde::Deserialize;
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) enum NavigateThread {
-    Index(usize),
-    Next,
-    Previous,
-}
+crate::actions!(tcode =>
+    pub(crate) enum NavigateThread {
+        Index(usize),
+        Next,
+        Previous,
+    }
+);
 
 pub(crate) fn init(cx: &mut App) {
     cx.on_action(crate::shell::navigate_thread);

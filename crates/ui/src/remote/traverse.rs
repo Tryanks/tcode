@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -21,7 +22,7 @@ use crate::overlay::OverlayExt as _;
 use crate::settings_rows::{ToggleRow, footnote};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use crate::widgets::switch::Switch;
 
@@ -364,9 +365,7 @@ impl TraversePanel {
             _ => crate::tr_s!("remote.traverse.url_description").into(),
         };
         let add = Button::new("remote-traverse-add")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .icon(IconName::Plus)
             .label(crate::tr!("remote.traverse.add"))
             .disabled(!matches!(addition, Some(Ok(_))))
@@ -782,8 +781,7 @@ impl Render for TraversePanel {
         let compact = crate::window_seam::window_is_compact(window, cx);
         let rows = self.render_rows(compact, window, cx);
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .child(group_caption(crate::tr!("remote.traverse.section"), cx))
             .child(crate::material::group(cx).children(rows))
             .child(footnote(

@@ -75,7 +75,7 @@ impl Render for ContextWindowDialog {
             .read(cx)
             .composer_state_for(self.session_id.as_deref(), cx);
         let Some((id, options, default_value)) = context_window_descriptor(&composer) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let states = OptionStates::of(&composer);
         let running = states.running(&id);

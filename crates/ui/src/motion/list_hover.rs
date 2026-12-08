@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::{
     cell::RefCell,
     collections::HashSet,
@@ -195,11 +196,10 @@ impl ListHover {
     }
 
     pub(crate) fn hitbox(&self, item: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
-        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _, Styled as _};
+        use gpui::{InteractiveElement as _, StatefulInteractiveElement as _};
         gpui::div()
             .id("list-hover-layer")
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .on_hover(self.on_hover(item))
     }
 

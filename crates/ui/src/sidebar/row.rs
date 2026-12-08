@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::ParentUiExt as _;
 use crate::motion::STEP;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
@@ -323,8 +324,7 @@ impl SessionsSidebar {
                 .map(IntoElement::into_any_element)
         };
         let line_one = sized_text(h_flex(), scale.small)
-            .w_full()
-            .min_w_0()
+            .full_min()
             .h(scale.first_line)
             .items_center()
             .gap(scale.gap)
@@ -338,8 +338,7 @@ impl SessionsSidebar {
             .children(shows.project.clone().map(|project| {
                 div()
                     .flex_initial()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .when(compact, |label| {
                         let project = project.clone();
                         label.debug_selector(move || format!("compact-project-{project}"))
@@ -357,7 +356,7 @@ impl SessionsSidebar {
                     .overflow_hidden()
                     .child(crate::widgets::fade_text(host))
             }))
-            .child(div().flex_1())
+            .spacer()
             .children(Self::follow_up_glyph(meta, name, window, cx))
             .children(if compact {
                 crate::pull_requests::badge(&meta.pull_requests, true, cx)
@@ -392,8 +391,7 @@ impl SessionsSidebar {
             self.rename_input(input, cx).into_any_element()
         } else {
             sized_text(div(), scale.title)
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .truncate()
                 .font_medium()
                 .when(shows.unread, |title| title.font_semibold())
@@ -510,8 +508,7 @@ impl SessionsSidebar {
         });
         let line_three = sized_text(h_flex(), scale.small)
             .id(crate::ss!("thread-status-{name}"))
-            .w_full()
-            .min_w_0()
+            .full_min()
             .items_center()
             .when(status.is_some(), |line| {
                 line.when_some(keeps, |line, keeps| line.with_text_tooltip(keeps))
@@ -539,8 +536,7 @@ impl SessionsSidebar {
                     .child(
                         div()
                             .flex_auto()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .debug_selector({
                                 let name = name.clone();
                                 move || format!("row-model-{name}")
@@ -549,8 +545,7 @@ impl SessionsSidebar {
                     ),
             );
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap(scale.gap)
             .child(line_one)
             .child(line_two)

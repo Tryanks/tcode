@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::ops::Range;
 use std::path::Path;
 
@@ -160,8 +161,7 @@ impl TimelineView {
                 window::Detail::Fold(
                     shown,
                     v_flex()
-                        .w_full()
-                        .min_w_0()
+                        .full_min()
                         .gap_1()
                         .children(rows)
                         .into_any_element(),
@@ -196,8 +196,7 @@ impl TimelineView {
             cx,
         );
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .child(toggle)
             .when_some(shot, |run, shot| {

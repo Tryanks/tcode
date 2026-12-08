@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
@@ -696,9 +697,7 @@ fn render_item(
         let mut tab = tab
             .h_full()
             .rounded(surface_radius(form, cx))
-            .when(form == Form::Rail, |tab| {
-                tab.flex_1().min_w_0().justify_start()
-            });
+            .when(form == Form::Rail, |tab| tab.grow_min().justify_start());
         let corners = tab.style().corner_radii.clone();
         crate::motion::focus_ring::Ringed::new(tab, &focus, corners, cx)
     })

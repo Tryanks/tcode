@@ -73,7 +73,7 @@ impl Composer {
             .child(
                 Button::new("ui-reveal")
                     .motion(&self.button_motion())
-                    .debug_selector(|| "ui-reveal".into())
+                    .dbg("ui-reveal")
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Info)
@@ -101,7 +101,7 @@ impl Composer {
         let total = questions.len();
         let index = self.ui_question_index.min(total.saturating_sub(1));
         let Some(question) = questions.get(index).cloned() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let muted = cx.theme().muted_foreground;
         let expanded = self.ui_expanded;
@@ -109,7 +109,7 @@ impl Composer {
 
         let toggle = Button::new("ui-toggle")
             .motion(&self.button_motion())
-            .debug_selector(|| "ui-toggle".into())
+            .dbg("ui-toggle")
             .ghost_xs()
             .touch(self.compact)
             .icon({
@@ -172,9 +172,7 @@ impl Composer {
                 cx,
             );
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .opacity(preview)
                 .text_body(self.compact, cx)
                 .text_color(muted)
@@ -189,7 +187,7 @@ impl Composer {
                 .child(
                     Button::new("ui-prev")
                         .motion(&self.button_motion())
-                        .debug_selector(|| "ui-prev".into())
+                        .dbg("ui-prev")
                         .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::ChevronLeft)
@@ -211,7 +209,7 @@ impl Composer {
                 .child(
                     Button::new("ui-next")
                         .motion(&self.button_motion())
-                        .debug_selector(|| "ui-next".into())
+                        .dbg("ui-next")
                         .ghost_xs()
                         .touch(self.compact)
                         .icon(IconName::ChevronRight)
@@ -230,7 +228,7 @@ impl Composer {
             strip = strip.child(
                 Button::new("ui-dismiss")
                     .motion(&self.button_motion())
-                    .debug_selector(|| "ui-dismiss".into())
+                    .dbg("ui-dismiss")
                     .ghost_xs()
                     .touch(self.compact)
                     .icon(IconName::Close)
@@ -248,7 +246,7 @@ impl Composer {
         }));
 
         let card = event_card::raised_event_card(CardTone::Waiting, cx)
-            .debug_selector(|| "ui-card".into())
+            .dbg("ui-card")
             .child(strip)
             .when_some(asker, |card, asker| {
                 card.child(self.render_asker(asker, cx))
@@ -282,7 +280,7 @@ impl Composer {
                     div().pl_2().child(
                         Button::new("ui-confirm")
                             .motion(&self.button_motion())
-                            .debug_selector(|| "ui-confirm".into())
+                            .dbg("ui-confirm")
                             .primary()
                             .chip()
                             .touch(self.compact)
@@ -314,7 +312,7 @@ impl Composer {
         let answer_focused = custom_input.read(cx).focus_handle(cx).is_focused(window);
         let answer_height = self.user_input_custom_height.clone();
         let custom_answer = h_flex()
-            .debug_selector(|| "ui-custom-answer".into())
+            .dbg("ui-custom-answer")
             .w_full()
             .items_center()
             .gap_2()
@@ -324,7 +322,7 @@ impl Composer {
             .border_color(cx.theme().input)
             .bg(cx.theme().background)
             .child(
-                div().flex_1().min_w_0().child(
+                div().grow_min().child(
                     crate::motion::SizeGlide::new(
                         &self.user_input_custom_glide,
                         Textarea::new(&self.user_input_custom)
@@ -371,8 +369,7 @@ impl Composer {
             event_card::footer(cx)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_secondary(self.compact, cx)
                         .children(hint),
                 )
@@ -448,9 +445,7 @@ impl Composer {
             );
             let mark = div()
                 .size(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
+                .center()
                 .rounded(if multi {
                     px(5.)
                 } else {
@@ -499,8 +494,7 @@ impl Composer {
                 )
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_0p5()
                         .child(
                             h_flex()

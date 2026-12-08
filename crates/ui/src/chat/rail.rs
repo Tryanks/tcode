@@ -8,6 +8,8 @@ pub(super) mod screen;
 mod stack;
 mod thread;
 
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::borrow::Cow;
 use std::cell::Cell;
@@ -577,7 +579,7 @@ impl RailView {
         };
         Some(
             slot(body.width, presence)
-                .debug_selector(|| "chat-rail".into())
+                .dbg("chat-rail")
                 .child(crate::motion::faded::faded(presence, stack))
                 .when(!body.rail, |rail| rail.child(crate::motion::shield()))
                 .into_any_element(),
@@ -594,30 +596,22 @@ impl RailView {
     ) -> stack::StackCard {
         let key = card.key();
         let summary = card.summary(self, cx);
-        let header = crate::material::card_header_row(cx)
-            .debug_selector(move || format!("rail-card-{key}"))
-            .relative()
-            .opacity(presence)
-            .child(
-                Icon::new(card.icon())
-                    .small()
-                    .text_color(cx.theme().muted_foreground),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .text_body(false, cx)
-                    .font_medium()
-                    .text_color(cx.theme().foreground)
-                    .child(crate::widgets::fade_text(card.title())),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_secondary(false, cx)
-                    .child(self.motion.cross_fade_part(
+        let header =
+            crate::material::card_header_row(cx)
+                .debug_selector(move || format!("rail-card-{key}"))
+                .relative()
+                .opacity(presence)
+                .child(Icon::new(card.icon()).small().muted_fg(cx))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_body(false, cx)
+                        .font_medium()
+                        .fg(cx)
+                        .child(crate::widgets::fade_text(card.title())),
+                )
+                .child(div().grow_clip().text_secondary(false, cx).child(
+                    self.motion.cross_fade_part(
                         format!("rail-card-summary-{key}"),
                         summary.unwrap_or_default(),
                         STEP,
@@ -626,9 +620,9 @@ impl RailView {
                         |summary, _, _| {
                             crate::widgets::fade_text(summary.clone()).into_any_element()
                         },
-                    )),
-            )
-            .into_any_element();
+                    ),
+                ))
+                .into_any_element();
         let fit = card.fit(self, cx);
         let body = card.body(self, window, cx).map(|body| {
             div()

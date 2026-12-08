@@ -1,4 +1,6 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +31,7 @@ use crate::{
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{
-        button::{Button, ButtonVariants as _},
+        button::Button,
         input::Input,
         menu::DropdownMenu as _,
         tabs::{TabBar, TabItem},
@@ -47,9 +49,7 @@ struct Behind {
     busy: bool,
 }
 
-#[derive(gpui::Action, Clone, PartialEq, serde::Deserialize)]
-#[action(namespace = tcode_pull_requests, no_json)]
-struct EditTitle;
+crate::actions!(tcode_pull_requests @partial => struct EditTitle;);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -108,11 +108,7 @@ pub(super) fn icon_action(
     icon: IconName,
     tooltip: impl Into<SharedString>,
 ) -> Button {
-    Button::new(id)
-        .ghost_xs()
-        .compact()
-        .icon(icon)
-        .tooltip(tooltip)
+    Button::new(id).ghost_xs().compact().icon_tip(icon, tooltip)
 }
 
 pub(super) enum TextState {
@@ -792,7 +788,7 @@ impl PullRequestView {
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact(cx);
         let Some((session, key)) = self.current.clone() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let link = self.link(cx);
         let stack = self.stack(cx);
@@ -906,10 +902,10 @@ impl PullRequestView {
                 );
         }
         let mut chips = h_flex()
-            .gap(cx.theme().tokens.spacing.sm)
+            .gap_sm(cx)
             .items_center()
             .text_secondary(compact, cx)
-            .text_color(cx.theme().foreground);
+            .fg(cx);
         let mut has_chip = false;
         let mut drawn = false;
         let open = snapshot
@@ -1060,7 +1056,7 @@ impl PullRequestView {
             })
             .pt_2()
             .pb_2()
-            .gap(cx.theme().tokens.spacing.xs)
+            .gap_xs(cx)
             .child(
                 h_flex()
                     .items_start()
@@ -1121,7 +1117,7 @@ impl PullRequestView {
         } else {
             crate::tr_s!(
                 "pull_requests.actions.behind",
-                count = behind.to_string(),
+                count = behind,
                 base = base.clone()
             )
         };
@@ -1157,19 +1153,16 @@ impl PullRequestView {
             busy,
         } = behind.clone();
         let chip = Button::new("pr-behind")
-            .ghost()
-            .compact()
+            .ghost_compact()
             .xsmall()
             .icon(IconName::ArrowUpDown)
             .label(label);
         match updates {
             Some(key) => chip
                 .dropdown_menu(move |menu, _, _| {
-                    let item = |kind| {
-                        Box::new(super::lifecycle::RunLifecycle {
-                            key: key.clone(),
-                            kind,
-                        })
+                    let item = |kind| super::lifecycle::RunLifecycle {
+                        key: key.clone(),
+                        kind,
                     };
                     let menu = menu.label(tooltip.clone());
                     let menu = if merges {
@@ -1231,8 +1224,7 @@ impl PullRequestView {
         );
         let plain = |cx: &App| {
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_title(cx)
                 .line_clamp(2)
                 .when(!known, |title| {
@@ -1245,12 +1237,11 @@ impl PullRequestView {
             let blank = input.read(cx).value().trim().is_empty();
             return h_flex()
                 .relative()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .gap_2()
                 .items_center()
                 .when(editor < 1., |row| {
-                    row.child(plain(cx).absolute().inset_0().opacity(1. - editor))
+                    row.child(plain(cx).fill_abs().opacity(1. - editor))
                 })
                 .on_action(
                     cx.listener(|this, _: &gpui_base::actions::Cancel, _, cx| {
@@ -1259,8 +1250,7 @@ impl PullRequestView {
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_title(cx)
                         .opacity(editor)
                         .child(Input::new(input).disabled(saving)),
@@ -1274,8 +1264,7 @@ impl PullRequestView {
                 )
                 .child(
                     Button::new("pr-title-save")
-                        .primary()
-                        .xsmall()
+                        .primary_xs()
                         .loading(saving)
                         .disabled(blank)
                         .label(crate::tr!("pull_requests.compose.save"))
@@ -1284,8 +1273,7 @@ impl PullRequestView {
                 .into_any_element();
         }
         let text = div()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .text_title(cx)
             .line_clamp(2)
             .opacity(1. - editor)
@@ -1333,8 +1321,7 @@ impl PullRequestView {
         };
         h_flex()
             .id("pr-header-title")
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_1()
             .items_start()
             .on_hover(crate::motion::pointer_hover(move |is_hovered, _, cx| {
@@ -1367,7 +1354,7 @@ impl PullRequestView {
                 let this = view.read(cx);
                 let Some((input, _)) = this.writes().and_then(|writes| writes.title.as_ref())
                 else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let saving = this.busy("title");
                 let blank = input.read(cx).value().trim().is_empty();
@@ -1380,8 +1367,7 @@ impl PullRequestView {
                     .child(
                         h_flex().justify_end().child(
                             Button::new("pr-title-sheet-save")
-                                .primary()
-                                .small()
+                                .primary_sm()
                                 .loading(saving)
                                 .disabled(blank)
                                 .label(crate::tr!("pull_requests.compose.save"))
@@ -1507,8 +1493,7 @@ impl PullRequestView {
         .items_center()
         .child(
             Button::new("pr-detail-back")
-                .ghost()
-                .small()
+                .ghost_sm()
                 .icon(IconName::ChevronLeft)
                 .label(crate::tr!("pull_requests.detail.back"))
                 .tooltip(crate::tr!("pull_requests.detail.back_tooltip"))
@@ -1520,15 +1505,13 @@ impl PullRequestView {
                     }
                 }),
         )
-        .child(div().flex_1())
+        .spacer()
         .children(self.primary(false, window, cx))
         .child(self.refresh_button(refreshing, false, cx))
         .when_some(url, |bar, url| {
             bar.child(
                 Button::new("pr-detail-open")
-                    .ghost()
-                    .small()
-                    .compact()
+                    .ghost_sm_compact()
                     .icon(IconName::ExternalLink)
                     .tooltip(crate::tr!(
                         "pull_requests.open_on_host",
@@ -1540,14 +1523,9 @@ impl PullRequestView {
         .when_some(self.menu(cx).zip(key), |bar, (menu, key)| {
             bar.child(
                 Button::new("pr-detail-menu")
-                    .ghost()
-                    .small()
-                    .compact()
+                    .ghost_sm_compact()
                     .icon(IconName::Ellipsis)
-                    .aria_tooltip(crate::tr!(
-                        "pull_requests.actions_for",
-                        number = key.number.to_string()
-                    ))
+                    .aria_tooltip(crate::tr!("pull_requests.actions_for", number = key.number))
                     .dropdown_menu(move |menu_state, window, cx| (menu)(menu_state, window, cx)),
             )
         })
@@ -1591,7 +1569,7 @@ impl PullRequestView {
                     super::lifecycle::primary_element(&target, *primary, compact, cx)
                 },
             ),
-            None => div().into_any_element(),
+            None => crate::empty(),
         };
         Some(if compact {
             kept.fold(
@@ -1653,11 +1631,8 @@ impl PullRequestView {
                 .when(spin > 0., |slot| {
                     slot.child(
                         div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            .fill_abs()
+                            .center()
                             .opacity(spin)
                             .when(refreshing, |spinner| spinner.occlude())
                             .child(crate::widgets::spinner::Spinner::new().small()),
@@ -1693,10 +1668,7 @@ impl PullRequestView {
                         material::toolbar_icon_button(
                             "pr-detail-menu",
                             IconName::Ellipsis,
-                            crate::tr_s!(
-                                "pull_requests.actions_for",
-                                number = key.number.to_string()
-                            ),
+                            crate::tr_s!("pull_requests.actions_for", number = key.number),
                             true,
                         )
                         .dropdown_menu(move |menu_state, window, cx| {
@@ -1705,7 +1677,7 @@ impl PullRequestView {
                                 menu_state.separator().menu_with_icon(
                                     crate::tr_s!("pull_requests.compose.edit_title"),
                                     IconName::Pencil,
-                                    Box::new(EditTitle),
+                                    EditTitle,
                                 )
                             } else {
                                 menu_state
@@ -1776,10 +1748,9 @@ impl PullRequestView {
         .map(|(id, label, segment)| {
             TabItem::new(crate::ss!("pr-view-{id}"), label)
                 .selected(tab == segment)
-                .on_click({
-                    let view = cx.entity();
-                    move |_, _, cx| view.update(cx, |view, cx| view.select_tab(segment, cx))
-                })
+                .on_click(crate::update_cb!(cx.entity() => |view, cx| {
+                    view.select_tab(segment, cx)
+                }))
         })
         .collect::<Vec<_>>();
         let stats = (tab == Tab::Files)
@@ -1817,7 +1788,7 @@ impl PullRequestView {
                     ),
             )
         });
-        let switch = div().flex_1().min_w_0().child(
+        let switch = div().grow_min().child(
             TabBar::new("pr-view")
                 .segmented()
                 .compact(compact)
@@ -1885,7 +1856,7 @@ impl PullRequestView {
                             .flex_row()
                             .items_center()
                             .text_token(&cx.theme().tokens.typography.xs)
-                            .child(div().flex_1().min_w_0().child(text))
+                            .child(div().grow_min().child(text))
                             .children(action),
                     ),
                 )
@@ -2057,7 +2028,7 @@ impl PullRequestView {
         if !loading && fade.shows(0) {
             layers.push((0, column(material::loading_skeleton(cx))));
         }
-        fade.render(layers).flex_1().min_h_0().into_any_element()
+        fade.render(layers).grow_min_h().into_any_element()
     }
 
     pub(super) fn failure(
@@ -2067,7 +2038,7 @@ impl PullRequestView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some((_, key)) = self.current.clone() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         match error.code.as_str() {
             "pull_request_no_credential" | "pull_request_host_disabled" => material::empty_state(
@@ -2087,7 +2058,7 @@ impl PullRequestView {
                     Icon::new(IconName::GitPullRequest),
                     crate::tr_s!(
                         "pull_requests.detail.unavailable_title",
-                        number = key.number.to_string(),
+                        number = key.number,
                         pr = self.noun(cx).title
                     ),
                     crate::tr_s!("pull_requests.detail.unavailable_desc"),
@@ -2098,15 +2069,13 @@ impl PullRequestView {
                         .gap_2()
                         .child(
                             Button::new("pr-unavailable-retry")
-                                .outline()
-                                .small()
+                                .outline_sm()
                                 .label(crate::tr!("pull_requests.detail.retry"))
                                 .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                         )
                         .children(url.map(|url| {
                             Button::new("pr-unavailable-open")
-                                .ghost()
-                                .small()
+                                .ghost_sm()
                                 .label(crate::tr!(
                                     "pull_requests.open_on_host",
                                     host_name = self.host_name(cx)
@@ -2131,8 +2100,7 @@ impl PullRequestView {
                         .child(
                             div().child(
                                 Button::new("pr-failure-retry")
-                                    .outline()
-                                    .xsmall()
+                                    .outline_xs()
                                     .label(crate::tr!("pull_requests.detail.retry"))
                                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx))),
                             ),
@@ -2162,7 +2130,7 @@ impl PullRequestView {
 impl Render for PullRequestView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.current.is_none() {
-            return div().into_any_element();
+            return crate::empty();
         }
         self.ensure_reads(cx);
         let compact = self.compact(cx);
@@ -2212,7 +2180,7 @@ impl Render for PullRequestView {
             })
             .children(self.notices(window, cx))
             .child(self.switch(window, cx))
-            .child(fade.render(layers).flex_1().min_h_0())
+            .child(fade.render(layers).grow_min_h())
             .into_any_element()
     }
 }
@@ -2225,7 +2193,7 @@ fn key_id(current: Option<&(String, PullRequestKey)>) -> String {
 
 fn count_label(plain: &str, counted: &str, count: Option<u64>) -> String {
     match count {
-        Some(count) => crate::tr_s!(counted, count = count.to_string()),
+        Some(count) => crate::tr_s!(counted, count = count),
         None => crate::tr_s!(plain),
     }
 }

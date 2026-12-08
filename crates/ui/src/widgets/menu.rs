@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::path::Path;
 use std::rc::Rc;
@@ -11,7 +12,6 @@ use gpui::{
     Window, deferred, div, point, prelude::FluentBuilder, px,
 };
 use gpui_base::actions::{Cancel, Confirm, SelectDown, SelectUp};
-use serde::Deserialize;
 
 use crate::overlay::OverlayExt as _;
 use crate::typography::TextRole as _;
@@ -27,16 +27,46 @@ crate::actions!(tcode_menu =>
     pub struct CopyText(pub String);
     pub struct OpenUrl(pub String);
     pub struct OpenPath(pub String);
+    pub struct OpenPathInZed {
+        pub path: String,
+        pub host: Option<crate::store::HostKey>,
+    }
+    pub struct RevealPath(pub String);
 );
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct OpenPathInZed {
-    pub path: String,
-    pub host: Option<crate::store::HostKey>,
+
+macro_rules! menu_items {
+    ($menu:expr $(,)?) => {
+        $menu
+    };
+    ($menu:expr, sep $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.separator() $(, $($rest)*)?)
+    };
+    ($menu:expr, label($text:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.label($text) $(, $($rest)*)?)
+    };
+    ($menu:expr, item($label:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu($label, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, item_en($label:expr, $act:expr, $en:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_enable($label, $act, $en) $(, $($rest)*)?)
+    };
+    ($menu:expr, icon($label:expr, $ic:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_icon($label, $ic, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, icon_en($label:expr, $ic:expr, $act:expr, $en:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_icon_and_enable($label, $ic, $act, $en) $(, $($rest)*)?)
+    };
+    ($menu:expr, check($label:expr, $on:expr, $act:expr $(,)?) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!($menu.menu_with_check($label, $on, $act) $(, $($rest)*)?)
+    };
+    ($menu:expr, if $cond:expr => $arm:ident($($args:tt)*) $(, $($rest:tt)*)?) => {
+        $crate::widgets::menu::menu_items!(
+            $menu.when($cond, |m| $crate::widgets::menu::menu_items!(m, $arm($($args)*)))
+            $(, $($rest)*)?
+        )
+    };
 }
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_menu, no_json)]
-pub struct RevealPath(pub String);
+pub(crate) use menu_items;
 
 pub fn open_in_zed(path: &Path, window: &mut Window, cx: &mut App) {
     if !matches!(crate::remote::open_in_editor(path, cx), Some(Ok(()))) {
@@ -101,10 +131,21 @@ impl PopupMenu {
             menu
         })
     }
-    pub fn menu(self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
-        self.menu_with_enable(label, action, true)
+    pub fn menu(self, label: impl Into<SharedString>, action: impl Action) -> Self {
+        self.menu_boxed(label, Box::new(action))
+    }
+    pub fn menu_boxed(self, label: impl Into<SharedString>, action: Box<dyn Action>) -> Self {
+        self.menu_with_enable_boxed(label, action, true)
     }
     pub fn menu_with_enable(
+        self,
+        label: impl Into<SharedString>,
+        action: impl Action,
+        enable: bool,
+    ) -> Self {
+        self.menu_with_enable_boxed(label, Box::new(action), enable)
+    }
+    pub fn menu_with_enable_boxed(
         mut self,
         label: impl Into<SharedString>,
         action: Box<dyn Action>,
@@ -124,7 +165,7 @@ impl PopupMenu {
         self,
         label: impl Into<SharedString>,
         icon: IconName,
-        action: Box<dyn Action>,
+        action: impl Action,
     ) -> Self {
         self.menu_with_icon_and_enable(label, icon, action, true)
     }
@@ -132,7 +173,7 @@ impl PopupMenu {
         self,
         label: impl Into<SharedString>,
         icon: IconName,
-        action: Box<dyn Action>,
+        action: impl Action,
         enable: bool,
     ) -> Self {
         let mut menu = self.menu_with_enable(label, action, enable);
@@ -145,19 +186,19 @@ impl PopupMenu {
         mut self,
         label: impl Into<SharedString>,
         checked: bool,
-        action: Box<dyn Action>,
+        action: impl Action,
     ) -> Self {
         self.items.push(MenuItem::Item {
             label: Some(label.into()),
             icon: None,
             render: None,
-            action,
+            action: Box::new(action),
             disabled: false,
             checked,
         });
         self
     }
-    pub fn menu_element<F, E>(mut self, action: Box<dyn Action>, builder: F) -> Self
+    pub fn menu_element<F, E>(mut self, action: impl Action, builder: F) -> Self
     where
         F: Fn(&mut Window, &mut App) -> E + 'static,
         E: IntoElement,
@@ -168,7 +209,7 @@ impl PopupMenu {
             render: Some(Rc::new(move |window, cx| {
                 builder(window, cx).into_any_element()
             })),
-            action,
+            action: Box::new(action),
             disabled: false,
             checked: false,
         });
@@ -246,46 +287,40 @@ impl PopupMenu {
         let relative = base_dir
             .map(|base_dir| crate::workspace_walk::relativize_to_workspace(path, base_dir))
             .filter(|relative| relative != path);
-        self.menu(
-            crate::tr_s!("chat.open"),
-            Box::new(OpenPath(path.to_string())),
-        )
-        .menu(
-            crate::tr_s!("chat.open_zed"),
-            Box::new(OpenPathInZed {
-                path: path.to_string(),
-                host: None,
-            }),
-        )
-        .menu(
-            crate::tr_s!("chat.reveal_in_file_manager"),
-            Box::new(RevealPath(path.to_string())),
-        )
-        .separator()
-        .menu(
-            crate::tr_s!("chat.copy_path"),
-            Box::new(CopyText(path.to_string())),
+        menu_items!(
+            self,
+            item(crate::tr_s!("chat.open"), OpenPath(path.to_string())),
+            item(
+                crate::tr_s!("chat.open_zed"),
+                OpenPathInZed {
+                    path: path.to_string(),
+                    host: None,
+                },
+            ),
+            item(
+                crate::tr_s!("chat.reveal_in_file_manager"),
+                RevealPath(path.to_string()),
+            ),
+            sep,
+            item(crate::tr_s!("chat.copy_path"), CopyText(path.to_string())),
         )
         .when_some(relative, |menu, relative| {
             menu.menu(
                 crate::tr_s!("markdown.path_copy_relative"),
-                Box::new(CopyText(relative)),
+                CopyText(relative),
             )
         })
     }
     pub fn selection_items(self, selected: String, select_all: bool) -> Self {
         let has_selection = !selected.is_empty();
-        self.menu_with_enable(
-            crate::tr_s!("edit_menu.copy"),
-            Box::new(CopyText(selected)),
-            has_selection,
-        )
-        .when(select_all, |menu| {
-            menu.menu(
+        menu_items!(
+            self,
+            item_en(crate::tr_s!("edit_menu.copy"), CopyText(selected), has_selection),
+            if select_all => item(
                 crate::tr_s!("edit_menu.select_all"),
-                Box::new(gpui_base::input::SelectAll),
-            )
-        })
+                gpui_base::input::SelectAll,
+            ),
+        )
     }
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
@@ -482,7 +517,7 @@ impl Render for PopupMenu {
                         .role(Role::MenuItem)
                         .when_some(label.clone(), |el, label| el.aria_label(label))
                         .when(selected && disabled, |el| el.bg(cx.theme().muted))
-                        .when(disabled, |el| el.text_color(cx.theme().muted_foreground))
+                        .when(disabled, |el| el.muted_fg(cx))
                         .when(!disabled, |el| {
                             el.on_click(cx.listener(move |this, _, window, cx| {
                                 this.choose(index, window, cx)
@@ -503,7 +538,7 @@ impl Render for PopupMenu {
                                     .flex_none()
                                     .ml_auto()
                                     .pl(cx.theme().tokens.spacing.md)
-                                    .text_color(cx.theme().muted_foreground)
+                                    .muted_fg(cx)
                                     .child(key.appearance(false)),
                             )
                         }),
@@ -962,7 +997,7 @@ mod tests {
                 press: self.0.clone(),
                 node: self.1.clone(),
             }
-            .dropdown_menu(|menu, _, _| menu.menu("Choose", Box::new(Cancel)))
+            .dropdown_menu(|menu, _, _| menu.menu("Choose", Cancel))
         }
     }
 
@@ -1000,14 +1035,17 @@ mod tests {
                     .label("More")
                     .debug_selector(|| "more-trigger".into())
                     .dropdown_menu(|menu, _, _| {
-                        menu.menu_with_icon(
-                            "Copy link",
-                            IconName::Copy,
-                            Box::new(CopyText("https://example.com/pr/716".into())),
-                        )
-                        .menu(
-                            "Open in browser",
-                            Box::new(OpenUrl("https://example.com/pr/716".into())),
+                        menu_items!(
+                            menu,
+                            icon(
+                                "Copy link",
+                                IconName::Copy,
+                                CopyText("https://example.com/pr/716".into()),
+                            ),
+                            item(
+                                "Open in browser",
+                                OpenUrl("https://example.com/pr/716".into()),
+                            ),
                         )
                     })
                     .touch(true),

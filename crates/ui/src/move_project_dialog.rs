@@ -1,4 +1,6 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::overlay::{ConfirmSpec, DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -158,16 +160,13 @@ pub(crate) fn open(
         busy: false,
         error: None,
     });
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = dialog.clone();
+    window.open_sheet_dialog(cx, dialog, move |builder, dialog, _, cx| {
         let busy = dialog.read(cx).busy;
         builder
-            .sheet()
             .keyboard(!busy)
             .close_button(!busy)
             .overlay_closable(!busy)
             .title(title.clone())
-            .content(move |body, _, _| body.child(content.clone()))
             .footer(render_footer(&dialog, cx))
     });
 }
@@ -344,8 +343,7 @@ impl MoveProjectDialog {
                         }))
                         .child(
                             v_flex()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .child(crate::typography::body(
                                     crate::widgets::fade_text(title.clone()),
                                     false,
@@ -394,7 +392,7 @@ impl MoveProjectDialog {
         let location = v_flex()
             .gap_1()
             .child(
-                div().debug_selector(|| "move-project-root".into()).child(
+                div().dbg("move-project-root").child(
                     Input::new(&self.root)
                         .placeholder(placeholder)
                         .aria_label(crate::tr!("machines.move.location"))
@@ -446,31 +444,29 @@ impl MoveProjectDialog {
             v_flex()
                 .gap_1()
                 .child(
-                    div()
-                        .debug_selector(|| "move-project-ignored".into())
-                        .child(
-                            Checkbox::new("move-project-ignored")
-                                .checked(self.include_ignored)
-                                .disabled(self.busy)
-                                .label(
-                                    if count == 1 {
-                                        crate::tr!("machines.move.ignored_include_one")
-                                    } else {
-                                        crate::tr!("machines.move.ignored_include", count = count)
-                                    }
-                                    .into_owned(),
-                                )
-                                .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
-                                    dialog.include_ignored = *checked;
-                                    cx.notify();
-                                })),
-                        ),
+                    div().dbg("move-project-ignored").child(
+                        Checkbox::new("move-project-ignored")
+                            .checked(self.include_ignored)
+                            .disabled(self.busy)
+                            .label(
+                                if count == 1 {
+                                    crate::tr!("machines.move.ignored_include_one")
+                                } else {
+                                    crate::tr!("machines.move.ignored_include", count = count)
+                                }
+                                .into_owned(),
+                            )
+                            .on_click(cx.listener(|dialog, checked: &bool, _, cx| {
+                                dialog.include_ignored = *checked;
+                                cx.notify();
+                            })),
+                    ),
                 )
                 .child(
                     v_flex()
                         .pl_6()
                         .text_code(cx)
-                        .text_color(cx.theme().muted_foreground)
+                        .muted_fg(cx)
                         .children(
                             preview
                                 .ignored_files
@@ -493,7 +489,7 @@ impl MoveProjectDialog {
                 crate::tr!("machines.move.blocked").into(),
                 v_flex()
                     .gap_0p5()
-                    .debug_selector(|| "move-project-blockers".into())
+                    .dbg("move-project-blockers")
                     .children(preview.blockers.iter().map(|blocker| {
                         div()
                             .text_secondary(false, cx)
@@ -609,8 +605,7 @@ fn render_footer(dialog: &Entity<MoveProjectDialog>, cx: &App) -> impl IntoEleme
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
         .child(
-            Button::new("move-project-apply")
-                .debug_selector(|| "move-project-apply".into())
+            Button::new_dbg("move-project-apply")
                 .primary()
                 .disabled(!ready)
                 .label(crate::tr!("machines.move.action"))
@@ -722,11 +717,9 @@ pub(crate) fn open_progress(
             error: None,
         }
     });
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = progress.clone();
+    window.open_entity_dialog(cx, progress, move |builder, progress, _, cx| {
         builder
             .title(title.clone())
-            .content(move |body, _, _| body.child(content.clone()))
             .footer(render_progress_footer(&progress, cx))
     });
 }
@@ -840,7 +833,7 @@ impl Render for MoveProgress {
                 .child(
                     div()
                         .text_body(false, cx)
-                        .debug_selector(|| "move-project-status".into())
+                        .dbg("move-project-status")
                         .child(line),
                 )
                 .children(self.error.clone().map(|error| {
@@ -855,7 +848,7 @@ impl Render for MoveProgress {
             self.last.clone_from(&status);
         }
         let Some(status) = status.or_else(|| self.last.clone()) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let machine = crate::machines::machine_in_groups(
             std::slice::from_ref(&self.store),
@@ -910,7 +903,7 @@ impl Render for MoveProgress {
             .child(
                 div()
                     .text_body(false, cx)
-                    .debug_selector(|| "move-project-status".into())
+                    .dbg("move-project-status")
                     .child(status_line(&status, &machine, LineForm::Dialog)),
             )
             .child(status_bar("move-project-progress", &status, cx))
@@ -943,33 +936,24 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
     });
     let ended = progress.read(cx).outcome(cx).is_some();
     if let Some(force) = progress.read(cx).asking.filter(|_| !ended) {
-        let (keep, confirm) = (progress.clone(), progress.clone());
         return DialogActions::new()
             .child(
-                Button::new("move-progress-keep")
-                    .debug_selector(|| "move-progress-keep".into())
+                Button::new_dbg("move-progress-keep")
                     .label(crate::tr!("machines.move.keep_moving"))
-                    .on_click(move |_, window, cx| {
-                        keep.update(cx, |progress, cx| progress.answer(false, window, cx));
-                    }),
+                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(false, window, cx))),
             )
             .child(
-                Button::new("move-progress-confirm")
-                    .debug_selector(|| "move-progress-confirm".into())
+                Button::new_dbg("move-progress-confirm")
                     .danger()
                     .label(if force {
                         crate::tr!("machines.move.force")
                     } else {
                         crate::tr!("machines.move.cancel")
                     })
-                    .on_click(move |_, window, cx| {
-                        confirm.update(cx, |progress, cx| progress.answer(true, window, cx));
-                    }),
+                    .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.answer(true, window, cx))),
             )
             .into_any_element();
     }
-    let cancel = progress.clone();
-    let retry = progress.clone();
     let actions = DialogActions::new().child(
         Button::new("move-progress-close")
             .label(crate::tr!("machines.move.close"))
@@ -978,32 +962,24 @@ fn render_progress_footer(progress: &Entity<MoveProgress>, cx: &App) -> AnyEleme
     if ended {
         return actions.into_any_element();
     }
+    use crate::dsl::ParentUiExt as _;
     actions
-        .when(paused && !commit_unknown, |actions| {
-            actions.child(
-                Button::new("move-progress-retry")
-                    .label(crate::tr!("machines.move.try_again"))
-                    .on_click(move |_, window, cx| {
-                        retry.update(cx, |progress, cx| progress.try_again(window, cx));
-                    }),
-            )
+        .child_if(paused && !commit_unknown, || {
+            Button::new("move-progress-retry")
+                .label(crate::tr!("machines.move.try_again"))
+                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.try_again(window, cx)))
         })
         .child(if commit_unknown {
             Button::new("move-progress-force")
                 .danger()
                 .disabled(cancelling)
                 .label(crate::tr!("machines.move.force"))
-                .on_click(move |_, window, cx| {
-                    cancel.update(cx, |progress, cx| progress.ask(true, window, cx));
-                })
+                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(true, window, cx)))
         } else {
-            Button::new("move-progress-cancel")
-                .debug_selector(|| "move-progress-cancel".into())
+            Button::new_dbg("move-progress-cancel")
                 .disabled(cancelling)
                 .label(crate::tr!("machines.move.cancel"))
-                .on_click(move |_, window, cx| {
-                    cancel.update(cx, |progress, cx| progress.ask(false, window, cx));
-                })
+                .on_click(crate::update_win_cb!(progress => |progress, window, cx| progress.ask(false, window, cx)))
         })
         .into_any_element()
 }

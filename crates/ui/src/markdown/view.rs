@@ -5,13 +5,12 @@ use std::rc::Rc;
 use crate::widgets::input::SelectAll;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, OpenUrl, PopupMenu};
 use gpui::{
-    Action, AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox,
-    HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    LongPressEvent, MouseButton, MouseDownEvent, ParentElement as _, Pixels, StyleRefinement,
-    Styled, TouchPhase, Window, div,
+    AnyElement, App, Bounds, Element, ElementId, Entity, GlobalElementId, Hitbox, HitboxBehavior,
+    InspectorElementId, InteractiveElement as _, IntoElement, LayoutId, LongPressEvent,
+    MouseButton, MouseDownEvent, ParentElement as _, Pixels, StyleRefinement, Styled, TouchPhase,
+    Window, div,
 };
 use gpui_base::StyledExt as _;
-use serde::Deserialize;
 
 use super::{
     link_target::LinkTarget,
@@ -19,19 +18,10 @@ use super::{
     state::{MarkdownState, PendingContextTarget},
 };
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-struct OpenImage {
-    url: String,
-    title: String,
-}
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-struct ShowMathSource {
-    path: String,
-    source: bool,
-}
+crate::actions!(tcode_markdown =>
+    struct OpenImage { url: String, title: String }
+    struct ShowMathSource { path: String, source: bool }
+);
 
 pub type MenuExtension = Rc<dyn Fn(PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
@@ -196,17 +186,14 @@ impl Element for MarkdownView {
                         Some(PendingContextTarget::Link(pending)) => match pending.target {
                             LinkTarget::Web(url) => menu
                                 .separator()
-                                .menu(
-                                    crate::tr_s!("markdown.link_open"),
-                                    Box::new(OpenUrl(url.clone())),
-                                )
+                                .menu(crate::tr_s!("markdown.link_open"), OpenUrl(url.clone()))
                                 .menu(
                                     crate::tr_s!("markdown.link_copy_address"),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
+                                    CopyText(pending.raw_url.to_string()),
                                 )
                                 .menu(
                                     crate::tr_s!("markdown.link_copy_text"),
-                                    Box::new(CopyText(pending.text.to_string())),
+                                    CopyText(pending.text.to_string()),
                                 )
                                 .when(
                                     extension.is_some()
@@ -214,7 +201,7 @@ impl Element for MarkdownView {
                                     |menu| {
                                         menu.menu(
                                             crate::tr_s!("pull_requests.link_to_thread"),
-                                            Box::new(crate::pull_requests::LinkUrl(url)),
+                                            crate::pull_requests::LinkUrl(url),
                                         )
                                     },
                                 ),
@@ -223,32 +210,29 @@ impl Element for MarkdownView {
                                 .path_items(&path.to_string_lossy(), base_dir.as_deref()),
                             LinkTarget::Thread(anchor) => menu
                                 .separator()
-                                .menu(crate::tr_s!("markdown.link_open"), Box::new(anchor))
+                                .menu(crate::tr_s!("markdown.link_open"), anchor)
                                 .menu(
                                     crate::tr_s!("markdown.link_copy_address"),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
+                                    CopyText(pending.raw_url.to_string()),
                                 ),
                             LinkTarget::MachineThread(anchor) => menu
                                 .separator()
-                                .menu(crate::tr_s!("markdown.link_open"), Box::new(anchor))
+                                .menu(crate::tr_s!("markdown.link_open"), anchor)
                                 .menu(
                                     crate::tr_s!("markdown.link_copy_address"),
-                                    Box::new(CopyText(pending.raw_url.to_string())),
+                                    CopyText(pending.raw_url.to_string()),
                                 ),
                         },
                         Some(PendingContextTarget::CodeBlock(code)) => menu
                             .separator()
-                            .menu(crate::tr_s!("markdown.code_copy"), Box::new(CopyText(code))),
+                            .menu(crate::tr_s!("markdown.code_copy"), CopyText(code)),
                         Some(PendingContextTarget::Math {
                             path,
                             latex,
                             show_source,
                         }) => menu
                             .separator()
-                            .menu(
-                                crate::tr_s!("markdown.math_copy"),
-                                Box::new(CopyText(latex)),
-                            )
+                            .menu(crate::tr_s!("markdown.math_copy"), CopyText(latex))
                             .when_some(show_source, |menu, show_source| {
                                 menu.menu(
                                     crate::tr_s!(if show_source {
@@ -256,24 +240,24 @@ impl Element for MarkdownView {
                                     } else {
                                         "markdown.math_show_source"
                                     }),
-                                    Box::new(ShowMathSource {
+                                    ShowMathSource {
                                         path,
                                         source: !show_source,
-                                    }),
+                                    },
                                 )
                             }),
                         Some(PendingContextTarget::Image { url, title }) => {
                             let menu = menu.separator().menu(
                                 crate::tr_s!("markdown.open_image"),
-                                Box::new(OpenImage {
+                                OpenImage {
                                     url: url.to_string(),
                                     title,
-                                }),
+                                },
                             );
                             match state.read(cx).resolve_link(&url, cx) {
                                 LinkTarget::Web(address) => menu.menu(
                                     crate::tr_s!("markdown.image_copy_address"),
-                                    Box::new(CopyText(address)),
+                                    CopyText(address),
                                 ),
                                 LinkTarget::Local(path) => menu
                                     .separator()

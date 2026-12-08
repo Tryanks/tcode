@@ -1,4 +1,5 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use computer_use_mcp::permissions::{
     self, PermissionGrantAction, PermissionGrantFlow, PermissionKind, PermissionStatus,
@@ -121,10 +122,7 @@ impl LocalPermissions {
                 self.store
                     .update(cx, |store, _cx| store.clear_relaunch_marker());
             }
-            window.notify_error(
-                crate::tr!("permissions.relaunch_failed", error = error.to_string()),
-                cx,
-            );
+            window.notify_error(crate::tr!("permissions.relaunch_failed", error = error), cx);
             return;
         }
         window.dispatch_action(Box::new(Quit), cx);
@@ -196,15 +194,13 @@ impl LocalPermissions {
                         .items_center()
                         .child(
                             Button::new(grant_id)
-                                .outline()
-                                .small()
+                                .outline_sm()
                                 .label(grant_label)
                                 .on_click(cx.listener(move |this, _, _, cx| this.grant(kind, cx))),
                         )
                         .child(
                             Button::new(recheck_id)
-                                .ghost()
-                                .small()
+                                .ghost_sm()
                                 .label(crate::tr!("permissions.recheck"))
                                 .on_click(cx.listener(|this, _, _, cx| this.recheck(true, cx))),
                         ),
@@ -214,8 +210,7 @@ impl LocalPermissions {
         crate::material::group_row(cx)
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_0p5()
                     .child(crate::typography::body(
                         crate::widgets::fade_text(crate::tr!(name_key)),
@@ -244,8 +239,7 @@ impl LocalPermissions {
             )
             .child(
                 Button::new("perm-relaunch")
-                    .outline()
-                    .small()
+                    .outline_sm()
                     .label(crate::tr!("permissions.relaunch"))
                     .on_click(cx.listener(|this, _, window, cx| this.relaunch(window, cx))),
             )

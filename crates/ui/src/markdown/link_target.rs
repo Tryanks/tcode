@@ -8,20 +8,10 @@ pub(super) enum LinkTarget {
     MachineThread(OpenMachineThreadAnchor),
 }
 
-#[derive(gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-pub struct OpenThreadAnchor {
-    pub thread_id: String,
-    pub position: Option<u64>,
-}
-
-#[derive(gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_markdown, no_json)]
-pub struct OpenMachineThreadAnchor {
-    pub machine: String,
-    pub thread_id: String,
-    pub position: Option<u64>,
-}
+crate::actions!(tcode_markdown @debug =>
+    pub struct OpenThreadAnchor { pub thread_id: String, pub position: Option<u64> }
+    pub struct OpenMachineThreadAnchor { pub machine: String, pub thread_id: String, pub position: Option<u64> }
+);
 
 const THREAD_SCHEME: &str = "tcode-thread://";
 

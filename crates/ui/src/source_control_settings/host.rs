@@ -1,5 +1,7 @@
 use super::{Platform, Standing, mark, noun};
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::{
     icon::{Icon, IconName},
     overlay::{DialogActions, OverlayExt as _},
@@ -289,7 +291,7 @@ impl HostEditor {
 
     pub(crate) fn title(&self, cx: &App) -> AnyElement {
         let Some(platform) = self.platform(cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let compact = self.compact;
         h_flex()
@@ -317,7 +319,7 @@ impl HostEditor {
     pub(crate) fn footer(editor: &Entity<Self>, cx: &App) -> AnyElement {
         let this = editor.read(cx);
         let Some(platform) = this.platform(cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let mut leading = Vec::new();
         if !this.connect && this.accepted().is_none() {
@@ -327,10 +329,8 @@ impl HostEditor {
         if this.accepted().is_some() || !this.asks_for_token(&platform) {
             let done = editor.clone();
             actions = actions.child(
-                Button::new("source-control-done")
-                    .debug_selector(|| "source-control-done".into())
-                    .primary()
-                    .small()
+                Button::new_dbg("source-control-done")
+                    .primary_sm()
                     .label(crate::tr!("source_control.done"))
                     .on_click(move |_, window, cx| {
                         done.update(cx, |editor, cx| editor.finish(window, cx))
@@ -341,10 +341,8 @@ impl HostEditor {
         let verify = editor.clone();
         actions
             .child(
-                Button::new("source-control-cancel")
-                    .debug_selector(|| "source-control-cancel".into())
-                    .outline()
-                    .small()
+                Button::new_dbg("source-control-cancel")
+                    .outline_sm()
                     .label(crate::tr!("settings.cancel"))
                     .on_click(|_, window, cx| window.close_dialog(cx)),
             )
@@ -359,8 +357,7 @@ impl HostEditor {
     }
 
     fn verify_button(&self, platform: &Platform, cx: &App) -> Button {
-        Button::new("source-control-verify")
-            .debug_selector(|| "source-control-verify".into())
+        Button::new_dbg("source-control-verify")
             .primary()
             .loading(self.verifying)
             .disabled(self.typed(platform, cx).is_none())
@@ -509,15 +506,13 @@ impl HostEditor {
                 .child(Icon::new(IconName::TriangleAlert).flex_none().mt(px(2.)))
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .flex_wrap()
                         .gap_1()
                         .child(text.into_owned())
                         .when(anyway, |line| {
                             line.child(
-                                Button::new("source-control-save-anyway")
-                                    .debug_selector(|| "source-control-save-anyway".into())
+                                Button::new_dbg("source-control-save-anyway")
                                     .text()
                                     .xsmall()
                                     .label(crate::tr!("source_control.save_anyway"))
@@ -536,14 +531,14 @@ impl HostEditor {
         let theme = cx.theme();
         let compact = self.compact;
         let Some(platform) = self.platform(cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         v_flex()
             .w_full()
             .gap_3()
             .child(
                 crate::material::notice(theme.success, cx)
-                    .debug_selector(|| "source-control-connected".into())
+                    .dbg("source-control-connected")
                     .text_body(compact, cx)
                     .text_color(theme.success)
                     .child(Icon::new(IconName::Check).flex_none())
@@ -576,7 +571,7 @@ impl HostEditor {
         let copied = command.clone();
         crate::material::card_secondary(cx)
             .w_full()
-            .debug_selector(|| "source-control-command".into())
+            .dbg("source-control-command")
             .gap_2()
             .text_secondary(compact, cx)
             .child(
@@ -591,7 +586,7 @@ impl HostEditor {
                                 .text_color(theme.warning),
                         )
                     })
-                    .child(div().flex_1().min_w_0().child(lead)),
+                    .child(div().grow_min().child(lead)),
             )
             .child(
                 h_flex()
@@ -600,8 +595,7 @@ impl HostEditor {
                     .items_center()
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .flex_wrap()
                             .px_2()
                             .py_1()
@@ -767,17 +761,14 @@ impl HostEditor {
                     .size(px(20.))
                     .rounded_full()
                     .bg(theme.secondary)
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .center()
                     .text_token(&theme.tokens.typography.xs)
                     .text_color(theme.muted_foreground)
                     .child(number.to_string()),
             )
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_1p5()
                     .child(crate::typography::body(title, false, cx))
                     .child(content),
@@ -832,13 +823,7 @@ impl HostEditor {
                     .min_w(px(56.))
                     .child(crate::widgets::fade_text(label)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_color(cx.theme().foreground)
-                    .child(value),
-            )
+            .child(div().grow_min().fg(cx).child(value))
     }
 
     fn problem(&self, platform: &Platform, cx: &App) -> Option<AnyElement> {
@@ -851,7 +836,7 @@ impl HostEditor {
                 );
                 Some(
                     crate::material::notice(theme.danger, cx)
-                        .debug_selector(|| "source-control-problem-rejected".into())
+                        .dbg("source-control-problem-rejected")
                         .items_start()
                         .text_secondary(compact, cx)
                         .child(
@@ -862,8 +847,7 @@ impl HostEditor {
                         )
                         .child(
                             v_flex()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .child(
                                     div()
                                         .text_color(theme.danger)
@@ -949,9 +933,7 @@ impl HostEditor {
                         .rounded_full()
                         .border_1()
                         .border_color(if checked { theme.primary } else { theme.border })
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .center()
                         .when(checked, |ring| {
                             ring.child(div().size(px(8.)).rounded_full().bg(theme.primary))
                         });
@@ -1111,8 +1093,7 @@ impl HostEditor {
                     .items_start()
                     .gap_0p5()
                     .child(
-                        Button::new("source-control-use-token")
-                            .debug_selector(|| "source-control-use-token".into())
+                        Button::new_dbg("source-control-use-token")
                             .text()
                             .xsmall()
                             .label(crate::tr!("source_control.use_token_instead"))
@@ -1227,12 +1208,9 @@ pub(super) fn open(
 ) {
     let editor = cx.new(|cx| HostEditor::new(store, host, connect, false, window, cx));
     let focus = editor.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let content = editor.clone();
+    window.open_sheet_dialog(cx, editor, |dialog, editor, _, cx| {
         dialog
-            .sheet()
             .title(editor.read(cx).title(cx))
-            .content(move |el, _, _| el.child(content.clone()))
             .footer(HostEditor::footer(&editor, cx))
     });
     if connect {

@@ -1,3 +1,4 @@
+use crate::dsl::ParentUiExt as _;
 use crate::material::event_card::{self, CardTone};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -128,7 +129,7 @@ pub(crate) fn error_card(
                         },
                     )),
             )
-            .child(div().flex_1())
+            .spacer()
             .child(
                 Button::new(crate::ss!("cancel-limit-resume:{id}"))
                     .motion(motion)
@@ -171,12 +172,7 @@ pub(crate) fn error_card(
         })
         .context_menu({
             let message = message.to_string();
-            move |menu, _, _| {
-                menu.menu(
-                    crate::tr_s!("chat.copy_error"),
-                    Box::new(CopyText(message.clone())),
-                )
-            }
+            move |menu, _, _| menu.menu(crate::tr_s!("chat.copy_error"), CopyText(message.clone()))
         })
         .into_any_element()
 }

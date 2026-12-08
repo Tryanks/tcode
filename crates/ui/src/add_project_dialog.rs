@@ -143,15 +143,12 @@ pub(super) struct AddProjectDialog {
 pub(super) fn open(store: Entity<WorkspaceStore>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|cx| AddProjectDialog::new(store, window, cx));
     dialog.update(cx, |dialog, cx| dialog.scan(cx));
-    let content = dialog.clone();
-    window.open_dialog(cx, move |builder, _, cx| {
-        let dialog_content = content.clone();
-        let confirm = content.clone();
+    window.open_entity_dialog(cx, dialog, |builder, dialog, _, cx| {
+        let confirm = dialog.clone();
         builder
             .wide()
             .title(crate::tr_s!("sidebar.add_project"))
-            .content(move |content_el, _, _| content_el.child(dialog_content.clone()))
-            .footer(render_add_footer(&content, cx))
+            .footer(render_add_footer(&dialog, cx))
             .on_ok(move |_, window, cx| {
                 confirm.update(cx, |dialog, cx| dialog.confirm(false, window, cx));
                 false
@@ -631,15 +628,12 @@ impl AddProjectDialog {
                 window.close_dialog(cx);
                 let store = dialog.store.clone();
                 let progress = cx.new(|cx| ImportProgress::new(store, project_id, cx));
-                let content = progress.clone();
-                window.open_dialog(cx, move |builder, _, _| {
-                    let progress_content = content.clone();
+                window.open_entity_dialog(cx, progress, |builder, _, _, _| {
                     builder
                         .title(crate::tr_s!("sidebar.importing"))
                         .close_button(false)
                         .overlay_closable(false)
                         .keyboard(false)
-                        .content(move |content_el, _, _| content_el.child(progress_content.clone()))
                 });
             });
         })
@@ -1118,7 +1112,7 @@ fn render_add_footer(dialog: &Entity<AddProjectDialog>, cx: &App) -> impl IntoEl
         Primary::Recent(recent) => (
             crate::tr_s!(
                 "sidebar.summary_recent",
-                path = recent.path.display().to_string(),
+                path = recent.path.display(),
                 count = recent.threads.len(),
                 tools = tool_counts(&recent.threads)
             ),

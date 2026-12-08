@@ -1,12 +1,10 @@
+use crate::dsl::StyledUiExt as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{PlanStep, PlanStepStatus};
 use gpui::prelude::FluentBuilder as _;
-use gpui::{
-    AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Styled as _,
-    Window,
-};
+use gpui::{AnyElement, App, Context, IntoElement as _, ParentElement as _, SharedString, Window};
 use gpui_base::v_flex;
 use tcode_protocol::SessionPlan;
 
@@ -65,8 +63,7 @@ pub(super) fn body(
     }
     Some(
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .children(crate::plan_panel::render_explanation(
                 "rail-plan-explanation",
                 explanation,

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -498,12 +499,7 @@ impl ToolView for Threads {
             });
             section(
                 &crate::tr!("tools.threads_caption"),
-                h_flex()
-                    .w_full()
-                    .min_w_0()
-                    .gap_2()
-                    .flex_wrap()
-                    .children(links),
+                h_flex().full_min().gap_2().flex_wrap().children(links),
                 cx,
             )
             .into_any_element()
@@ -591,9 +587,6 @@ fn thread_link(
             }),
     };
     link.context_menu(move |menu, _, _| {
-        menu.menu(
-            crate::tr_s!("tools.copy_link"),
-            Box::new(CopyText(url.clone())),
-        )
+        menu.menu(crate::tr_s!("tools.copy_link"), CopyText(url.clone()))
     })
 }

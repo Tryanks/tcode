@@ -231,22 +231,21 @@ impl GroupSection {
         })
         .collect();
         let section = cx.entity().downgrade();
-        let access = crate::settings_rows::select_row(
+        let access = crate::settings_rows::SelectRow::new(
             "group-device-access",
-            "group-device-access-popover",
-            "group-device-access-menu",
-            200.,
-            crate::tr!("machines.access.title").into(),
-            Some(crate::tr_s!(access_description_key(current)).into()),
-            crate::tr!(access_key(current)).into(),
+            crate::tr!("machines.access.title"),
+            crate::tr!(access_key(current)),
             options,
-            None,
-            crate::settings_rows::flip_row(&self.motion, "group-device-access", compact),
             move |next, window, cx| {
                 let _ = section.update(cx, |section, cx| {
                     section.set_access(current, next, window, cx);
                 });
             },
+        )
+        .menu_width(200.)
+        .description(crate::tr_s!(access_description_key(current)))
+        .render_with(
+            crate::settings_rows::flip_row(&self.motion, "group-device-access", compact),
             cx,
         );
         vec![threads, projects, access]
@@ -279,9 +278,7 @@ impl GroupSection {
             .child(
                 Button::new("group-create")
                     .debug_selector(|| "group-create".into())
-                    .ghost()
-                    .outline()
-                    .compact()
+                    .ghost_outline_compact()
                     .icon(IconName::Plus)
                     .label(crate::tr!("group.create.action"))
                     .on_click(cx.listener(|section, _, window, cx| section.create(window, cx))),
@@ -289,9 +286,7 @@ impl GroupSection {
             .child(
                 Button::new("group-join")
                     .debug_selector(|| "group-join".into())
-                    .ghost()
-                    .outline()
-                    .compact()
+                    .ghost_outline_compact()
                     .label(crate::tr!("group.join.action"))
                     .on_click(cx.listener(|section, _, window, cx| section.join(window, cx))),
             )
@@ -373,8 +368,7 @@ impl GroupSection {
                                     let id = machine.id.clone();
                                     move || format!("group-machine-rename-{id}")
                                 })
-                                .ghost()
-                                .compact()
+                                .ghost_compact()
                                 .label(crate::tr!("machines.label.rename"))
                                 .on_click(cx.listener(move |section, _, window, cx| {
                                     section.rename(&rename, window, cx);
@@ -383,8 +377,7 @@ impl GroupSection {
                         .when(!machine.this_machine, |row| {
                             row.child(
                                 Button::new(crate::ss!("group-machine-remove-{}", machine.id))
-                                    .ghost()
-                                    .compact()
+                                    .ghost_compact()
                                     .danger()
                                     .label(crate::tr!("group.machines.remove"))
                                     .on_click(cx.listener(move |section, _, window, cx| {
@@ -444,9 +437,7 @@ impl GroupSection {
                     )
                     .child(
                         Button::new(crate::ss!("group-admit-{id}"))
-                            .ghost()
-                            .outline()
-                            .compact()
+                            .ghost_outline_compact()
                             .label(crate::tr!("group.declined.admit"))
                             .on_click(cx.listener(move |section, _, window, cx| {
                                 section.act(GroupAction::Admit(id.clone()), window, cx);
@@ -694,24 +685,24 @@ fn open_join(spaces: Entity<Spaces>, window: &mut Window, cx: &mut App) {
                 link: typed,
                 address: (!address.is_empty()).then_some(address),
             };
+            use crate::WindowSpawnExt as _;
             let task = spaces.update(cx, |spaces, cx| spaces.act_group(action, cx));
-            window
-                .spawn(cx, async move |cx| {
-                    let result: Result<HostingState, String> = task.await;
-                    let _ = cx.update(|window, cx| {
-                        let notification = match result {
-                            Ok(state) => Notification::info(crate::tr!(
-                                "group.join.joined",
-                                name = state.group.map(|group| group.name).unwrap_or_default()
-                            )),
-                            Err(error) => {
-                                Notification::error(crate::tr!("group.failed", error = error))
-                            }
-                        };
-                        window.push_notification(notification, cx);
-                    });
-                })
-                .detach();
+            window.spawn_then(
+                cx,
+                task,
+                |result: Result<HostingState, String>, window, cx| {
+                    let notification = match result {
+                        Ok(state) => Notification::info(crate::tr!(
+                            "group.join.joined",
+                            name = state.group.map(|group| group.name).unwrap_or_default()
+                        )),
+                        Err(error) => {
+                            Notification::error(crate::tr!("group.failed", error = error))
+                        }
+                    };
+                    window.push_notification(notification, cx);
+                },
+            );
             true
         }
     });

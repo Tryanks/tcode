@@ -1,12 +1,13 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ObjectFit,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Window, div, img, px,
+    AnyElement, App, Context, IntoElement as _, ObjectFit, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Window, div, img, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_core::session::TimelineEntry;
@@ -200,14 +201,12 @@ pub(super) fn body(
             let ago = shot.ago(store.read(cx).host_now_secs(cx));
             h_flex()
                 .w_full()
-                .gap(cx.theme().tokens.spacing.sm)
+                .gap_sm(cx)
                 .text_secondary(false, cx)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_color(cx.theme().foreground)
+                        .grow_clip()
+                        .fg(cx)
                         .children(shot.label().map(crate::widgets::fade_text)),
                 )
                 .children(ago.map(|ago| {
@@ -259,7 +258,7 @@ pub(super) fn body(
         crate::tr!("chat.screen_open", name = name),
         cx,
     )
-    .debug_selector(|| "rail-screen-picture".into())
+    .dbg("rail-screen-picture")
     .on_click(open);
 
     let stepper = rail
@@ -328,14 +327,14 @@ pub(super) fn body(
     Some(
         v_flex()
             .w_full()
-            .gap(cx.theme().tokens.spacing.sm)
+            .gap_sm(cx)
             .child(h_flex().w_full().justify_center().child(picture))
             .child(
                 h_flex()
                     .w(px(full))
-                    .gap(cx.theme().tokens.spacing.sm)
+                    .gap_sm(cx)
                     .items_center()
-                    .child(div().flex_1().min_w_0().overflow_hidden().child(caption))
+                    .child(div().grow_clip().child(caption))
                     .children(stepper),
             )
             .into_any_element(),

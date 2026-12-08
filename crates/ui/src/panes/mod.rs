@@ -1,8 +1,10 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
 use gpui::{
-    Action, Along as _, AnyElement, AnyView, App, AppContext as _, Axis, Bounds, Context, Div,
-    Empty, Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    Along as _, AnyElement, AnyView, App, AppContext as _, Axis, Bounds, Context, Div, Empty,
+    Entity, EventEmitter, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Point, Render, Size, Stateful, Styled as _, Subscription,
     WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
 };
@@ -63,16 +65,13 @@ impl Side {
     }
 }
 
-#[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) enum FocusPane {
-    Left,
-    Right,
-    Up,
-    Down,
-    Next,
-    Previous,
-}
+crate::actions!(tcode @copy =>
+    pub(crate) enum FocusPane { Left, Right, Up, Down, Next, Previous }
+    pub(crate) struct SwapPane(pub(crate) Side);
+    pub(crate) struct MoveThreadToPane(pub(crate) Side);
+    pub(crate) enum PaneLayout { Columns, Grid, OneBesideTwo, Single, SpreadAgents }
+);
+crate::actions!(tcode @debug => pub(crate) struct OpenInNewPane(pub(crate) ThreadKey););
 
 impl FocusPane {
     pub(crate) fn side(self) -> Option<Side> {
@@ -86,10 +85,6 @@ impl FocusPane {
     }
 }
 
-#[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) struct SwapPane(pub(crate) Side);
-
 impl SwapPane {
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self.0 {
@@ -101,10 +96,6 @@ impl SwapPane {
     }
 }
 
-#[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) struct MoveThreadToPane(pub(crate) Side);
-
 impl MoveThreadToPane {
     pub(crate) fn label(self) -> std::borrow::Cow<'static, str> {
         match self.0 {
@@ -114,20 +105,6 @@ impl MoveThreadToPane {
             Side::Down => crate::tr!("panes.move_down"),
         }
     }
-}
-
-#[derive(Action, Clone, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) struct OpenInNewPane(pub(crate) ThreadKey);
-
-#[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode, no_json)]
-pub(crate) enum PaneLayout {
-    Columns,
-    Grid,
-    OneBesideTwo,
-    Single,
-    SpreadAgents,
 }
 
 impl PaneLayout {
@@ -456,8 +433,7 @@ impl ThreadPanel {
     fn press_catcher(&self, cx: &Context<Self>) -> impl IntoElement {
         let (pane, on_entered) = (cx.weak_entity(), self.on_entered.clone());
         div()
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .capture_any_mouse_down(move |_, window, cx| {
                 if let Some(pane) = pane.upgrade() {
                     on_entered(pane, window, cx);
@@ -563,15 +539,14 @@ impl ThreadPanel {
         {
             let spacing = cx.theme().tokens.spacing.sm;
             let open = moved.open.map(|(label, open)| {
-                Button::new("moved-away-open")
-                    .debug_selector(|| "moved-away-open".into())
+                Button::new_dbg("moved-away-open")
                     .label(label)
                     .on_click(move |_, window, cx| open(window, cx))
             });
             layers.push((
                 MOVED,
                 v_flex()
-                    .debug_selector(|| "moved-away-pane".into())
+                    .dbg("moved-away-pane")
                     .relative()
                     .size_full()
                     .child(
@@ -604,7 +579,7 @@ impl ThreadPanel {
             layers.push((
                 WAITING,
                 v_flex()
-                    .debug_selector(|| "waiting-pane".into())
+                    .dbg("waiting-pane")
                     .relative()
                     .size_full()
                     .child(crate::material::empty_state(
@@ -827,7 +802,7 @@ fn drop_placeholder(
             .position(gpui::point(left + inset, top + inset))
             .child(
                 div()
-                    .debug_selector(|| "pane-drop-indicator".into())
+                    .dbg("pane-drop-indicator")
                     .w((width - inset * 2.).max(px(0.)))
                     .h((height - inset * 2.).max(px(0.)))
                     .opacity(shown.progress())
@@ -885,13 +860,7 @@ impl TabGroupRenderer for ThreadTabs {
                 false => this.child(panel),
             })
             .when(fill.a > 0., |this| {
-                this.child(
-                    div()
-                        .debug_selector(|| "pane-row-hovered".into())
-                        .absolute()
-                        .inset_0()
-                        .bg(fill),
-                )
+                this.child(div().dbg("pane-row-hovered").fill_abs().bg(fill))
             })
             .into_any_element()
     }

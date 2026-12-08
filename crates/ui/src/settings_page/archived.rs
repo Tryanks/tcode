@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::ParentUiExt as _;
 use crate::motion::STEP;
 
 impl SettingsPage {
@@ -30,7 +31,7 @@ impl SettingsPage {
                     Some(groups) => self
                         .render_archived_list(groups, window, cx)
                         .into_any_element(),
-                    None => div().into_any_element(),
+                    None => crate::empty(),
                 },
                 slot => v_flex()
                     .gap(crate::material::section_gap(cx))
@@ -104,11 +105,10 @@ impl SettingsPage {
                         self.window_state.read(cx).compact,
                         cx,
                     ))
-                    .child(div().flex_1())
+                    .spacer()
                     .child(
                         Button::new("archived-prev")
-                            .outline()
-                            .small()
+                            .outline_sm()
                             .label(crate::tr!("settings.archived_prev"))
                             .disabled(page == 0)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -118,8 +118,7 @@ impl SettingsPage {
                     )
                     .child(
                         Button::new("archived-next")
-                            .outline()
-                            .small()
+                            .outline_sm()
                             .label(crate::tr!("settings.archived_next"))
                             .disabled(end >= total)
                             .on_click(cx.listener(|this, _, _, cx| {

@@ -9,7 +9,7 @@ impl HarnessDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(endpoint) = description.endpoint.clone() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let profile = self.shown_profile();
         let stored = self
@@ -165,8 +165,7 @@ impl HarnessDialog {
         if folded {
             rows.push(
                 Button::new("harness-models-more")
-                    .ghost()
-                    .small()
+                    .ghost_sm()
                     .w_full()
                     .label(crate::tr!(
                         "providers.harness.more_models",
@@ -183,13 +182,12 @@ impl HarnessDialog {
         let input = self.input(Field::CustomModel, window, cx);
         rows.push(
             crate::material::group_row(cx)
-                .child(div().flex_1().min_w_0().child(
+                .child(div().grow_min().child(
                     Input::new(&input).placeholder(crate::tr!("providers.harness.model_id")),
                 ))
                 .child(
                     Button::new("harness-add-model")
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.models.add"))
                         .on_click(
@@ -198,10 +196,11 @@ impl HarnessDialog {
                 )
                 .into_any_element(),
         );
-        let mut group = v_flex()
-            .w_full()
-            .debug_selector(|| "harness-models".into())
-            .child(self.group(Some(crate::tr_s!("providers.models.title")), rows, cx));
+        let mut group = v_flex().w_full().dbg("harness-models").child(self.group(
+            Some(crate::tr_s!("providers.models.title")),
+            rows,
+            cx,
+        ));
         if let Some(error) =
             crate::motion::shown("slug-error", self.slug_error.clone(), STEP, window, cx)
         {
@@ -247,15 +246,13 @@ impl HarnessDialog {
         crate::material::group_row(cx)
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_1p5()
                     .items_center()
                     .text_body(false, cx)
                     .child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .when(model.hidden, |name| name.text_color(muted))
                             .child(crate::widgets::fade_text(model.name.clone())),
                     )

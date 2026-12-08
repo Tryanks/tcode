@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::collections::HashSet;
 use std::ops::Range;
 
@@ -85,8 +86,7 @@ pub(crate) fn render_document(
 
     let children = render_children(&doc.roots, root_style, None, &mut ctx, cx);
     let root = v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .text_color(root_style.color)
         .font_family(root_style.font_family.clone())
         .text_size(px(root_style.font_size))
@@ -465,7 +465,7 @@ fn render_element(
             .children(children)
             .into_any_element(),
         (true, true) => {
-            let mut strip = div().id(("html-scroll-x", node_id)).w_full().min_w_0();
+            let mut strip = div().id(("html-scroll-x", node_id)).full_min();
             style.apply_flow_to(strip.style(), ctx.viewport_width);
             container
                 .id(("html-scroll-y", node_id))
@@ -531,10 +531,10 @@ fn render_list_item(
         ListStyleType::None => String::new(),
     };
 
-    let mut content = v_flex().flex_1().min_w_0();
+    let mut content = v_flex().grow_min();
     content = content.children(children);
 
-    let mut row = h_flex().w_full().min_w_0().items_start().gap(px(6.0));
+    let mut row = h_flex().full_min().items_start().gap(px(6.0));
     style.apply_to(row.style(), ctx.viewport_width);
     row.style().display = Some(gpui::Display::Flex);
     row.style().flex_direction = Some(gpui::FlexDirection::Row);
@@ -687,9 +687,7 @@ fn render_static_input(
             })
             .bg(ctx.theme.background)
             .opacity(0.5)
-            .flex()
-            .items_center()
-            .justify_center()
+            .center()
             .children(checked.then(|| div().size(px(8.0)).rounded_full().bg(ctx.theme.primary)))
             .into_any_element(),
         // Gap: `widgets::slider` is a stepped control over a `SliderState`
@@ -804,7 +802,7 @@ fn render_track_grid(
         gap,
     };
 
-    let mut outer = v_flex().w_full().min_w_0();
+    let mut outer = v_flex().full_min();
     style.apply_to(outer.style(), ctx.viewport_width);
     outer.style().display = Some(gpui::Display::Flex);
     outer.style().flex_direction = Some(gpui::FlexDirection::Column);
@@ -882,7 +880,7 @@ fn render_track_grid(
 }
 
 fn make_track_row(style: &ComputedStyle) -> gpui::Div {
-    let mut row = h_flex().w_full().min_w_0().items_stretch().flex_grow(1.0);
+    let mut row = h_flex().full_min().items_stretch().flex_grow(1.0);
     if let Some(gap) = style.col_gap {
         row.style().gap.width = Some(gap);
     }
@@ -1143,7 +1141,7 @@ fn render_table(
     let row_count = parts.rows.len();
     for (row_idx, row) in parts.rows.into_iter().enumerate() {
         let outer_row = ctx.text.enter_row();
-        let mut row_div = h_flex().w_full().min_w_0().items_stretch();
+        let mut row_div = h_flex().full_min().items_stretch();
         row.style.apply_to(row_div.style(), ctx.viewport_width);
         row_div.style().display = Some(gpui::Display::Flex);
         row_div.style().flex_direction = Some(gpui::FlexDirection::Row);
@@ -1167,8 +1165,7 @@ fn render_table(
     }
 
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .items_start()
         .children(caption_el)
         .child(
@@ -1324,7 +1321,7 @@ fn render_inline_run(
         );
     }
 
-    let mut row = h_flex().w_full().min_w_0().items_baseline();
+    let mut row = h_flex().full_min().items_baseline();
     if parent_style.white_space != WhiteSpaceMode::NoWrap {
         row = row.flex_wrap();
     }

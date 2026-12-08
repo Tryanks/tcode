@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use gpui::{
     App, ElementId, Entity, Hsla, InteractiveElement as _, IntoElement as _, Pixels, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div,
@@ -114,8 +115,7 @@ pub(crate) fn hover_layer(
         let fill = clock.transition(child_id(&id, "hover-fill"), target, &curve, window, cx);
         div()
             .id(LAYER)
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .rounded(radius)
             .bg(fill.0)
             .on_hover(on_hover)

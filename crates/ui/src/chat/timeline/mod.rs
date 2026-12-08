@@ -440,8 +440,7 @@ impl Render for TimelineView {
             .map(|(key, ..)| key)
             .collect();
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .w_full()
             .relative()
             .child(element)
@@ -475,8 +474,7 @@ impl TimelineView {
         }
         let timeline = self.render_timeline_list(&cwd, cx);
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .relative()
             .when(overhang > px(0.), |timeline| timeline.w(width + overhang))
             .pb(timeline_bottom_inset(cx))
@@ -488,8 +486,7 @@ impl TimelineView {
                         SelectionArea::new(&self.selection, timeline)
                             .flex()
                             .flex_col()
-                            .flex_1()
-                            .min_h_0(),
+                            .grow_min_h(),
                         |content| {
                             crate::scroll::page_viewport("timeline-bounce", &self.followed, content)
                         },
@@ -523,8 +520,7 @@ impl TimelineView {
                             div()
                                 .relative()
                                 .flex_1()
-                                .w_full()
-                                .min_w_0()
+                                .full_min()
                                 .max_w(px(CONTENT_MAX_WIDTH))
                                 .child(
                                     div()

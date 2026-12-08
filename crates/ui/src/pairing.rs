@@ -179,7 +179,7 @@ pub fn pair_error(error: &PairError) -> String {
             crate::tr_s!("hosts.pair.failed", reason = reason)
         }
         PairError::Unsupported => {
-            crate::tr_s!("hosts.pair.failed", reason = error.to_string())
+            crate::tr_s!("hosts.pair.failed", reason = error)
         }
     }
 }

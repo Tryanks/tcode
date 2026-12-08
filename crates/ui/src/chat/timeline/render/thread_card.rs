@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use agent::{ItemStatus, ProviderKind};
 use gpui::{
     AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -390,7 +391,7 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(card) = self.thread_card(entry, cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = entry.id.clone();
         let radius = px(event_card::RADIUS);
@@ -450,8 +451,7 @@ impl TimelineView {
             let id = id.clone();
             event_card::section(cx).child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .font_family(theme.mono_font_family.clone())
                     .text_color(theme.danger)
                     .debug_selector(move || format!("thread-card-failure-{id}"))
@@ -554,9 +554,9 @@ impl TimelineView {
             .w_full()
             .child(surface)
             .context_menu(move |menu, _, _| {
-                copy.iter().cloned().fold(menu, |menu, (label, text)| {
-                    menu.menu(label, Box::new(CopyText(text)))
-                })
+                copy.iter()
+                    .cloned()
+                    .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
             })
             .into_any_element();
         let surface = self.ringed_when_located(&id, radius, surface, window, cx);

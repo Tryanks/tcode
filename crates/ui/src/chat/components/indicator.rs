@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::borrow::Cow;
@@ -173,7 +174,7 @@ pub(crate) fn working_indicator(
     h_flex()
         .gap(px(10.))
         .items_center()
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .child(pixels)
         .child(shimmer_label(crate::ss!("{id}-label"), label, cx))
         .children(timer)
@@ -233,7 +234,7 @@ pub(crate) fn turn_working_indicator(
                             .with_text_tooltip(tooltip),
                     )
                 }
-                None => div().into_any_element(),
+                None => crate::empty(),
             }
         }));
     if stopping || running_activities.is_empty() {
@@ -273,9 +274,7 @@ pub(crate) fn turn_working_indicator(
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .map(|text| {
                     if row.mono {
                         text.text_meta_mono(false, cx)
@@ -288,8 +287,7 @@ pub(crate) fn turn_working_indicator(
         .on_click(move |event, window, cx| on_click(event, window, cx))
     });
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1()
         .child(header)
         .children(rows)
@@ -333,9 +331,7 @@ fn turn_time_footer(
         .children(actions.map(|actions| div().flex_none().child(actions)))
         .child(
             h_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .justify_end()
                 .children(before_time.map(|before| div().flex_none().pr_1p5().child(before)))
                 .children(clauses.into_iter().enumerate().map(|(index, clause)| {
@@ -352,8 +348,7 @@ fn turn_time_footer(
                     });
                     div()
                         .id(selector)
-                        .min_w_0()
-                        .overflow_hidden()
+                        .clip_min()
                         .flex_shrink(SHRINK_STEP.powi(index as i32))
                         .relative()
                         .top(drop)

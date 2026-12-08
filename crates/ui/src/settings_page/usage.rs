@@ -157,7 +157,7 @@ impl SettingsPage {
                                 cx,
                             )))
                         }
-                        None => div().into_any_element(),
+                        None => crate::empty(),
                     };
                     let now = self.store.read(cx).host_now_secs(cx);
                     let windows = reported

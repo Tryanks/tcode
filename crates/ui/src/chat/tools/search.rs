@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
 use std::path::Path;
 
@@ -116,15 +117,13 @@ impl ToolView for Search<'_> {
             .map(|output| super::raw_section(call.entry, output, ctx));
         let selector = key.clone();
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .debug_selector(move || selector.clone())
             .child(
                 v_flex()
                     .id(crate::ss!("{key}-list"))
-                    .w_full()
-                    .min_w_0()
+                    .full_min()
                     .when(open, |list| list.max_h(px(360.)).overflow_y_scroll())
                     .children(rows)
                     .autoscroll_target(),
@@ -168,8 +167,7 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
     h_flex()
         .id(SharedString::from(selector.clone()))
         .debug_selector(move || selector.clone())
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .px_1()
         .rounded(crate::material::radius_chip(cx))
@@ -188,8 +186,7 @@ fn result_row(id: &str, index: usize, hit: &SearchHit, ctx: &ToolCtx<'_, '_>) ->
         .when_some(hit.text.as_deref(), |row, text| {
             row.child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .font_family(theme.mono_font_family.clone())
                     .child(crate::widgets::fade_text(text.trim().to_owned())),
             )

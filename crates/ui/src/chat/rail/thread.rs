@@ -1,17 +1,17 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    AnyElement, App, Context, IntoElement as _, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _,
 };
 use gpui_base::{h_flex, v_flex};
 
 use super::RailView;
 use crate::icon::IconName;
 use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::Button;
 
@@ -66,7 +66,7 @@ pub(super) fn body(
             thread_id,
             cx,
         )
-        .debug_selector(|| "fork-origin".into())
+        .dbg("fork-origin")
         .into_any_element()
     });
     let session_id = rail.session_id.clone();
@@ -87,14 +87,12 @@ pub(super) fn body(
                 }))
         });
         h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .items_center()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .child(row(row_id, IconName::Eye, label, thread_id, cx)),
             )
             .children(stop)
@@ -102,8 +100,7 @@ pub(super) fn body(
     });
     Some(
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .children(fork)
             .children(watches)
             .into_any_element(),
@@ -121,15 +118,14 @@ fn row(
     let opens = thread_id.is_some();
     crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
         .relative()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .px_1()
         .py_1()
         .gap_1p5()
         .items_center()
         .rounded(radius)
         .text_body(false, cx)
-        .when(!opens, |row| row.text_color(cx.theme().muted_foreground))
+        .when(!opens, |row| row.muted_fg(cx))
         .when(opens, |row| {
             row.cursor_pointer()
                 .child(crate::material::row_hover(radius, cx))
@@ -137,7 +133,7 @@ fn row(
         .child(
             div()
                 .flex_none()
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::icon::Icon::new(icon).xsmall()),
         )
         .child(crate::widgets::fade_flex(SharedString::from(label)))

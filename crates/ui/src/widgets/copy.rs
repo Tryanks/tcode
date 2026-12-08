@@ -1,12 +1,11 @@
+use crate::dsl::StyledUiExt as _;
 use std::time::Duration;
 
-use gpui::{App, ClickEvent, Context, SharedString, Styled as _, Task, Window};
+use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
 
 use crate::{
     icon::{Icon, IconName},
-    sizing::Sizable as _,
-    theme::ActiveTheme as _,
-    widgets::button::{Button, ButtonVariants as _},
+    widgets::button::Button,
 };
 
 pub(crate) fn action_button(
@@ -16,9 +15,8 @@ pub(crate) fn action_button(
     cx: &App,
 ) -> Button {
     Button::new(id.into())
-        .ghost()
-        .small()
-        .icon(Icon::new(icon).text_color(cx.theme().muted_foreground))
+        .ghost_sm()
+        .icon(Icon::new(icon).muted_fg(cx))
         .tooltip(label.into())
 }
 

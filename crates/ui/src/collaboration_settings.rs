@@ -1,4 +1,7 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::rc::Rc;
 
 use crate::overlay::{DialogActions, OverlayExt as _};
@@ -101,17 +104,13 @@ pub(crate) fn open_plan(
     window: &mut Window,
     cx: &mut App,
 ) {
+    use crate::WindowSpawnExt as _;
     let templates = store.update(cx, |store, cx| store.collaboration_templates(cx));
     let store = store.clone();
-    window
-        .spawn(cx, async move |cx| {
-            let templates = templates.await;
-            let _ = cx.update(|window, cx| match templates {
-                Ok(templates) => PlanDialog::open(store, collaboration, templates, window, cx),
-                Err(error) => window.notify_error(error, cx),
-            });
-        })
-        .detach();
+    window.spawn_then(cx, templates, |templates, window, cx| match templates {
+        Ok(templates) => PlanDialog::open(store, collaboration, templates, window, cx),
+        Err(error) => window.notify_error(error, cx),
+    });
 }
 
 type Leaving = Rc<dyn Fn(&mut App)>;
@@ -124,6 +123,7 @@ fn research(
     window: &mut Window,
     cx: &mut App,
 ) {
+    use crate::WindowSpawnExt as _;
     let request = {
         let store = store.read(cx);
         tcode_core::collaboration::research_prompt(
@@ -134,25 +134,20 @@ fn research(
     };
     let opened = store.update(cx, |store, cx| store.research_model(model, lead, cx));
     let store = store.clone();
-    window
-        .spawn(cx, async move |cx| {
-            let opened = opened.await;
-            let _ = cx.update(|window, cx| match opened {
-                Ok(CommandResponse::SessionId(Some(thread_id))) => {
-                    if let Some(leaving) = &leaving {
-                        leaving(cx);
-                    }
-                    window.close_all_dialogs(cx);
-                    store.update(cx, |store, cx| {
-                        store.append_to_composer(thread_id.clone(), request, cx);
-                        store.show_thread(thread_id, cx);
-                    });
-                }
-                Ok(_) => {}
-                Err(error) => window.notify_error(error.message, cx),
+    window.spawn_then(cx, opened, move |opened, window, cx| match opened {
+        Ok(CommandResponse::SessionId(Some(thread_id))) => {
+            if let Some(leaving) = &leaving {
+                leaving(cx);
+            }
+            window.close_all_dialogs(cx);
+            store.update(cx, |store, cx| {
+                store.append_to_composer(thread_id.clone(), request, cx);
+                store.show_thread(thread_id, cx);
             });
-        })
-        .detach();
+        }
+        Ok(_) => {}
+        Err(error) => window.notify_error(error.message, cx),
+    });
 }
 
 pub struct CollaborationsPanel {
@@ -242,9 +237,7 @@ impl CollaborationsPanel {
                                 )
                                 .into_any_element()
                             } else {
-                                Icon::new(IconName::ArrowRight)
-                                    .text_color(cx.theme().muted_foreground)
-                                    .into_any_element()
+                                crate::muted_icon(IconName::ArrowRight, cx).into_any_element()
                             })
                             .children(collaboration.members.iter().map(|member| {
                                 model_pill(store, &member.model, false, compact, cx)
@@ -256,7 +249,7 @@ impl CollaborationsPanel {
                             .w_full()
                             .px(px(crate::material::CARD_INSET))
                             .py(px(12.))
-                            .gap(cx.theme().tokens.spacing.sm),
+                            .gap_sm(cx),
                         crate::ss!("collaboration-{}", collaboration.id),
                         Role::Button,
                         SharedString::from(name.clone()),
@@ -301,10 +294,8 @@ impl CollaborationsPanel {
                     )
                     .child(
                         div().pb_1().child(
-                            Button::new("collaboration-new")
-                                .debug_selector(|| "collaboration-new".into())
-                                .outline()
-                                .small()
+                            Button::new_dbg("collaboration-new")
+                                .outline_sm()
                                 .icon(IconName::Plus)
                                 .label(crate::tr!("collaborations.new"))
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -387,8 +378,7 @@ impl CollaborationsPanel {
                 )
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_body(compact, cx)
                         .child(crate::widgets::fade_text(name)),
                 )
@@ -459,7 +449,7 @@ impl CollaborationsPanel {
             Some(templates) => (
                 crate::tr_s!(
                     "collaborations.templates.count",
-                    count = templates.roles.len().to_string()
+                    count = templates.roles.len()
                 ),
                 crate::tr_s!(
                     "collaborations.templates.updated",
@@ -488,11 +478,8 @@ impl CollaborationsPanel {
                             cx,
                         ))
                         .child(
-                            Button::new("collaboration-templates-refresh")
-                                .debug_selector(|| "collaboration-templates-refresh".into())
-                                .ghost()
-                                .outline()
-                                .compact()
+                            Button::new_dbg("collaboration-templates-refresh")
+                                .ghost_outline_compact()
                                 .label(crate::tr!("collaborations.templates.refresh"))
                                 .loading(self.refreshing)
                                 .disabled(self.refreshing)
@@ -539,9 +526,9 @@ fn menu_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .items_center()
         .gap_1()
         .text_secondary(false, cx)
-        .text_color(cx.theme().foreground)
+        .fg(cx)
         .child(label.into())
-        .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground))
+        .child(crate::muted_icon(IconName::ChevronDown, cx))
 }
 
 struct Efforts {
@@ -786,8 +773,7 @@ impl PlanDialog {
         let (removing, saving) = (dialog.clone(), dialog.clone());
         DialogActions::new()
             .leading(existing.then(|| {
-                Button::new("collaboration-remove")
-                    .debug_selector(|| "collaboration-remove".into())
+                Button::new_dbg("collaboration-remove")
                     .ghost()
                     .danger()
                     .label(crate::tr!("collaborations.remove"))
@@ -805,8 +791,7 @@ impl PlanDialog {
             }))
             .cancel("collaboration-cancel", crate::tr!("sidebar.cancel"))
             .child(
-                Button::new("collaboration-save")
-                    .debug_selector(|| "collaboration-save".into())
+                Button::new_dbg("collaboration-save")
                     .primary()
                     .disabled(!ready)
                     .label(if existing {
@@ -864,8 +849,7 @@ impl PlanDialog {
         cx: &App,
     ) -> gpui::Div {
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_0p5()
             .child(div().text_body(false, cx).font_medium().child(title.into()))
             .child(crate::typography::secondary(hint.into(), false, cx))
@@ -927,7 +911,7 @@ impl PlanDialog {
                             .items_center()
                             .text_body(false, cx)
                             .cursor_pointer()
-                            .child(div().flex_1().min_w_0().child(label.clone()))
+                            .child(div().grow_min().child(label.clone()))
                             .when(on, |row| row.child(Icon::new(IconName::Check)))
                             .on_click(move |_, _, cx| {
                                 dialog.update(cx, |dialog, cx| {
@@ -995,7 +979,7 @@ impl PlanDialog {
                     )
                     .w_full()
                     .text_body(false, cx)
-                    .when(muted, |row| row.text_color(cx.theme().muted_foreground))
+                    .when(muted, |row| row.muted_fg(cx))
                     .cursor_pointer()
                     .child(label)
                     .on_click(move |_, window, cx| {
@@ -1081,8 +1065,7 @@ impl Render for PlanDialog {
                     .items_center()
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .text_secondary(false, cx)
                             .child(crate::tr!("collaborations.lead.template_hint")),
                     )
@@ -1127,7 +1110,7 @@ impl Render for PlanDialog {
                             .items_center()
                             .child(model_pill(store, &member.model, false, false, cx))
                             .children(self.effort_menu(index, cx))
-                            .child(div().flex_1())
+                            .spacer()
                             .child(self.template_menu(index, cx))
                             .child(
                                 Button::new(("collaboration-member-remove", index))
@@ -1161,7 +1144,7 @@ impl Render for PlanDialog {
                                     .child(crate::tr!("collaborations.guide.label")),
                             )
                             .child(guide_state(guide.as_ref(), now_secs, false, cx))
-                            .child(div().flex_1())
+                            .spacer()
                             .child(
                                 Button::new(("collaboration-member-guide", index))
                                     .ghost_xs()
@@ -1212,8 +1195,7 @@ impl Render for PlanDialog {
             .children(none);
 
         div()
-            .id("collaboration-dialog-body")
-            .debug_selector(|| "collaboration-dialog-body".into())
+            .id_dbg("collaboration-dialog-body")
             .size_full()
             .overflow_y_scroll_area()
             .child(
@@ -1355,8 +1337,7 @@ impl GuideDialog {
                 .gap_2()
                 .items_center()
                 .child(
-                    Button::new("collaboration-guide-research")
-                        .debug_selector(|| "collaboration-guide-research".into())
+                    Button::new_dbg("collaboration-guide-research")
                         .outline()
                         .icon(Icon::empty().path("icons/sparkles.svg"))
                         .label(if has {
@@ -1406,7 +1387,7 @@ impl Render for GuideDialog {
         });
         v_flex()
             .w_full()
-            .gap(cx.theme().tokens.spacing.sm)
+            .gap_sm(cx)
             .child(crate::typography::secondary(
                 crate::tr!("collaborations.guide.hint"),
                 false,
@@ -1422,7 +1403,7 @@ impl Render for GuideDialog {
                     .gap_2()
                     .items_center()
                     .child(guide_state(guide.as_ref(), now_secs, false, cx))
-                    .child(div().flex_1())
+                    .spacer()
                     .children(thread_link),
             )
     }

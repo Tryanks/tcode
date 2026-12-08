@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::rc::Rc;
 
 use crate::overlay::{TooltipBuilder, TooltipHost, TooltipOwner};
@@ -52,7 +53,7 @@ impl Tooltip {
             .font_family(cx.theme().font_family.clone())
             .m_1()
             .bg(cx.theme().popover)
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .border_1()
             .border_color(cx.theme().border)
             .shadow_md()
@@ -69,11 +70,7 @@ impl Tooltip {
     }
 }
 
-impl Styled for Tooltip {
-    fn style(&mut self) -> &mut StyleRefinement {
-        &mut self.style
-    }
-}
+crate::impl_styled!(Tooltip => style);
 
 pub trait TooltipTrigger: ParentElement + StatefulInteractiveElement + Sized {
     fn with_text_tooltip(self, text: impl Into<SharedString>) -> Self {

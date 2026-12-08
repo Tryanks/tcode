@@ -1,5 +1,6 @@
 use super::*;
 use crate::control::ActivityDay;
+use crate::dsl::ParentUiExt as _;
 use crate::motion::STEP;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
@@ -480,8 +481,7 @@ impl SettingsPage {
                             .child(div().flex_none().text_body(compact, cx).child(glyph))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .grow_min()
                                     .text_body(compact, cx)
                                     .child(crate::widgets::fade_text(choice.name.clone())),
                             )
@@ -597,8 +597,7 @@ impl SettingsPage {
                     .when(accent, |row| row.text_color(cx.theme().primary))
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .child(
                                 div()
                                     .overflow_hidden()
@@ -612,7 +611,7 @@ impl SettingsPage {
                             })),
                     )
                     .when(!then_close, |row| {
-                        row.child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
+                        row.child(crate::muted_icon(IconName::Plus, cx))
                     })
                     .on_click(move |_, window, cx| {
                         set(&profile_id, Some(next.clone()), cx);
@@ -645,7 +644,7 @@ impl SettingsPage {
                         .collect();
                     head.push(row(
                         1,
-                        crate::tr_s!("control.agents.add_all", count = left.len().to_string()),
+                        crate::tr_s!("control.agents.add_all", count = left.len()),
                         None,
                         false,
                         false,
@@ -826,8 +825,7 @@ impl SettingsPage {
             Some(Ok(page)) if page.threads.is_empty() => ActivityState::Empty,
             Some(Ok(_)) => ActivityState::NoMatch,
         };
-        let refresh = Button::new("control-activity-refresh")
-            .debug_selector(|| "control-activity-refresh".into())
+        let refresh = Button::new_dbg("control-activity-refresh")
             .ghost_xs()
             .icon(IconName::RefreshCw)
             .label(crate::tr!("control.settings.activity_refresh"))
@@ -926,17 +924,11 @@ impl SettingsPage {
                 .unwrap_or_default()
         };
         let page = cx.entity();
-        let thread_row = crate::settings_rows::select_row(
+        let thread_row = crate::settings_rows::SelectRow::new(
             "control-activity-thread",
-            "control-activity-thread-popover",
-            "control-activity-thread-menu",
-            240.,
-            crate::tr_s!("control.settings.activity_thread").into(),
-            None,
+            crate::tr_s!("control.settings.activity_thread"),
             selected(&threads),
             threads,
-            None,
-            crate::settings_rows::flip_row(&self.motion, "control-activity-thread", compact),
             {
                 let page = page.clone();
                 move |thread, _, cx| {
@@ -945,24 +937,24 @@ impl SettingsPage {
                     })
                 }
             },
+        )
+        .render_with(
+            crate::settings_rows::flip_row(&self.motion, "control-activity-thread", compact),
             cx,
         );
-        let kind_row = crate::settings_rows::select_row(
+        let kind_row = crate::settings_rows::SelectRow::new(
             "control-activity-kind",
-            "control-activity-kind-popover",
-            "control-activity-kind-menu",
-            240.,
-            crate::tr_s!("control.settings.activity_kind").into(),
-            None,
+            crate::tr_s!("control.settings.activity_kind"),
             selected(&kinds),
             kinds,
-            None,
-            crate::settings_rows::flip_row(&self.motion, "control-activity-kind", compact),
             move |action, _, cx| {
                 page.update(cx, |page, cx| {
                     page.filter_control_activity(|filter| filter.action = action, cx)
                 })
             },
+        )
+        .render_with(
+            crate::settings_rows::flip_row(&self.motion, "control-activity-kind", compact),
             cx,
         );
         Some(
@@ -988,10 +980,8 @@ impl SettingsPage {
                 .flex()
                 .justify_center()
                 .child(
-                    Button::new("control-activity-more")
-                        .debug_selector(|| "control-activity-more".into())
-                        .ghost()
-                        .small()
+                    Button::new_dbg("control-activity-more")
+                        .ghost_sm()
                         .label(crate::tr!("control.settings.activity_more"))
                         .disabled(self.control.activity_task.is_some())
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1149,22 +1139,19 @@ fn activity_row(
         entry.target_title.clone()
     };
     let mut first = gpui_base::h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .text_body(compact, cx)
         .child(div().flex_none().child(crate::widgets::fade_text(action)));
     if !own {
         first = first.child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .font_medium()
                 .child(crate::widgets::fade_text(target)),
         );
     } else {
-        first = first.child(div().flex_1());
+        first = first.spacer();
     }
     first = first.child(div().flex_none().text_secondary(compact, cx).child(
         crate::widgets::fade_text(humanize_ago(now_secs.saturating_sub(entry.at / 1000))),
@@ -1187,20 +1174,14 @@ fn activity_row(
         .filter(|detail| !detail.is_empty())
         .filter(|_| crate::control::action_detail_readable(&entry.action.action));
     let second = gpui_base::h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .text_secondary(compact, cx)
         .child(crate::widgets::fade_box(match detail {
             Some(detail) => format!("{by} · {detail}"),
             None => by,
         }));
-    let body = v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap_0p5()
-        .child(first)
-        .child(second);
+    let body = v_flex().grow_min().gap_0p5().child(first).child(second);
     let selector = format!("control-activity-row-{key}");
     if target_held {
         let thread_id = entry.target_thread_id.clone();

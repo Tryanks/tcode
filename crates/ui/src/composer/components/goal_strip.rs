@@ -120,7 +120,7 @@ impl Composer {
                 shown.fold_across(
                     Button::new("goal-pause")
                         .motion(&self.button_motion())
-                        .debug_selector(|| "goal-pause".into())
+                        .dbg("goal-pause")
                         .ghost_xs()
                         .touch(touch)
                         .icon(icon)
@@ -157,7 +157,7 @@ impl Composer {
             .child(
                 Button::new("goal-edit")
                     .motion(&self.button_motion())
-                    .debug_selector(|| "goal-edit".into())
+                    .dbg("goal-edit")
                     .ghost_xs()
                     .touch(touch)
                     .icon(IconName::Pencil)
@@ -171,7 +171,7 @@ impl Composer {
             .child(
                 Button::new("goal-clear")
                     .motion(&self.button_motion())
-                    .debug_selector(|| "goal-clear".into())
+                    .dbg("goal-clear")
                     .ghost_xs()
                     .touch(touch)
                     .icon(IconName::Close)
@@ -200,10 +200,7 @@ impl Composer {
             )
             .children(last_check)
             .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr_s!("chat.copy_text"),
-                    Box::new(CopyText(objective.clone())),
-                )
+                menu.menu(crate::tr_s!("chat.copy_text"), CopyText(objective.clone()))
             })
     }
 

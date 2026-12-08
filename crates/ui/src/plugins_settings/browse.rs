@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::StyledUiExt as _;
 
 impl PluginsSettingsPanel {
     pub(super) fn marketplaces(
@@ -117,7 +118,7 @@ impl PluginsSettingsPanel {
                                 .icon(IconName::Ellipsis)
                                 .dropdown_menu(move |mut menu, _, _| {
                                     for (label, action) in &removals {
-                                        menu = menu.menu(label.clone(), Box::new(action.clone()));
+                                        menu = menu.menu(label.clone(), action.clone());
                                     }
                                     menu
                                 }),
@@ -125,8 +126,7 @@ impl PluginsSettingsPanel {
                         .into_any_element()
                 };
                 let describe = v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_0p5()
                     .child(
                         h_flex()
@@ -173,10 +173,8 @@ impl PluginsSettingsPanel {
             rows.push(
                 material::group_row(cx)
                     .child(
-                        Button::new("plugin-marketplace-add")
-                            .debug_selector(|| "plugin-marketplace-add".into())
-                            .ghost()
-                            .small()
+                        Button::new_dbg("plugin-marketplace-add")
+                            .ghost_sm()
                             .icon(IconName::Plus)
                             .label(crate::tr!("providers.plugins.add_marketplace"))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -418,8 +416,7 @@ impl PluginsSettingsPanel {
             })
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_0p5()
                     .child(
                         h_flex()

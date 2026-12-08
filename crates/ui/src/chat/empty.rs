@@ -85,7 +85,7 @@ impl ChatView {
             div()
                 .text_token(slogan)
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(crate::widgets::fade_text(text.trim().to_owned()))
         };
         let picker = |id: &'static str, lead: AnyElement, label: AnyElement| {
@@ -138,7 +138,7 @@ impl ChatView {
             .justify_center()
             .items_center()
             .gap_2()
-            .debug_selector(|| "new-thread-title".into());
+            .dbg("new-thread-title");
         let hero = v_flex()
             .w_full()
             .items_center()
@@ -193,10 +193,8 @@ impl ChatView {
         };
 
         v_flex()
-            .id("new-thread-page")
-            .debug_selector(|| "new-thread-page".into())
-            .flex_1()
-            .min_h_0()
+            .id_dbg("new-thread-page")
+            .grow_min_h()
             .w_full()
             .justify_center()
             .pb(px(48.))
@@ -254,11 +252,9 @@ impl ChatView {
                 }))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .grow_clip()
                         .text_body(false, cx)
-                        .text_color(cx.theme().foreground)
+                        .fg(cx)
                         .child(crate::widgets::fade_text(meta.title.clone())),
                 )
                 .child(div().flex_none().text_secondary(false, cx).child(
@@ -281,7 +277,7 @@ impl ChatView {
                         .min_w_0()
                         .pt_2()
                         .gap_0p5()
-                        .debug_selector(|| "new-thread-recent".into())
+                        .dbg("new-thread-recent")
                         .child(
                             div()
                                 .px(crate::material::selectable_row_inset(false))

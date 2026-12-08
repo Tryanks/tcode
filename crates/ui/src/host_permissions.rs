@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
@@ -7,8 +8,8 @@ use gpui_base::{h_flex, v_flex};
 use tcode_core::permissions::ComputerUsePermissions;
 
 use crate::{
-    sizing::Sizable as _, store::WorkspaceStore, theme::ActiveTheme as _,
-    typography::TextRole as _, widgets::button::Button,
+    store::WorkspaceStore, theme::ActiveTheme as _, typography::TextRole as _,
+    widgets::button::Button,
 };
 
 pub(crate) struct HostPermissions {
@@ -77,10 +78,7 @@ impl Render for HostPermissions {
             window,
             cx,
             |(result, connected), _, cx| {
-                let mut body = v_flex()
-                    .w_full()
-                    .gap(cx.theme().tokens.spacing.sm)
-                    .items_start();
+                let mut body = v_flex().w_full().gap_sm(cx).items_start();
                 match result {
                     Some(Ok(ComputerUsePermissions::MacOs(status))) => {
                         for (name, granted) in [
@@ -107,8 +105,7 @@ impl Render for HostPermissions {
                                     .items_center()
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
+                                            .grow_min()
                                             .child(crate::widgets::fade_text(crate::tr!(name))),
                                     )
                                     .child(crate::material::semantic_chip(
@@ -159,8 +156,7 @@ impl Render for HostPermissions {
             },
         );
         let button = Button::new("host-permissions-recheck")
-            .outline()
-            .small()
+            .outline_sm()
             .label(crate::tr!("permissions.recheck"))
             .disabled(!self.connected || self.request.is_some())
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))

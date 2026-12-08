@@ -97,14 +97,11 @@ impl TimelineView {
                 .map(|snapshot| snapshot.title.clone()),
             _ => None,
         };
-        let title = std::iter::once(crate::tr_s!(
-            "pull_requests.update_title",
-            number = number.to_string()
-        ))
-        .chain(pull_request_title)
-        .chain(steering.then(|| crate::tr_s!("chat.steering")))
-        .collect::<Vec<_>>()
-        .join(" · ");
+        let title = std::iter::once(crate::tr_s!("pull_requests.update_title", number = number))
+            .chain(pull_request_title)
+            .chain(steering.then(|| crate::tr_s!("chat.steering")))
+            .collect::<Vec<_>>()
+            .join(" · ");
         let expanded = self.expanded.contains(&key);
         let toggle_key = key.clone();
         components::pull_request::update_card(

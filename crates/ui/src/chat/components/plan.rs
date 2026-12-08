@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -99,8 +101,7 @@ pub(crate) fn plan_block(
             h_flex()
                 .id(toggle_id)
                 .debug_selector(move || toggle_selector)
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .items_center()
                 .gap(px(10.))
                 .cursor_pointer()
@@ -138,12 +139,11 @@ pub(crate) fn plan_block(
             choices = choices.child(div().debug_selector(move || selector).child(button));
         }
         event_card::footer(cx)
-            .debug_selector(|| "plan-decision".into())
+            .dbg("plan-decision")
             .flex_wrap()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .text_secondary(compact, cx)
                     .child(crate::tr!("chat.plan_feedback_hint")),
             )

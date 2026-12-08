@@ -1,4 +1,7 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 mod components;
 
 pub(crate) use components::force_terminate::{UNANSWERED, confirm_force_terminate};
@@ -54,18 +57,18 @@ use gpui_base::input::{MoveDown, MoveUp};
 
 pub(crate) const CONTEXT: &str = "Composer";
 
-#[derive(gpui::Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_composer, no_json)]
-enum ComposerMenu {
-    RemoveTerminalContext(u64),
-    RemoveReviewComment(usize),
-    QueueSteer(u64),
-    QueueEdit { id: u64, text: String },
-    QueueDrop(u64),
-    ImageOpen(usize),
-    ImageRemove(usize),
-    FileRemove(usize),
-}
+crate::actions!(tcode_composer =>
+    enum ComposerMenu {
+        RemoveTerminalContext(u64),
+        RemoveReviewComment(usize),
+        QueueSteer(u64),
+        QueueEdit { id: u64, text: String },
+        QueueDrop(u64),
+        ImageOpen(usize),
+        ImageRemove(usize),
+        FileRemove(usize),
+    }
+);
 use crate::scroll::ScrollableElement as _;
 use gpui_base::{ElementExt as _, h_flex, v_flex};
 
@@ -1098,9 +1101,7 @@ impl Composer {
                     CompactAction::Preparing => {
                         return div()
                             .size(touch)
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            .center()
                             .child(Spinner::new().color(cx.theme().primary))
                             .into_any_element();
                     }
@@ -1207,7 +1208,7 @@ impl Composer {
         let size = px(SEND_SIZE);
         Button::new("stop-turn")
             .motion(&self.button_motion())
-            .debug_selector(|| "stop-turn".into())
+            .dbg("stop-turn")
             .danger()
             .with_size(size)
             .w(size)
@@ -1278,7 +1279,7 @@ impl Composer {
                     self.add_image_bytes(name, attachment.media_type, bytes, window, cx);
                 }
                 Err(error) => window.notify_error(
-                    crate::tr!("attach.read_failed", name = name, error = error.to_string()),
+                    crate::tr!("attach.read_failed", name = name, error = error),
                     cx,
                 ),
             }
@@ -1514,8 +1515,7 @@ impl Composer {
     ) -> AnyElement {
         Button::new(id)
             .motion(&self.button_motion())
-            .ghost()
-            .small()
+            .ghost_sm()
             .chip()
             .text_meta_mono(self.compact, cx)
             .label(label)
@@ -1526,15 +1526,9 @@ impl Composer {
                 });
             }))
             .context_menu(move |menu, _, _| {
-                menu.menu(
-                    crate::tr_s!("chat.copy_text"),
-                    Box::new(CopyText(text.clone())),
-                )
-                .separator()
-                .menu(
-                    crate::tr_s!("composer.remove_context"),
-                    Box::new(remove_menu.clone()),
-                )
+                menu.menu(crate::tr_s!("chat.copy_text"), CopyText(text.clone()))
+                    .separator()
+                    .menu(crate::tr_s!("composer.remove_context"), remove_menu.clone())
             })
             .into_any_element()
     }
@@ -1669,8 +1663,7 @@ impl Composer {
             },
             |_, _, _, _| {},
         )
-        .absolute()
-        .inset_0();
+        .fill_abs();
         v_flex()
             .id(self.scene.id("composer"))
             .relative()
@@ -1689,8 +1682,7 @@ impl Composer {
                     .max_w(px(crate::chat::CONTENT_MAX_WIDTH))
                     .child(
                         div()
-                            .id("composer-panels")
-                            .debug_selector(|| "composer-panels".into())
+                            .id_dbg("composer-panels")
                             .min_h_0()
                             .mx(-PANEL_SHADOW_ROOM)
                             .px(PANEL_SHADOW_ROOM)
@@ -1723,12 +1715,7 @@ impl Composer {
 
         let compact = self.compact || self.control_row_narrow.get();
 
-        let control_row_base = h_flex()
-            .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .gap_1()
-            .items_center();
+        let control_row_base = h_flex().full_min().overflow_hidden().gap_1().items_center();
 
         #[cfg(feature = "voice")]
         let mic = self.render_mic_button(cx);
@@ -1765,7 +1752,7 @@ impl Composer {
                 .chip()
                 .touch(self.compact)
                 .label(label.clone())
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .into_any_element()
         };
         let mut model_picker = self.render_model_picker(cx);
@@ -1787,14 +1774,7 @@ impl Composer {
                 shown.fold_across(div().min_w(px(MODEL_PICKER_MIN_WIDTH)).child(picker))
             });
         let mut traits_picker = self.render_traits_picker(cx);
-        let leading = || {
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .gap_1()
-                .items_center()
-        };
+        let leading = || h_flex().grow_clip().gap_1().items_center();
         let primary = self
             .motion
             .shown(
@@ -1807,8 +1787,7 @@ impl Composer {
             .map(|shown| {
                 shown.fold_across(
                     h_flex()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .clip_min()
                         .justify_end()
                         .child(self.render_send_or_stop(turn_running, window, cx)),
                 )
@@ -1865,7 +1844,7 @@ impl Composer {
                         )
                         .children(meter)
                         .children(permission)
-                        .child(div().flex_1())
+                        .spacer()
                         .children(mic),
                 )
                 .children(primary)
@@ -1942,9 +1921,7 @@ impl Composer {
             let row = control_row_base
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .grow_clip()
                         .items_center()
                         .children(attach_menu.map(|shown| {
                             whole(shown.fold_across(
@@ -1957,7 +1934,7 @@ impl Composer {
                         .children(meter_inside.map(whole))
                         .children(permission.map(whole))
                         .children(overflow.map(whole))
-                        .child(div().flex_1())
+                        .spacer()
                         .children(mic.map(|mic| whole(reflow.part("mic", gapped(mic)))))
                         .children(meter_end.map(whole)),
                 )
@@ -2041,13 +2018,9 @@ impl Composer {
         let bottom =
             top.blend(theme.by_mode(theme.foreground.opacity(0.025), gpui::black().opacity(0.04)));
         let highlight = theme.by_mode(gpui::white().opacity(0.9), gpui::white().opacity(0.06));
-        let highlight = div()
-            .absolute()
-            .inset_0()
-            .rounded(radius - px(1.))
-            .shadow(vec![
-                gpui::BoxShadow::new(px(0.), px(1.), highlight.opacity(frame)).inset(),
-            ]);
+        let highlight = div().fill_abs().rounded(radius - px(1.)).shadow(vec![
+            gpui::BoxShadow::new(px(0.), px(1.), highlight.opacity(frame)).inset(),
+        ]);
         v_flex()
             .debug_selector(move || {
                 if subagent {
@@ -2222,7 +2195,7 @@ impl Composer {
                 );
                 shown.fold(
                     div()
-                        .debug_selector(|| "composer-checkout".into())
+                        .dbg("composer-checkout")
                         .w_full()
                         .pt_2()
                         .px_2()
@@ -2248,7 +2221,7 @@ impl Composer {
             .map(|shown| {
                 shown.fold(
                     h_flex()
-                        .debug_selector(|| "composer-settings-drawer".into())
+                        .dbg("composer-settings-drawer")
                         .mx_2()
                         .px_1()
                         .min_w_0()
@@ -2260,7 +2233,7 @@ impl Composer {
                         .border_color(cx.theme().border)
                         .bg(cx.theme().muted)
                         .child(self.render_permission_picker(cx))
-                        .child(div().flex_1())
+                        .spacer()
                         .child(self.render_context_meter(cx)),
                 )
             })

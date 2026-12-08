@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::icon::IconName;
 use crate::motion::Instant;
 use crate::motion::STEP;
@@ -610,11 +612,8 @@ impl Render for ImageViewer {
             crate::motion::shown("image-viewer-placeholder", placeholder, STEP, window, cx);
         let stage = div()
             .id("image-viewer-stage")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
+            .fill_abs()
+            .center()
             .occlude()
             .when(pannable, |el| el.cursor_grab())
             .on_mouse_down(
@@ -641,7 +640,7 @@ impl Render for ImageViewer {
                 el.child(
                     img(self.source.clone())
                         .id("image-viewer-content")
-                        .debug_selector(|| "image-viewer-image".into())
+                        .dbg("image-viewer-image")
                         .absolute()
                         .left(bounds.origin.x)
                         .top(bounds.origin.y)
@@ -713,13 +712,11 @@ impl Render for ImageViewer {
         let transfer_controls = transfer.map(|transfer| {
             let panel = crate::material::overlay_contour(div(), cx)
                 .w_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(cx.theme().tokens.spacing.sm)
+                .center()
+                .gap_sm(cx)
                 .p(cx.theme().tokens.spacing.sm)
                 .rounded(crate::material::radius_overlay(cx))
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .occlude()
                 .map(|panel| match &transfer.value {
                     OriginalState::Loading { received, total } => panel
@@ -727,8 +724,8 @@ impl Render for ImageViewer {
                             crate::widgets::fade_text(match total {
                                 Some(total) => crate::tr_s!(
                                     "image_viewer.progress",
-                                    received = received.to_string(),
-                                    total = total.to_string()
+                                    received = received,
+                                    total = total
                                 ),
                                 None => crate::tr_s!("image_viewer.connecting"),
                             }),

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::scroll::AutoscrollTarget as _;
 use gpui::{
     AnyElement, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
@@ -129,8 +130,7 @@ pub(in crate::chat) fn section_of(
                 _ => theme.warning,
             };
             h_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1p5()
                 .pl(px(node.depth as f32 * 12.))
                 .debug_selector(move || selector.clone())
@@ -153,8 +153,7 @@ pub(in crate::chat) fn section_of(
                 .when_some(node.name.clone(), |row, name| {
                     row.child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .text_color(theme.foreground.opacity(0.9))
                             .child(crate::widgets::fade_text(name)),
                     )
@@ -208,8 +207,7 @@ pub(in crate::chat) fn section_of(
                 let key = key.clone();
                 move || key.clone()
             })
-            .w_full()
-            .min_w_0()
+            .full_min()
             .max_h(px(360.))
             .overflow_y_scroll()
             .text_secondary(false, cx)

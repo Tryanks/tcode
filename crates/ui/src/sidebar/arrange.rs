@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 use crate::motion::drag_ghost;
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, WeakEntity, deferred};
@@ -188,7 +189,7 @@ fn carried_thread(
                 div()
                     .text_body(true, cx)
                     .line_clamp(2)
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .child(title.clone()),
             )
             .child(badge)
@@ -202,7 +203,7 @@ fn carried_thread(
         cx,
         |action, _, cx| {
             let Some(action) = *action else {
-                return div().into_any_element();
+                return crate::empty();
             };
             h_flex()
                 .id("thread-drag-badge")
@@ -956,7 +957,7 @@ impl SessionsSidebar {
         );
         let seam = shown.map(|shown| self.render_seam_label(section, lit, shown, cx));
         let Some(target) = target else {
-            return seam.unwrap_or_else(|| div().into_any_element());
+            return seam.unwrap_or_else(crate::empty);
         };
         let color = gpui_base::animation::Lerp::lerp(
             &cx.theme().sidebar_foreground,
@@ -1137,7 +1138,7 @@ impl SessionsSidebar {
             .size_full()
             .child(
                 div()
-                    .debug_selector(|| "arrange-title".into())
+                    .dbg("arrange-title")
                     .flex_none()
                     .px(px(COMPACT_PAGE_INSET))
                     .pt(cx.theme().tokens.spacing.sm)
@@ -1158,8 +1159,7 @@ impl SessionsSidebar {
             .child(
                 div()
                     .id("arrange-thread-list")
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .on_drop(
                         cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)),
                     )
@@ -1230,7 +1230,7 @@ impl SessionsSidebar {
                 let Some(shown) =
                     crate::motion::shown_if("arrange-pinned-empty", *empty, window, cx)
                 else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let row =
                     crate::material::empty_row(crate::tr!("sidebar.arrange_pinned_empty"), cx);
@@ -1253,10 +1253,10 @@ impl SessionsSidebar {
                     cx,
                 )
                 .aria_expanded(expanded)
-                .debug_selector(|| "arrange-settled".into())
+                .dbg("arrange-settled")
                 .w_full()
                 .h(px(bar_height(Bar::Section, true)))
-                .gap(cx.theme().tokens.spacing.sm)
+                .gap_sm(cx)
                 .px(px(COMPACT_PAGE_INSET))
                 .items_center()
                 .text_caption(cx)
@@ -1298,7 +1298,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(store) = self.store_of(&listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let meta = &listed.meta;
         let name = listed.name.clone();
@@ -1338,16 +1338,10 @@ impl SessionsSidebar {
         })
         .flex_none()
         .size(px(ARRANGE_HANDLE_SIZE))
-        .flex()
-        .items_center()
-        .justify_center()
+        .center()
         .cursor_grab()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            Icon::new(IconName::GripVertical)
-                .size(px(20.))
-                .text_color(cx.theme().muted_foreground),
-        );
+        .child(Icon::new(IconName::GripVertical).size(px(20.)).muted_fg(cx));
         let handle = match self
             .dragged_thread(meta, &state, cx)
             .filter(|dragged| dragged.arranges)
@@ -1363,9 +1357,8 @@ impl SessionsSidebar {
         .pr(cx.theme().tokens.spacing.xs)
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap(cx.theme().tokens.spacing.xxs)
+                .grow_min()
+                .gap_xxs(cx)
                 .child(
                     div()
                         .text_body(true, cx)

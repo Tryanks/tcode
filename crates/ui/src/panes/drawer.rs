@@ -1,3 +1,4 @@
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -90,7 +91,7 @@ pub(super) type Split = crate::width_frame::WidthFrame<Drawer>;
 impl Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(pane) = self.pane.upgrade() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let host = pane.read(cx).drawer_host();
         let conversation = ThreadPanel::conversation(&pane, window, cx);
@@ -490,7 +491,7 @@ impl Drawer {
         });
         let conversation_bounds = host.conversation.clone();
         let conversation = div()
-            .debug_selector(|| "pane-conversation".into())
+            .dbg("pane-conversation")
             .size_full()
             .on_prepaint(move |painted, _, _| conversation_bounds.set(painted))
             .child(conversation);
@@ -560,7 +561,7 @@ impl Drawer {
             frame.lift,
             cx,
         )
-        .debug_selector(|| "right-panel".into())
+        .dbg("right-panel")
         .size_full()
         .role(gpui::Role::Complementary)
         .tab_group()

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::path::Path;
 
 use agent::{ToolFamily, WebLink};
@@ -102,8 +103,7 @@ impl ToolView for Search<'_> {
             h_flex()
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector.clone())
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_2()
                 .px_1()
                 .rounded(crate::material::radius_chip(cx))
@@ -112,8 +112,7 @@ impl ToolView for Search<'_> {
                 .text_secondary(false, cx)
                 .child(
                     div()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .clip_min()
                         .text_color(theme.foreground.opacity(0.85))
                         .child(crate::widgets::fade_text(title)),
                 )
@@ -126,20 +125,13 @@ impl ToolView for Search<'_> {
                 )
                 .on_click(move |_, _, cx| cx.open_url(&url))
                 .context_menu(move |menu, _, _| {
-                    menu.menu(
-                        crate::tr_s!("chat.open"),
-                        Box::new(OpenUrl(menu_url.clone())),
-                    )
-                    .menu(
-                        crate::tr_s!("tools.copy_url"),
-                        Box::new(CopyText(menu_url.clone())),
-                    )
+                    menu.menu(crate::tr_s!("chat.open"), OpenUrl(menu_url.clone()))
+                        .menu(crate::tr_s!("tools.copy_url"), CopyText(menu_url.clone()))
                 })
                 .into_any_element()
         });
         let list = v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .debug_selector({
                 let id = call.id().to_owned();
                 move || format!("tool-links-{id}")

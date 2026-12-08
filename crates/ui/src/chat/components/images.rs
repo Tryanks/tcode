@@ -227,9 +227,7 @@ pub(crate) fn item_tile(
         copy_items
             .iter()
             .cloned()
-            .fold(menu, |menu, (label, text)| {
-                menu.menu(label, Box::new(CopyText(text)))
-            })
+            .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)))
     })
     .into_any_element()
 }

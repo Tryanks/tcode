@@ -99,7 +99,7 @@ impl HarnessDialog {
         );
         v_flex()
             .w_full()
-            .debug_selector(|| "harness-run".into())
+            .dbg("harness-run")
             .child(self.group(Some(crate::tr_s!("providers.harness.run")), rows, cx))
             .into_any_element()
     }
@@ -155,28 +155,31 @@ impl HarnessDialog {
             }),
         );
         let dialog = cx.entity();
-        Some(crate::settings_rows::select_row(
-            "harness-permission",
-            "harness-permission-popover",
-            "harness-permission-menu",
-            320.,
-            crate::tr_s!("providers.harness.default_permission").into(),
-            Some(crate::tr_s!("providers.harness.default_permission_help").into()),
-            selected.into(),
-            options,
-            reset,
-            crate::settings_rows::flip_row(&self.motion, "harness-permission", self.compact()),
-            move |value, _, cx| {
-                dialog.update(cx, |this, cx| {
-                    this.update_profile(
-                        builtin.clone(),
-                        ProfileSettingsPatch::SetDefaultPermission(Some(value)),
-                        cx,
-                    )
-                })
-            },
-            cx,
-        ))
+        let compact = self.compact();
+        Some(
+            crate::settings_rows::SelectRow::new(
+                "harness-permission",
+                crate::tr_s!("providers.harness.default_permission"),
+                selected,
+                options,
+                move |value, _, cx| {
+                    dialog.update(cx, |this, cx| {
+                        this.update_profile(
+                            builtin.clone(),
+                            ProfileSettingsPatch::SetDefaultPermission(Some(value)),
+                            cx,
+                        )
+                    })
+                },
+            )
+            .menu_width(320.)
+            .description(crate::tr_s!("providers.harness.default_permission_help"))
+            .reset(reset)
+            .render_with(
+                crate::settings_rows::flip_row(&self.motion, "harness-permission", compact),
+                cx,
+            ),
+        )
     }
 
     pub(super) fn render_native_mcp(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -214,7 +217,7 @@ impl HarnessDialog {
         Some(
             v_flex()
                 .w_full()
-                .debug_selector(|| "harness-native-mcp".into())
+                .dbg("harness-native-mcp")
                 .child(self.group(Some(crate::tr_s!("providers.harness.native_mcp")), rows, cx))
                 .child(crate::settings_rows::footnote(
                     crate::tr!("providers.harness.native_mcp_help", name = name),
@@ -242,7 +245,7 @@ impl HarnessDialog {
                     crate::tr_s!("providers.harness.plugins"),
                     cx,
                 )
-                .debug_selector(|| "harness-plugins".into())
+                .dbg("harness-plugins")
                 .cursor_pointer()
                 .relative()
                 .child(crate::material::row_hover(px(0.), cx))
@@ -253,7 +256,7 @@ impl HarnessDialog {
                     self.compact(),
                     cx,
                 ))
-                .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
+                .child(crate::muted_icon(IconName::ChevronRight, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.manage_plugins(builtin.clone(), window, cx)
                 }))

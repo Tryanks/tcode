@@ -1,11 +1,13 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, CursorStyle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, Context, CursorStyle, IntoElement, ParentElement as _,
+    Pixels, Styled as _, Window, div, px,
 };
 #[cfg(not(target_os = "android"))]
 use gpui::{Bounds, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Point, canvas};
@@ -579,11 +581,10 @@ impl PreviewPanel {
                         div()
                             .p(margin)
                             .flex()
-                            .flex_1()
-                            .min_h_0()
+                            .grow_min_h()
                             .items_center()
                             .justify_center()
-                            .child(size.measure_area(div().absolute().inset_0().into_any_element()))
+                            .child(size.measure_area(div().fill_abs().into_any_element()))
                             .relative()
                             .child(
                                 div()
@@ -648,9 +649,8 @@ impl PreviewPanel {
         let body = fade
             .fill()
             .render(layers)
-            .debug_selector(|| "preview-body".into())
-            .flex_1()
-            .min_h_0()
+            .dbg("preview-body")
+            .grow_min_h()
             .w_full()
             .into_any_element();
         self.sync_mounted_visibility(cx);
@@ -1111,10 +1111,8 @@ struct PageSize {
 impl PageSize {
     fn measure_area(&self, element: AnyElement) -> impl IntoElement {
         let area = self.area.clone();
-        div().absolute().inset_0().child(element).child(
-            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {})
-                .absolute()
-                .inset_0(),
+        div().fill_abs().child(element).child(
+            gpui::canvas(move |bounds, _, _| area.set(bounds.size), |_, _, _, _| {}).fill_abs(),
         )
     }
 }

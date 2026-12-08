@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::rc::Rc;
 
 use gpui::{
@@ -41,8 +42,7 @@ pub(crate) fn line(handle: &ResizeHandleContext, on_reset: Reset, cx: &App) -> A
         Some(HandleEdge::Trailing) => band.justify_end(),
     }
     .id("handle-reset")
-    .absolute()
-    .inset_0()
+    .fill_abs()
     .on_double_click(move |event, window, cx| on_reset(event, window, cx))
     .child(line.flex_none().bg(colour))
     .into_any_element()

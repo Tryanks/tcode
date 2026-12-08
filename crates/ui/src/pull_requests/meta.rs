@@ -1,4 +1,5 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -21,12 +22,11 @@ use super::detail::{PullRequestView, reason};
 use crate::{
     icon::{Icon, IconName},
     material,
-    sizing::Sizable as _,
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{
         Popover,
-        button::{Button, ButtonVariants as _},
+        button::Button,
         checkbox::Checkbox,
         input::{Input, InputEvent, InputState},
         spinner::Spinner,
@@ -155,7 +155,7 @@ impl MetaChip {
                     chip.with_text_tooltip(description)
                 })
                 .into_any_element(),
-            Self::Edit => div().into_any_element(),
+            Self::Edit => crate::empty(),
         }
     }
 }
@@ -438,7 +438,7 @@ impl PullRequestView {
                         .gap_y_2()
                         .items_center()
                         .flex_wrap()
-                        .text_color(cx.theme().foreground),
+                        .fg(cx),
                 )
             })
         };
@@ -531,7 +531,7 @@ impl PullRequestView {
         let compact = this.compact(cx);
         let host_name = this.host_name(cx);
         let Some(picker) = this.picker() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let kind = picker.kind;
         let filter = picker.filter.read(cx).value().to_lowercase();
@@ -618,9 +618,7 @@ impl PullRequestView {
                                 ))
                                 .children(row.secondary.clone().map(|secondary| {
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
+                                        .grow_clip()
                                         .text_secondary(compact, cx)
                                         .child(crate::widgets::fade_text(secondary))
                                 }))
@@ -697,17 +695,15 @@ impl PullRequestView {
                     )
                     .child(
                         Button::new("pr-picker-apply")
-                            .primary()
-                            .xsmall()
+                            .primary_xs()
                             .loading(applying)
                             .disabled(changes == 0)
                             .label(match changes {
                                 0 => crate::tr_s!("pull_requests.meta.apply"),
                                 1 => crate::tr_s!("pull_requests.meta.apply_count_one"),
-                                _ => crate::tr_s!(
-                                    "pull_requests.meta.apply_count",
-                                    count = changes.to_string()
-                                ),
+                                _ => {
+                                    crate::tr_s!("pull_requests.meta.apply_count", count = changes)
+                                }
                             })
                             .on_click(move |_, window, cx| {
                                 apply_view.update(cx, |view, cx| view.apply_picker(window, cx))

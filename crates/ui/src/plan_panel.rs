@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::icon::{Icon, IconName};
 use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
@@ -78,8 +79,7 @@ impl Render for PlanPanel {
             };
             let (explanation, steps) = self.last.clone();
             let column = v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .px(px(inset))
                 .py_3()
                 .children(render_explanation(
@@ -122,8 +122,7 @@ impl Render for PlanPanel {
                         &self.vscroll,
                         div()
                             .id("plan-scroll")
-                            .flex_1()
-                            .min_h_0()
+                            .grow_min_h()
                             .overflow_y_scroll()
                             .lock_scroll_axis()
                             .track_scroll(&self.vscroll)
@@ -162,7 +161,7 @@ pub(crate) fn render_explanation(
                 .w_full()
                 .pb(cx.theme().tokens.spacing.sm)
                 .text_secondary(compact, cx)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(shown.value.clone()),
         ),
     )
@@ -200,7 +199,7 @@ pub(crate) fn render_steps(
             StepLayout::Dense => render_dense_step(key, step, compact, cx),
         },
     )
-    .render(v_flex().w_full().min_w_0().gap_1())
+    .render(v_flex().full_min().gap_1())
 }
 
 fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> AnyElement {
@@ -233,8 +232,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
             cx,
         );
         div()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .text_color(color)
             .when(completed, |text| text.line_through())
             .child(label)
@@ -283,8 +281,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
             cx,
         );
         div()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .text_color(color)
             .when(completed, |text| text.line_through())
             .child(label)
@@ -308,7 +305,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
                     ),
                 )
             })
-            .unwrap_or_else(|| div().into_any_element())
+            .unwrap_or_else(crate::empty)
     });
 
     let key = key.clone();

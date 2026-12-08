@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
@@ -339,7 +340,7 @@ fn render_root_item(
             log::error!("markdown block render panicked; falling back to plain text");
             state.read(cx).mark_render_fallback();
             window.refresh();
-            div().into_any_element()
+            crate::empty()
         }
     };
     div()
@@ -657,7 +658,7 @@ fn render_block(
                 .child(
                     v_flex()
                         .w_full()
-                        .text_color(cx.theme().muted_foreground)
+                        .muted_fg(cx)
                         .border_l_3()
                         .border_color(cx.theme().secondary_active)
                         .px_4()
@@ -689,7 +690,7 @@ fn render_block(
             .pb(gap)
             .child(div().h(px(2.)).w_full().bg(cx.theme().border))
             .into_any_element(),
-        BlockNode::Unknown => div().into_any_element(),
+        BlockNode::Unknown => crate::empty(),
     }
 }
 
@@ -1119,7 +1120,7 @@ fn render_list_item(
         ..
     } = item
     else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let mut rows = Vec::new();
     for (ix, child) in children.iter().enumerate() {
@@ -1137,17 +1138,13 @@ fn render_list_item(
                     let fades = state.read(cx).fades(&origin, 1);
                     super::stream_fade::surround_opacity(&fades, 1)
                 };
-                let content = div().flex_1().min_w_0().child(render_block(
-                    child,
-                    child_options,
-                    state,
-                    window,
-                    cx,
-                ));
+                let content =
+                    div()
+                        .grow_min()
+                        .child(render_block(child, child_options, state, window, cx));
                 rows.push(
                     h_flex()
-                        .w_full()
-                        .min_w_0()
+                        .full_min()
                         .items_start()
                         .when(checked.is_none(), |this| {
                             this.child(div().flex_none().opacity(marker_opacity).child(
@@ -1166,9 +1163,7 @@ fn render_list_item(
                                     .mt(rems(0.35))
                                     .mr_1p5()
                                     .size(rems(0.875))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
+                                    .center()
                                     .rounded(px(3.))
                                     .border_1()
                                     .border_color(cx.theme().primary)
@@ -1201,8 +1196,7 @@ fn render_list_item(
     }
     v_flex()
         .id(options.path.clone())
-        .w_full()
-        .min_w_0()
+        .full_min()
         .when(*spread, |this| this.gap_2())
         .children(rows)
         .into_any_element()

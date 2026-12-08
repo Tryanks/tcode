@@ -508,88 +508,49 @@ impl WorkspaceStore {
             member_settings,
             background: cx.background_executor().clone(),
         };
-        store.attachment_tasks.push(cx.spawn(async move |this, cx| {
-            while let Ok((key, settings)) = member_settings_changes.recv().await {
-                if this
-                    .update(cx, |_, cx| {
-                        crate::device::DevicePreferences::set_member_settings(&key, settings, cx)
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
-        store.attachment_tasks.push(cx.spawn(async move |this, cx| {
-            while let Ok(error) = refusals.recv().await {
-                if this
-                    .update(cx, |_, cx| {
-                        cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
-                            error.message,
-                        )))
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        }));
+        use crate::ContextSpawnExt as _;
+        store.attachment_tasks.push(cx.spawn_recv(
+            member_settings_changes,
+            |_, (key, settings), cx| {
+                crate::device::DevicePreferences::set_member_settings(&key, settings, cx);
+            },
+        ));
+        store
+            .attachment_tasks
+            .push(cx.spawn_recv(refusals, |_, error, cx| {
+                cx.emit(RuntimeEvent::Error(tcode_protocol::RuntimeError::External(
+                    error.message,
+                )));
+            }));
         let _ = host.subscribe(Subscription::new(Topic::Scope));
-        {
-            let event_messages = host.events();
-            store.attachment_tasks.push(cx.spawn(async move |this, cx| {
-                while let Ok(envelope) = event_messages.recv().await {
-                    if this
-                        .update(cx, |store, cx| store.receive(envelope, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
+        store
+            .attachment_tasks
+            .push(cx.spawn_recv(host.events(), |store, envelope, cx| {
+                store.receive(envelope, cx);
             }));
-        }
-
-        {
-            let delivery_changes = host.delivery_changes();
-            store.attachment_tasks.push(cx.spawn(async move |this, cx| {
-                while delivery_changes.recv().await.is_ok() {
-                    if this
-                        .update(cx, |_, cx| {
-                            cx.emit(StoreChange {
-                                topic: TopicKind::SessionEvents,
-                            });
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
+        store
+            .attachment_tasks
+            .push(cx.spawn_recv(host.delivery_changes(), |_, (), cx| {
+                cx.emit(StoreChange {
+                    topic: TopicKind::SessionEvents,
+                });
+                cx.notify();
             }));
-        }
-
         if remote {
-            let changes = host.connection_state_changes();
-            store.attachment_tasks.push(cx.spawn(async move |this, cx| {
-                while let Ok(state) = changes.recv().await {
-                    if this
-                        .update(cx, |store, cx| {
-                            cx.emit(state.clone());
-                            store.apply_connection_state(state);
-                            cx.emit(StoreChange {
-                                topic: TopicKind::Index,
-                            });
-                            cx.emit(StoreChange {
-                                topic: TopicKind::SessionStatus,
-                            });
-                            cx.notify();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }));
+            store.attachment_tasks.push(cx.spawn_recv(
+                host.connection_state_changes(),
+                |store, state, cx| {
+                    cx.emit(state.clone());
+                    store.apply_connection_state(state);
+                    cx.emit(StoreChange {
+                        topic: TopicKind::Index,
+                    });
+                    cx.emit(StoreChange {
+                        topic: TopicKind::SessionStatus,
+                    });
+                    cx.notify();
+                },
+            ));
         }
 
         store

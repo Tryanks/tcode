@@ -146,7 +146,7 @@ impl Render for DestinationView {
                     Destination::ArrangeThreads => shell.render_arrange_page(window, cx),
                 })
             })
-            .unwrap_or_else(|| div().into_any_element())
+            .unwrap_or_else(crate::empty)
     }
 }
 
@@ -627,12 +627,11 @@ impl AppShell {
             |_, _, failure: &crate::device::PreferencesFailure, window, cx| {
                 let message = match failure {
                     crate::device::PreferencesFailure::Unreadable(error) => {
-                        crate::tr!("errors.file_unreadable", error = error.to_string())
+                        crate::tr!("errors.file_unreadable", error = error)
                     }
-                    crate::device::PreferencesFailure::Unsaved(error) => crate::tr!(
-                        "errors.device_preferences_unsaved",
-                        error = error.to_string()
-                    ),
+                    crate::device::PreferencesFailure::Unsaved(error) => {
+                        crate::tr!("errors.device_preferences_unsaved", error = error)
+                    }
                 };
                 window.notify_error(message.into_owned(), cx);
             },
@@ -643,7 +642,7 @@ impl AppShell {
             .into_iter()
             .flatten()
         {
-            let message = crate::tr_s!("errors.file_unreadable", error = error.to_string());
+            let message = crate::tr_s!("errors.file_unreadable", error = error);
             cx.defer_in(window, move |_, window, cx| {
                 window.notify_error(message, cx);
             });
@@ -788,32 +787,15 @@ impl AppShell {
         };
         let initial = shell.setup.initial.take();
         shell.open_workspace(initial, local_started, window, cx);
+        use crate::ContextSpawnExt as _;
         shell._saved_hosts = shell.client.saved_hosts_changes().map(|changes| {
-            cx.spawn_in(window, async move |this, cx| {
-                while changes.recv().await.is_ok() {
-                    if this
-                        .update_in(cx, |shell, window, cx| {
-                            shell.on_saved_hosts_changed(window, cx)
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
+            cx.spawn_in_recv(window, changes, |shell, (), window, cx| {
+                shell.on_saved_hosts_changed(window, cx);
             })
         });
         shell._dropped_files = shell.client.dropped_files().map(|drops| {
-            cx.spawn_in(window, async move |this, cx| {
-                while let Ok(dropped) = drops.recv().await {
-                    if this
-                        .update_in(cx, |shell, window, cx| {
-                            shell.on_dropped_files(dropped, window, cx)
-                        })
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
+            cx.spawn_in_recv(window, drops, |shell, dropped, window, cx| {
+                shell.on_dropped_files(dropped, window, cx);
             })
         });
         if let Some(mut snapshot) = restored {

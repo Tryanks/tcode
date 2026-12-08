@@ -540,10 +540,7 @@ impl Composer {
                 Ok(Ok(None)) | Err(_) => return,
                 Ok(Err(error)) => {
                     let _ = this.update_in(cx, |_, window, cx| {
-                        window.notify_error(
-                            crate::tr!("attach.files_failed", error = error.to_string()),
-                            cx,
-                        );
+                        window.notify_error(crate::tr!("attach.files_failed", error = error), cx);
                     });
                     return;
                 }
@@ -563,7 +560,7 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let Some(file) = self.pending_files.get(index) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let id = |part: &'static str| {
             gpui::ElementId::NamedChild(std::sync::Arc::new(part.into()), key.clone())
@@ -627,8 +624,7 @@ impl Composer {
         if let Some(folder) = folder {
             chip = chip.child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .text_meta_mono(self.compact, cx)
                     .text_color(muted)
                     .child(crate::widgets::fade_text(folder)),
@@ -672,7 +668,7 @@ impl Composer {
             menu.when_some(path.as_deref(), |menu, path| {
                 menu.path_items(path, None).separator()
             })
-            .menu(remove.clone(), Box::new(ComposerMenu::FileRemove(index)))
+            .menu(remove.clone(), ComposerMenu::FileRemove(index))
         })
         .into_any_element()
     }

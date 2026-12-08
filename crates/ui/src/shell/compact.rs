@@ -1,4 +1,6 @@
 use super::*;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 
 const NAV_CONTROL_WIDTH: f32 = 104.;
@@ -60,8 +62,7 @@ fn nav_bar(
                         .child(
                             div()
                                 .max_w_full()
-                                .min_w_0()
-                                .overflow_hidden()
+                                .clip_min()
                                 .text_title(cx)
                                 .child(crate::widgets::fade_text(title)),
                         )
@@ -112,8 +113,7 @@ fn nav_icon_button(
 fn nav_subtitle(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div()
         .max_w_full()
-        .min_w_0()
-        .overflow_hidden()
+        .clip_min()
         .text_secondary(true, cx)
         .child(crate::widgets::fade_text(text.into()))
         .into_any_element()
@@ -356,7 +356,7 @@ impl AppShell {
         }
         let pending = self.pending_navigation_restore.is_some();
         let Some(column) = &mut self.column else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let wanted = if pending {
             ThreadBody::Skeleton
@@ -390,8 +390,7 @@ impl AppShell {
             .when(holding.is_some(), |body| {
                 body.child(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .opacity(0.)
                         .child(chat_frame.clone())
                         .child(crate::motion::shield()),
@@ -431,7 +430,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         back_button("compact-back", label)
-            .debug_selector(|| "compact-back".into())
+            .dbg("compact-back")
             .on_click(cx.listener(|this, _, window, cx| {
                 this.back(window, cx);
             }))
@@ -444,7 +443,7 @@ impl AppShell {
             crate::tr_s!("hosts.title"),
             IconName::Monitor,
         )
-        .debug_selector(|| "compact-machines".into())
+        .dbg("compact-machines")
         .on_click(cx.listener(|this, _, _, cx| this.go(Destination::Hosts, cx)))
         .into_any_element()
     }
@@ -455,7 +454,7 @@ impl AppShell {
             crate::tr_s!("sidebar.search"),
             IconName::Search,
         )
-        .debug_selector(|| "compact-open-palette".into())
+        .dbg("compact-open-palette")
         .on_click(cx.listener(|this, _, window, cx| {
             this.on_toggle_palette(&TogglePalette, window, cx);
         }))
@@ -470,7 +469,7 @@ impl AppShell {
         let back = self.back_control(cx);
         let body = self.hosts_surface(false, window, cx);
         page_surface(window, cx)
-            .debug_selector(|| "hosts-page".into())
+            .dbg("hosts-page")
             .child(nav_bar(
                 back,
                 crate::tr!("hosts.title").into(),
@@ -541,7 +540,7 @@ impl AppShell {
             .settings_link(cx)
             .map(|link| link.settings_page.clone())
         else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let detail = destination != Destination::Settings;
         let title = if destination == Destination::SettingsSection
@@ -587,7 +586,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.current_link(cx).is_none() {
-            return div().into_any_element();
+            return crate::empty();
         }
         let sidebar = self.sidebar.clone();
         use crate::widgets::button::{Button, ButtonVariants as _};
@@ -604,7 +603,7 @@ impl AppShell {
             .into_any_element();
         let body = sidebar.update(cx, |sidebar, cx| sidebar.render_arrange(window, cx));
         page_surface(window, cx)
-            .debug_selector(|| "compact-arrange-page".into())
+            .dbg("compact-arrange-page")
             .child(nav_bar(None, "".into(), None, vec![done], window, cx))
             .child(body)
             .into_any_element()
@@ -619,7 +618,7 @@ impl AppShell {
         let Some(link) = self.current_link(cx) else {
             let body = self.no_hosts(cx);
             return page_surface(window, cx)
-                .debug_selector(|| "compact-threads-page".into())
+                .dbg("compact-threads-page")
                 .child(nav_bar(
                     back,
                     crate::tr!("mobile.threads").into(),
@@ -662,14 +661,14 @@ impl AppShell {
                 new_thread_label,
                 true,
             )
-            .debug_selector(|| "compact-new-thread".into());
+            .dbg("compact-new-thread");
             div()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(self.sidebar.read(cx).new_thread_chooser(trigger, true, cx))
                 .into_any_element()
         } else {
             nav_icon_button("compact-new-thread", new_thread_label, IconName::Plus)
-                .debug_selector(|| "compact-new-thread".into())
+                .dbg("compact-new-thread")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.start_thread(cx);
                 }))
@@ -694,7 +693,7 @@ impl AppShell {
             .into_any_element()])
             .collect();
         page_surface(window, cx)
-            .debug_selector(|| "compact-threads-page".into())
+            .dbg("compact-threads-page")
             .child(nav_bar(
                 back,
                 title,
@@ -705,8 +704,7 @@ impl AppShell {
             ))
             .child(
                 div()
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .child(self.layout_part("sidebar", sidebar)),
             )
             .into_any_element()
@@ -716,12 +714,11 @@ impl AppShell {
         use crate::widgets::button::{Button, ButtonVariants as _};
         let pairs = !self.client.fixed_machine();
         v_flex()
-            .debug_selector(|| "no-hosts".into())
-            .flex_1()
-            .min_h_0()
+            .dbg("no-hosts")
+            .grow_min_h()
             .items_center()
             .justify_center()
-            .gap(cx.theme().tokens.spacing.md)
+            .gap_md(cx)
             .px(px(crate::material::COMPACT_PAGE_INSET))
             .child(crate::typography::title(crate::tr!("mobile.no_hosts"), cx))
             .child(
@@ -732,11 +729,10 @@ impl AppShell {
             )
             .child(
                 h_flex()
-                    .gap(cx.theme().tokens.spacing.sm)
+                    .gap_sm(cx)
                     .when(pairs, |row| {
                         row.child(
-                            Button::new("no-hosts-pair")
-                                .debug_selector(|| "no-hosts-pair".into())
+                            Button::new_dbg("no-hosts-pair")
                                 .primary()
                                 .label(crate::tr!("hosts.pair.page_title"))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -745,8 +741,7 @@ impl AppShell {
                         )
                     })
                     .child(
-                        Button::new("no-hosts-machines")
-                            .debug_selector(|| "no-hosts-machines".into())
+                        Button::new_dbg("no-hosts-machines")
                             .ghost()
                             .outline()
                             .label(crate::tr!("hosts.title"))
@@ -833,7 +828,7 @@ impl AppShell {
             None => self.current_link(cx),
         };
         let Some(link) = link else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let store = link.store.read(cx);
         let active = match &kept {
@@ -895,7 +890,7 @@ impl AppShell {
                 })
             });
         page_surface(window, cx)
-            .debug_selector(|| "compact-thread-page".into())
+            .dbg("compact-thread-page")
             .child(nav_bar(
                 Some(back),
                 title.into(),
@@ -915,12 +910,7 @@ impl AppShell {
                 window,
                 cx,
             ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.layout_part("chat", body)),
-            )
+            .child(div().grow_min_h().child(self.layout_part("chat", body)))
             .into_any_element()
     }
 
@@ -931,10 +921,10 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let Some(column) = &self.column else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let Some(link) = self.current_link(cx) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let store = link.store.read(cx);
         let session = self.page_thread(cx).map(|thread| thread.session_id);
@@ -1065,7 +1055,7 @@ impl AppShell {
                 );
                 shown.fold(
                     div()
-                        .debug_selector(|| "compact-panel-checkout".into())
+                        .dbg("compact-panel-checkout")
                         .w_full()
                         .px(px(crate::material::COMPACT_PAGE_INSET))
                         .pb(cx.theme().tokens.spacing.sm)
@@ -1090,7 +1080,7 @@ impl AppShell {
                     .child(segments),
             )
             .children(checkout)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().grow_min_h().child(body))
             .into_any_element()
     }
 
@@ -1101,7 +1091,7 @@ impl AppShell {
     ) -> AnyElement {
         let back = self.back_control(cx);
         let Some(column) = &self.column else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let view = column.chat(cx).read(cx).pull_request_view(cx);
         let session = self.page_thread(cx).map(|thread| thread.session_id);
@@ -1123,7 +1113,7 @@ impl AppShell {
         let (title, actions) = view.update(cx, |view, cx| (view.nav_title(), view.nav_actions(cx)));
         page_surface(window, cx)
             .child(nav_bar(back, title, None, actions, window, cx))
-            .child(div().flex_1().min_h_0().child(view))
+            .child(div().grow_min_h().child(view))
             .into_any_element()
     }
 
@@ -1370,8 +1360,7 @@ impl AppShell {
                     });
                 },
             )
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .into_any_element(),
             stack.into_any_element(),
         ])
@@ -1439,8 +1428,7 @@ impl AppShell {
                         .child(previous)
                         .child(
                             div()
-                                .absolute()
-                                .inset_0()
+                                .fill_abs()
                                 .bg(gpui::black().opacity(0.15 * (1. - progress))),
                         ),
                 )
@@ -1453,7 +1441,7 @@ impl AppShell {
                         .right(-offset)
                         .child(current),
                 )
-                .child(div().absolute().inset_0().occlude())
+                .child(div().fill_abs().occlude())
                 .into_any_element()
         } else {
             let pages_changing = self.pages_changing.clone();
@@ -1490,7 +1478,7 @@ impl AppShell {
             .relative()
             .size_full()
             .bg(crate::material::content_surface(cx))
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .text_token(&cx.theme().tokens.typography.md)
             .on_action(cx.listener(Self::on_toggle_palette))
             .on_action(cx.listener(Self::on_open_source_control))

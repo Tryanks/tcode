@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
@@ -622,7 +624,7 @@ impl HarnessDialog {
             .to_owned();
         Some(
             div()
-                .debug_selector(|| "harness-secrets-unreadable".into())
+                .dbg("harness-secrets-unreadable")
                 .text_secondary(false, cx)
                 .child(crate::tr!(
                     "providers.env.secrets_unreadable",
@@ -832,18 +834,11 @@ pub(crate) fn open(
     cx: &mut App,
 ) -> Entity<HarnessDialog> {
     let dialog = cx.new(|cx| HarnessDialog::new(store, harness, false, window, cx));
-    let shown = dialog.clone();
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = shown.clone();
-        let closing = shown.clone();
-        let title = shown.update(cx, |dialog, cx| dialog.render_title(cx));
-        builder
-            .title(title)
-            .wide()
-            .content(move |body, _, _| body.child(content.clone()))
-            .on_close(move |_, window, cx| {
-                closing.update(cx, |dialog, cx| dialog.flush(window, cx));
-            })
+    window.open_entity_dialog(cx, dialog.clone(), |builder, dialog, _, cx| {
+        let title = dialog.update(cx, |dialog, cx| dialog.render_title(cx));
+        builder.title(title).wide().on_close(move |_, window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.flush(window, cx));
+        })
     });
     dialog
 }
@@ -858,8 +853,7 @@ impl HarnessDialog {
         let description = describe(store, &self.harness);
         let name = harness_name(store, &self.harness);
         let back = |label: String, cx: &mut Context<Self>| {
-            Button::new("harness-back")
-                .debug_selector(|| "harness-back".into())
+            Button::new_dbg("harness-back")
                 .ghost_xs()
                 .icon(IconName::ChevronLeft)
                 .label(label)
@@ -938,15 +932,13 @@ impl HarnessDialog {
         };
         let glyph = crate::provider_card::provider_glyph(self.kind());
         h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_3()
             .items_center()
             .child(div().flex_none().text_body(false, cx).child(glyph))
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_0p5()
                     .child(
                         h_flex()
@@ -969,8 +961,7 @@ impl HarnessDialog {
                     )
                     .children(second.map(|second| {
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .text_meta_mono(false, cx)
                             .child(crate::widgets::fade_text(second))
                     })),
@@ -1064,14 +1055,14 @@ impl Render for HarnessDialog {
                 (Page::AddAccount | Page::AddEndpoint, 2 | 3) if index == page.index() => {
                     self.render_add(window, cx)
                 }
-                _ => div().into_any_element(),
+                _ => crate::empty(),
             };
             layers.push((index, layer));
         }
         let title = self.embedded.then(|| self.render_title(cx));
         let body = v_flex()
             .w_full()
-            .debug_selector(|| "harness-dialog-form".into())
+            .dbg("harness-dialog-form")
             .gap(crate::material::section_gap(cx))
             .children(title)
             .child(pages.render(layers).w_full());
@@ -1083,8 +1074,7 @@ impl Render for HarnessDialog {
                 .into_any_element();
         }
         div()
-            .id("harness-dialog-body")
-            .debug_selector(|| "harness-dialog-body".into())
+            .id_dbg("harness-dialog-body")
             .track_focus(&cx.focus_handle())
             .size_full()
             .overflow_y_scroll_area()

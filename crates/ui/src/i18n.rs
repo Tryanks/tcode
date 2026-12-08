@@ -322,6 +322,39 @@ macro_rules! tr_s {
     }};
 }
 
+#[allow(unused_macros)]
+macro_rules! tr_scope {
+    ($prefix:literal) => {
+        $crate::i18n::tr_scope!(@emit $prefix, $);
+    };
+    (@emit $prefix:literal, $d:tt) => {
+        #[allow(unused_macros)]
+        macro_rules! t {
+            ($d key:literal $d(, $d name:ident = $d value:expr)* $d(,)?) => {
+                $crate::tr!(concat!($prefix, $d key) $d(, $d name = $d value)*)
+            };
+        }
+        #[allow(unused_macros)]
+        macro_rules! ts {
+            ($d key:literal $d(, $d name:ident = $d value:expr)* $d(,)?) => {
+                $crate::tr_s!(concat!($prefix, $d key) $d(, $d name = $d value)*)
+            };
+        }
+        #[allow(unused_macros)]
+        macro_rules! t_if {
+            ($d cond:expr, $d yes:literal, $d no:literal) => {
+                $crate::tr!(if $d cond { concat!($prefix, $d yes) } else { concat!($prefix, $d no) })
+            };
+        }
+    };
+}
+pub(crate) use tr_scope;
+
+pub(crate) fn counted(one_key: &str, many_key: &str, count: usize) -> String {
+    let key = if count == 1 { one_key } else { many_key };
+    translate_with_args(key, &["count"], &[count.to_string()]).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::AppContext as _;

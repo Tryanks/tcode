@@ -1,4 +1,6 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 mod archived;
 mod browser;
 mod computer_use;
@@ -80,7 +82,7 @@ impl gpui::RenderOnce for AdvancedToggle {
             ))
             .label(crate::tr!("settings.advanced"))
             .aria_expanded(self.expanded)
-            .debug_selector(|| "settings-advanced-toggle".into())
+            .dbg("settings-advanced-toggle")
             .on_click(move |event, window, cx| on_click(event, window, cx))
     }
 }
@@ -1269,8 +1271,7 @@ impl SettingsPage {
             scroll,
             div()
                 .id("settings-scroll")
-                .flex_1()
-                .min_h_0()
+                .grow_min_h()
                 .overflow_y_scroll()
                 .lock_scroll_axis()
                 .track_scroll(scroll)
@@ -1407,14 +1408,10 @@ impl SettingsPage {
             description: None,
             selected: value == mode,
         };
-        crate::settings_rows::select_row(
+        crate::settings_rows::SelectRow::new(
             "theme-dropdown",
-            "theme-popover",
-            "theme-options-menu",
-            160.,
-            crate::tr!("settings.theme.title").into(),
-            None,
-            label.into_owned().into(),
+            crate::tr!("settings.theme.title"),
+            label.into_owned(),
             vec![
                 option(
                     ThemeMode::System,
@@ -1428,11 +1425,12 @@ impl SettingsPage {
                 ),
                 option(ThemeMode::Dark, "theme-option-dark", "settings.theme.dark"),
             ],
-            None,
-            self.flip_row("theme-dropdown", cx),
             DevicePreferences::set_theme,
-            cx,
         )
+        .popover_id("theme-popover")
+        .menu_id("theme-options-menu")
+        .menu_width(160.)
+        .render_with(self.flip_row("theme-dropdown", cx), cx)
     }
 
     fn language_row(&self, language: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
@@ -1450,14 +1448,10 @@ impl SettingsPage {
             description: None,
             selected: selected.as_deref() == value,
         };
-        crate::settings_rows::select_row(
+        crate::settings_rows::SelectRow::new(
             "language-dropdown",
-            "language-popover",
-            "language-options-menu",
-            160.,
-            crate::tr!("settings.language.title").into(),
-            None,
-            label.into_owned().into(),
+            crate::tr!("settings.language.title"),
+            label.into_owned(),
             vec![
                 option(None, "settings.language.system"),
                 option(Some(LANGUAGE_ENGLISH), "settings.language.english"),
@@ -1467,11 +1461,12 @@ impl SettingsPage {
                 ),
                 option(Some(LANGUAGE_JAPANESE), "settings.language.japanese"),
             ],
-            None,
-            self.flip_row("language-dropdown", cx),
             DevicePreferences::set_language,
-            cx,
         )
+        .popover_id("language-popover")
+        .menu_id("language-options-menu")
+        .menu_width(160.)
+        .render_with(self.flip_row("language-dropdown", cx), cx)
     }
 }
 
@@ -1533,13 +1528,12 @@ impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         gpui_base::h_flex()
             .size_full()
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .child(self.render_nav(window, cx))
             .child(
                 crate::window_seam::inset_from_seam(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .h_full()
                         .bg(crate::material::content_surface(cx))
                         .shadow_sm(),

@@ -1,10 +1,12 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, Task, Window, div, px,
+    AnyElement, App, ClipboardItem, Context, Entity, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Task, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
 use tcode_protocol::{DeviceAccess, HostingAction};
@@ -42,8 +44,7 @@ pub(super) fn invitation_card(
 ) -> impl IntoElement {
     let copied = link.to_owned();
     let text = v_flex()
-        .flex_1()
-        .min_w_0()
+        .grow_min()
         .gap_3()
         .child(crate::typography::body(
             crate::tr!("hosts.invite.description"),
@@ -65,9 +66,7 @@ pub(super) fn invitation_card(
                 .flex_wrap()
                 .child(
                     Button::new("remote-copy-invitation")
-                        .ghost()
-                        .outline()
-                        .compact()
+                        .ghost_outline_compact()
                         .label(crate::tr!("remote.invite.copy"))
                         .on_click(move |_, window, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
@@ -86,16 +85,15 @@ pub(super) fn invitation_card(
         cx,
     )
     .p(px(crate::material::CARD_INSET))
-    .debug_selector(|| "remote-invitation".into())
+    .dbg("remote-invitation")
 }
 
 pub(super) fn expired_invitation_row(compact: bool, on_new: NewInvitation, cx: &App) -> AnyElement {
     group_row(cx)
-        .debug_selector(|| "remote-invitation-expired".into())
+        .dbg("remote-invitation-expired")
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_body(compact, cx)
                 .child(crate::tr!("remote.invite.expired")),
         )
@@ -259,8 +257,7 @@ impl AccessSection {
                 row_frame(compact, cx)
                     .child(
                         h_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .gap_2()
                             .items_center()
                             .child(row_labels(
@@ -282,8 +279,7 @@ impl AccessSection {
                                 .child(path)
                                 .child(
                                     Button::new(crate::ss!("revoke-{}", device.id))
-                                        .ghost()
-                                        .compact()
+                                        .ghost_compact()
                                         .danger()
                                         .label(crate::tr!("remote.devices.revoke"))
                                         .on_click(move |_, window, cx| match in_group.clone() {
@@ -328,12 +324,12 @@ impl gpui::Render for AccessSection {
         let loaded = spaces.filter(|spaces| spaces.read(cx).loaded());
         let Some(shown) = crate::motion::shown("remote-access", loaded, STEP, window, cx) else {
             super::sync_countdown(&mut self.ticker, false, cx);
-            return div().into_any_element();
+            return crate::empty();
         };
         let spaces = shown.value.clone();
         let accepting = spaces.read(cx).accepting();
         let gap = crate::material::section_gap(cx);
-        let mut column = v_flex().w_full().debug_selector(|| "remote-access".into());
+        let mut column = v_flex().w_full().dbg("remote-access");
         if self.pairing_switch {
             let switch = spaces.clone();
             column = column.child(div().pb(gap).child(settings_group(

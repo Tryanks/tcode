@@ -1,4 +1,6 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::scrollbar::Scrollbar;
 use crate::{
@@ -98,13 +100,11 @@ pub(crate) fn open(
     picker.update(cx, |picker, cx| {
         picker.browse(picker.project.root.clone(), window, cx)
     });
-    window.open_dialog(cx, move |dialog, _, _| {
-        let content = picker.clone();
+    window.open_entity_dialog(cx, picker, |dialog, _, _, _| {
         dialog
             .on_ok(|_, _, _| false)
             .title(crate::tr!("project_icon.title"))
             .wide()
-            .content(move |el, _, _| el.child(content.clone()))
     });
 }
 
@@ -240,7 +240,7 @@ impl Picker {
         let content = if is_dir {
             Icon::new(IconName::Folder)
                 .size(px(32.))
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .into_any_element()
         } else {
             let source = images::icon_thumbnail(self.store.read(cx).image_host(), path.clone());
@@ -301,19 +301,11 @@ impl Picker {
             .cursor_pointer()
             .child(
                 div()
-                    .absolute()
-                    .inset_0()
+                    .fill_abs()
                     .rounded(crate::material::radius_card(cx))
                     .bg(hover),
             )
-            .child(
-                div()
-                    .h(px(68.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(content),
-            )
+            .child(div().h(px(68.)).center().child(content))
             .child(
                 div()
                     .w_full()
@@ -407,8 +399,7 @@ impl Render for Picker {
         };
         let picker = cx.entity().downgrade();
         v_flex()
-            .id("project-icon-picker")
-            .debug_selector(|| "project-icon-picker".into())
+            .id_dbg("project-icon-picker")
             .gap_3()
             .child(
                 h_flex()
@@ -455,16 +446,11 @@ impl Render for Picker {
                             })),
                     )
                     .child(
-                        div()
-                            .id("icon-path")
-                            .debug_selector(|| "icon-path".into())
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                Input::new(&self.path)
-                                    .aria_label(crate::tr!("project_icon.folder"))
-                                    .disabled(busy),
-                            ),
+                        div().id_dbg("icon-path").grow_min().child(
+                            Input::new(&self.path)
+                                .aria_label(crate::tr!("project_icon.folder"))
+                                .disabled(busy),
+                        ),
                     )
                     .child(
                         Button::new("icon-go")

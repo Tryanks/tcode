@@ -1,4 +1,5 @@
 use super::*;
+use crate::dsl::StyledUiExt as _;
 
 pub(super) fn install_body(
     panel: &Entity<PluginsSettingsPanel>,
@@ -11,7 +12,7 @@ pub(super) fn install_body(
 ) -> AnyElement {
     let this = panel.read(cx);
     let Some(draft) = this.install.as_ref() else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let project = this.project(cx);
     let entry_id = draft.entry_id.clone();
@@ -232,8 +233,7 @@ pub(super) fn install_body(
                     )
                 })
                 .child(
-                    Button::new("plugin-install-confirm")
-                        .debug_selector(|| "plugin-install-confirm".into())
+                    Button::new_dbg("plugin-install-confirm")
                         .primary()
                         .when(compact, |button| button.w_full())
                         .disabled(count == 0)
@@ -259,7 +259,7 @@ pub(super) fn note_row(text: String, cx: &App) -> AnyElement {
     material::group_row_stacked(cx)
         .justify_center()
         .text_secondary(false, cx)
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .child(text)
         .into_any_element()
 }
@@ -325,7 +325,7 @@ pub(super) fn components_line(
     (!parts.is_empty()).then(|| {
         div()
             .text_secondary(compact, cx)
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .child(parts.join(" · "))
             .into_any_element()
     })
@@ -365,7 +365,7 @@ pub(super) fn details(
                             "providers.plugins.declared.{key}"
                         ))),
                     ))
-                    .child(div().flex_1().min_w_0().child(if names.is_empty() {
+                    .child(div().grow_min().child(if names.is_empty() {
                         crate::tr_s!("providers.plugins.none_declared")
                     } else {
                         names.join(", ")

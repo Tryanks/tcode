@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -334,7 +335,7 @@ fn question_form(
     let total = questions.len();
     let index = index.min(total.saturating_sub(1));
     let Some(question) = questions.get(index) else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let multi = question.multi_select;
     let title = if question.header.trim().is_empty() {
@@ -358,8 +359,7 @@ fn question_form(
         .items_center()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_title(cx)
                 .child(crate::widgets::fade_text(title)),
         )
@@ -411,9 +411,7 @@ fn question_form(
         let mark = div()
             .size(px(16.))
             .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
+            .center()
             .rounded(if multi {
                 px(5.)
             } else {
@@ -449,8 +447,7 @@ fn question_form(
                 .child(div().flex_none().pt(theme.tokens.spacing.xxs).child(mark))
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_0p5()
                         .child(div().child(option.label.clone()))
                         .when(!option.description.is_empty(), |this| {
@@ -485,7 +482,7 @@ fn question_form(
         .border_color(theme.input)
         .bg(theme.background)
         .child(
-            div().flex_1().min_w_0().child(
+            div().grow_min().child(
                 Textarea::new(&input)
                     .placeholder(crate::tr!("userinput.custom_placeholder"))
                     .appearance(false)
@@ -535,8 +532,7 @@ fn question_form(
         .items_center()
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_secondary(false, cx)
                 .when(multi, |hint| hint.child(crate::tr!("userinput.multi_hint"))),
         )

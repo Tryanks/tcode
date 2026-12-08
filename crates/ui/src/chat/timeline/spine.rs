@@ -14,6 +14,7 @@
 //! still glides on the view's [`Owned`], and the running turn's mark
 //! breathes on gpui-base's keyframes.
 
+use crate::dsl::StyledUiExt as _;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -441,8 +442,7 @@ impl Render for SpineView {
                         )
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .truncate()
                                 .text_secondary(false, cx)
                                 .text_color(crate::motion::blend(muted, foreground, on))

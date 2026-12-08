@@ -40,21 +40,16 @@ pub(super) fn open(
     };
     let dialog =
         cx.new(|cx| ChangeProjectRootDialog::new(store, project_id, current_root, window, cx));
-    let content = dialog.clone();
-    let footer = dialog.clone();
-    window.open_dialog(cx, move |builder, _, _| {
-        let dialog_content = content.clone();
-        let confirm = content.clone();
+    window.open_entity_dialog(cx, dialog, move |builder, dialog, _, _| {
         builder
             .wide()
             .title(crate::tr_s!(
                 "sidebar.change_project_root_title",
                 project = project_name.clone()
             ))
-            .content(move |content_el, _, _| content_el.child(dialog_content.clone()))
-            .footer(render_footer(&footer))
+            .footer(render_footer(&dialog))
             .on_ok(move |_, window, cx| {
-                confirm.update(cx, |dialog, cx| dialog.submit(window, cx));
+                dialog.update(cx, |dialog, cx| dialog.submit(window, cx));
                 false
             })
     });

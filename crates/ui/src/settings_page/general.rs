@@ -85,7 +85,7 @@ impl SettingsPage {
         let compact = self.window_state.read(cx).compact;
         let percent = 100. * migration.moved as f32 / migration.total.max(1) as f32;
         let row = crate::material::group_row_stacked(cx)
-            .debug_selector(|| "storage-migration".into())
+            .dbg("storage-migration")
             .child(
                 gpui_base::h_flex()
                     .w_full()
@@ -134,8 +134,7 @@ impl SettingsPage {
             ),
             Button::new("restore-defaults")
                 .danger()
-                .outline()
-                .small()
+                .outline_sm()
                 .label(crate::tr!("settings.restore"))
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.confirm_restore(window, cx);
@@ -282,8 +281,7 @@ impl SettingsPage {
                     ))
                     .child(
                         Button::new("view-tcode-release")
-                            .primary()
-                            .small()
+                            .primary_sm()
                             .label(crate::tr!("providers.view_release"))
                             .on_click(move |_, _, cx| cx.open_url(&release_url)),
                     )

@@ -1,9 +1,9 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::path::Path;
 
 use crate::icon::IconName;
 use crate::material::event_card::{self, CardTone};
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
@@ -240,11 +240,10 @@ pub(crate) fn changed_file_rows(
             cx,
             |key, row, _, cx| rail_row(index, &cwd, key, row, cx),
         )
-        .render(v_flex().w_full().min_w_0())
+        .render(v_flex().full_min())
     });
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .child(rows)
         .children(more)
         .into_any_element()
@@ -281,8 +280,7 @@ fn rail_row(
     .debug_selector(move || format!("changed-file-row-{selector}"))
     .on_mouse_down(gpui::MouseButton::Left, crate::chat::header::stop_press)
     .relative()
-    .w_full()
-    .min_w_0()
+    .full_min()
     .px_1()
     .py_1()
     .gap_2()
@@ -293,14 +291,12 @@ fn rail_row(
     .child(crate::material::row_hover(radius, cx))
     .child(
         h_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_1p5()
             .overflow_hidden()
             .child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .text_color(theme.foreground)
                     .child(crate::widgets::fade_text(row.name.clone())),
             )
@@ -321,10 +317,10 @@ fn rail_row(
         move |menu, _, _| {
             menu.menu(
                 crate::tr_s!("chat.view_diff"),
-                Box::new(super::super::OpenFileDiff {
+                super::super::OpenFileDiff {
                     turn: index,
                     path: path.clone(),
-                }),
+                },
             )
             .separator()
             .path_items(&path, Some(&cwd))
@@ -388,10 +384,10 @@ fn chip_element(
                 move |menu, _, _| {
                     menu.menu(
                         crate::tr_s!("chat.view_diff"),
-                        Box::new(super::super::OpenFileDiff {
+                        super::super::OpenFileDiff {
                             turn: index,
                             path: path.clone(),
-                        }),
+                        },
                     )
                     .separator()
                     .path_items(&path, Some(&cwd))
@@ -414,14 +410,9 @@ pub(crate) fn quiet_control(
     cx: &App,
 ) -> Button {
     Button::new(id)
-        .ghost()
-        .small()
+        .ghost_sm()
         .aria_label(label.clone())
         .text_token(&cx.theme().tokens.typography.xs)
         .on_click(on_click)
-        .child(
-            div()
-                .text_color(cx.theme().muted_foreground)
-                .child(crate::widgets::fade_text(label)),
-        )
+        .child(div().muted_fg(cx).child(crate::widgets::fade_text(label)))
 }

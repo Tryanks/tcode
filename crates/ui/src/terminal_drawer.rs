@@ -1,16 +1,17 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::menu::{ContextMenuExt as _, DropdownMenu as _};
 use crate::{
-    icon::{Icon, IconName},
+    icon::IconName,
     sizing::Sizable as _,
     widgets::tabs::{TabBar, TabItem},
 };
 use gpui::{
-    Action, AnyElement, App, AppContext as _, Bounds, ClipboardItem, ContentMask, Context, Entity,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, ContentMask, Context, Entity,
     ExternalPaths, FocusHandle, Focusable, FontFeatures, FontStyle, FontWeight, Hsla, InputHandler,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Role, ScrollEvent,
@@ -190,43 +191,32 @@ impl SelectionDrag {
 
 pub(crate) const CONTEXT: &str = "Terminal";
 
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalCopy(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalPaste(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalSelectAll(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalClear(u64);
-#[derive(Action, Clone, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalAddContext(u64);
+crate::actions!(tcode_terminal =>
+    struct TerminalCopy(u64);
+    struct TerminalPaste(u64);
+    struct TerminalSelectAll(u64);
+    struct TerminalClear(u64);
+    struct TerminalAddContext(u64);
+);
 
-#[derive(Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-struct TerminalTabMenu {
-    id: u64,
-    kind: TerminalTabMenuKind,
-}
+crate::actions!(tcode_terminal @copy =>
+    struct TerminalTabMenu {
+        id: u64,
+        kind: TerminalTabMenuKind,
+    }
+    enum TerminalOverflow {
+        SplitHorizontal,
+        SplitVertical,
+        Restart,
+        Close,
+    }
+);
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 enum TerminalTabMenuKind {
     Restart,
     SplitHorizontal,
     SplitVertical,
-    Close,
-}
-
-#[derive(Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_terminal, no_json)]
-enum TerminalOverflow {
-    SplitHorizontal,
-    SplitVertical,
-    Restart,
     Close,
 }
 
@@ -1105,7 +1095,7 @@ impl TerminalDrawer {
             .iter()
             .find_map(|(id, terminal)| (*id == terminal_id).then_some(terminal))
         else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let register_input = active_id == Some(terminal_id);
 
@@ -1148,8 +1138,7 @@ impl TerminalDrawer {
         div()
             .id(("terminal-grid", terminal_id))
             .relative()
-            .size_full()
-            .min_h_0()
+            .full_min_h()
             .overflow_hidden()
             .p(px(PANE_PADDING))
             .items_center()
@@ -1262,27 +1251,21 @@ impl TerminalDrawer {
                         .unwrap_or(false);
                     menu.menu_with_enable(
                         crate::tr_s!("terminal.copy"),
-                        Box::new(TerminalCopy(terminal_id)),
+                        TerminalCopy(terminal_id),
                         has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
-                        menu.menu(
-                            crate::tr_s!("terminal.paste"),
-                            Box::new(TerminalPaste(terminal_id)),
-                        )
+                        menu.menu(crate::tr_s!("terminal.paste"), TerminalPaste(terminal_id))
                     })
                     .menu(
                         crate::tr_s!("terminal.select_all"),
-                        Box::new(TerminalSelectAll(terminal_id)),
+                        TerminalSelectAll(terminal_id),
                     )
-                    .menu(
-                        crate::tr_s!("terminal.clear"),
-                        Box::new(TerminalClear(terminal_id)),
-                    )
+                    .menu(crate::tr_s!("terminal.clear"), TerminalClear(terminal_id))
                     .separator()
                     .menu_with_enable(
                         crate::tr_s!("terminal.add_context"),
-                        Box::new(TerminalAddContext(terminal_id)),
+                        TerminalAddContext(terminal_id),
                         has_selection,
                     )
                 }
@@ -1363,46 +1346,47 @@ impl Render for TerminalDrawer {
         let header = self.render_toolbar(tab_strip, &tabs, active_id, compact, window, cx);
         let (body, state) = self.render_split_body(&terminals, active_id, active_split, window, cx);
 
-        let drawer = v_flex()
-            .id(self.scene.id("terminal-scene"))
-            .size_full()
-            .min_h_0()
-            .font_family(TERMINAL_FONT_FAMILY)
-            .text_size(px(TERMINAL_FONT_SIZE))
-            .on_action(cx.listener(Self::on_terminal_copy))
-            .on_action(cx.listener(Self::on_terminal_paste))
-            .on_action(cx.listener(Self::on_terminal_select_all))
-            .on_action(cx.listener(Self::on_terminal_clear))
-            .on_action(cx.listener(Self::on_terminal_add_context))
-            .on_action(cx.listener(Self::on_overflow))
-            .on_action(cx.listener(Self::on_tab_menu))
-            .child(header)
-            .child(
-                crate::material::accessible_clickable(
-                    div(),
-                    "terminal-content",
-                    Role::Terminal,
-                    crate::tr!("terminal.content"),
-                    cx,
-                )
-                .key_context(CONTEXT)
-                .track_focus(&self.focus_handle)
-                .on_key_down(cx.listener(Self::on_key_down))
-                .bg(cx.theme().popover)
-                .flex_1()
-                .min_h_0()
-                .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
-                .child(body),
+        let drawer = crate::on_actions!(
+            v_flex()
+                .id(self.scene.id("terminal-scene"))
+                .full_min_h()
+                .font_family(TERMINAL_FONT_FAMILY)
+                .text_size(px(TERMINAL_FONT_SIZE)),
+            cx =>
+            Self::on_terminal_copy,
+            Self::on_terminal_paste,
+            Self::on_terminal_select_all,
+            Self::on_terminal_clear,
+            Self::on_terminal_add_context,
+            Self::on_overflow,
+            Self::on_tab_menu,
+        )
+        .child(header)
+        .child(
+            crate::material::accessible_clickable(
+                div(),
+                "terminal-content",
+                Role::Terminal,
+                crate::tr!("terminal.content"),
+                cx,
             )
-            .children(
-                crate::motion::shown_if(
-                    "terminal-key-bar-shown",
-                    should_show_terminal_key_bar(self.terminal_focused, cx),
-                    window,
-                    cx,
-                )
-                .map(|shown| shown.fold(self.key_bar.clone())),
-            );
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_key_down))
+            .bg(cx.theme().popover)
+            .grow_min_h()
+            .on_prepaint(self.resize_panes_on_prepaint(active_id, active_split, &state))
+            .child(body),
+        )
+        .children(
+            crate::motion::shown_if(
+                "terminal-key-bar-shown",
+                should_show_terminal_key_bar(self.terminal_focused, cx),
+                window,
+                cx,
+            )
+            .map(|shown| shown.fold(self.key_bar.clone())),
+        );
         self.sync_blink(cx);
         drawer
     }

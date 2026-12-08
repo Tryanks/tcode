@@ -18,7 +18,7 @@ impl SettingsPage {
         let state = self.store.read(cx).disk_usage().clone();
         let Some(usage) = state.last else {
             let card = crate::material::group(cx)
-                .debug_selector(|| "disk-usage-measuring".into())
+                .dbg("disk-usage-measuring")
                 .child(crate::material::empty_row(
                     crate::tr!("settings.disk_usage.measuring"),
                     cx,
@@ -74,7 +74,7 @@ impl SettingsPage {
             if measuring {
                 h_flex()
                     .gap_1()
-                    .debug_selector(|| "disk-usage-remeasuring".into())
+                    .dbg("disk-usage-remeasuring")
                     .child(crate::widgets::spinner::Spinner::new().xsmall())
                     .child(crate::widgets::fade_text(crate::tr!(
                         "settings.disk_usage.measuring"
@@ -189,7 +189,7 @@ impl SettingsPage {
                         )))
                 }));
         crate::material::group_row_stacked(cx)
-            .debug_selector(|| "disk-usage-tcode".into())
+            .dbg("disk-usage-tcode")
             .child(
                 h_flex()
                     .w_full()
@@ -240,7 +240,7 @@ impl SettingsPage {
                         window,
                         cx,
                     )
-                    .text_color(cx.theme().muted_foreground),
+                    .muted_fg(cx),
                 )
             }))
             .child(crate::settings_rows::row_labels(

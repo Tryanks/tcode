@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::path::Path;
 
@@ -548,8 +549,7 @@ pub(crate) fn said_line(
             cx,
             |message: &String, _, _| {
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .child(crate::widgets::fade_text(message.clone()).reporting_cut(cut.clone()))
                     .into_any_element()
             },
@@ -614,7 +614,7 @@ pub(crate) fn said_line(
                     .justify_center()
                     .px_4()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().muted_foreground)
+                    .muted_fg(cx)
                     .child(line),
             )
             .children(body)
@@ -678,8 +678,7 @@ pub(crate) fn expandable_alert(
         )
         .debug_selector(selector(format!("{key}-toggle")))
         .aria_expanded(expanded)
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1p5()
         .items_center()
         .cursor_pointer()
@@ -725,7 +724,7 @@ pub(crate) fn expandable_alert(
                                 .gap_1()
                                 .pl(px(31.))
                                 .text_token(&cx.theme().tokens.typography.xs)
-                                .text_color(cx.theme().muted_foreground)
+                                .muted_fg(cx)
                                 .children(
                                     texts.iter().map(|text| div().w_full().child(text.clone())),
                                 ),
@@ -761,12 +760,11 @@ pub(crate) fn control_actions_line(
     h_flex()
         .id(crate::ss!("control-actions-{id}"))
         .debug_selector(selector(format!("control-actions-{id}")))
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1p5()
         .items_center()
         .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .child(actor)
         .child(
             div()
@@ -824,7 +822,7 @@ pub(crate) fn withheld_placeholder(
         .border_dashed()
         .border_color(cx.theme().border)
         .text_token(&cx.theme().tokens.typography.sm)
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .child(div().min_w_0().flex_1().child(label.into_owned()))
         .children(control.map(|(action, on_click)| {
             let action = SharedString::from(action.into_owned());

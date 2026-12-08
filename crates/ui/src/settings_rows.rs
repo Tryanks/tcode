@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{cell::Cell, rc::Rc};
 
@@ -13,7 +14,7 @@ use crate::motion::{GlideState, SizeGlide, owned::Owned, reflow::Reflow};
 use crate::scroll::ScrollableElement as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::input::InputState;
 use crate::widgets::switch::Switch;
 
@@ -103,7 +104,7 @@ pub fn external_link(id: impl Into<SharedString>, label: SharedString, url: Stri
         .ghost_xs()
         .icon(IconName::ExternalLink)
         .label(label)
-        .on_click(move |_, _, cx| cx.open_url(&url))
+        .click_url(url)
 }
 
 pub fn row_labels(
@@ -115,8 +116,7 @@ pub fn row_labels(
 ) -> gpui::Div {
     v_flex()
         .w_full()
-        .flex_1()
-        .min_w_0()
+        .grow_min()
         .gap_0p5()
         .child(
             h_flex()
@@ -153,7 +153,7 @@ impl RenderOnce for ResetAction {
         let Some(shown) =
             crate::motion::shown_if((self.id.clone(), "reset"), self.overridden, window, cx)
         else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let label = crate::tr_s!("settings.reset_item");
         let on_reset = self.on_reset;
@@ -447,9 +447,7 @@ impl RenderOnce for ToggleRow {
 pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Button {
     Button::new(id)
         .debug_selector(move || id.to_string())
-        .ghost()
-        .outline()
-        .compact()
+        .ghost_outline_compact()
         .child(
             h_flex()
                 .w(px(160.))
@@ -457,7 +455,7 @@ pub fn dropdown_trigger(id: &'static str, label: impl Into<SharedString>, cx: &A
                 .justify_between()
                 .gap_2()
                 .child(crate::widgets::fade_flex(label.into()))
-                .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground)),
+                .child(crate::muted_icon(IconName::ChevronDown, cx)),
         )
 }
 
@@ -472,46 +470,74 @@ pub struct SelectRowOption<T> {
     pub selected: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn select_row<T: Clone + 'static>(
+type OnSelect<T> = Rc<dyn Fn(T, &mut Window, &mut App)>;
+
+pub(crate) struct SelectRow<T> {
     trigger_id: &'static str,
-    popover_id: &'static str,
-    menu_id: &'static str,
+    popover_id: gpui::ElementId,
+    menu_id: gpui::ElementId,
     menu_width: f32,
     title: SharedString,
     description: Option<SharedString>,
     selected_label: SharedString,
     options: Vec<SelectRowOption<T>>,
-    reset: impl Into<Option<AnyElement>>,
-    row: FlipRow,
-    on_select: impl Fn(T, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let compact = row.compact();
-    let trigger = dropdown_trigger(trigger_id, selected_label, cx);
-    let dropdown = select_menu(
-        trigger,
-        popover_id,
-        menu_id,
-        menu_width,
-        title.clone(),
-        options,
-        compact,
-        on_select,
-        cx,
-    );
-    let layout = row.row(
-        row_labels(title, description, reset, compact, cx),
-        dropdown,
-        cx,
-    );
-    row.render(layout)
+    reset: Option<AnyElement>,
+    on_select: OnSelect<T>,
+}
+
+impl<T: Clone + 'static> SelectRow<T> {
+    pub(crate) fn new(
+        trigger_id: &'static str,
+        title: impl Into<SharedString>,
+        selected_label: impl Into<SharedString>,
+        options: Vec<SelectRowOption<T>>,
+        on_select: impl Fn(T, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            trigger_id,
+            popover_id: crate::ss!("{trigger_id}-popover").into(),
+            menu_id: crate::ss!("{trigger_id}-menu").into(),
+            menu_width: 240.,
+            title: title.into(),
+            description: None,
+            selected_label: selected_label.into(),
+            options,
+            reset: None,
+            on_select: Rc::new(on_select),
+        }
+    }
+    crate::builders!(into => pub(crate) popover_id(impl Into<gpui::ElementId>), pub(crate) menu_id(impl Into<gpui::ElementId>));
+    crate::builders!(val => pub(crate) menu_width(f32));
+    crate::builders!(opt_str => pub(crate) description);
+    crate::builders!(into => pub(crate) reset(impl Into<Option<AnyElement>>));
+    pub(crate) fn render_with(self, row: FlipRow, cx: &App) -> AnyElement {
+        let compact = row.compact();
+        let on_select = self.on_select;
+        let trigger = dropdown_trigger(self.trigger_id, self.selected_label, cx);
+        let dropdown = select_menu(
+            trigger,
+            self.popover_id,
+            self.menu_id,
+            self.menu_width,
+            self.title.clone(),
+            self.options,
+            compact,
+            move |value, window, cx| on_select(value, window, cx),
+            cx,
+        );
+        let layout = row.row(
+            row_labels(self.title, self.description, self.reset, compact, cx),
+            dropdown,
+            cx,
+        );
+        row.render(layout)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn select_menu<T: Clone + 'static>(
     trigger: Button,
-    popover_id: &'static str,
+    popover_id: impl Into<gpui::ElementId>,
     menu_id: impl Into<gpui::ElementId>,
     menu_width: f32,
     menu_label: SharedString,

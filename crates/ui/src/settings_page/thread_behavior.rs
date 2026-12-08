@@ -245,30 +245,27 @@ impl SettingsPage {
             SettingsPatch::ProjectStart(ProjectStart::Home),
             cx,
         );
-        let start_row = crate::settings_rows::select_row(
+        let page = cx.entity();
+        let start_row = crate::settings_rows::SelectRow::new(
             "project-start-dropdown",
-            "project-start-popover",
-            "project-start-menu",
-            320.,
-            crate::tr_s!("settings.project_start_dir.title").into(),
-            Some(crate::tr_s!("settings.project_start_dir.description").into()),
+            crate::tr_s!("settings.project_start_dir.title"),
             label(start),
             options,
-            start_reset,
-            self.flip_row("project-start-dropdown", cx),
-            {
-                let page = cx.entity();
-                move |value, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(
-                            move |store| store.patch_settings(SettingsPatch::ProjectStart(value)),
-                            cx,
-                        )
-                    })
-                }
+            move |value, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.dispatch_settings(
+                        move |store| store.patch_settings(SettingsPatch::ProjectStart(value)),
+                        cx,
+                    )
+                })
             },
-            cx,
-        );
+        )
+        .popover_id("project-start-popover")
+        .menu_id("project-start-menu")
+        .menu_width(320.)
+        .description(crate::tr_s!("settings.project_start_dir.description"))
+        .reset(start_reset)
+        .render_with(self.flip_row("project-start-dropdown", cx), cx);
 
         let custom_row = crate::widgets::Collapsible::new(
             "project-start-custom-fold",
@@ -372,32 +369,29 @@ impl SettingsPage {
             selected: value == automation,
         })
         .collect();
-        crate::settings_rows::select_row(
+        let page = cx.entity();
+        crate::settings_rows::SelectRow::new(
             "settlement-automation-dropdown",
-            "settlement-automation-popover",
-            "settlement-automation-menu",
-            320.,
-            crate::tr_s!("control.settings.automation").into(),
-            Some(crate::tr_s!("control.settings.automation_description").into()),
+            crate::tr_s!("control.settings.automation"),
             label(automation),
             options,
-            reset,
-            self.flip_row("settlement-automation-dropdown", cx),
-            {
-                let page = cx.entity();
-                move |value, _, cx| {
-                    page.update(cx, |page, cx| {
-                        page.dispatch_settings(
-                            move |store| {
-                                store.patch_settings(SettingsPatch::SettlementAutomation(value))
-                            },
-                            cx,
-                        )
-                    })
-                }
+            move |value, _, cx| {
+                page.update(cx, |page, cx| {
+                    page.dispatch_settings(
+                        move |store| {
+                            store.patch_settings(SettingsPatch::SettlementAutomation(value))
+                        },
+                        cx,
+                    )
+                })
             },
-            cx,
         )
+        .popover_id("settlement-automation-popover")
+        .menu_id("settlement-automation-menu")
+        .menu_width(320.)
+        .description(crate::tr_s!("control.settings.automation_description"))
+        .reset(reset)
+        .render_with(self.flip_row("settlement-automation-dropdown", cx), cx)
     }
 
     fn settling_rows(
@@ -468,7 +462,7 @@ impl SettingsPage {
                 .chain(rules.auto_settle_on_merge.map(|on| {
                     crate::tr_s!(
                         "settings.auto_settle.summary_merge",
-                        value = on_off_label(on).to_string()
+                        value = on_off_label(on)
                     )
                     .into()
                 }))
@@ -539,10 +533,7 @@ impl SettingsPage {
                                 cx,
                             )
                         }))
-                        .child(
-                            Icon::new(IconName::ChevronRight)
-                                .text_color(cx.theme().muted_foreground),
-                        )
+                        .child(crate::muted_icon(IconName::ChevronRight, cx))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_project_rules(edit.clone(), window, cx)
                         }))
@@ -566,25 +557,25 @@ impl SettingsPage {
                         description: None,
                     })
                     .collect();
-                form.push(crate::settings_rows::select_row(
-                    "add-project-rules",
-                    "project-rules-popover",
-                    "project-rules-menu",
-                    240.,
-                    crate::tr_s!("settings.auto_settle.overrides").into(),
-                    Some(crate::tr_s!("settings.auto_settle.overrides_description").into()),
-                    crate::tr_s!("settings.auto_settle.add_override").into(),
-                    options,
-                    None,
-                    crate::settings_rows::flip_row(&self.motion, "add-project-rules", false),
-                    {
-                        let page = cx.entity();
+                let page = cx.entity();
+                form.push(
+                    crate::settings_rows::SelectRow::new(
+                        "add-project-rules",
+                        crate::tr_s!("settings.auto_settle.overrides"),
+                        crate::tr_s!("settings.auto_settle.add_override"),
+                        options,
                         move |project, window, cx| {
                             page.update(cx, |page, cx| page.edit_project_rules(project, window, cx))
-                        }
-                    },
-                    cx,
-                ));
+                        },
+                    )
+                    .popover_id("project-rules-popover")
+                    .menu_id("project-rules-menu")
+                    .description(crate::tr_s!("settings.auto_settle.overrides_description"))
+                    .render_with(
+                        crate::settings_rows::flip_row(&self.motion, "add-project-rules", false),
+                        cx,
+                    ),
+                );
                 let overrides = projects
                     .clone()
                     .into_iter()
@@ -804,10 +795,7 @@ impl Render for ProjectRulesEditor {
         let days_choices = vec![
             (
                 None,
-                crate::tr_s!(
-                    "settings.auto_settle.use_default",
-                    value = default.to_string()
-                ),
+                crate::tr_s!("settings.auto_settle.use_default", value = default),
             ),
             (Some(None), crate::tr_s!("settings.auto_settle.never")),
             (
@@ -831,7 +819,7 @@ impl Render for ProjectRulesEditor {
                 None,
                 crate::tr_s!(
                     "settings.auto_settle.use_default",
-                    value = on_off_label(settings.auto_settle_on_merge).to_string()
+                    value = on_off_label(settings.auto_settle_on_merge)
                 ),
             ),
             (Some(true), on_off_label(true).into()),
@@ -1030,9 +1018,7 @@ fn rule_dropdown<T: Clone + 'static>(
         .map(|(_, label)| label.clone())
         .unwrap_or_default();
     let trigger = Button::new(crate::ss!("{id}-choice"))
-        .ghost()
-        .outline()
-        .compact()
+        .ghost_outline_compact()
         .child(
             gpui_base::h_flex()
                 .w_full()
@@ -1040,7 +1026,7 @@ fn rule_dropdown<T: Clone + 'static>(
                 .justify_between()
                 .gap_2()
                 .child(crate::widgets::fade_text(trigger_label))
-                .child(Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground)),
+                .child(crate::muted_icon(IconName::ChevronDown, cx)),
         );
     let options = choices
         .into_iter()

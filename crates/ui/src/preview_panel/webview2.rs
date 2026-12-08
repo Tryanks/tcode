@@ -935,16 +935,7 @@ struct PageElement {
 }
 
 impl Element for PageElement {
-    type RequestLayoutState = ();
-    type PrepaintState = bool;
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!((), bool);
 
     fn request_layout(
         &mut self,

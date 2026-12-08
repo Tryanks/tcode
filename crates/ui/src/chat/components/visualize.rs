@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::sync::{Arc, Weak};
 
 use gpui::{
@@ -117,8 +118,7 @@ pub(crate) fn visualization(
 ) -> AnyElement {
     let note = |text: String| {
         div()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .text_secondary(false, cx)
             .whitespace_normal()
             .child(text)
@@ -126,8 +126,7 @@ pub(crate) fn visualization(
     };
     match shown {
         Shown::Building => h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_2()
             .items_center()
             .child(Spinner::new().small())
@@ -143,14 +142,13 @@ pub(crate) fn visualization(
             div()
                 .id(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .child(view)
                 .context_menu(move |menu, _, _| {
                     menu.menu_with_icon(
                         crate::tr_s!("chat.copy_html"),
                         IconName::Copy,
-                        Box::new(CopyText(html.to_string())),
+                        CopyText(html.to_string()),
                     )
                 })
                 .into_any_element()

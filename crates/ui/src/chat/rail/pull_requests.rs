@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,7 +15,6 @@ use tcode_core::pull_request::{
 use super::RailView;
 use crate::icon::IconName;
 use crate::sizing::{Sizable as _, Size};
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::tooltip::TooltipTrigger as _;
 
@@ -102,7 +102,7 @@ pub(super) fn body(
             cx,
             |id, line, window, cx| row(id, line, &session, window, cx),
         )
-        .render(v_flex().w_full().min_w_0())
+        .render(v_flex().full_min())
         .into_any_element(),
     )
 }
@@ -152,7 +152,7 @@ fn row(
             div()
                 .id(crate::ss!("rail-pr-watch-{id}-tip"))
                 .pl_1()
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::icon::Icon::new(IconName::Eye).xsmall())
                 .with_text_tooltip(crate::tr!("background.keeps_watch", number = number))
                 .into_any_element(),
@@ -183,8 +183,7 @@ fn row(
     )
     .debug_selector(move || format!("rail-pr-{selector}"))
     .relative()
-    .w_full()
-    .min_w_0()
+    .full_min()
     .px_1()
     .py_1()
     .gap_1()
@@ -193,12 +192,7 @@ fn row(
     .cursor_pointer()
     .text_body(false, cx)
     .child(crate::material::row_hover(radius, cx))
-    .child(
-        div()
-            .flex_none()
-            .text_color(cx.theme().muted_foreground)
-            .child(number),
-    )
+    .child(div().flex_none().muted_fg(cx).child(number))
     .child(crate::widgets::fade_flex(title))
     .child(state)
     .children(checks)

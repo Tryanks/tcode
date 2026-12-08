@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::ops::Range;
 
@@ -295,13 +297,12 @@ pub(in crate::chat) fn tool_window(
         let key = key.clone();
         crate::material::rail_detail(
             div()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .debug_selector(move || format!("tool-detail-{key}"))
                 .child(body),
             cx,
         )
-        .debug_selector(|| "activity-detail".into())
+        .dbg("activity-detail")
         .text_token(&cx.theme().tokens.typography.xs)
         .into_any_element()
     };
@@ -333,11 +334,12 @@ pub(in crate::chat) fn tool_window(
                 }
                 None => menu,
             };
-            let menu = copy.iter().cloned().fold(menu, |menu, (label, text)| {
-                menu.menu(label, Box::new(CopyText(text)))
-            });
+            let menu = copy
+                .iter()
+                .cloned()
+                .fold(menu, |menu, (label, text)| menu.menu(label, CopyText(text)));
             match &whole_output {
-                Some((label, action)) => menu.menu(label.clone(), Box::new(action.clone())),
+                Some((label, action)) => menu.menu(label.clone(), action.clone()),
                 None => menu,
             }
         })
@@ -347,8 +349,7 @@ pub(in crate::chat) fn tool_window(
 fn error_line(key: &str, error: String, cx: &App) -> impl IntoElement {
     let key = key.to_owned();
     div()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .pl(px(30.))
         .overflow_hidden()
         .text_secondary(false, cx)
@@ -440,8 +441,7 @@ fn header_row(
                     let key = key.to_owned();
                     row.child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .font_medium()
                             .text_color(theme.foreground)
                             .debug_selector(move || format!("tool-title-{key}"))
@@ -514,7 +514,7 @@ fn header_row(
             },
         )
         .when(!actions.is_empty(), |row| {
-            row.child(div().flex_1().min_w_0()).children(actions)
+            row.child(div().grow_min()).children(actions)
         })
         .when(folds, |row| {
             row.child(
@@ -530,10 +530,7 @@ fn chip_element(key: &str, chip: Chip, cx: &App) -> AnyElement {
     let mono = theme.mono_font_family.clone();
     let key = key.to_owned();
     let content: AnyElement = match chip {
-        Chip::Count(text) => {
-            crate::typography::meta_mono(crate::widgets::fade_text(text), false, cx)
-                .into_any_element()
-        }
+        Chip::Count(text) => crate::fade_mono(text, false, cx).into_any_element(),
         Chip::Lines { added, deleted } => h_flex()
             .gap_2()
             .text_token(&theme.tokens.typography.xs)
@@ -649,14 +646,13 @@ fn status_glyph(
 
 pub(in crate::chat) fn section(label: &str, content: impl IntoElement, cx: &App) -> Div {
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1()
         .child(
             div()
                 .text_size(px(10.5))
                 .font_medium()
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::material::tracked_uppercase(label)),
         )
         .child(content)

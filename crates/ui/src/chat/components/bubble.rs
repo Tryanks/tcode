@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,11 +72,11 @@ fn bubble_menu_items(copy_text: Arc<str>, rewind: Option<RewindMenu>) -> MenuExt
         match &rewind {
             Some(rewind) => menu.separator().menu_with_enable(
                 crate::tr_s!("rewind.action_menu"),
-                Box::new(OpenRewind {
+                OpenRewind {
                     key: rewind.key.clone(),
                     turn: rewind.turn,
                     steer: rewind.steer.clone(),
-                }),
+                },
                 rewind.blocked.is_none() && !rewind.in_progress,
             ),
             None => menu,
@@ -124,10 +125,9 @@ fn file_chip(entry_id: &str, index: usize, path: &str, cx: &App) -> impl gpui::I
     if let Some(folder) = folder {
         chip = chip.child(
             div()
-                .min_w_0()
-                .overflow_hidden()
+                .clip_min()
                 .text_meta_mono(false, cx)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::widgets::fade_text(folder)),
         );
     }
@@ -388,7 +388,7 @@ pub(crate) fn user_bubble(
                             .border_dashed()
                             .border_color(cx.theme().border.opacity(pending))
                     })
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .text_token(&prose)
                     .child(content)
             })

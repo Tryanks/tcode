@@ -18,6 +18,7 @@ pub(in crate::chat) mod visualize;
 pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
 
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
@@ -472,8 +473,7 @@ pub(in crate::chat) fn bounded_text(
         |text| Shown::of(text, open, limit),
     );
     let style = |el: gpui::Div, cx: &App| {
-        el.w_full()
-            .min_w_0()
+        el.full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
             .when(mono, |el| {
@@ -485,8 +485,7 @@ pub(in crate::chat) fn bounded_text(
     let tagged = move |el: AnyElement| {
         let selector = selector.clone();
         div()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .debug_selector(move || selector.clone())
             .child(el)
             .into_any_element()
@@ -538,8 +537,7 @@ pub(in crate::chat) fn bounded_text(
     let cx = ctx.app();
     tagged(
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .child(style(div(), cx).child(head.clone()))
             .child(more)
             .when(!tail.is_empty(), |text| {
@@ -658,8 +656,7 @@ pub(in crate::chat) fn text_section(
     };
     let cx = ctx.app();
     let body = div()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .when(failed, |body| {
             body.pl_2()
                 .border_l_2()
@@ -820,8 +817,7 @@ pub(super) fn toggle_section(
             )),
     );
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1()
         .child(control)
         .children(body)
@@ -862,8 +858,7 @@ fn code_block(key: String, code: &str, language: &str, ctx: &mut ToolCtx<'_, '_>
     div()
         .id(SharedString::from(key.clone()))
         .debug_selector(move || key.clone())
-        .w_full()
-        .min_w_0()
+        .full_min()
         .max_h(px(OPEN_MAX_HEIGHT))
         .overflow_y_scroll()
         .font_family(theme.mono_font_family.clone())
@@ -900,8 +895,7 @@ pub(in crate::chat) fn display_path(path: &str, cwd: &Path) -> String {
 
 pub(in crate::chat) fn body(sections: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_2()
         .children(sections)
         .into_any_element()

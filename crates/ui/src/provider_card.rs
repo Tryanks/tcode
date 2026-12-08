@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::icon::Icon;
 use crate::{
     harness_dialog::{HarnessId, describe, harness_name, harness_profiles, set_harness_enabled},
@@ -174,16 +175,14 @@ pub(crate) fn harness_row(
         let key = key.clone();
         move || format!("harness-row-{key}")
     })
-    .flex_1()
-    .min_w_0()
+    .grow_min()
     .gap_3()
     .items_center()
     .cursor_pointer()
     .child(div().flex_none().text_body(false, cx).child(glyph))
     .child(
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .gap_0p5()
             .child(
                 h_flex()
@@ -192,8 +191,7 @@ pub(crate) fn harness_row(
                     .items_center()
                     .child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .text_title(cx)
                             .child(crate::widgets::fade_text(name.clone())),
                     )
@@ -207,8 +205,7 @@ pub(crate) fn harness_row(
             .when(!line.is_empty(), |column| {
                 column.child(
                     div()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .clip_min()
                         .text_secondary(false, cx)
                         .child(crate::widgets::fade_text(line)),
                 )

@@ -22,15 +22,16 @@
 //! does not start one: there the middle button pastes the primary selection
 //! on Linux, or is reported to the program reading the mouse.
 
+use crate::dsl::DbgExt as _;
 use crate::motion::Instant;
 
 use gpui::{
     AnyElement, App, Bounds, Context, DispatchPhase, Element, Entity, Global, GlobalElementId,
-    HitboxBehavior, HitboxId, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, PlatformInput, Point, RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource,
-    Stateful, StatefulInteractiveElement, Styled as _, TouchPhase, Window, anchored, canvas,
-    deferred, div, point, px,
+    HitboxBehavior, HitboxId, InspectorElementId, IntoElement, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, PlatformInput, Point,
+    RenderOnce, ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, Stateful,
+    StatefulInteractiveElement, Styled as _, TouchPhase, Window, anchored, canvas, deferred, div,
+    point, px,
 };
 use gpui::{LineCap, LineJoin, PathBuilder, PathStyle, StrokeOptions};
 use gpui_base::ScrollbarHandle;
@@ -421,7 +422,7 @@ fn marker(anchor: Point<Pixels>, room: Axes, cx: &App) -> impl IntoElement {
     .size_full();
     let dot_at = px((MARKER_SIZE - 2. - MARKER_DOT) / 2.);
     let badge = div()
-        .debug_selector(|| "middle-autoscroll-marker".into())
+        .dbg("middle-autoscroll-marker")
         .relative()
         .size(px(MARKER_SIZE))
         .rounded_full()
@@ -453,7 +454,10 @@ mod tests {
     use super::*;
     use crate::scroll::ScrollableElement as _;
     use crate::widgets::input::{Input, InputState};
-    use gpui::{AppContext as _, Render, ScrollHandle, TestAppContext, VisualTestContext};
+    use gpui::{
+        AppContext as _, InteractiveElement as _, Render, ScrollHandle, TestAppContext,
+        VisualTestContext,
+    };
 
     struct Page {
         scroll: ScrollHandle,

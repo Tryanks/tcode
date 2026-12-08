@@ -1,9 +1,9 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
-use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use gpui::{
     App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -36,12 +36,9 @@ pub(crate) fn open(
         busy: false,
         error: None,
     });
-    window.open_dialog(cx, move |builder, _, cx| {
-        let content = dialog.clone();
+    window.open_sheet_dialog(cx, dialog, |builder, dialog, _, cx| {
         builder
-            .sheet()
             .title(crate::tr_s!("sidebar.move_thread_title"))
-            .content(move |body, _, _| body.child(content.clone()))
             .footer(render_footer(&dialog, cx))
     });
 }
@@ -153,19 +150,9 @@ impl Render for MoveThreadDialog {
                         }))
                         .child(
                             v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(crate::typography::body(
-                                    crate::widgets::fade_text(project.name.clone()),
-                                    false,
-                                    cx,
-                                ))
-                                .child(
-                                    div()
-                                        .text_secondary(false, cx)
-                                        .overflow_hidden()
-                                        .child(crate::widgets::fade_text(root)),
-                                ),
+                                .grow_min()
+                                .child(crate::fade_body(project.name.clone(), false, cx))
+                                .child(crate::fade_secondary(root, false, cx)),
                         ),
                     )
                     .into_any_element()
@@ -212,7 +199,6 @@ fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElemen
         let dialog = dialog.read(cx);
         dialog.selected.is_some() && !dialog.busy
     };
-    let submit = dialog.clone();
     DialogActions::cancel_primary(
         "move-thread-cancel",
         crate::tr!("sidebar.cancel"),
@@ -220,8 +206,8 @@ fn render_footer(dialog: &Entity<MoveThreadDialog>, cx: &App) -> impl IntoElemen
             .primary()
             .disabled(!ready)
             .label(crate::tr!("sidebar.move_thread_action"))
-            .on_click(move |_, window, cx| {
-                submit.update(cx, |dialog, cx| dialog.submit(window, cx));
-            }),
+            .on_click(
+                crate::update_win_cb!(dialog => |dialog, window, cx| dialog.submit(window, cx)),
+            ),
     )
 }

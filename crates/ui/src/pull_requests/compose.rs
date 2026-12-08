@@ -22,7 +22,7 @@ use crate::{
     theme::ActiveTheme as _,
     typography::TextRole as _,
     widgets::{
-        button::{Button, ButtonVariants as _},
+        button::Button,
         input::{InputEvent, InputState, Textarea, TextareaState},
     },
 };
@@ -833,8 +833,7 @@ impl PullRequestView {
                         .when(spec.cancel, |row| {
                             row.child(
                                 Button::new(crate::ss!("pr-editor-cancel-{slot:?}"))
-                                    .ghost()
-                                    .small()
+                                    .ghost_sm()
                                     .disabled(submitting)
                                     .label(crate::tr!("pull_requests.compose.cancel"))
                                     .on_click(move |_, _, cx| {
@@ -846,8 +845,7 @@ impl PullRequestView {
                         })
                         .child(
                             Button::new(crate::ss!("pr-editor-submit-{slot:?}"))
-                                .primary()
-                                .small()
+                                .primary_sm()
                                 .loading(submitting)
                                 .disabled(blank || waiting)
                                 .label(spec.submit)

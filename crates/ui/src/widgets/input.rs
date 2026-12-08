@@ -1,6 +1,7 @@
 #[path = "input_configuration.rs"]
 mod input_configuration;
 
+use crate::dsl::StyledUiExt as _;
 use crate::{
     material,
     theme::ActiveTheme as _,
@@ -16,16 +17,8 @@ use gpui::{
 };
 use gpui_base::InputBase;
 use gpui_base::StyledExt as _;
-use serde::Deserialize;
 
-#[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_input, no_json)]
-enum InputMenu {
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-}
+crate::actions!(tcode_input @copy => enum InputMenu { Cut, Copy, Paste, SelectAll });
 
 #[derive(Action, Clone, PartialEq)]
 #[action(namespace = tcode_input, no_json)]
@@ -281,7 +274,7 @@ impl RenderOnce for Input {
                     .flex_col()
                     .size_full()
                     .min_w_0()
-                    .child(div().relative().flex_1().min_w_0().child(base.clone()))
+                    .child(div().relative().grow_min().child(base.clone()))
                     .into_any_element()
             } else {
                 base.clone().into_any_element()
@@ -395,25 +388,25 @@ impl RenderOnce for Input {
                     let has_selection = capabilities.has_selection();
                     menu.menu_with_enable(
                         crate::tr_s!("edit_menu.cut"),
-                        Box::new(InputMenu::Cut),
+                        InputMenu::Cut,
                         editable && copyable && has_selection,
                     )
                     .menu_with_enable(
                         crate::tr_s!("edit_menu.copy"),
-                        Box::new(InputMenu::Copy),
+                        InputMenu::Copy,
                         copyable && has_selection,
                     )
                     .when(!cfg!(target_family = "wasm"), |menu| {
                         menu.menu_with_enable(
                             crate::tr_s!("edit_menu.paste"),
-                            Box::new(InputMenu::Paste),
+                            InputMenu::Paste,
                             editable,
                         )
                     })
                     .separator()
                     .menu_with_enable(
                         crate::tr_s!("edit_menu.select_all"),
-                        Box::new(InputMenu::SelectAll),
+                        InputMenu::SelectAll,
                         has_text,
                     )
                 })

@@ -3,6 +3,8 @@ mod host;
 
 pub(crate) use host::HostEditor;
 
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::{
     icon::{Icon, IconName},
     overlay::OverlayExt as _,
@@ -240,7 +242,7 @@ pub(crate) fn connected_as(login: &str, name: Option<&str>, cx: &App) -> AnyElem
         .child(
             div()
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(crate::widgets::fade_text(format!("@{login}"))),
         )
         .child(crate::widgets::fade_text(after.to_owned()))
@@ -381,9 +383,7 @@ impl SourceControlPanel {
             let _ = panel.update(cx, |panel, cx| panel.open(host, connect, window, cx));
         };
         let trailing = if compact && !connect {
-            Icon::new(IconName::ChevronRight)
-                .text_color(cx.theme().muted_foreground)
-                .into_any_element()
+            crate::muted_icon(IconName::ChevronRight, cx).into_any_element()
         } else {
             let button_host = host.clone();
             let open = open.clone();
@@ -429,20 +429,14 @@ impl SourceControlPanel {
         .on_click(move |_, window, cx| open(&row_host, window, cx))
         .child(
             h_flex()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .gap_3()
                 .items_center()
                 .when(paused, |row| row.opacity(0.6))
-                .child(
-                    mark(platform.kind)
-                        .flex_none()
-                        .text_color(cx.theme().foreground),
-                )
+                .child(mark(platform.kind).flex_none().fg(cx))
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_0p5()
                         .child(
                             div()
@@ -468,7 +462,7 @@ impl SourceControlPanel {
             label.clone(),
             cx,
         )
-        .debug_selector(|| "source-control-add-host".into())
+        .dbg("source-control-add-host")
         .relative()
         .cursor_pointer()
         .child(crate::material::row_hover(px(0.), cx))

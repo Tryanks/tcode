@@ -1,3 +1,6 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -6,25 +9,21 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::highlight::HighlightTheme;
+use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::Popover;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::input::{Input, InputState};
 use crate::widgets::tabs::{TabBar, TabItem};
-use crate::{
-    icon::{Icon, IconName},
-    sizing::Sizable as _,
-};
 use agent::FileChange;
 use gpui::{
-    Action, AnyElement, App, AppContext as _, AvailableSpace, Context, Entity, HighlightStyle,
+    AnyElement, App, AppContext as _, AvailableSpace, Context, Entity, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, px, size,
 };
 use gpui_base::{PopoverState, StyledExt as _, h_flex, v_flex};
-use serde::Deserialize;
 
 use super::list::{
     DiffList, DiffListHost, DiffSelectionMenu, FileMenu, GapState, LineSelection,
@@ -50,14 +49,7 @@ use tcode_protocol::{GitDiffResult, GitDiffScope, GitFileText};
 
 const SUBJECT_WIDEST: f32 = 180.;
 
-#[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_diff, no_json)]
-enum DiffViewOption {
-    Split,
-    Wrap,
-    Whitespace,
-    Invisibles,
-}
+crate::actions!(tcode_diff @copy => enum DiffViewOption { Split, Wrap, Whitespace, Invisibles });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum DiffScope {
@@ -881,7 +873,7 @@ impl DiffPanel {
                 let label = shown.value.clone();
                 shown.fold_across(
                     material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
-                        .debug_selector(|| "diff-subject".into())
+                        .dbg("diff-subject")
                         .flex_shrink(1.)
                         .min_w_0()
                         .max_w(px(SUBJECT_WIDEST))
@@ -942,8 +934,7 @@ impl DiffPanel {
                 }
             },
         )
-        .flex_1()
-        .min_w_0()
+        .grow_min()
         .h(px(material::bar_height(material::Bar::Toolbar, false)))
         .mb(px(-1.))
         .self_end();
@@ -977,7 +968,7 @@ impl DiffPanel {
                     },
                     false,
                 )
-                .debug_selector(|| "diff-expand".into())
+                .dbg("diff-expand")
                 .flex_none()
                 .on_click(move |_, _, cx| {
                     store.update(cx, |store, cx| {
@@ -992,7 +983,7 @@ impl DiffPanel {
                     crate::tr!("diff.close"),
                     false,
                 )
-                .debug_selector(|| "diff-close".into())
+                .dbg("diff-close")
                 .flex_none()
                 .on_click(move |_, _, cx| {
                     store_close.update(cx, |store, cx| {
@@ -1114,12 +1105,10 @@ impl DiffPanel {
         let session_selector = session.clone();
 
         let trigger = Button::new("diff-turn-select")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .child(
                 h_flex()
-                    .gap(cx.theme().tokens.spacing.sm)
+                    .gap_sm(cx)
                     .items_center()
                     .text_body(compact, cx)
                     .font_medium()
@@ -1263,9 +1252,7 @@ impl DiffPanel {
             let current_label = current.clone();
             let current: Rc<str> = current.into();
             let trigger = Button::new("diff-base-select")
-                .ghost()
-                .outline()
-                .compact()
+                .ghost_outline_compact()
                 .label(current_label)
                 .icon(IconName::ChevronDown);
             Popover::new("diff-base-popover")
@@ -1381,7 +1368,7 @@ impl DiffPanel {
         let mut toolbar =
             material::bar("diff-toolbar", material::Bar::Toolbar, compact, cx).child(selector);
         if compact {
-            toolbar = toolbar.child(base_selector).child(div().flex_1()).child(
+            toolbar = toolbar.child(base_selector).spacer().child(
                 material::toolbar_icon_button(
                     "diff-view-options",
                     IconName::Ellipsis,
@@ -1390,13 +1377,13 @@ impl DiffPanel {
                 )
                 .dropdown_menu(move |mut menu, _, _| {
                     for (option, _, _, on, label) in &options {
-                        menu = menu.menu_with_check(label.clone(), *on, Box::new(*option));
+                        menu = menu.menu_with_check(label.clone(), *on, *option);
                     }
                     menu
                 }),
             );
         } else {
-            toolbar = toolbar.child(div().flex_1());
+            toolbar = toolbar.spacer();
             for (option, id, icon, on, label) in options {
                 toolbar = toolbar.child(
                     material::toolbar_icon_button(id, icon, label, false)
@@ -1538,11 +1525,7 @@ impl DiffPanel {
         if !loading {
             layers.push((1, column(self.render_loaded(window, cx))));
         }
-        fade.render(layers)
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .into_any_element()
+        fade.render(layers).grow_min_h().w_full().into_any_element()
     }
 
     fn render_loaded(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1561,8 +1544,7 @@ impl DiffPanel {
             render_list(self, "diff-body", split, wrap, window, cx)
         };
         let mut content = v_flex()
-            .size_full()
-            .min_h_0()
+            .full_min_h()
             .px(self.motion.transition(
                 "page-inset",
                 if self.compact(cx) {
@@ -1616,7 +1598,7 @@ impl DiffPanel {
             .flex_1()
             .items_center()
             .justify_center()
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .child(message)
             .into_any_element()
     }
@@ -1682,8 +1664,7 @@ impl DiffPanel {
                         .child(
                             h_flex().justify_end().child(
                                 Button::new("diff-submit-comment")
-                                    .primary()
-                                    .small()
+                                    .primary_sm()
                                     .label(crate::tr!("diff.submit_comment"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.submit_comment(cx);
@@ -1709,16 +1690,15 @@ impl DiffPanel {
 
     fn render_empty(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
-            .debug_selector(|| "diff-empty".into())
-            .flex_1()
-            .min_h_0()
+            .dbg("diff-empty")
+            .grow_min_h()
             .items_center()
             .justify_center()
             .gap_1()
             .child(
                 div()
                     .text_body(self.compact(cx), cx)
-                    .text_color(cx.theme().muted_foreground)
+                    .muted_fg(cx)
                     .child(crate::tr!("diff.empty")),
             )
             .into_any_element()
@@ -1900,7 +1880,7 @@ impl Render for DiffPanel {
         let root = v_flex()
             .size_full()
             .min_w_0()
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .on_action(cx.listener(Self::on_view_option))
             .on_action(cx.listener(Self::on_selection_menu))
             .child(div().flex_none().child(strip.render(strip_layer)));
@@ -1912,13 +1892,13 @@ impl Render for DiffPanel {
         };
         let fade =
             crate::motion::CrossFade::new("right-tab-body", layer, 4, STEP, window, cx).fill();
-        let body = || v_flex().size_full().min_h_0();
+        let body = || v_flex().full_min_h();
         let mut layers = Vec::new();
         if fade.shows(0) {
             layers.push((
                 0,
                 body()
-                    .debug_selector(|| "diff-tab-body".into())
+                    .dbg("diff-tab-body")
                     .child({
                         let toolbar =
                             self.motion
@@ -1943,7 +1923,7 @@ impl Render for DiffPanel {
                 layers.push((index, body().child(view).into_any_element()));
             }
         }
-        root.child(fade.render(layers).flex_1().min_h_0())
+        root.child(fade.render(layers).grow_min_h())
     }
 }
 

@@ -49,14 +49,7 @@ fn unavailable_message(err: &str) -> String {
     )
 }
 
-#[derive(gpui::Action, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[action(namespace = tcode_preview, no_json)]
-pub(crate) enum PreviewAction {
-    Close,
-    CopyUrl,
-    OpenExternal,
-    DevServers,
-}
+crate::actions!(tcode_preview @copy => pub(crate) enum PreviewAction { Close, CopyUrl, OpenExternal, DevServers });
 
 fn normalize_url(input: &str) -> String {
     let trimmed = input.trim();
@@ -542,25 +535,19 @@ impl PreviewPanel {
                 });
             })
             .detach();
-            menu.menu(
-                crate::tr_s!("preview.close_compact"),
-                Box::new(PreviewAction::Close),
-            )
-            .menu(
-                crate::tr_s!("preview.copy_url"),
-                Box::new(PreviewAction::CopyUrl),
-            )
-            .menu(
-                crate::tr_s!("preview.open_external"),
-                Box::new(PreviewAction::OpenExternal),
-            )
-            .when(offer_ports, |menu| {
-                menu.menu_with_check(
-                    crate::tr_s!("preview.dev_servers"),
-                    shows_dev_servers,
-                    Box::new(PreviewAction::DevServers),
+            menu.menu(crate::tr_s!("preview.close_compact"), PreviewAction::Close)
+                .menu(crate::tr_s!("preview.copy_url"), PreviewAction::CopyUrl)
+                .menu(
+                    crate::tr_s!("preview.open_external"),
+                    PreviewAction::OpenExternal,
                 )
-            })
+                .when(offer_ports, |menu| {
+                    menu.menu_with_check(
+                        crate::tr_s!("preview.dev_servers"),
+                        shows_dev_servers,
+                        PreviewAction::DevServers,
+                    )
+                })
         })
         .into_any_element()
     }

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -65,14 +66,13 @@ fn surface_colors(tone: CardTone, cx: &App) -> (Hsla, Hsla) {
 
 pub(crate) fn header(slim: bool, cx: &App) -> Div {
     h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .items_center()
         .px(px(CARD_INSET))
         .py(px(if slim { 9. } else { 12. }))
         .gap(px(10.))
         .text_token(&cx.theme().tokens.typography.xs)
-        .text_color(cx.theme().foreground)
+        .fg(cx)
 }
 
 pub(crate) fn tile(icon: Icon, badge: Option<Icon>, cx: &App) -> Div {
@@ -98,9 +98,7 @@ fn tile_in(icon: Icon, badge: Option<Icon>, color: Hsla, cx: &App) -> Div {
         .size(px(TILE))
         .rounded(px(TILE_RADIUS))
         .bg(theme.foreground.opacity(0.07))
-        .flex()
-        .items_center()
-        .justify_center()
+        .center()
         .child(icon.size(px(TILE_ICON)).text_color(color))
         .when_some(badge, |tile, badge| {
             tile.child(
@@ -111,9 +109,7 @@ fn tile_in(icon: Icon, badge: Option<Icon>, color: Hsla, cx: &App) -> Div {
                     .size(px(BADGE + 2.))
                     .rounded_full()
                     .bg(super::content_surface(cx))
-                    .flex()
-                    .items_center()
-                    .justify_center()
+                    .center()
                     .child(badge.size(px(BADGE)).text_color(theme.foreground)),
             )
         })
@@ -130,9 +126,7 @@ pub(crate) fn header_text(
 ) -> Div {
     let theme = cx.theme();
     v_flex()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
+        .grow_clip()
         .child(
             div()
                 .min_w_0()
@@ -160,7 +154,7 @@ pub(crate) fn status(
     h_flex()
         .flex_none()
         .items_center()
-        .gap(cx.theme().tokens.spacing.xs)
+        .gap_xs(cx)
         .text_token(&cx.theme().tokens.typography.xs)
         .text_color(color)
         .children(glyph)
@@ -170,8 +164,7 @@ pub(crate) fn status(
 pub(crate) fn section(cx: &App) -> Div {
     let theme = cx.theme();
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .px(px(CARD_INSET))
         .py(px(11.))
         .gap(theme.tokens.spacing.sm)

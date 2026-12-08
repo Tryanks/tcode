@@ -7,12 +7,11 @@ use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    Action, AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EntityId, Global,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, EntityId, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
     Subscription, Task, WeakEntity, Window, div, px,
 };
 use gpui_base::{h_flex, v_flex};
-use serde::Deserialize;
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use tcode_core::project::Project;
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
@@ -32,33 +31,15 @@ use crate::widgets::menu::PopupMenu;
 #[cfg(feature = "remote-hosting")]
 use super::RemoteController;
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct ToggleShare {
-    pub space_id: String,
-    pub project_id: String,
-}
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
+crate::actions!(tcode_spaces =>
+    pub(crate) struct ToggleShare { pub space_id: String, pub project_id: String }
+    pub(crate) struct NewSpaceAndShare(pub HostKey, pub String);
+    pub(crate) struct SetSpacePolicy { pub space_id: String, pub policy: tcode_protocol::SpacePolicy }
+    pub(crate) struct SetHiddenFromThreads { pub space_id: String, pub hidden: bool }
+);
 
 #[cfg(any(feature = "remote-hosting", target_family = "wasm"))]
 use crate::store::AgentChoice;
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct SetSpacePolicy {
-    pub space_id: String,
-    pub policy: tcode_protocol::SpacePolicy,
-}
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_spaces, no_json)]
-pub(crate) struct SetHiddenFromThreads {
-    pub space_id: String,
-    pub hidden: bool,
-}
 
 enum SpacesHost {
     #[cfg(feature = "remote-hosting")]
@@ -633,33 +614,26 @@ pub(crate) fn share_items(
     if thread {
         menu = menu.menu_with_enable(
             quoted("spaces.share.project", &target.project_name),
-            Box::new(gpui::NoAction),
+            gpui::NoAction,
             false,
         );
     }
     if target.spaces.read(cx).state.is_none() {
-        menu = menu.menu_with_enable(
-            crate::tr_s!("spaces.share.loading"),
-            Box::new(gpui::NoAction),
-            false,
-        );
+        menu = menu.menu_with_enable(crate::tr_s!("spaces.share.loading"), gpui::NoAction, false);
     }
     for space in target.spaces.read(cx).spaces() {
         menu = menu.menu_with_check(
             quoted("spaces.share.to", &space.name),
             space.project_ids.contains(&target.project_id),
-            Box::new(ToggleShare {
+            ToggleShare {
                 space_id: space.id.clone(),
                 project_id: target.project_id.clone(),
-            }),
+            },
         );
     }
     menu.menu(
         crate::tr_s!("spaces.share.new"),
-        Box::new(NewSpaceAndShare(
-            target.host.clone(),
-            target.project_id.clone(),
-        )),
+        NewSpaceAndShare(target.host.clone(), target.project_id.clone()),
     )
 }
 
@@ -927,9 +901,7 @@ fn link_block(
             .when(copy, |actions| {
                 actions.child(
                     Button::new(crate::ss!("space-copy-{}", space.id))
-                        .ghost()
-                        .outline()
-                        .compact()
+                        .ghost_outline_compact()
                         .label(crate::tr!("spaces.link.copy"))
                         .on_click({
                             let link = link.clone();
@@ -1010,12 +982,7 @@ mod section {
     use crate::widgets::menu::DropdownMenu as _;
     use gpui::StatefulInteractiveElement as _;
 
-    #[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-    #[action(namespace = tcode_spaces, no_json)]
-    struct MoveMember {
-        device_id: String,
-        space_id: String,
-    }
+    crate::actions!(tcode_spaces => struct MoveMember { device_id: String, space_id: String });
 
     pub(crate) struct SpacesSection {
         store: Entity<WorkspaceStore>,
@@ -1199,8 +1166,7 @@ mod section {
                         Row::New => group_row(cx)
                             .child(
                                 Button::new("spaces-new")
-                                    .ghost()
-                                    .compact()
+                                    .ghost_compact()
                                     .icon(IconName::Plus)
                                     .label(crate::tr!("spaces.new"))
                                     .on_click(cx.listener(|section, _, window, cx| {
@@ -1327,9 +1293,7 @@ mod section {
                             )
                             .child(
                                 Button::new(crate::ss!("space-agents-choose-{space_id}"))
-                                    .ghost()
-                                    .outline()
-                                    .compact()
+                                    .ghost_outline_compact()
                                     .label(crate::tr!("space_policy.agents.choose"))
                                     .on_click(move |_, window, cx| {
                                         window.dispatch_action(Box::new(action.clone()), cx)
@@ -1386,7 +1350,7 @@ mod section {
                                         }
                                         ModelGrant::Only(models) => crate::tr_s!(
                                             "space_policy.models.some",
-                                            count = models.len().to_string()
+                                            count = models.len()
                                         ),
                                     };
                                     let every = AgentGrant {
@@ -1425,7 +1389,7 @@ mod section {
                                 } else {
                                     let label = crate::tr_s!(
                                         "space_policy.acp.some",
-                                        count = grant.acp_agents.len().to_string()
+                                        count = grant.acp_agents.len()
                                     );
                                     let items = choice
                                         .acp_agents
@@ -1458,7 +1422,7 @@ mod section {
                                         menu = menu.menu_with_check(
                                             label.clone(),
                                             *checked,
-                                            Box::new(action.clone()),
+                                            action.clone(),
                                         );
                                     }
                                     menu
@@ -1499,8 +1463,7 @@ mod section {
             let checked_menu = |btn: Button, items: Vec<(String, bool, SetSpacePolicy)>| {
                 btn.dropdown_menu(move |mut menu, _, _| {
                     for (label, checked, action) in &items {
-                        menu =
-                            menu.menu_with_check(label.clone(), *checked, Box::new(action.clone()));
+                        menu = menu.menu_with_check(label.clone(), *checked, action.clone());
                     }
                     menu
                 })
@@ -1534,9 +1497,7 @@ mod section {
                 )
                 .child(checked_menu(
                     Button::new(crate::ss!("space-approval-{space_id}"))
-                        .ghost()
-                        .outline()
-                        .compact()
+                        .ghost_outline_compact()
                         .label(crate::tr!(&approval_key(policy.approval, ""))),
                     items,
                 ))
@@ -1772,9 +1733,7 @@ mod section {
                 })
                 .collect();
             let add = Button::new(crate::ss!("space-add-project-{space_id}"))
-                .ghost()
-                .outline()
-                .compact()
+                .ghost_outline_compact()
                 .icon(IconName::Plus)
                 .label(crate::tr!("spaces.projects.add"))
                 .disabled(options.is_empty())
@@ -1783,10 +1742,10 @@ mod section {
                         menu = menu.menu_with_check(
                             name.clone(),
                             *shared,
-                            Box::new(ToggleShare {
+                            ToggleShare {
                                 space_id: space_id.clone(),
                                 project_id: project_id.clone(),
-                            }),
+                            },
                         );
                     }
                     menu
@@ -1872,17 +1831,16 @@ mod section {
                         let device_id = member.id.clone();
                         let others = others.to_vec();
                         Button::new(crate::ss!("member-move-{}", member.id))
-                            .ghost()
-                            .compact()
+                            .ghost_compact()
                             .label(crate::tr!("spaces.members.move"))
                             .dropdown_menu(move |mut menu, _, _| {
                                 for (space_id, name) in &others {
                                     menu = menu.menu(
                                         name.clone(),
-                                        Box::new(MoveMember {
+                                        MoveMember {
                                             device_id: device_id.clone(),
                                             space_id: space_id.clone(),
-                                        }),
+                                        },
                                     );
                                 }
                                 menu
@@ -1907,8 +1865,7 @@ mod section {
                                     let id = member.id.clone();
                                     move || format!("member-remove-{id}")
                                 })
-                                .ghost()
-                                .compact()
+                                .ghost_compact()
                                 .danger()
                                 .label(crate::tr!("spaces.members.remove"))
                                 .on_click(cx.listener(move |dialog, _, window, cx| {
@@ -2001,8 +1958,7 @@ mod section {
             spaces: spaces.clone(),
             space_id: space_id.clone(),
         });
-        window.open_dialog(cx, move |dialog, _, cx| {
-            let body = body.clone();
+        window.open_entity_dialog(cx, body, move |dialog, _, _, cx| {
             let space = spaces.read(cx).space(&space_id).cloned();
             let mut leading = Vec::new();
             if let Some(space) = &space {
@@ -2027,7 +1983,6 @@ mod section {
             dialog
                 .title(space.map(|space| space.name).unwrap_or_default())
                 .wide()
-                .content(move |content, _, _| content.child(body.clone()))
                 .footer(
                     DialogActions::new().w_full().leading(leading).child(
                         Button::new("space-done")
@@ -2257,9 +2212,7 @@ mod machines {
                         Control::Qr => {
                             let toggle_id = id.clone();
                             Button::new(crate::ss!("machine-space-qr-{id}"))
-                                .ghost()
-                                .outline()
-                                .compact()
+                                .ghost_outline_compact()
                                 .label(if open {
                                     crate::tr!("spaces.machines.hide_qr")
                                 } else {
@@ -2272,9 +2225,7 @@ mod machines {
                         Control::Copy(link) => {
                             let link = link.clone();
                             Button::new(crate::ss!("machine-space-copy-{id}"))
-                                .ghost()
-                                .outline()
-                                .compact()
+                                .ghost_outline_compact()
                                 .icon(IconName::Copy)
                                 .aria_tooltip(crate::tr!("spaces.link.copy"))
                                 .on_click(move |_, window, cx| copy_link(link.clone(), window, cx))
@@ -2290,9 +2241,7 @@ mod machines {
                             };
                             let spaces = spaces.clone();
                             Button::new(crate::ss!("machine-space-fix-{id}"))
-                                .ghost()
-                                .outline()
-                                .compact()
+                                .ghost_outline_compact()
                                 .label(if *dead {
                                     crate::tr!("spaces.link.regenerate")
                                 } else {

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::borrow::BorrowMut;
 
 use gpui::{
@@ -223,7 +224,7 @@ impl<T> Shown<T> {
             .flex_basis(px(0.))
             .flex_shrink_0()
             .when(progress < 1., |frame| {
-                frame.min_w_0().overflow_hidden().ml(-gap * (1. - progress))
+                frame.clip_min().ml(-gap * (1. - progress))
             })
             .into_any_element()
     }
@@ -245,9 +246,7 @@ fn frame(progress: f32, leaving: bool, content: impl IntoElement) -> Div {
         .relative()
         .opacity(progress)
         .child(faded::faded(progress, content))
-        .when(leaving, |frame| {
-            frame.child(div().absolute().inset_0().occlude())
-        })
+        .when(leaving, |frame| frame.child(div().fill_abs().occlude()))
 }
 
 pub(crate) fn fold(
@@ -501,7 +500,7 @@ fn draw_change(
                     .opacity(1. - progress)
                     .child(faded::faded(1. - progress, previous))
                     .when(shield, |previous| {
-                        previous.child(div().absolute().inset_0().occlude())
+                        previous.child(div().fill_abs().occlude())
                     }),
             )
         })
@@ -596,13 +595,13 @@ impl CrossFade {
                     .opacity(self.opacity[layer])
                     .map(|el| {
                         if fill {
-                            el.absolute().inset_0()
+                            el.fill_abs()
                         } else if leaving && span {
                             el.absolute().top_0().left_0().right_0()
                         } else if leaving {
                             at_rest.leaving(layer as u64, el)
                         } else if column {
-                            el.flex().flex_col().flex_1().min_h_0()
+                            el.flex().flex_col().grow_min_h()
                         } else {
                             el
                         }
@@ -624,8 +623,7 @@ impl CrossFade {
 
 pub(crate) fn shield() -> Div {
     div()
-        .absolute()
-        .inset_0()
+        .fill_abs()
         .occlude()
         .on_scroll(|_, _, cx| cx.stop_propagation())
 }

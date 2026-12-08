@@ -1,3 +1,5 @@
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
@@ -6,22 +8,19 @@ use std::rc::Rc;
 
 use crate::icon::{Icon, IconName};
 use crate::material;
-use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
-use crate::widgets::button::{Button, ButtonVariants as _};
+use crate::widgets::button::Button;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText, PopupMenu};
 use crate::workspace_walk::relativize_to_workspace;
 use agent::FileChangeKind;
 use gpui::{
-    Action, AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, canvas, div, list,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, ScrollHandle, StatefulInteractiveElement as _, Styled as _,
+    StyledText, Window, canvas, div, list, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{InteractiveElementExt as _, StyledExt as _, h_flex, v_flex};
-use serde::Deserialize;
 use tcode_core::session::ReviewSide;
 
 use super::model::{ExpandDir, FileNotice, PairedRow, RenderedFile, display_columns};
@@ -29,12 +28,7 @@ use super::parse::RowKind;
 use super::rows::{DisplayRow as DiffListItem, expand, project_file};
 use crate::motion::list_rows::{Arrival, Attach, Glide, ListRows, RowGlide, changes};
 
-#[derive(Action, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_diff, no_json)]
-pub(crate) enum DiffSelectionMenu {
-    CopyLines,
-    AddComment,
-}
+crate::actions!(tcode_diff @copy => pub(crate) enum DiffSelectionMenu { CopyLines, AddComment });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum FileLayout {
@@ -452,11 +446,10 @@ pub(crate) trait DiffListHost: Sized + 'static {
             .map(|file| file.path.clone())
             .unwrap_or_default();
         div()
-            .min_w_0()
-            .overflow_hidden()
+            .clip_min()
             .text_body(false, cx)
             .font_medium()
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .child(crate::widgets::fade_text(path))
             .into_any_element()
     }
@@ -509,8 +502,7 @@ pub(crate) fn selection_row(
         .font_family(cx.theme().font_family.clone())
         .child(
             Button::new(id)
-                .ghost()
-                .small()
+                .ghost_sm()
                 .label(label)
                 .disabled(disabled.is_some())
                 .when_some(disabled, |button, reason| button.tooltip(reason))
@@ -548,8 +540,7 @@ pub(crate) fn render_list<H: DiffListHost>(
         .collect();
     fade.fill()
         .render(layers)
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .w_full()
         .into_any_element()
 }
@@ -564,7 +555,7 @@ fn render_layout<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(diff) = host.diff_list() else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let (list_state, scroll) = diff.scrolled(split);
     let list_state = list_state.clone();
@@ -585,8 +576,7 @@ fn render_layout<H: DiffListHost>(
             render_item(host, index, split, wrap, scope, window, cx)
         })
     })
-    .flex_1()
-    .min_h_0()
+    .grow_min_h()
     .h_full();
     if wrap {
         rows = rows.w_full();
@@ -609,8 +599,7 @@ fn render_layout<H: DiffListHost>(
                 cx.propagate();
             }
         }))
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .overflow_x_scroll()
         .when(!leaving, |list| list.track_scroll(&diff.horizontal))
         .lock_scroll_axis()
@@ -628,8 +617,7 @@ fn render_layout<H: DiffListHost>(
                 },
                 move |_, _, window, _| listen_for_line_drag(drag_host, split, window),
             )
-            .absolute()
-            .inset_0(),
+            .fill_abs(),
         );
     crate::scroll::report_room(&diff.horizontal, viewport).into_any_element()
 }
@@ -861,7 +849,7 @@ fn render_item<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(diff) = host.diff_list() else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let items = if split {
         &diff.split_items
@@ -869,7 +857,7 @@ fn render_item<H: DiffListHost>(
         &diff.unified_items
     };
     let Some(item) = items.get(index) else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let motion = diff.motion(split);
     let key = motion.keys.get(index).copied().unwrap_or_default();
@@ -896,7 +884,7 @@ fn render_row<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> (AnyElement, bool) {
     let Some(diff) = host.diff_list() else {
-        return (div().into_any_element(), false);
+        return (crate::empty(), false);
     };
     let row = match item {
         DiffListItem::Header(file) => render_file_header(host, *file, cx),
@@ -1105,7 +1093,7 @@ fn render_file_header<H: DiffListHost>(
     cx: &mut Context<H>,
 ) -> AnyElement {
     let Some(file) = host.diff_list().and_then(|list| list.files.get(file_index)) else {
-        return div().into_any_element();
+        return crate::empty();
     };
     let (kind, added, removed) = (file.kind, file.added, file.removed);
     let muted = cx.theme().muted_foreground;
@@ -1161,7 +1149,7 @@ fn render_file_header<H: DiffListHost>(
             )
         })
         .children(host.header_note(file_index, cx))
-        .child(div().flex_1())
+        .spacer()
         .children(added.zip(removed).map(|(added, removed)| {
             h_flex()
                 .flex_none()
@@ -1235,9 +1223,7 @@ fn render_gap<H: DiffListHost>(
     row.gap_1()
         .child(
             Button::new(format!("diff-gap-up-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
+                .ghost_sm_compact()
                 .icon(IconName::ChevronUp)
                 .tooltip(crate::tr!("diff.expand_gap_up"))
                 .on_click(cx.listener(move |host, _, _, cx| {
@@ -1246,9 +1232,7 @@ fn render_gap<H: DiffListHost>(
         )
         .child(
             Button::new(format!("diff-gap-all-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
+                .ghost_sm_compact()
                 .label(label)
                 .tooltip(crate::tr!("diff.expand_gap_all"))
                 .on_click(cx.listener(move |host, _, _, cx| {
@@ -1257,9 +1241,7 @@ fn render_gap<H: DiffListHost>(
         )
         .child(
             Button::new(format!("diff-gap-down-{file_index}-{start}"))
-                .ghost()
-                .small()
-                .compact()
+                .ghost_sm_compact()
                 .icon(IconName::ChevronDown)
                 .tooltip(crate::tr!("diff.expand_gap_down"))
                 .on_click(cx.listener(move |host, _, _, cx| {
@@ -1276,7 +1258,7 @@ pub(crate) fn render_notice(message: impl Into<gpui::SharedString>, cx: &App) ->
         .text_color(cx.theme().warning_foreground)
         .font_family(cx.theme().font_family.clone())
         .child(div().flex_none().child(Icon::new(IconName::TriangleAlert)))
-        .child(div().flex_1().min_w_0().child(message.into()))
+        .child(div().grow_min().child(message.into()))
 }
 
 fn render_split_row<H: DiffListHost>(
@@ -1292,7 +1274,7 @@ fn render_split_row<H: DiffListHost>(
         .is_some_and(|(left, right)| file.all_rows[left].text == file.all_rows[right].text);
     let cell = |row_index: Option<usize>, side: ReviewSide, cx: &mut Context<H>| {
         let Some(index) = row_index else {
-            return div().flex_1().min_w_0().min_h(px(18.)).into_any_element();
+            return div().grow_min().min_h(px(18.)).into_any_element();
         };
         render_code_row(
             host,
@@ -1357,7 +1339,7 @@ fn render_code_row<H: DiffListHost>(
             .px_1()
             .text_right()
             .text_size(px(11.))
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .child(line.map(|value| value.to_string()).unwrap_or_default())
             .cursor_pointer()
             .when_some(line, |gutter, line| {
@@ -1383,7 +1365,7 @@ fn render_code_row<H: DiffListHost>(
     let code = div()
         .flex_1()
         .px_2()
-        .text_color(cx.theme().foreground)
+        .fg(cx)
         .child(StyledText::new(text.clone()).with_highlights(runs.iter().cloned()))
         .when(split || wrap, |code| code.min_w_0())
         .when(!wrap, |code| code.whitespace_nowrap());
@@ -1392,7 +1374,7 @@ fn render_code_row<H: DiffListHost>(
         .items_start()
         .when_some(bg, |cell, color| cell.bg(color));
     if let Some(side) = split_side {
-        cell = cell.flex_1().min_w_0().child(gutter(side, cx));
+        cell = cell.grow_min().child(gutter(side, cx));
     } else {
         cell = cell
             .w_full()
@@ -1415,13 +1397,10 @@ fn render_code_row<H: DiffListHost>(
     cell.child(code)
         .context_menu(move |menu, _, _| {
             let menu = menu
-                .menu(
-                    crate::tr_s!("diff.copy_line"),
-                    Box::new(CopyText(line.clone())),
-                )
+                .menu(crate::tr_s!("diff.copy_line"), CopyText(line.clone()))
                 .menu_with_enable(
                     crate::tr_s!("diff.copy_selected_lines"),
-                    Box::new(DiffSelectionMenu::CopyLines),
+                    DiffSelectionMenu::CopyLines,
                     selected_here,
                 );
             let Some((enabled, label)) = review_comment.clone() else {
@@ -1429,7 +1408,7 @@ fn render_code_row<H: DiffListHost>(
             };
             menu.separator().menu_with_enable(
                 label,
-                Box::new(DiffSelectionMenu::AddComment),
+                DiffSelectionMenu::AddComment,
                 selected_here && enabled,
             )
         })

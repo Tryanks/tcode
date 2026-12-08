@@ -69,7 +69,7 @@ pub(super) fn present_runtime_event(event: &RuntimeEvent) -> PresentedRuntimeEve
                 }
                 RuntimeError::TitleAttachmentUnreadable { path, error } => crate::tr_s!(
                     "errors.title_attachment_unreadable",
-                    path = path.display().to_string(),
+                    path = path.display(),
                     error = error
                 ),
                 RuntimeError::ProcessGone => crate::tr_s!("errors.process_gone"),

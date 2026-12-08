@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::Cell;
 use std::path::Path;
@@ -254,7 +255,7 @@ pub(crate) fn copy_message_items(text: Arc<str>) -> MenuExtension {
     Rc::new(move |menu: PopupMenu, _: &mut Window, _: &mut App| {
         menu.menu(
             crate::tr_s!("chat.copy_message"),
-            Box::new(CopyText(text.to_string())),
+            CopyText(text.to_string()),
         )
     })
 }
@@ -266,7 +267,7 @@ fn answer_menu_items(text: Arc<str>, fork: Option<TurnFork>) -> MenuExtension {
         match &fork {
             Some(fork) => menu.separator().menu_with_enable(
                 crate::tr_s!("fork.action"),
-                Box::new(ForkThroughTurn { turn: fork.turn }),
+                ForkThroughTurn { turn: fork.turn },
                 !fork.blocked,
             ),
             None => menu,
@@ -325,7 +326,7 @@ pub(crate) fn assistant(
             message.child(
                 div()
                     .text_token(&cx.theme().tokens.typography.xs)
-                    .text_color(cx.theme().muted_foreground)
+                    .muted_fg(cx)
                     .child(crate::tr!("chat.message_summarized")),
             )
         });
@@ -382,7 +383,7 @@ pub(crate) fn assistant(
                             .child(reserve_action_row(actions, reveal, pinned, compact)),
                     )
                 }
-                None => div().into_any_element(),
+                None => crate::empty(),
             },
         ))
         .context_menu(margin_menu)

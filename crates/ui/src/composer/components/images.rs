@@ -652,8 +652,7 @@ impl Composer {
             )
             .child(
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .text_meta_mono(self.compact, cx)
                     .child(crate::widgets::fade_text(name)),
             )
@@ -662,7 +661,7 @@ impl Composer {
                     div()
                         .flex_none()
                         .text_meta_mono(self.compact, cx)
-                        .text_color(cx.theme().muted_foreground)
+                        .muted_fg(cx)
                         .child(crate::widgets::fade_text(crate::tr!(
                             "attach.scaled",
                             size = size(scaled.to)
@@ -685,14 +684,14 @@ impl Composer {
             .context_menu(move |menu, _, _| {
                 menu.menu(
                     crate::tr_s!("markdown.open_image"),
-                    Box::new(ComposerMenu::ImageOpen(index)),
+                    ComposerMenu::ImageOpen(index),
                 )
                 .separator()
                 .path_items(&menu_path, None)
                 .separator()
                 .menu(
                     crate::tr_s!("composer.remove_image"),
-                    Box::new(ComposerMenu::ImageRemove(index)),
+                    ComposerMenu::ImageRemove(index),
                 )
             })
             .into_any_element()

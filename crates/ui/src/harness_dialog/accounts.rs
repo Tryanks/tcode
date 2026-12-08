@@ -76,8 +76,7 @@ impl HarnessDialog {
             let mut actions = h_flex().gap_1();
             if account_login {
                 actions = actions.child(
-                    Button::new("harness-add-account")
-                        .debug_selector(|| "harness-add-account".into())
+                    Button::new_dbg("harness-add-account")
                         .ghost_xs()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.harness.add_account"))
@@ -88,8 +87,7 @@ impl HarnessDialog {
             }
             if endpoints {
                 actions = actions.child(
-                    Button::new("harness-add-endpoint")
-                        .debug_selector(|| "harness-add-endpoint".into())
+                    Button::new_dbg("harness-add-endpoint")
                         .ghost_xs()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.harness.add_endpoint"))
@@ -104,7 +102,7 @@ impl HarnessDialog {
         let actions = build_actions(cx);
         v_flex()
             .w_full()
-            .debug_selector(|| "harness-accounts".into())
+            .dbg("harness-accounts")
             .child(
                 h_flex()
                     .w_full()
@@ -171,16 +169,14 @@ impl HarnessDialog {
             let id = id.clone();
             move || format!("harness-account-{id}")
         })
-        .flex_1()
-        .min_w_0()
-        .gap(cx.theme().tokens.spacing.md)
+        .grow_min()
+        .gap_md(cx)
         .items_center()
         .cursor_pointer()
         .child(crate::provider_card::profile_glyph(store, kind, Some(&id)))
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .gap_0p5()
                 .child(
                     h_flex()
@@ -202,8 +198,7 @@ impl HarnessDialog {
                 .when(!detail.is_empty(), |column| {
                     column.child(
                         div()
-                            .min_w_0()
-                            .overflow_hidden()
+                            .clip_min()
                             .text_secondary(false, cx)
                             .child(crate::widgets::fade_text(detail)),
                     )
@@ -212,8 +207,7 @@ impl HarnessDialog {
         .when(signed_out, |row| {
             row.child(
                 Button::new(crate::ss!("harness-sign-in-{login_id}"))
-                    .primary()
-                    .xsmall()
+                    .primary_xs()
                     .label(crate::tr!("providers.login.sign_in"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -320,8 +314,7 @@ impl HarnessDialog {
             crate::material::group_row(cx)
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_0p5()
                         .child(
                             h_flex()
@@ -362,8 +355,7 @@ impl HarnessDialog {
             crate::material::group_row(cx)
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_0p5()
                         .child(crate::typography::body(
                             crate::tr!("providers.harness.signed_out"),
@@ -374,10 +366,8 @@ impl HarnessDialog {
                 )
                 .when(manages, |row| {
                     row.child(
-                        Button::new("harness-sign-in")
-                            .debug_selector(|| "harness-sign-in".into())
-                            .primary()
-                            .xsmall()
+                        Button::new_dbg("harness-sign-in")
+                            .primary_xs()
                             .label(crate::tr!("providers.login.sign_in"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 crate::provider_login_dialog::open(

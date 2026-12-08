@@ -24,9 +24,7 @@ pub(super) fn beside_qr(
             STEP,
             window,
             cx,
-            |payload, _, cx| {
-                qr_element(payload, compact, cx).unwrap_or_else(|| div().into_any_element())
-            },
+            |payload, _, cx| qr_element(payload, compact, cx).unwrap_or_else(crate::empty),
         );
         reflow.part("qr", qr)
     });

@@ -34,14 +34,8 @@ impl HarnessDialog {
         if let Some(trouble) = trouble {
             column = column.child(
                 crate::material::notice(cx.theme().warning, cx)
-                    .debug_selector(|| "harness-banner-profile".into())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_secondary(false, cx)
-                            .child(trouble),
-                    ),
+                    .dbg("harness-banner-profile")
+                    .child(div().grow_min().text_secondary(false, cx).child(trouble)),
             );
         }
         column = column.children(if endpoint {
@@ -263,10 +257,8 @@ impl HarnessDialog {
         column
             .child(
                 h_flex().w_full().justify_end().gap_2().child(
-                    Button::new("harness-add")
-                        .debug_selector(|| "harness-add".into())
-                        .primary()
-                        .small()
+                    Button::new_dbg("harness-add")
+                        .primary_sm()
                         .loading(self.adding)
                         .label(if endpoint_page {
                             crate::tr!("providers.harness.add")

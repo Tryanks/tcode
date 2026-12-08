@@ -16,6 +16,9 @@ mod control;
 mod conversation_ui;
 mod device;
 pub(crate) mod diff;
+mod dsl;
+pub(crate) use dsl::*;
+pub(crate) use i18n::{counted, tr_scope};
 mod edge_back;
 mod env_editor;
 mod fuzzy;
@@ -197,12 +200,42 @@ macro_rules! ss {
 pub(crate) use ss;
 
 macro_rules! actions {
-    ($ns:ident => $( $vis:vis struct $name:ident $(( $($fvis:vis $fty:ty),+ ))?; )* ) => {
-        $(
-            #[derive(gpui::Action, Clone, PartialEq, Eq, serde::Deserialize)]
-            #[action(namespace = $ns, no_json)]
-            $vis struct $name $( ( $($fvis $fty),+ ) )?;
-        )*
+    ($ns:ident => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @copy => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @partial => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, PartialEq, serde::Deserialize)) $($body)*);
+    };
+    ($ns:ident @debug => $($body:tt)*) => {
+        $crate::actions!(@items ($ns, (gpui::Action, Clone, Debug, PartialEq, Eq, serde::Deserialize)) $($body)*);
+    };
+    (@items $meta:tt) => {};
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis enum $name:ident { $($body:tt)* } $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis enum $name { $($body)* }
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident { $($body:tt)* } $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name { $($body)* }
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident ( $($body:tt)* ); $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name ( $($body)* );
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
+    };
+    (@items ($ns:ident, ($($derive:path),+)) $vis:vis struct $name:ident; $($rest:tt)*) => {
+        #[derive($($derive),+)]
+        #[action(namespace = $ns, no_json)]
+        $vis struct $name;
+        $crate::actions!(@items ($ns, ($($derive),+)) $($rest)*);
     };
 }
 pub(crate) use actions;
@@ -233,6 +266,19 @@ pub(crate) trait ContextSpawnExt<V: 'static> {
         task: gpui::Task<T>,
         on_done: impl FnOnce(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
     );
+
+    fn spawn_recv<T: 'static>(
+        &mut self,
+        rx: async_channel::Receiver<T>,
+        on_item: impl FnMut(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
+
+    fn spawn_in_recv<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        rx: async_channel::Receiver<T>,
+        on_item: impl FnMut(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()>;
 }
 
 impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
@@ -257,6 +303,62 @@ impl<V: 'static> ContextSpawnExt<V> for gpui::Context<'_, V> {
         self.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| on_done(this, result, window, cx));
+        })
+        .detach();
+    }
+
+    fn spawn_recv<T: 'static>(
+        &mut self,
+        rx: async_channel::Receiver<T>,
+        mut on_item: impl FnMut(&mut V, T, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn(async move |this, cx| {
+            while let Ok(item) = rx.recv().await {
+                if this.update(cx, |this, cx| on_item(this, item, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+    }
+
+    fn spawn_in_recv<T: 'static>(
+        &mut self,
+        window: &mut gpui::Window,
+        rx: async_channel::Receiver<T>,
+        mut on_item: impl FnMut(&mut V, T, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+    ) -> gpui::Task<()> {
+        self.spawn_in(window, async move |this, cx| {
+            while let Ok(item) = rx.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| on_item(this, item, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+    }
+}
+
+pub(crate) trait WindowSpawnExt {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        cx: &mut gpui::App,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(T, &mut gpui::Window, &mut gpui::App) + 'static,
+    );
+}
+
+impl WindowSpawnExt for gpui::Window {
+    fn spawn_then<T: 'static>(
+        &mut self,
+        cx: &mut gpui::App,
+        task: gpui::Task<T>,
+        on_done: impl FnOnce(T, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) {
+        self.spawn(cx, async move |cx| {
+            let result = task.await;
+            let _ = cx.update(|window, cx| on_done(result, window, cx));
         })
         .detach();
     }

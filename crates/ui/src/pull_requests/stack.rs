@@ -1,4 +1,5 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
@@ -443,9 +444,7 @@ pub(super) fn operation_chip(
                         .items_center()
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
+                                .grow_clip()
                                 .font_family(mono.clone())
                                 .text_color(muted)
                                 .child(crate::widgets::fade_text(stack_tr!(
@@ -573,9 +572,7 @@ pub(super) fn map_selector(
         accessible.push_str(&tr(suffix));
     }
     let trigger = Button::new("pr-layer-select")
-        .ghost()
-        .outline()
-        .compact()
+        .ghost_outline_compact()
         .aria_tooltip(accessible)
         .child(
             h_flex()
@@ -585,8 +582,8 @@ pub(super) fn map_selector(
                 .child(Icon::new(IconName::Layers))
                 .child(crate::widgets::fade_text(crate::tr!(
                     "pull_requests.layer_position",
-                    index = index.to_string(),
-                    count = count.to_string()
+                    index = index,
+                    count = count
                 )))
                 .child({
                     let status =
@@ -815,9 +812,7 @@ fn map_content(
         .child(crate::typography::code(format!("#{number}"), cx))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .text_body(compact, cx)
                 .when(title.is_none(), |text| {
                     text.font_family(mono.clone()).text_color(muted)
@@ -960,7 +955,7 @@ pub(super) fn caption(
                 .child(Icon::new(IconName::Layers))
                 .child(crate::widgets::fade_flex(crate::tr!(
                     "pull_requests.stack_caption",
-                    count = stack.layers.len().to_string(),
+                    count = stack.layers.len(),
                     base = stack.base.clone()
                 )))
                 .child({
@@ -1437,8 +1432,7 @@ fn changed_warning_banner(
                 .child(div().child(shown.value.clone()))
                 .child(
                     Button::new(ids.1)
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .label(tr("review_again"))
                         .on_click(on_again),
                 ),
@@ -1451,7 +1445,7 @@ fn line(icon: IconName, color: Hsla, text: String) -> AnyElement {
         .gap_1p5()
         .items_start()
         .child(div().pt_0p5().child(Icon::new(icon).text_color(color)))
-        .child(div().flex_1().min_w_0().child(text))
+        .child(div().grow_min().child(text))
         .into_any_element()
 }
 
@@ -1501,8 +1495,7 @@ fn layer_row(
         .child(crate::typography::code(format!("#{}", layer.number), cx))
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .child(
                     div()
                         .overflow_hidden()
@@ -1808,17 +1801,14 @@ impl Render for MergeStackDialog {
                                     cx,
                                 ))
                                 .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_body(false, cx)
-                                        .child(crate::widgets::fade_text(
+                                    div().grow_clip().text_body(false, cx).child(
+                                        crate::widgets::fade_text(
                                             row.link
                                                 .and_then(|link| link.snapshot.as_ref())
                                                 .map(|snapshot| snapshot.title.clone())
                                                 .unwrap_or_else(|| row.layer.head_branch.clone()),
-                                        )),
+                                        ),
+                                    ),
                                 )
                                 .child(Spinner::new())
                                 .into_any_element()
@@ -2574,9 +2564,7 @@ fn progress_view(
                 .child(crate::typography::code(format!("#{}", layer.number), cx))
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .grow_clip()
                         .text_meta_mono(false, cx)
                         .child(crate::widgets::fade_text(layer.branch.clone())),
                 )
@@ -2654,8 +2642,7 @@ fn progress_view(
                 below = below
             );
             Button::new("pr-stack-ask")
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .disabled(!can_ask)
                 .label(crate::tr!(if can_ask {
                     "pull_requests.actions.ask_agent"
@@ -2701,8 +2688,7 @@ fn progress_view(
         let session = target.session.clone();
         let key = target.offer.key.clone();
         Button::new("pr-stack-progress-stop")
-            .ghost()
-            .small()
+            .ghost_sm()
             .label(tr("stop_rebase"))
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
@@ -2722,8 +2708,7 @@ fn progress_view(
     body.child(
         h_flex().justify_end().gap_2().children(stop).child(
             Button::new("pr-stack-progress-close")
-                .outline()
-                .small()
+                .outline_sm()
                 .label(tr(if ended { "done" } else { "hide" }))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         ),

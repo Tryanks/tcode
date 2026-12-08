@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::material;
 use crate::scroll::ScrollableElement as _;
 use crate::sizing::Sizable as _;
@@ -317,11 +319,10 @@ impl Render for TerminalKeyBar {
         }
 
         material::bar("terminal-key-bar", material::Bar::Toolbar, true, cx)
-            .debug_selector(|| "terminal-key-bar".into())
+            .dbg("terminal-key-bar")
             .aria_label(crate::tr!("terminal.key_bar"))
             .pr_0()
-            .min_w_0()
-            .overflow_hidden()
+            .clip_min()
             .text_body(true, cx)
             .border_t_1()
             .border_color(cx.theme().border)
@@ -330,8 +331,7 @@ impl Render for TerminalKeyBar {
             .child(
                 h_flex()
                     .id("terminal-key-scroll")
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .h_full()
                     .overflow_x_scroll_area()
                     .child(tail),

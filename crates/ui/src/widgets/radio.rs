@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
@@ -125,9 +126,7 @@ fn option_row(
             .border_1()
             .border_color(border)
             .bg(cx.theme().background)
-            .flex()
-            .items_center()
-            .justify_center()
+            .center()
             .child(
                 div()
                     .size(px(INDICATOR / 2. * (0.4 + 0.6 * dot)))
@@ -158,7 +157,7 @@ fn option_row(
         .min_h(px(crate::material::TOUCH_TARGET))
         .px(px(crate::material::CARD_INSET))
         .py(px(10.))
-        .gap(cx.theme().tokens.spacing.md)
+        .gap_md(cx)
         .items_start()
         .relative()
         .when(!disabled, |row| {
@@ -169,8 +168,7 @@ fn option_row(
         .child(div().h(title_line).flex().items_center().child(indicator))
         .child(
             v_flex()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .gap_0p5()
                 .child(
                     gpui_base::h_flex()

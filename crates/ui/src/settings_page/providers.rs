@@ -52,8 +52,7 @@ impl SettingsPage {
         }
         header = header.child(
             Button::new("add-acp-agent")
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .icon(IconName::Plus)
                 .label(crate::tr!("providers.acp.add_agent"))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -71,8 +70,7 @@ impl SettingsPage {
             header = header.child(
                 update_all.fade(
                     Button::new("update-all-providers")
-                        .outline()
-                        .xsmall()
+                        .outline_xs()
                         .loading(run.is_some())
                         .label(crate::tr!("providers.update_all"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -181,25 +179,29 @@ impl SettingsPage {
         if let Some(error) = self.store.read(cx).login_shell_unread() {
             section = section.child(
                 crate::material::notice(cx.theme().warning, cx)
-                    .debug_selector(|| "providers-login-shell-unread".into())
+                    .dbg("providers-login-shell-unread")
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .text_secondary(compact, cx)
                             .child(crate::tr!("providers.login_shell_unread", error = error)),
                     ),
             );
         }
         if let Some(error) = self.store.read(cx).tcode_update_status().check_error {
-            section =
-                section.child(
-                    crate::material::notice(cx.theme().warning, cx)
-                        .debug_selector(|| "providers-tcode-update-unchecked".into())
-                        .child(div().flex_1().min_w_0().text_secondary(compact, cx).child(
-                            crate::tr!("providers.tcode_update_unchecked", error = error),
-                        )),
-                );
+            section = section.child(
+                crate::material::notice(cx.theme().warning, cx)
+                    .dbg("providers-tcode-update-unchecked")
+                    .child(
+                        div()
+                            .grow_min()
+                            .text_secondary(compact, cx)
+                            .child(crate::tr!(
+                                "providers.tcode_update_unchecked",
+                                error = error
+                            )),
+                    ),
+            );
         }
         section = section.child(crate::material::group(cx).child(provider_rows));
         section.child(div().pt(crate::material::section_gap(cx)).child(

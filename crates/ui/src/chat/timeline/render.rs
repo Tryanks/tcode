@@ -682,7 +682,7 @@ impl TimelineView {
             cx,
             |key, id, window, cx| {
                 let Some(entry) = entries.iter().find(|entry| entry.id == *id) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let steering = matches!(
                     entry.content,
@@ -701,7 +701,7 @@ impl TimelineView {
                     .shared
                     .departed(&format!("steer-{key}").into(), &"trailer".into())
                 {
-                    div().into_any_element()
+                    crate::empty()
                 } else {
                     let shared = std::mem::take(&mut self.shared);
                     let message = self.compose_user_entry(
@@ -987,7 +987,7 @@ impl TimelineView {
                 entry_id == format!("local-user-{key}") || entry_id == format!("local-steer-{key}")
             })
         {
-            return div().into_any_element();
+            return crate::empty();
         }
 
         let steer = matches!(steering, Some(SteeringStatus::Accepted)).then(|| entry_id.to_owned());
@@ -1953,7 +1953,7 @@ impl TimelineView {
                     .filter_map(|id| run.iter().find(|entry| entry.id == *id).copied())
                     .collect();
                 if entries.is_empty() {
-                    return div().into_any_element();
+                    return crate::empty();
                 }
                 let rows = self.compose_activity_window(
                     &entries,
@@ -2307,8 +2307,7 @@ impl TimelineView {
                 .child(element)
                 .child(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .rounded(radius)
                         .border_2()
                         .border_color(cx.theme().primary.opacity(progress)),
@@ -2343,8 +2342,8 @@ impl TimelineView {
             .whitespace_nowrap()
             .cursor_pointer()
             .text_secondary(false, cx)
-            .text_color(cx.theme().muted_foreground)
-            .hover(|link| link.text_color(cx.theme().foreground))
+            .muted_fg(cx)
+            .hover(|link| link.fg(cx))
             .child(Icon::new(IconName::Layers).xsmall())
             .child(crate::widgets::fade_text(crate::tr!("background.in_list")))
             .on_click(move |_, _, cx| {
@@ -2403,7 +2402,7 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let EntryContent::Item(item) = &entry.content else {
-            return div().into_any_element();
+            return crate::empty();
         };
         match item {
             ItemContent::CommandExecution {
@@ -2444,7 +2443,7 @@ impl TimelineView {
                 .whitespace_normal()
                 .child(text.clone())
                 .into_any_element(),
-            _ => div().into_any_element(),
+            _ => crate::empty(),
         }
     }
 
@@ -2629,7 +2628,7 @@ impl TimelineView {
                             } else {
                                 "pull_requests.linked_toast"
                             },
-                            number = key.number.to_string()
+                            number = key.number
                         )),
                         Ok(_) => return,
                         Err(error) => crate::overlay::Notification::error(crate::tr!(

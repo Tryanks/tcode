@@ -1,11 +1,12 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
 use serde::Deserialize;
@@ -55,19 +56,10 @@ pub(super) enum Lifecycle {
     RebaseStack,
 }
 
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace = tcode_pull_requests, no_json)]
-pub(super) struct RunLifecycle {
-    pub(super) key: PullRequestKey,
-    pub(super) kind: Lifecycle,
-}
-
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace = tcode_pull_requests, no_json)]
-pub(super) struct ChooseMergeMethod {
-    pub(super) key: PullRequestKey,
-    pub(super) method: PullRequestMergeMethod,
-}
+crate::actions!(tcode_pull_requests @partial =>
+    pub(super) struct RunLifecycle { pub(super) key: PullRequestKey, pub(super) kind: Lifecycle }
+    pub(super) struct ChooseMergeMethod { pub(super) key: PullRequestKey, pub(super) method: PullRequestMergeMethod }
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Primary {
@@ -221,11 +213,11 @@ impl Offer {
         })
     }
 
-    fn item(&self, kind: Lifecycle) -> Box<dyn Action> {
-        Box::new(RunLifecycle {
+    fn item(&self, kind: Lifecycle) -> RunLifecycle {
+        RunLifecycle {
             key: self.key.clone(),
             kind,
-        })
+        }
     }
 
     pub(super) fn menu(&self, menu: PopupMenu) -> PopupMenu {
@@ -337,10 +329,10 @@ impl Offer {
                                 menu = menu.menu_with_check(
                                     method_label(*method),
                                     self.method == Some(*method),
-                                    Box::new(ChooseMergeMethod {
+                                    ChooseMergeMethod {
                                         key: self.key.clone(),
                                         method: *method,
-                                    }),
+                                    },
                                 );
                             }
                         }
@@ -435,10 +427,10 @@ impl Offer {
                 menu = menu.menu_with_check(
                     method_label(*method),
                     self.method == Some(*method),
-                    Box::new(ChooseMergeMethod {
+                    ChooseMergeMethod {
                         key: self.key.clone(),
                         method: *method,
-                    }),
+                    },
                 );
             }
         }
@@ -899,7 +891,7 @@ impl Target {
             PullRequestActionResult::Opened { number: new, url } => open_on_host_note(
                 Notification::success(crate::tr!(
                     "pull_requests.result.reverted",
-                    new = new.to_string(),
+                    new = new,
                     number = number
                 )),
                 "pr-result-open",
@@ -1162,8 +1154,7 @@ pub(super) fn fact_row(
         .child(heading.child(crate::widgets::fade_text(label)))
         .child(
             div()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .text_body(compact.unwrap_or(false), cx)
                 .child(value),
         )
@@ -1202,7 +1193,7 @@ pub(super) fn merge_method_control(
             }
             None => div().child(method_label(chosen)).into_any_element(),
         },
-        (Some(_), None) => div().into_any_element(),
+        (Some(_), None) => crate::empty(),
         (None, _) => Spinner::new().into_any_element(),
     }
 }
@@ -1221,15 +1212,14 @@ pub(super) fn load_failed_block(
         .text_color(cx.theme().danger)
         .child(crate::tr!(
             "pull_requests.merge.load_failed",
-            number = number.to_string()
+            number = number
         ))
         .when(!reason.is_empty(), |failure| {
             failure.child(reason.to_owned())
         })
         .child(
             Button::new(retry_id)
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .label(crate::tr!("pull_requests.detail.retry"))
                 .on_click(on_retry),
         )
@@ -1245,13 +1235,12 @@ pub(super) fn dialog_footer(
         .justify_end()
         .child(
             Button::new(cancel_id)
-                .outline()
-                .small()
+                .outline_sm()
                 .disabled(sending)
                 .label(crate::tr!("pull_requests.actions.cancel"))
                 .on_click(|_, window, cx| window.close_dialog(cx)),
         )
-        .child(confirm.primary().small().loading(sending))
+        .child(confirm.primary_sm().loading(sending))
 }
 
 pub(super) fn open_locked_dialog<V: Render>(
@@ -1261,19 +1250,7 @@ pub(super) fn open_locked_dialog<V: Render>(
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.open_dialog(cx, move |base, _, cx| {
-        let state = dialog.read(cx);
-        let sending = is_sending(state);
-        base.title(title_fn(state))
-            .keyboard(!sending)
-            .close_button(!sending)
-            .overlay_closable(!sending)
-            .footer(crate::overlay::DialogActions::new())
-            .content({
-                let dialog = dialog.clone();
-                move |content, _, _| content.child(dialog.clone())
-            })
-    });
+    window.open_locked_dialog(cx, dialog, is_sending, title_fn);
 }
 
 impl Render for MergeDialog {
@@ -1439,13 +1416,13 @@ impl Render for MergeDialog {
                 .gap_1p5()
                 .items_start()
                 .text_secondary(compact, cx)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(
                     div()
                         .pt(cx.theme().tokens.spacing.xxs)
                         .child(Icon::empty().path(icon).text_color(color)),
                 )
-                .child(div().flex_1().min_w_0().child(text))
+                .child(div().grow_min().child(text))
         };
         let mut notes: Vec<(&'static str, IconName, gpui::Hsla, String)> = Vec::new();
         if let Some(state) = state {
@@ -1480,10 +1457,7 @@ impl Render for MergeDialog {
                     if failing == 1 {
                         crate::tr_s!("pull_requests.merge.checks_failing_one")
                     } else {
-                        crate::tr_s!(
-                            "pull_requests.merge.checks_failing",
-                            failed = failing.to_string()
-                        )
+                        crate::tr_s!("pull_requests.merge.checks_failing", failed = failing)
                     },
                 ));
             }
@@ -1497,7 +1471,7 @@ impl Render for MergeDialog {
                     } else {
                         crate::tr_s!(
                             "pull_requests.merge.checks_running",
-                            running = state.pending_checks.to_string()
+                            running = state.pending_checks
                         )
                     },
                 ));
@@ -1517,7 +1491,7 @@ impl Render for MergeDialog {
                     muted,
                     crate::tr_s!(
                         "pull_requests.merge.behind",
-                        count = behind.to_string(),
+                        count = behind,
                         base = target.base_branch.clone()
                     ),
                 ));
@@ -1745,14 +1719,14 @@ pub(super) fn primary_element(
                         } else {
                             "pull_requests.actions.thread_unavailable"
                         }),
-                        Box::new(RunLifecycle {
+                        RunLifecycle {
                             key: key.clone(),
                             kind: ask,
-                        }),
+                        },
                         can_ask,
                     )
                     .when_some(page.clone(), |menu, (label, url)| {
-                        menu.menu(label, Box::new(OpenUrl(url)))
+                        menu.menu(label, OpenUrl(url))
                     })
                 })
                 .into_any_element()
@@ -1779,17 +1753,16 @@ pub(super) fn primary_element(
             IconName::ListOrdered,
             cx.theme().info,
             match position {
-                Some(position) => crate::tr_s!(
-                    "pull_requests.actions.queued_position",
-                    position = position.to_string()
-                ),
+                Some(position) => {
+                    crate::tr_s!("pull_requests.actions.queued_position", position = position)
+                }
                 None => crate::tr_s!("pull_requests.actions.queued"),
             },
             None,
         ),
         Primary::MergeStack => {
             let Some(stack) = target.offer.stack.as_ref() else {
-                return div().into_any_element();
+                return crate::empty();
             };
             let (enabled, tooltip) = match stack.merge(target.offer.action.as_ref()) {
                 super::stack::Avail::Disabled(reason) => (false, reason),
@@ -1819,7 +1792,7 @@ pub(super) fn primary_element(
                 .as_ref()
                 .and_then(|stack| stack.operation.as_ref())
             else {
-                return div().into_any_element();
+                return crate::empty();
             };
             let links = target
                 .store

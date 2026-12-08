@@ -603,15 +603,9 @@ impl BrowserLifecycle {
     }
 
     fn watch_page(&self, id: u64, events: async_channel::Receiver<Event>, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| {
-            while let Ok(event) = events.recv().await {
-                if this
-                    .update(cx, |lifecycle, cx| lifecycle.page_event(id, event, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
+        use crate::ContextSpawnExt as _;
+        cx.spawn_recv(events, move |lifecycle, event, cx| {
+            lifecycle.page_event(id, event, cx);
         })
         .detach();
     }

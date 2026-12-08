@@ -13,7 +13,7 @@ fn open_beside_menu(
     menu.when_some(open_beside, |menu, enabled| {
         let menu = menu.menu_with_enable(
             crate::tr_s!("panes.open_beside"),
-            Box::new(crate::panes::OpenInNewPane(id.clone())),
+            crate::panes::OpenInNewPane(id.clone()),
             enabled,
         );
         if separator { menu.separator() } else { menu }
@@ -192,8 +192,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         div()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.cancel_rename(cx)))
             .child(Input::new(input))
     }
@@ -262,7 +261,7 @@ impl SessionsSidebar {
                 div()
                     .id(crate::ss!("follow-up-{name}"))
                     .flex_none()
-                    .child(Icon::new(IconName::Bell).text_color(cx.theme().muted_foreground))
+                    .child(crate::muted_icon(IconName::Bell, cx))
                     .with_text_tooltip(crate::tr!("control.follow_up.marker")),
             ),
         )
@@ -310,19 +309,17 @@ impl SessionsSidebar {
                 .relative()
                 .flex_none()
                 .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
+                .center()
                 .child(
                     div()
                         .opacity(1. - hover)
-                        .child(Icon::new(IconName::Pin).text_color(cx.theme().muted_foreground)),
+                        .child(crate::muted_icon(IconName::Pin, cx)),
                 )
                 .child(
                     Button::new(button_id)
                         .track_focus(&focus)
                         .ghost_xs()
-                        .icon(Icon::new(IconName::PinOff).text_color(cx.theme().muted_foreground))
+                        .icon(crate::muted_icon(IconName::PinOff, cx))
                         .aria_tooltip(label)
                         .cursor_default()
                         .absolute()
@@ -371,8 +368,7 @@ impl SessionsSidebar {
             cx,
             |(label, color), _, cx| {
                 div()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .clip_min()
                     .text_secondary(false, cx)
                     .text_color(*color)
                     .child(crate::widgets::fade_text(label.clone()))
@@ -426,7 +422,7 @@ impl SessionsSidebar {
                 let id = thread.clone();
                 if draft {
                     return open_beside_menu(menu, &id, false, window, cx).when(full, |menu| {
-                        menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
+                        menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
                                 .text_color(cx.theme().danger)
                                 .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
@@ -437,20 +433,20 @@ impl SessionsSidebar {
                     return open_beside_menu(menu, &id, true, window, cx)
                         .menu(
                             crate::tr_s!("sidebar.ctx_copy_path"),
-                            Box::new(ThreadCopyPath(id.clone())),
+                            ThreadCopyPath(id.clone()),
                         )
                         .menu(
                             crate::tr_s!("sidebar.ctx_copy_id"),
-                            Box::new(ThreadCopyId(id.clone())),
+                            ThreadCopyId(id.clone()),
                         )
                         .separator()
                         .menu(
                             crate::tr_s!("sidebar.ctx_export_jsonl"),
-                            Box::new(ThreadExportJsonl(id.clone())),
+                            ThreadExportJsonl(id.clone()),
                         )
                         .menu(
                             crate::tr_s!("sidebar.ctx_export_markdown"),
-                            Box::new(ThreadExportMarkdown(id)),
+                            ThreadExportMarkdown(id),
                         );
                 }
                 let moves = sidebar
@@ -458,50 +454,44 @@ impl SessionsSidebar {
                     .filter(|_| !settled && full)
                     .and_then(|sidebar| sidebar.read(cx).move_bounds(&id, cx));
                 open_beside_menu(menu, &id, true, window, cx)
-                    .menu(
-                        crate::tr_s!("sidebar.ctx_rename"),
-                        Box::new(ThreadRename(id.clone())),
-                    )
+                    .menu(crate::tr_s!("sidebar.ctx_rename"), ThreadRename(id.clone()))
                     .when(title_generating, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_stop_title"),
-                            Box::new(ThreadStopTitle(id.clone())),
+                            ThreadStopTitle(id.clone()),
                         )
                     })
                     .when(!title_generating, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_regenerate_title"),
-                            Box::new(ThreadRegenerateTitle(id.clone())),
+                            ThreadRegenerateTitle(id.clone()),
                         )
                     })
                     .when(can_fork, |menu| {
-                        menu.menu(
-                            crate::tr_s!("sidebar.ctx_fork"),
-                            Box::new(ThreadFork(id.clone())),
-                        )
+                        menu.menu(crate::tr_s!("sidebar.ctx_fork"), ThreadFork(id.clone()))
                     })
                     .when(is_worktree, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_merge_worktree"),
-                            Box::new(ThreadMergeWorktree(id.clone())),
+                            ThreadMergeWorktree(id.clone()),
                         )
                     })
                     .when(!is_worktree, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_move_thread"),
-                            Box::new(ThreadMoveToProject(id.clone())),
+                            ThreadMoveToProject(id.clone()),
                         )
                     })
                     .menu(
                         crate::tr_s!("pull_requests.link_menu"),
-                        Box::new(ThreadLinkPullRequest(id.clone())),
+                        ThreadLinkPullRequest(id.clone()),
                     )
                     .menu(
                         crate::tr_s!("sidebar.ctx_mark_unread"),
-                        Box::new(ThreadMarkUnread(id.clone())),
+                        ThreadMarkUnread(id.clone()),
                     )
                     .separator()
-                    .menu(
+                    .menu_boxed(
                         if section == ThreadSection::Pinned {
                             crate::tr_s!("sidebar.ctx_unpin")
                         } else {
@@ -513,7 +503,7 @@ impl SessionsSidebar {
                             Box::new(ThreadPin(id.clone()))
                         },
                     )
-                    .menu_with_enable(
+                    .menu_with_enable_boxed(
                         if settled {
                             crate::tr_s!("sidebar.ctx_unsettle")
                         } else {
@@ -529,19 +519,19 @@ impl SessionsSidebar {
                     .when_some(moves, |menu, (up, down)| {
                         menu.menu_with_enable(
                             crate::tr_s!("sidebar.ctx_move_up"),
-                            Box::new(ThreadMove(id.clone(), false)),
+                            ThreadMove(id.clone(), false),
                             up,
                         )
                         .menu_with_enable(
                             crate::tr_s!("sidebar.ctx_move_down"),
-                            Box::new(ThreadMove(id.clone(), true)),
+                            ThreadMove(id.clone(), true),
                             down,
                         )
                     })
                     .when(compact, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_arrange"),
-                            Box::new(ThreadArrange(id.clone())),
+                            ThreadArrange(id.clone()),
                         )
                     })
                     .separator()
@@ -552,7 +542,7 @@ impl SessionsSidebar {
                             crate::tr!("control.follow_up.add")
                         }
                         .into_owned(),
-                        Box::new(ThreadFollowUp(id.clone(), !follow_up)),
+                        ThreadFollowUp(id.clone(), !follow_up),
                     )
                     .menu(
                         if parked {
@@ -561,12 +551,12 @@ impl SessionsSidebar {
                             crate::tr!("control.follow_up.park")
                         }
                         .into_owned(),
-                        Box::new(ThreadPark(id.clone(), !parked)),
+                        ThreadPark(id.clone(), !parked),
                     )
                     .when(watching, |menu| {
                         menu.menu(
                             crate::tr_s!("sidebar.ctx_stop_watches"),
-                            Box::new(ThreadStopWatches(id.clone())),
+                            ThreadStopWatches(id.clone()),
                         )
                     })
                     .separator()
@@ -574,39 +564,39 @@ impl SessionsSidebar {
                     .menu_with_check(
                         crate::tr!("sidebar.ctx_auto_settle_enabled"),
                         auto_settle_enabled,
-                        Box::new(ThreadAutoSettle(id.clone(), true)),
+                        ThreadAutoSettle(id.clone(), true),
                     )
                     .menu_with_check(
                         crate::tr!("sidebar.ctx_auto_settle_disabled"),
                         !auto_settle_enabled,
-                        Box::new(ThreadAutoSettle(id.clone(), false)),
+                        ThreadAutoSettle(id.clone(), false),
                     )
                     .separator()
                     .menu(
                         crate::tr_s!("sidebar.ctx_copy_path"),
-                        Box::new(ThreadCopyPath(id.clone())),
+                        ThreadCopyPath(id.clone()),
                     )
                     .menu(
                         crate::tr_s!("sidebar.ctx_copy_id"),
-                        Box::new(ThreadCopyId(id.clone())),
+                        ThreadCopyId(id.clone()),
                     )
                     .separator()
                     .menu(
                         crate::tr_s!("sidebar.ctx_export_jsonl"),
-                        Box::new(ThreadExportJsonl(id.clone())),
+                        ThreadExportJsonl(id.clone()),
                     )
                     .menu(
                         crate::tr_s!("sidebar.ctx_export_markdown"),
-                        Box::new(ThreadExportMarkdown(id.clone())),
+                        ThreadExportMarkdown(id.clone()),
                     )
                     .separator()
                     .menu_with_enable(
                         crate::tr_s!("sidebar.archive"),
-                        Box::new(ThreadArchive(id.clone())),
+                        ThreadArchive(id.clone()),
                         !running,
                     )
                     .when(full, |menu| {
-                        menu.menu_element(Box::new(ThreadDelete(id.clone())), |_, cx| {
+                        menu.menu_element(ThreadDelete(id.clone()), |_, cx| {
                             div()
                                 .text_color(cx.theme().danger)
                                 .child(crate::widgets::fade_text(crate::tr!("sidebar.ctx_delete")))
@@ -632,7 +622,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(store) = self.store_of(&listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let meta = &listed.meta;
         let working = flags.get(&meta.id).is_some_and(|flags| flags.working);
@@ -675,27 +665,18 @@ impl SessionsSidebar {
             row.child(self.thread_title_or_input(meta, &state, window, cx))
         } else {
             row.when(is_worktree, |row| {
-                row.child(
-                    Icon::empty()
-                        .path("icons/git-branch.svg")
-                        .text_color(cx.theme().muted_foreground),
-                )
+                row.child(Icon::empty().path("icons/git-branch.svg").muted_fg(cx))
             })
             .child(
                 h_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .child(
                         self.thread_title_or_input(meta, &state, window, cx)
                             .flex_initial(),
                     )
                     .children(
-                        Self::status_word(&state, status.as_ref(), window, cx).map(|word| {
-                            word.flex_shrink(1000.)
-                                .min_w_0()
-                                .overflow_hidden()
-                                .pl(ROW_GAP)
-                        }),
+                        Self::status_word(&state, status.as_ref(), window, cx)
+                            .map(|word| word.flex_shrink(1000.).clip_min().pl(ROW_GAP)),
                     ),
             )
             .children(Self::follow_up_glyph(meta, &name, window, cx))
@@ -796,7 +777,7 @@ impl SessionsSidebar {
                             } else {
                                 IconName::CircleCheck
                             })
-                            .text_color(cx.theme().muted_foreground),
+                            .muted_fg(cx),
                         )
                         .aria_label(label.clone())
                         .tooltip(label)
@@ -833,7 +814,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(store) = self.store_of(&listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let meta = &listed.meta;
         let own_flags = flags.get(&meta.id);

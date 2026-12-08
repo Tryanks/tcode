@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement as _, ParentElement as _, SharedString,
     Styled as _, div, prelude::FluentBuilder as _, px,
@@ -81,8 +82,7 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
                 })
                 .collect();
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1()
                 .debug_selector({
                     let id = call.id().to_owned();
@@ -115,7 +115,7 @@ fn key_value_row(selector: String, key: &str, value: AnyElement, cx: &App) -> An
                 .text_meta_mono(false, cx)
                 .child(crate::widgets::fade_text(key.to_owned())),
         )
-        .child(div().flex_1().min_w_0().child(value))
+        .child(div().grow_min().child(value))
         .into_any_element()
 }
 
@@ -127,8 +127,7 @@ fn value_element(
 ) -> AnyElement {
     let text = |text: String, mono: bool, cx: &App| {
         div()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .text_secondary(false, cx)
             .text_color(cx.theme().foreground.opacity(0.85))
             .when(mono, |el| {
@@ -178,8 +177,7 @@ fn value_element(
             }
             let pretty = serde_json::to_string_pretty(value).unwrap_or_default();
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .items_start()
                 .child(control)
                 .child(bounded_text(

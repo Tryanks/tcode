@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
 use crate::motion::STEP;
@@ -34,8 +35,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
     let theme = cx.theme();
     let typography = &theme.tokens.typography;
     let event = h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .items_center()
         .gap(px(7.))
         .child(
@@ -57,8 +57,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
                 .child(at)
         }));
     let title = div()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .mt(px(4.))
         .mb(px(1.))
         .text_token(&typography.sm)
@@ -66,8 +65,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
         .text_color(theme.foreground)
         .child(record.title);
     let meta = h_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .flex_wrap()
         .items_center()
         .gap(px(4.))
@@ -100,8 +98,7 @@ pub(crate) fn record_card(id: &str, record: PullRequestRecord, cx: &App) -> AnyE
     });
     let selector = format!("pull-request-record-{id}");
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .py(px(2.))
         .pl(px(RECORD_INSET))
         .border_l_2()

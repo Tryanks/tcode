@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -273,8 +275,7 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
     let _ = cx;
     div()
         .relative()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .child(lines)
         .child(crate::scroll::AreaMask::new(
             Axis::Vertical,
@@ -282,7 +283,7 @@ fn render_inline_diff(key: &str, diff: &InlineDiff, cx: &App) -> AnyElement {
             id.clone(),
         ))
         .child(crate::scroll::AreaMask::new(Axis::Horizontal, &scroll, id))
-        .debug_selector(|| "file-edit-diff".into())
+        .dbg("file-edit-diff")
         .into_any_element()
 }
 
@@ -335,7 +336,7 @@ fn render_inline_diff_row(
                 .flex_1()
                 .px_2()
                 .whitespace_nowrap()
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(StyledText::new(row.text.clone()).with_highlights(row.runs.iter().cloned())),
         )
 }

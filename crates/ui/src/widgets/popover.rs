@@ -1,8 +1,9 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::material;
 use crate::motion::PresencePhase;
 use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::{Button, ButtonVariants as _};
 use gpui::{
@@ -68,6 +69,19 @@ impl Popover {
     pub fn bottom_sheet(mut self, title: impl Into<SharedString>) -> Self {
         self.sheet_title = Some(title.into());
         self
+    }
+    pub fn bottom_sheet_if(self, compact: bool, title: impl Into<SharedString>) -> Self {
+        if compact {
+            self.bottom_sheet(title)
+        } else {
+            self
+        }
+    }
+    pub fn trigger_opt(self, trigger: Option<super::Button>) -> Self {
+        match trigger {
+            Some(trigger) => self.trigger(trigger),
+            None => self,
+        }
     }
     crate::builders!(val => pub mouse_button(MouseButton), pub default_open(bool), pub overlay_closable(bool), pub appearance(bool));
     crate::builders!(some => pub open(bool));
@@ -175,7 +189,7 @@ impl RenderOnce for Popover {
                 .children(content)
                 .children(children)
                 .refine_style(&style)
-                .child(div().absolute().inset_0().occlude());
+                .child(div().fill_abs().occlude());
             let confirm = state.clone();
             return gpui_base::Popup::new(self.id, trigger(false, window, cx))
                 .anchor(self.anchor)
@@ -332,9 +346,7 @@ impl Popover {
                     intent.hover_content(*hovered, window, cx)
                 }))
             })
-            .when(leaving, |surface| {
-                surface.child(div().absolute().inset_0().occlude())
-            });
+            .when(leaving, |surface| surface.child(div().fill_abs().occlude()));
         popup
             .content(div().id("content").child(surface))
             .into_any_element()
@@ -431,8 +443,7 @@ impl Popover {
                 .content
                 .map(|content| state.update(cx, |state, cx| content(state, window, cx)));
             let surface = material::sheet_contour(gpui_base::v_flex(), cx)
-                .id("touch-picker-sheet")
-                .debug_selector(|| "touch-picker-sheet".into())
+                .id_dbg("touch-picker-sheet")
                 .role(Role::Group)
                 .aria_label(self.sheet_title.clone().unwrap_or_default())
                 .occlude()
@@ -442,7 +453,7 @@ impl Popover {
                 .flex_none()
                 .max_h(max_height + insets.bottom)
                 .pb(insets.bottom)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(material::sheet_grabber(cx))
                 .child(
                     gpui_base::h_flex()
@@ -453,8 +464,7 @@ impl Popover {
                         .text_body(true, cx)
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .text_title(cx)
                                 .overflow_hidden()
                                 .children(self.sheet_title.map(super::fade_text)),
@@ -473,8 +483,7 @@ impl Popover {
                 .child(material::faded_hairline(cx))
                 .child(
                     div()
-                        .id("touch-picker-content")
-                        .debug_selector(|| "touch-picker-content".into())
+                        .id_dbg("touch-picker-content")
                         .w_full()
                         .max_h((max_height - chrome_height).max(px(0.)))
                         .overflow_y_scroll_area()
@@ -495,10 +504,8 @@ impl Popover {
                         })
                         .overlay(
                             div()
-                                .id("touch-picker-backdrop")
-                                .debug_selector(|| "touch-picker-backdrop".into())
-                                .absolute()
-                                .inset_0()
+                                .id_dbg("touch-picker-backdrop")
+                                .fill_abs()
                                 .occlude()
                                 .bg(material::scrim(progress * (1. - drag_progress), cx)),
                         )
@@ -573,9 +580,7 @@ mod tests {
                 .debug_selector(|| "outside-trigger".into());
             let trigger = match self.kind {
                 Kind::Dropdown => button
-                    .dropdown_menu(|menu, _, _| {
-                        menu.menu("Choose", Box::new(gpui_base::actions::Cancel))
-                    })
+                    .dropdown_menu(|menu, _, _| menu.menu("Choose", gpui_base::actions::Cancel))
                     .into_any_element(),
                 kind => Popover::new("outside-popover")
                     .when(matches!(kind, Kind::Sheet), |popover| {

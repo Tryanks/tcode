@@ -46,9 +46,7 @@ pub(crate) fn checkout_row(
             .into_any_element()
     } else if checkout_blocked {
         Button::new("branch-picker")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .disabled(true)
             .aria_label(picker_label)
             .tooltip(crate::tr!("composer.wait_turn"))
@@ -69,9 +67,7 @@ pub(crate) fn checkout_row(
         let session_id = session_id.map(str::to_string);
         let current: Rc<str> = picker_current.as_str().into();
         let trigger = Button::new("branch-picker")
-            .ghost()
-            .outline()
-            .compact()
+            .ghost_outline_compact()
             .aria_label(picker_label)
             .child(
                 h_flex()
@@ -247,9 +243,7 @@ fn workspace_chip(
     let session_id = session_id.map(str::to_string);
     let base_default = base_default.to_string();
     let trigger = Button::new("workspace-picker")
-        .ghost()
-        .outline()
-        .compact()
+        .ghost_outline_compact()
         .child(
             h_flex()
                 .min_w_0()

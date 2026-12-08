@@ -20,7 +20,7 @@ pub struct HighlightTheme {
     styles: BTreeMap<&'static str, ThemeStyle>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 struct ThemeStyle {
     color: Option<Hsla>,
     font_style: Option<FontStyle>,
@@ -28,32 +28,10 @@ struct ThemeStyle {
 }
 
 impl ThemeStyle {
-    fn color(value: &str) -> Self {
-        Self {
-            color: Some(
-                Rgba::try_from(value)
-                    .expect("built-in highlight color should parse")
-                    .into(),
-            ),
-            font_style: None,
-            font_weight: None,
-        }
-    }
-
-    const fn italic() -> Self {
-        Self {
-            color: None,
-            font_style: Some(FontStyle::Italic),
-            font_weight: None,
-        }
-    }
-
-    const fn bold(weight: FontWeight) -> Self {
-        Self {
-            color: None,
-            font_style: None,
-            font_weight: Some(weight),
-        }
+    fn color(value: &str) -> Hsla {
+        Rgba::try_from(value)
+            .expect("built-in highlight color should parse")
+            .into()
     }
 }
 
@@ -70,11 +48,11 @@ impl From<ThemeStyle> for HighlightStyle {
 
 impl HighlightTheme {
     pub fn light(foreground: Hsla) -> Arc<Self> {
-        Arc::new(Self::from_styles(LIGHT_STYLES, foreground))
+        Arc::new(Self::from_styles(false, foreground))
     }
 
     pub fn dark(foreground: Hsla) -> Arc<Self> {
-        Arc::new(Self::from_styles(DARK_STYLES, foreground))
+        Arc::new(Self::from_styles(true, foreground))
     }
 
     pub fn style(&self, name: &str) -> Option<HighlightStyle> {
@@ -88,35 +66,43 @@ impl HighlightTheme {
             .map(Into::into)
     }
 
-    fn from_styles(styles: &[(&'static str, StyleValue)], foreground: Hsla) -> Self {
-        Self {
-            styles: styles
-                .iter()
-                .map(|&(name, value)| {
-                    let style = match value {
-                        StyleValue::Color(color) => ThemeStyle::color(color),
-                        StyleValue::Foreground => ThemeStyle {
-                            color: Some(foreground),
-                            font_style: None,
-                            font_weight: None,
-                        },
-                        StyleValue::Italic => ThemeStyle::italic(),
-                        StyleValue::Weight(weight) => ThemeStyle::bold(weight),
-                        StyleValue::ColorWithStyle(color, font_style) => ThemeStyle {
-                            color: ThemeStyle::color(color).color,
-                            font_style: Some(font_style),
-                            font_weight: None,
-                        },
-                        StyleValue::ColorWithWeight(color, font_weight) => ThemeStyle {
-                            color: ThemeStyle::color(color).color,
-                            font_style: None,
-                            font_weight: Some(font_weight),
-                        },
-                    };
-                    (name, style)
-                })
-                .collect(),
-        }
+    fn from_styles(dark: bool, foreground: Hsla) -> Self {
+        let styles = STYLES
+            .iter()
+            .map(|&(name, light_v, dark_v)| {
+                let value = if dark { dark_v } else { light_v };
+                let style = match value {
+                    StyleValue::Color(c) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        ..Default::default()
+                    },
+                    StyleValue::Foreground => ThemeStyle {
+                        color: Some(foreground),
+                        ..Default::default()
+                    },
+                    StyleValue::Italic => ThemeStyle {
+                        font_style: Some(FontStyle::Italic),
+                        ..Default::default()
+                    },
+                    StyleValue::Weight(w) => ThemeStyle {
+                        font_weight: Some(w),
+                        ..Default::default()
+                    },
+                    StyleValue::ColorWithStyle(c, s) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        font_style: Some(s),
+                        ..Default::default()
+                    },
+                    StyleValue::ColorWithWeight(c, w) => ThemeStyle {
+                        color: Some(ThemeStyle::color(c)),
+                        font_weight: Some(w),
+                        ..Default::default()
+                    },
+                };
+                (name, style)
+            })
+            .collect();
+        Self { styles }
     }
 }
 
@@ -138,64 +124,50 @@ enum StyleValue {
 
 use StyleValue::{Color, ColorWithStyle, ColorWithWeight, Foreground, Italic, Weight};
 
-const LIGHT_STYLES: &[(&str, StyleValue)] = &[
-    ("attribute", Color("#986801")),
-    ("boolean", Color("#986801")),
-    ("comment", ColorWithStyle("#A0A1A7", FontStyle::Italic)),
-    ("comment.doc", ColorWithStyle("#A0A1A7", FontStyle::Italic)),
-    ("constant", Color("#986801")),
-    ("constructor", Color("#C18401")),
-    ("embedded", Foreground),
-    ("emphasis", Italic),
-    ("emphasis.strong", Weight(FontWeight::BOLD)),
-    ("function", Color("#4078F2")),
-    ("keyword", Color("#A626A4")),
-    ("link_text", Color("#4078F2")),
-    ("link_uri", Color("#0184BC")),
-    ("number", Color("#986801")),
-    ("property", Color("#E45649")),
-    ("string", Color("#50A14F")),
-    ("string.escape", Color("#50A14F")),
-    ("string.regex", Color("#50A14F")),
-    ("string.special", Color("#0184BC")),
-    ("string.special.symbol", Color("#0184BC")),
-    ("tag", Color("#E45649")),
-    ("text.code.span", Color("#A626A4")),
-    ("text.literal", Color("#A626A4")),
-    ("title", ColorWithWeight("#4078F2", FontWeight::SEMIBOLD)),
-    ("type", Color("#C18401")),
-    ("variable", Foreground),
-    ("variable.special", Color("#E45649")),
-];
-
-const DARK_STYLES: &[(&str, StyleValue)] = &[
-    ("attribute", Color("#D19A66")),
-    ("boolean", Color("#D19A66")),
-    ("comment", ColorWithStyle("#7F848E", FontStyle::Italic)),
-    ("comment.doc", ColorWithStyle("#7F848E", FontStyle::Italic)),
-    ("constant", Color("#D19A66")),
-    ("constructor", Color("#E5C07B")),
-    ("embedded", Foreground),
-    ("emphasis", Italic),
-    ("emphasis.strong", Weight(FontWeight::BOLD)),
-    ("function", Color("#61AFEF")),
-    ("keyword", Color("#C678DD")),
-    ("link_text", Color("#61AFEF")),
-    ("link_uri", Color("#56B6C2")),
-    ("number", Color("#D19A66")),
-    ("property", Color("#E06C75")),
-    ("string", Color("#98C379")),
-    ("string.escape", Color("#98C379")),
-    ("string.regex", Color("#98C379")),
-    ("string.special", Color("#56B6C2")),
-    ("string.special.symbol", Color("#56B6C2")),
-    ("tag", Color("#E06C75")),
-    ("text.code.span", Color("#C678DD")),
-    ("text.literal", Color("#C678DD")),
-    ("title", ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD)),
-    ("type", Color("#E5C07B")),
-    ("variable", Foreground),
-    ("variable.special", Color("#E06C75")),
+const STYLES: &[(&str, StyleValue, StyleValue)] = &[
+    ("attribute", Color("#986801"), Color("#D19A66")),
+    ("boolean", Color("#986801"), Color("#D19A66")),
+    (
+        "comment",
+        ColorWithStyle("#A0A1A7", FontStyle::Italic),
+        ColorWithStyle("#7F848E", FontStyle::Italic),
+    ),
+    (
+        "comment.doc",
+        ColorWithStyle("#A0A1A7", FontStyle::Italic),
+        ColorWithStyle("#7F848E", FontStyle::Italic),
+    ),
+    ("constant", Color("#986801"), Color("#D19A66")),
+    ("constructor", Color("#C18401"), Color("#E5C07B")),
+    ("embedded", Foreground, Foreground),
+    ("emphasis", Italic, Italic),
+    (
+        "emphasis.strong",
+        Weight(FontWeight::BOLD),
+        Weight(FontWeight::BOLD),
+    ),
+    ("function", Color("#4078F2"), Color("#61AFEF")),
+    ("keyword", Color("#A626A4"), Color("#C678DD")),
+    ("link_text", Color("#4078F2"), Color("#61AFEF")),
+    ("link_uri", Color("#0184BC"), Color("#56B6C2")),
+    ("number", Color("#986801"), Color("#D19A66")),
+    ("property", Color("#E45649"), Color("#E06C75")),
+    ("string", Color("#50A14F"), Color("#98C379")),
+    ("string.escape", Color("#50A14F"), Color("#98C379")),
+    ("string.regex", Color("#50A14F"), Color("#98C379")),
+    ("string.special", Color("#0184BC"), Color("#56B6C2")),
+    ("string.special.symbol", Color("#0184BC"), Color("#56B6C2")),
+    ("tag", Color("#E45649"), Color("#E06C75")),
+    ("text.code.span", Color("#A626A4"), Color("#C678DD")),
+    ("text.literal", Color("#A626A4"), Color("#C678DD")),
+    (
+        "title",
+        ColorWithWeight("#4078F2", FontWeight::SEMIBOLD),
+        ColorWithWeight("#61AFEF", FontWeight::SEMIBOLD),
+    ),
+    ("type", Color("#C18401"), Color("#E5C07B")),
+    ("variable", Foreground, Foreground),
+    ("variable.special", Color("#E45649"), Color("#E06C75")),
 ];
 
 static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {

@@ -447,7 +447,7 @@ fn swiped_surface(
                 h_flex()
                     .debug_selector(|| format!("row-swipe-shows-{label}-{id}"))
                     .items_center()
-                    .gap(cx.theme().tokens.spacing.xs)
+                    .gap_xs(cx)
                     .text_color(uncovered.colors(cx).1)
                     .when_some(uncovered.icon(), |part, icon| {
                         part.child(
@@ -459,8 +459,7 @@ fn swiped_surface(
             },
         );
         h_flex()
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .justify_end()
             .items_center()
             .px(px(COMPACT_PAGE_INSET))
@@ -554,8 +553,7 @@ impl SessionsSidebar {
                         });
                     },
                 )
-                .absolute()
-                .inset_0(),
+                .fill_abs(),
             ),
             &surface_id,
             uncovered,

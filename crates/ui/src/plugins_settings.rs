@@ -7,10 +7,9 @@ use agent::{
     ProviderKind, ProviderPluginEntry, ProviderPluginMarketplace, Tri, UnmanagedPluginsKind,
 };
 use gpui::{
-    Action, AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, point,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{StyledExt as _, h_flex, v_flex};
 use tcode_protocol::{
@@ -61,27 +60,11 @@ enum AddedSource {
     Package,
 }
 
-#[derive(Action, Clone, PartialEq, serde::Deserialize)]
-#[action(namespace = plugins_settings, no_json)]
-struct RunPluginAction {
-    profile_id: String,
-    entry_id: String,
-    action: PluginAction,
-    cwd: Option<PathBuf>,
-}
-
-#[derive(Action, Clone, PartialEq, serde::Deserialize)]
-#[action(namespace = plugins_settings, no_json)]
-struct ChooseProject {
-    project_id: String,
-}
-
-#[derive(Action, Clone, PartialEq, serde::Deserialize)]
-#[action(namespace = plugins_settings, no_json)]
-struct RemoveMarketplace {
-    profile_id: String,
-    name: String,
-}
+crate::actions!(plugins_settings @partial =>
+    struct RunPluginAction { profile_id: String, entry_id: String, action: PluginAction, cwd: Option<PathBuf> }
+    struct ChooseProject { project_id: String }
+    struct RemoveMarketplace { profile_id: String, name: String }
+);
 
 pub struct PluginsSettingsPanel {
     store: Entity<WorkspaceStore>,
@@ -492,8 +475,7 @@ impl PluginsSettingsPanel {
             let decline = answer.clone();
             let accept = answer.clone();
             let escape = answer.clone();
-            let accept_button = Button::new("plugin-challenge-accept")
-                .debug_selector(|| "plugin-challenge-accept".into())
+            let accept_button = Button::new_dbg("plugin-challenge-accept")
                 .label(accept_label.into_owned())
                 .on_click(move |_, window, cx| {
                     accept(true, cx);
@@ -511,8 +493,7 @@ impl PluginsSettingsPanel {
                     DialogActions::new()
                         .flex_wrap()
                         .child(
-                            Button::new("plugin-challenge-decline")
-                                .debug_selector(|| "plugin-challenge-decline".into())
+                            Button::new_dbg("plugin-challenge-decline")
                                 .label(decline_label.into_owned())
                                 .on_click(move |_, window, cx| {
                                     decline(false, cx);
@@ -640,8 +621,7 @@ impl PluginsSettingsPanel {
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
                         .child(
-                            Button::new("plugin-marketplace-submit")
-                                .debug_selector(|| "plugin-marketplace-submit".into())
+                            Button::new_dbg("plugin-marketplace-submit")
                                 .primary()
                                 .label(crate::tr!("providers.plugins.add"))
                                 .on_click(move |_, window, cx| {

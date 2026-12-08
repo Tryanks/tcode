@@ -30,12 +30,11 @@ impl HarnessDialog {
             let diagnostic = format!("{command}\n{output}").trim().to_owned();
             banners.push(
                 crate::material::notice(theme.danger, cx)
-                    .debug_selector(|| "harness-banner-failed".into())
+                    .dbg("harness-banner-failed")
                     .items_start()
                     .child(
                         v_flex()
-                            .flex_1()
-                            .min_w_0()
+                            .grow_min()
                             .gap_1()
                             .child(crate::typography::body(
                                 crate::tr!("providers.harness.failed"),
@@ -46,21 +45,22 @@ impl HarnessDialog {
                             .when(!output.is_empty(), |body| {
                                 body.child(crate::typography::code(output, cx))
                             })
-                            .when_some(description.doctor_command.clone(), |body, doctor| {
-                                body.child(crate::typography::secondary(
-                                    crate::tr!("providers.harness.doctor", command = doctor),
-                                    false,
-                                    cx,
-                                ))
+                            .child({
+                                use crate::dsl::ParentUiExt as _;
+                                div().child_opt(description.doctor_command.clone(), |doctor| {
+                                    crate::fade_secondary(
+                                        crate::tr!("providers.harness.doctor", command = doctor),
+                                        false,
+                                        cx,
+                                    )
+                                })
                             }),
                     )
                     .child(
                         Button::new("harness-copy-diagnostic")
                             .ghost_xs()
                             .label(crate::tr!("providers.harness.copy_diagnostic"))
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(diagnostic.clone()))
-                            }),
+                            .click_copy(diagnostic),
                     )
                     .into_any_element(),
             );
@@ -115,7 +115,7 @@ impl HarnessDialog {
             let automatic = command.is_some() && !version.update_requires_terminal;
             let updating = version.updating;
             let mut banner = crate::material::notice(theme.info, cx)
-                .debug_selector(|| "harness-banner-update".into())
+                .dbg("harness-banner-update")
                 .child(banner_text(
                     if updating {
                         crate::tr_s!("providers.harness.updating", version = latest)
@@ -128,8 +128,7 @@ impl HarnessDialog {
             if automatic {
                 banner = banner.child(
                     Button::new("harness-update")
-                        .primary()
-                        .xsmall()
+                        .primary_xs()
                         .loading(updating)
                         .label(crate::tr!("providers.update_now"))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -163,11 +162,10 @@ impl HarnessDialog {
             if !problems.is_empty() {
                 banners.push(
                     crate::material::notice(theme.warning, cx)
-                        .debug_selector(|| "harness-banner-catalog-problems".into())
+                        .dbg("harness-banner-catalog-problems")
                         .child(
                             v_flex()
-                                .flex_1()
-                                .min_w_0()
+                                .grow_min()
                                 .gap_1()
                                 .child(crate::typography::body(
                                     crate::tr!("providers.harness.catalog_problems"),
@@ -192,21 +190,14 @@ impl HarnessDialog {
                 .any(|item| item.id == id && item.installing);
             banners.push(
                 crate::material::notice(theme.info, cx)
-                    .debug_selector(|| "harness-banner-registry-update".into())
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_body(false, cx)
-                            .child(crate::tr!(
-                                "providers.harness.registry_update",
-                                version = latest
-                            )),
-                    )
+                    .dbg("harness-banner-registry-update")
+                    .child(div().grow_min().text_body(false, cx).child(crate::tr!(
+                        "providers.harness.registry_update",
+                        version = latest
+                    )))
                     .child(
                         Button::new("harness-registry-update")
-                            .primary()
-                            .xsmall()
+                            .primary_xs()
                             .loading(installing)
                             .label(crate::tr!("providers.update_now"))
                             .on_click(cx.listener(move |this, _, _, cx| {
@@ -221,7 +212,7 @@ impl HarnessDialog {
         if !enabled {
             banners.push(
                 crate::material::notice(theme.warning, cx)
-                    .debug_selector(|| "harness-banner-disabled".into())
+                    .dbg("harness-banner-disabled")
                     .child(banner_text(
                         crate::tr!("providers.harness.disabled"),
                         true,
@@ -262,9 +253,7 @@ impl HarnessDialog {
             .pl_2()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .grow_clip()
                     .text_code(cx)
                     .child(crate::widgets::fade_text(command)),
             )
@@ -288,10 +277,7 @@ impl HarnessDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let binary = description.binary_name.clone().unwrap_or_default();
-        let mut rows = v_flex()
-            .w_full()
-            .gap_3()
-            .debug_selector(|| "harness-install".into());
+        let mut rows = v_flex().w_full().gap_3().dbg("harness-install");
         rows = rows.child(crate::typography::body(
             crate::tr!("providers.harness.not_found", binary = binary),
             false,
@@ -322,16 +308,14 @@ impl HarnessDialog {
                                 .w_full()
                                 .gap_2()
                                 .child(
-                                    div().flex_1().min_w_0().child(
+                                    div().grow_min().child(
                                         Input::new(&input).placeholder(crate::tr!(
                                             "providers.harness.binary_path"
                                         )),
                                     ),
                                 )
                                 .child(
-                                    Button::new("harness-install-recheck")
-                                        .outline()
-                                        .small()
+                                    Button::new("harness-install-recheck").outline_sm()
                                         .label(crate::tr!("providers.harness.recheck"))
                                         .on_click(cx.listener(|this, _, _, cx| this.recheck(cx))),
                                 )
@@ -347,7 +331,7 @@ impl HarnessDialog {
 }
 
 fn banner_text(text: impl IntoElement, body: bool, cx: &App) -> gpui::Div {
-    let el = div().flex_1().min_w_0();
+    let el = div().grow_min();
     if body {
         el.text_body(false, cx).child(text)
     } else {

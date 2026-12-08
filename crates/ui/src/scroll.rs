@@ -7,6 +7,7 @@ pub(crate) use autoscroll::{AutoscrollTarget, MiddleAutoscroll, report_room};
 pub(crate) use gesture::recorder as gesture_recorder;
 pub(crate) use mask::AreaMask;
 
+use crate::dsl::StyledUiExt as _;
 use std::{ops::Range, panic::Location, rc::Rc};
 
 use crate::motion::Instant;
@@ -390,8 +391,7 @@ fn edge_fades(handle: ScrollHandle, surface: Hsla, radius: Pixels) -> impl IntoE
             }
         },
     )
-    .absolute()
-    .inset_0()
+    .fill_abs()
 }
 
 pub(crate) fn list_height_hint(state: &ListState, row_height: Pixels) -> impl IntoElement {
@@ -865,7 +865,7 @@ where
         if window.is_inspector_picking(cx) {
             return div();
         }
-        div().absolute().inset_0().child(
+        div().fill_abs().child(
             Scrollbar::vertical(self.scroll_handle.as_ref())
                 .id(self.id)
                 .viewport_from_layout(),

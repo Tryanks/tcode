@@ -3,16 +3,7 @@ use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use tcode_core::project::SessionMeta;
 
-#[derive(Action, Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_chat, no_json)]
-pub(super) enum TogglePanel {
-    Terminal,
-    Plan,
-    Agents,
-    Preview,
-    Diff,
-    PullRequests,
-}
+crate::actions!(tcode_chat @copy => pub(super) enum TogglePanel { Terminal, Plan, Agents, Preview, Diff, PullRequests });
 
 #[derive(Clone, Copy)]
 struct HeaderPanels {
@@ -79,10 +70,8 @@ fn pane_menu(
 ) -> impl IntoElement {
     Button::new("pane-menu")
         .motion(motion)
-        .debug_selector(|| "pane-menu".into())
-        .ghost()
-        .small()
-        .compact()
+        .dbg("pane-menu")
+        .ghost_sm_compact()
         .icon(IconName::Columns2)
         .tooltip(crate::tr!("panes.menu"))
         .dropdown_menu(move |menu, _, _| {
@@ -107,7 +96,7 @@ fn agents_cue_dot(
             .rounded_full()
             .bg(color)
             .opacity(shown.progress())
-            .debug_selector(|| "agents-cue".into())
+            .dbg("agents-cue")
             .into_any_element(),
     )
 }
@@ -136,40 +125,40 @@ fn pane_items(menu: PopupMenu, panes: crate::shell::PaneControls) -> PopupMenu {
     menu.menu_with_icon_and_enable(
         crate::tr_s!("panes.split_right"),
         IconName::Columns2,
-        Box::new(SplitRight),
+        SplitRight,
         panes.split_right,
     )
     .menu_with_icon_and_enable(
         crate::tr_s!("panes.split_down"),
         IconName::Rows2,
-        Box::new(SplitDown),
+        SplitDown,
         panes.split_down,
     )
     .separator()
-    .menu_with_icon_and_enable(zoom.into_owned(), zoom_icon, Box::new(ZoomPane), panes.zoom)
+    .menu_with_icon_and_enable(zoom.into_owned(), zoom_icon, ZoomPane, panes.zoom)
     .menu_with_icon_and_enable(
         crate::tr_s!("panes.close"),
         IconName::Close,
-        Box::new(ClosePane),
+        ClosePane,
         panes.close,
     )
     .menu_with_icon_and_enable(
         crate::tr_s!("panes.close_others"),
         IconName::Close,
-        Box::new(CloseOtherPanes),
+        CloseOtherPanes,
         panes.close_others,
     )
     .when(panes.neighbours.contains(&true), |menu| {
         let swaps = panes.sides().fold(menu.separator(), |menu, side| {
             let swap = SwapPane(side);
-            menu.menu_with_icon(swap.label().into_owned(), side.icon(), Box::new(swap))
+            menu.menu_with_icon(swap.label().into_owned(), side.icon(), swap)
         });
         panes
             .sides()
             .filter(|_| panes.moves)
             .fold(swaps, |menu, side| {
                 let to = MoveThreadToPane(side);
-                menu.menu_with_icon(to.label().into_owned(), side.icon(), Box::new(to))
+                menu.menu_with_icon(to.label().into_owned(), side.icon(), to)
             })
     })
 }
@@ -341,7 +330,7 @@ impl ChatView {
         let progress = strip.progress();
         Some((
             crate::material::bar("phone-strip", crate::material::Bar::Toolbar, true, cx)
-                .debug_selector(|| "phone-strip".into())
+                .dbg("phone-strip")
                 .absolute()
                 .bottom(-crate::motion::lift(progress))
                 .left_0()
@@ -399,7 +388,7 @@ impl ChatView {
         let view = cx.entity().downgrade();
         let pill = Button::new("background-pill")
             .motion(&self.motion)
-            .debug_selector(|| "background-pill".into())
+            .dbg("background-pill")
             .ghost()
             .outline()
             .chip()
@@ -430,7 +419,7 @@ impl ChatView {
                     .upgrade()
                     .and_then(|chat| chat.read(cx).background(cx))
                 else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let header =
                     h_flex()
@@ -447,11 +436,9 @@ impl ChatView {
                         })
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .overflow_hidden()
+                                .grow_clip()
                                 .text_secondary(place.touch, cx)
-                                .text_color(cx.theme().muted_foreground)
+                                .muted_fg(cx)
                                 .child(crate::widgets::fade_text(background.summary())),
                         );
                 v_flex()
@@ -485,7 +472,7 @@ impl ChatView {
         .into();
         Button::new("agents-pill")
             .motion(&self.motion)
-            .debug_selector(|| "agents-pill".into())
+            .dbg("agents-pill")
             .ghost()
             .outline()
             .chip()
@@ -562,7 +549,7 @@ impl ChatView {
             crate::tr_s!("agents.back_to_parent", title = title.as_str()).into();
         Button::new("agent-parent-link")
             .motion(&self.motion)
-            .debug_selector(|| "agent-parent-link".into())
+            .dbg("agent-parent-link")
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
             .ghost_xs()
             .icon(IconName::ArrowLeft)
@@ -614,7 +601,7 @@ impl ChatView {
         let label = crate::tr_s!("fork.forked_from", title = title);
         let link = Button::new("fork-origin")
             .motion(&self.motion)
-            .debug_selector(|| "fork-origin".into())
+            .dbg("fork-origin")
             .ghost()
             .outline()
             .chip()
@@ -675,16 +662,14 @@ impl ChatView {
             .child(numbers)
             .when(watched, |numbers| {
                 numbers.child(
-                    div().debug_selector(|| "pr-pill-watch".into()).child(
-                        Icon::new(IconName::Eye)
-                            .xsmall()
-                            .text_color(cx.theme().muted_foreground),
-                    ),
+                    div()
+                        .dbg("pr-pill-watch")
+                        .child(Icon::new(IconName::Eye).xsmall().muted_fg(cx)),
                 )
             });
         let pill = Button::new("phone-pr-pill")
             .motion(&self.motion)
-            .debug_selector(|| "phone-pr-pill".into())
+            .dbg("phone-pr-pill")
             .ghost()
             .outline()
             .chip()
@@ -945,10 +930,9 @@ impl ChatView {
                     .when_some(self.named_host.clone(), |header, host| {
                         header.child(
                             div()
-                                .debug_selector(|| "chat-host".into())
+                                .dbg("chat-host")
                                 .flex_shrink(1.)
-                                .min_w_0()
-                                .overflow_hidden()
+                                .clip_min()
                                 .text_secondary(false, cx)
                                 .child(crate::widgets::fade_text(host)),
                         )
@@ -1002,7 +986,7 @@ impl ChatView {
                     h_flex()
                         .flex_none()
                         .items_center()
-                        .gap(cx.theme().tokens.spacing.xs)
+                        .gap_xs(cx)
                         .children(open)
                         .child(
                             h_flex()
@@ -1082,8 +1066,7 @@ impl ChatView {
             .children(hosts_caption.then(|| window_caption::caption_controls(window, cx)))
             .children(label_width);
         div()
-            .id("chat-header-scroll")
-            .debug_selector(|| "chat-header-scroll".into())
+            .id_dbg("chat-header-scroll")
             .flex_none()
             .w_full()
             .h(px(crate::material::bar_height(
@@ -1099,11 +1082,9 @@ impl ChatView {
     fn sidebar_toggle(&self, collapsed: bool) -> Button {
         Button::new("toggle-sidebar")
             .motion(&self.motion)
-            .debug_selector(|| "toggle-sidebar".into())
+            .dbg("toggle-sidebar")
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
-            .ghost()
-            .small()
-            .compact()
+            .ghost_sm_compact()
             .icon(if collapsed {
                 IconName::PanelLeftOpen
             } else {
@@ -1129,7 +1110,7 @@ impl ChatView {
         } else {
             match title {
                 Some(title) => crate::material::bar_title(title.clone(), cx)
-                    .debug_selector(|| "chat-title".into())
+                    .dbg("chat-title")
                     .text_color(foreground)
                     .min_w(px(120.)),
                 None => crate::material::bar_title(crate::tr!("chat.no_active_thread"), cx)
@@ -1151,7 +1132,7 @@ impl ChatView {
             .min_w_0()
             .gap_1p5()
             .items_center()
-            .debug_selector(|| "chat-crumb".into())
+            .dbg("chat-crumb")
             .child(crate::project_icon::artwork(
                 self.workspace_store.read(cx).image_host(),
                 project,
@@ -1202,7 +1183,7 @@ impl ChatView {
             let menu = menu.when_some(title.clone(), |menu, title| {
                 menu.menu(
                     crate::tr_s!("chat.copy_title"),
-                    Box::new(crate::widgets::menu::CopyText(title)),
+                    crate::widgets::menu::CopyText(title),
                 )
             });
             let menu = menu
@@ -1210,25 +1191,22 @@ impl ChatView {
                 .when(changes, |menu| {
                     menu.menu(
                         crate::tr_s!("pull_requests.link_menu"),
-                        Box::new(crate::pull_requests::OpenLinkDialog),
+                        crate::pull_requests::OpenLinkDialog,
                     )
                 })
                 .when(movable, |menu| {
                     menu.menu(
                         crate::tr_s!("sidebar.ctx_move_thread"),
-                        Box::new(OpenMoveThreadDialog),
+                        OpenMoveThreadDialog,
                     )
                 })
                 .when(self_settles, |menu| {
-                    menu.menu(
-                        crate::tr_s!("control.self_settle.revoke"),
-                        Box::new(RevokeSelfSettle),
-                    )
+                    menu.menu(crate::tr_s!("control.self_settle.revoke"), RevokeSelfSettle)
                 })
                 .when(agent_tools, |menu| {
                     menu.menu(
                         crate::tr_s!("pull_requests.agent_sees"),
-                        Box::new(crate::pull_requests::ShowAgentTools),
+                        crate::pull_requests::ShowAgentTools,
                     )
                 });
             let menu = match &cwd {
@@ -1289,9 +1267,7 @@ impl ChatView {
                 button.debug_selector(move || selector.into())
             })
             .on_mouse_down(gpui::MouseButton::Left, stop_press)
-            .ghost()
-            .small()
-            .compact()
+            .ghost_sm_compact()
             .icon(icon)
             .selected(selected)
             .tooltip(tooltip)
@@ -1440,21 +1416,17 @@ impl ChatView {
             .child(
                 Button::new("header-overflow")
                     .motion(&self.motion)
-                    .debug_selector(|| "header-overflow".into())
-                    .ghost()
-                    .small()
-                    .compact()
+                    .dbg("header-overflow")
+                    .ghost_sm_compact()
                     .icon(IconName::Ellipsis)
                     .tooltip(crate::tr!("chat.header_more"))
                     .dropdown_menu(move |menu, _, _| {
                         let menu =
                             rows.iter()
                                 .fold(menu, |menu, (key, checked, panel)| match checked {
-                                    Some(checked) => menu.menu_with_check(
-                                        crate::tr_s!(*key),
-                                        *checked,
-                                        Box::new(*panel),
-                                    ),
+                                    Some(checked) => {
+                                        menu.menu_with_check(crate::tr_s!(*key), *checked, *panel)
+                                    }
                                     None => menu,
                                 });
                         let menu = match &cwd {
@@ -1493,9 +1465,8 @@ impl ChatView {
             .unwrap_or_else(|| Icon::empty().path("icons/git-branch.svg"));
         let mut main = Button::new("git-main")
             .motion(motion)
-            .debug_selector(|| "git-main".into())
-            .ghost()
-            .small()
+            .dbg("git-main")
+            .ghost_sm()
             .rounded_corners(segment_corners(true, cx))
             .disabled(quick.disabled)
             .aria_label(label.clone())
@@ -1519,8 +1490,7 @@ impl ChatView {
             .trigger(
                 Button::new("git-menu-trigger")
                     .motion(motion)
-                    .ghost()
-                    .small()
+                    .ghost_sm()
                     .rounded_corners(segment_corners(false, cx))
                     .icon(IconName::ChevronDown),
             )
@@ -1623,9 +1593,8 @@ impl ChatView {
             .child(
                 Button::new("git-main")
                     .motion(motion)
-                    .debug_selector(|| "git-main".into())
-                    .ghost()
-                    .small()
+                    .dbg("git-main")
+                    .ghost_sm()
                     .disabled(true)
                     .aria_label(SharedString::from(error.clone()))
                     .icon(Icon::empty().path("icons/git-branch.svg"))
@@ -1688,8 +1657,7 @@ impl ChatView {
         let menu_cwd = cwd.to_string_lossy().into_owned();
         let chevron = Button::new("open-menu-trigger")
             .motion(motion)
-            .ghost()
-            .small()
+            .ghost_sm()
             .rounded_corners(segment_corners(false, cx))
             .icon(IconName::ChevronDown)
             .dropdown_menu(move |menu, _, _| directory_items(menu, &menu_cwd, Some(zed), &host));
@@ -1698,11 +1666,10 @@ impl ChatView {
             border,
             Button::new("open-main")
                 .motion(motion)
-                .ghost()
-                .small()
+                .ghost_sm()
                 .rounded_corners(segment_corners(true, cx))
                 .aria_label(crate::tr!("chat.open"))
-                .icon(Icon::new(IconName::ExternalLink).text_color(cx.theme().muted_foreground))
+                .icon(crate::muted_icon(IconName::ExternalLink, cx))
                 .map(|main| {
                     if labelled {
                         main.label(crate::tr!("chat.open"))
@@ -1732,21 +1699,21 @@ fn directory_items(
         menu.menu_with_icon(
             crate::tr_s!(label),
             IconName::ExternalLink,
-            Box::new(OpenPathInZed {
+            OpenPathInZed {
                 path: cwd.to_owned(),
                 host: Some(host.clone()),
-            }),
+            },
         )
     })
     .menu_with_icon(
         crate::tr_s!("chat.reveal_in_file_manager"),
         IconName::FolderOpen,
-        Box::new(RevealPath(cwd.to_owned())),
+        RevealPath(cwd.to_owned()),
     )
     .menu_with_icon(
         crate::tr_s!("chat.copy_path"),
         IconName::Copy,
-        Box::new(CopyText(cwd.to_owned())),
+        CopyText(cwd.to_owned()),
     )
 }
 

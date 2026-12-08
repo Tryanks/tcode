@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::cell::RefCell;
@@ -10,7 +12,6 @@ use gpui::{
     Subscription, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{h_flex, v_flex};
-use serde::Deserialize;
 use tcode_core::control::RemoteChildOp;
 use tcode_core::notice::HostNotice;
 use tcode_core::session::{EntryContent, LatestActivity};
@@ -20,7 +21,6 @@ use crate::chat::ChatView;
 use crate::icon::{Icon, IconName};
 use crate::material;
 use crate::overlay::{ConfirmSpec, OverlayExt as _};
-use crate::sizing::Sizable as _;
 use crate::store::WorkspaceStore;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -35,14 +35,8 @@ crate::actions!(tcode_agents =>
     struct AgentSettle(String);
     struct AgentCancel(String);
     struct AgentStopBackground(String);
+    struct AgentRemoteOp { machine: String, thread_id: String, op: RemoteChildOp }
 );
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_agents, no_json)]
-struct AgentRemoteOp {
-    machine: String,
-    thread_id: String,
-    op: RemoteChildOp,
-}
 
 #[derive(Clone)]
 struct RemoteAgent {
@@ -673,7 +667,7 @@ pub(crate) fn activity_line(
                 .w_full()
                 .pt_0p5()
                 .text_secondary(false, cx)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(text)
                 .into_any_element(),
         )
@@ -1239,12 +1233,11 @@ impl Entries {
                 div()
                     .px(inset)
                     .py_2()
-                    .debug_selector(|| "agents-settle-all".into())
+                    .dbg("agents-settle-all")
                     .child(
                         Button::new("agents-settle-all")
                             .w_full()
-                            .outline()
-                            .small()
+                            .outline_sm()
                             .label(crate::tr!("agents.settle_all"))
                             .touch(compact)
                             .disabled(*disabled)
@@ -1263,7 +1256,7 @@ impl Entries {
                 .px(inset)
                 .py_2()
                 .text_secondary(compact, cx)
-                .debug_selector(|| "agents-summary".into())
+                .dbg("agents-summary")
                 .child(summary.clone())
                 .into_any_element(),
             Entry::Row(row) => self.render_row(row, compact, window, cx),
@@ -1446,15 +1439,13 @@ impl Entries {
         )
         .render(h_flex().flex_none().items_center());
         let line_one = h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .items_center()
             .text_body(compact, cx)
             .child(status_mark(&row.key, row.execution, window, cx))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .pl_2()
                     .overflow_hidden()
                     .child(crate::widgets::fade_text(title.clone())),
@@ -1462,8 +1453,7 @@ impl Entries {
             .child(badges)
             .children(trailing.map(|trailing| div().pl_2().child(trailing)));
         let line_two = h_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_1()
             .items_center()
             .text_secondary(compact, cx)
@@ -1519,8 +1509,7 @@ impl Entries {
             )
         });
         let content = v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .child(line_one)
             .child(line_two.pt_0p5())
             .children(activity)
@@ -1557,7 +1546,7 @@ impl Entries {
                     )
                     .dropdown_menu(move |menu, _, _| {
                         actions.iter().fold(menu, |menu, (label, action)| {
-                            menu.menu(label.clone(), action.boxed_clone())
+                            menu.menu_boxed(label.clone(), action.boxed_clone())
                         })
                     }),
                 )
@@ -1622,16 +1611,16 @@ impl Render for AgentsPanel {
                 .map(|id| Agents::of(store, id, cx).with_results(store, id, cx))
                 .unwrap_or_default()
         };
-        let root = v_flex()
-            .id("agents-panel")
-            .size_full()
-            .min_w_0()
-            .on_action(cx.listener(Self::on_open))
-            .on_action(cx.listener(Self::on_stop))
-            .on_action(cx.listener(Self::on_stop_background))
-            .on_action(cx.listener(Self::on_settle))
-            .on_action(cx.listener(Self::on_cancel))
-            .on_action(cx.listener(Self::on_remote_op));
+        let root = crate::on_actions!(
+            v_flex().id("agents-panel").size_full().min_w_0(),
+            cx =>
+            Self::on_open,
+            Self::on_stop,
+            Self::on_stop_background,
+            Self::on_settle,
+            Self::on_cancel,
+            Self::on_remote_op,
+        );
         let fade = crate::motion::CrossFade::new(
             "agents-empty-or-list",
             usize::from(!agents.is_empty()),
@@ -1649,7 +1638,7 @@ impl Render for AgentsPanel {
         if fade.shows(1) {
             layers.push((1, self.render_list(&agents, compact, window, cx)));
         }
-        root.child(fade.render(layers).flex_1().min_h_0().w_full())
+        root.child(fade.render(layers).grow_min_h().w_full())
     }
 }
 

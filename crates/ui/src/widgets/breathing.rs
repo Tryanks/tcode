@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use gpui::{
     App, Hsla, IntoElement, ParentElement as _, Pixels, RenderOnce, Styled as _, Window, div,
 };
@@ -47,18 +48,12 @@ impl RenderOnce for BreathingDot {
             }
         };
         let dot = rest * (1. - 0.24 * breath);
-        div()
-            .flex_none()
-            .size(size)
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size(dot)
-                    .rounded_full()
-                    .bg(self.color)
-                    .opacity(1. - 0.6 * breath),
-            )
+        div().flex_none().size(size).center().child(
+            div()
+                .size(dot)
+                .rounded_full()
+                .bg(self.color)
+                .opacity(1. - 0.6 * breath),
+        )
     }
 }

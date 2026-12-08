@@ -464,9 +464,7 @@ fn render_menu_row(
     .when(!row.secondary.is_empty(), |this| {
         this.child(
             div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
+                .grow_clip()
                 .text_color(muted)
                 .child(crate::widgets::fade_text(row.secondary.clone())),
         )

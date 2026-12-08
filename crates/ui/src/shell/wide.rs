@@ -1,5 +1,7 @@
 use super::compact::back_button;
 use super::*;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 
 impl AppShell {
@@ -19,8 +21,7 @@ impl AppShell {
             .collect();
         fade.fill()
             .render(layers)
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .w_full()
             .into_any_element()
     }
@@ -70,14 +71,14 @@ impl AppShell {
             shown.fold_across_gap(
                 gap,
                 back_button("hosts-back", Destination::Hosts.back_label())
-                    .debug_selector(|| "hosts-back".into())
+                    .dbg("hosts-back")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.window_state
                             .update(cx, |state, cx| state.close_pair(cx));
                     })),
             )
         });
-        let title = div().flex_1().min_w_0().child(crate::motion::cross_fade(
+        let title = div().grow_min().child(crate::motion::cross_fade(
             "hosts-title",
             title,
             STEP,
@@ -219,7 +220,7 @@ impl AppShell {
                 .id("app-shell")
                 .size_full()
                 .bg(cx.theme().background)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(v_flex().id("hosts").size_full().child(page))
                 .into_any_element();
         }
@@ -279,10 +280,9 @@ impl AppShell {
                 div()
                     .id("workspace")
                     .flex_1()
-                    .size_full()
-                    .min_h_0()
+                    .full_min_h()
                     .overflow_hidden()
-                    .debug_selector(|| "settings-route".into())
+                    .dbg("settings-route")
                     .child(link.settings_page.clone()),
             )
             .into_any_element()
@@ -307,7 +307,7 @@ impl AppShell {
                 .opacity(opacity)
                 .child(self.layout_part("sidebar", self.sidebar.clone()))
                 .into_any_element(),
-            None => div().into_any_element(),
+            None => crate::empty(),
         };
         let shown_width = crate::motion::step(
             "hosts-route-sidebar",
@@ -319,10 +319,9 @@ impl AppShell {
         let header = self.render_hosts_header(window, cx);
         let column = crate::window_seam::inset_from_seam(
             v_flex()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .h_full()
-                .debug_selector(|| "hosts-route".into())
+                .dbg("hosts-route")
                 .bg(crate::material::content_surface(cx))
                 .shadow_sm(),
             "hosts-column-seam",
@@ -339,8 +338,7 @@ impl AppShell {
             .child(
                 h_flex()
                     .id("workspace")
-                    .size_full()
-                    .min_h_0()
+                    .full_min_h()
                     .overflow_hidden()
                     .when(shown_width > px(0.), |row| {
                         row.child(
@@ -399,7 +397,7 @@ impl AppShell {
                 .opacity(opacity)
                 .child(self.layout_part("sidebar", self.sidebar.clone()))
                 .into_any_element(),
-            None => div().into_any_element(),
+            None => crate::empty(),
         };
         let overlay_width = column.sidebar_width.get();
         let overlay_visible = column.sidebar_overlay_visible;
@@ -461,7 +459,7 @@ impl AppShell {
                             crate::material::Side::Left,
                             cx,
                         )
-                        .debug_selector(|| "sidebar-hover-overlay".into())
+                        .dbg("sidebar-hover-overlay")
                         .absolute()
                         .left(px(0.) - overlay_width * (1. - overlay_in))
                         .top_0()
@@ -482,10 +480,9 @@ impl AppShell {
                 div()
                     .id("workspace")
                     .flex_1()
-                    .size_full()
-                    .min_h_0()
+                    .full_min_h()
                     .overflow_hidden()
-                    .debug_selector(|| "chat-route".into())
+                    .dbg("chat-route")
                     .child(workspace),
             )
             .when(palette_open, |this| this.child(palette))
@@ -499,7 +496,7 @@ impl AppShell {
             .when(fullscreen, |this| {
                 this.bg(crate::material::opaque_canvas(cx))
             })
-            .text_color(cx.theme().foreground)
+            .fg(cx)
             .on_action(cx.listener(Self::on_toggle_palette))
             .on_action(cx.listener(Self::on_open_source_control))
             .key_context("TcodeShell")
@@ -573,8 +570,7 @@ impl AppShell {
                 });
             },
         )
-        .absolute()
-        .inset_0()
+        .fill_abs()
     }
 
     pub(super) fn update_sidebar_overlay(

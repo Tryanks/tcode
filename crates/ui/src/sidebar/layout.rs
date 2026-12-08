@@ -51,7 +51,7 @@ impl SessionsSidebar {
             self.grouped_list_state.clone(),
             cx.processor(move |this, index: usize, window, cx| {
                 let Some(row) = frame.rows.get(index) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let factor = frame.folds.get(index).copied().unwrap_or(1.);
                 let name = row.key(&frame.lists);
@@ -68,7 +68,7 @@ impl SessionsSidebar {
                     folded,
                     |(frame, index): &(Rc<GroupedFrame>, usize), window| {
                         let Some(row) = frame.rows.get(*index) else {
-                            return div().into_any_element();
+                            return crate::empty();
                         };
                         this.render_grouped_row(*index, row, &frame.lists, window, cx)
                     },
@@ -76,13 +76,11 @@ impl SessionsSidebar {
                 )
             }),
         )
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .pb_2();
         let thread_list = v_flex()
             .id("grouped-thread-list")
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .relative()
             .child(crate::scroll::page_viewport(
                 "grouped-thread-bounce",
@@ -273,15 +271,13 @@ impl SessionsSidebar {
                 )
             }),
         )
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
         .into_any_element();
         (
             self.render_flat_header(window, cx).into_any_element(),
             v_flex()
                 .id("flat-thread-list")
-                .flex_1()
-                .min_h_0()
+                .grow_min_h()
                 .relative()
                 .on_drop(cx.listener(|this, _: &AnyDrag, window, cx| this.drop_thread(window, cx)))
                 .on_drag_move(
@@ -314,7 +310,7 @@ impl SessionsSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let Some(row) = frame.rows.get(index) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let scope = frame.scope.clone();
         let listed = match row {
@@ -371,7 +367,7 @@ impl SessionsSidebar {
             })
             .cloned();
         let Some(of) = frame.lists.iter().find(|lists| lists.host == listed.host) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let host_name = self
             .store_of(&listed.host)

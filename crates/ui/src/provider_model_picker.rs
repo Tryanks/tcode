@@ -1,9 +1,8 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 
 use crate::icon::{Icon, IconName};
-use crate::sizing::Sizable as _;
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use crate::widgets::tabs::{TabBar, TabItem};
@@ -191,8 +190,7 @@ impl ProviderModelPicker {
         if let Some(label) = &self.adding {
             return Button::new(self.trigger_id)
                 .ghost()
-                .outline()
-                .xsmall()
+                .outline_xs()
                 .icon(IconName::Plus)
                 .aria_label(label.clone());
         }
@@ -207,27 +205,16 @@ impl ProviderModelPicker {
             ),
             None => (self.unchosen.to_string(), None),
         };
-        Button::new(self.trigger_id)
-            .ghost()
-            .outline()
-            .compact()
-            .child(
-                h_flex()
-                    .w(px(230.))
-                    .items_center()
-                    .gap_2()
-                    .text_body(false, cx)
-                    .children(glyph)
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(crate::widgets::fade_text(display)),
-                    )
-                    .child(
-                        Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground),
-                    ),
-            )
+        Button::new(self.trigger_id).ghost_outline_compact().child(
+            h_flex()
+                .w(px(230.))
+                .items_center()
+                .gap_2()
+                .text_body(false, cx)
+                .children(glyph)
+                .child(div().grow_min().child(crate::widgets::fade_text(display)))
+                .child(crate::muted_icon(IconName::ChevronDown, cx)),
+        )
     }
 }
 
@@ -348,8 +335,7 @@ impl Render for ProviderModelPicker {
                                 .px_2()
                                 .py_1()
                                 .text_secondary(false, cx)
-                                .min_w_0()
-                                .overflow_hidden()
+                                .clip_min()
                                 .child(crate::widgets::fade_text(account)),
                         )
                     })
@@ -481,8 +467,7 @@ fn option_row(
     ))
     .child(
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .child(
                 div()
                     .overflow_hidden()
@@ -497,7 +482,7 @@ fn option_row(
     )
     .when(is_selected, |row| row.child(Icon::new(IconName::Check)))
     .when(adding, |row| {
-        row.child(Icon::new(IconName::Plus).text_color(cx.theme().muted_foreground))
+        row.child(crate::muted_icon(IconName::Plus, cx))
     })
     .on_click(move |_, window, cx| {
         picker.update(cx, |picker, cx| {

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use gpui::{
@@ -110,7 +111,7 @@ impl RenderOnce for Kbd {
             return Self::format(&self.stroke, cx.platform_info().os).into_any_element();
         }
         div()
-            .text_color(cx.theme().muted_foreground)
+            .muted_fg(cx)
             .bg(cx.theme().muted)
             .when(self.outline, |this| {
                 this.border_1()

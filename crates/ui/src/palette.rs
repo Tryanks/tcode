@@ -1,3 +1,6 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1029,8 +1032,7 @@ impl CommandPalette {
                 })
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .child(
                             div()
                                 .text_body(compact, cx)
@@ -1118,8 +1120,7 @@ impl CommandPalette {
         let host = item.host_name.clone().map(|host| {
             div()
                 .flex_shrink(1.)
-                .min_w_0()
-                .overflow_hidden()
+                .clip_min()
                 .text_secondary(compact, cx)
                 .relative()
                 .top(drop)
@@ -1189,8 +1190,7 @@ impl CommandPalette {
                 .child(icon)
                 .child(
                     h_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_2()
                         .child(
                             div()
@@ -1207,7 +1207,7 @@ impl CommandPalette {
                 )
                 .children(ago)
                 .child(div().flex_none().w(px(16.)).when(item.current, |mark| {
-                    mark.debug_selector(|| "picker-current".into()).child(
+                    mark.dbg("picker-current").child(
                         Icon::new(IconName::Check)
                             .size(px(14.))
                             .text_color(cx.theme().primary),
@@ -1248,7 +1248,7 @@ impl Render for CommandPalette {
                     state.update(cx, |state, cx| state.palette_left(cx));
                 });
             }
-            return div().into_any_element();
+            return crate::empty();
         }
         let exiting = !open;
         let results = self.results(window, cx);
@@ -1289,8 +1289,7 @@ impl Render for CommandPalette {
 
         let body = if total == 0 {
             crate::material::empty_row(crate::tr!("palette.no_matches"), cx)
-                .flex_1()
-                .min_h_0()
+                .grow_min_h()
                 .into_any_element()
         } else {
             crate::scroll::page_viewport(
@@ -1304,8 +1303,7 @@ impl Render for CommandPalette {
                     } else {
                         crate::tr!("palette.results")
                     })
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .relative()
                     .px(if compact {
                         px(crate::material::COMPACT_PAGE_INSET)
@@ -1329,7 +1327,7 @@ impl Render for CommandPalette {
                                     ix as u64,
                                     crate::motion::list_rows::Glide::Rest,
                                     row,
-                                    |_, _| div().into_any_element(),
+                                    |_, _| crate::empty(),
                                     window,
                                 )
                             }),
@@ -1392,24 +1390,21 @@ impl Render for CommandPalette {
             card.child(
                 crate::material::bar("palette-footer", crate::material::Bar::Section, false, cx)
                     .items_center()
-                    .gap(cx.theme().tokens.spacing.md)
+                    .gap_md(cx)
                     .text_secondary(false, cx)
                     .child(crate::widgets::fade_text(crate::tr!("palette.navigate")))
                     .child(crate::widgets::fade_text(crate::tr!("palette.select")))
                     .child(crate::widgets::fade_text(crate::tr!("palette.close")))
                     .when(picker, |footer| {
-                        footer
-                            .child(div().flex_1())
-                            .child(crate::widgets::fade_text(crate::tr!(
-                                "palette.recent_first"
-                            )))
+                        footer.spacer().child(crate::widgets::fade_text(crate::tr!(
+                            "palette.recent_first"
+                        )))
                     }),
             )
         });
 
         let card = card
-            .id("palette-card")
-            .debug_selector(|| "palette-card".into())
+            .id_dbg("palette-card")
             .occlude()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down))
@@ -1449,8 +1444,7 @@ impl Render for CommandPalette {
                 })
                 .overlay(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .bg(crate::material::scrim(1. - progress, cx)),
                 )
                 .surface(
@@ -1472,8 +1466,7 @@ impl Render for CommandPalette {
             .when(exiting, |card| {
                 card.child(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .occlude()
                         .on_scroll(|_, _, cx| cx.stop_propagation()),
                 )

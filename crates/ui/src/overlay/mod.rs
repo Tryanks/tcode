@@ -7,6 +7,7 @@ pub use dialog::{AlertDialog, ConfirmSpec, Dialog, DialogActions, DialogButtons,
 pub use notification::{Notification, NotificationType};
 pub(crate) use tooltip::{TooltipBuilder, TooltipHost, TooltipOwner};
 
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::rc::Rc;
 
@@ -155,7 +156,7 @@ impl gpui_base::RootPlugin for Overlays {
         surface.style().refine(
             &StyleRefinement::default()
                 .bg(crate::material::canvas(cx))
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .font_family(cx.theme().font_family.clone()),
         );
         surface.text_style().font_fallbacks = crate::i18n::cjk_font_fallbacks();
@@ -230,13 +231,11 @@ impl Render for Overlays {
                 .into_any_element()
         };
         let root = div()
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .when(!dialogs.is_empty(), |root| {
                 root.child(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .pt(seam.top)
                         .pb(seam.bottom)
                         .pl(seam.left)
@@ -265,10 +264,38 @@ pub trait OverlayExt {
     fn open_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(Dialog, &mut Window, &mut App) -> Dialog + 'static;
+    fn open_entity_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        build: impl Fn(Dialog, Entity<V>, &mut Window, &mut App) -> Dialog + 'static,
+    );
+    fn open_sheet_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        build: impl Fn(Dialog, Entity<V>, &mut Window, &mut App) -> Dialog + 'static,
+    );
+    fn open_locked_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        is_sending: impl Fn(&V) -> bool + 'static,
+        title: impl Fn(&V) -> String + 'static,
+    );
     fn open_alert_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static;
     fn confirm_dialog(&mut self, cx: &mut App, spec: ConfirmSpec);
+    fn confirm_destructive(
+        &mut self,
+        cx: &mut App,
+        title: impl Into<gpui::SharedString>,
+        description: impl Into<gpui::SharedString>,
+        ok_text: impl Into<gpui::SharedString>,
+        cancel_text: Option<gpui::SharedString>,
+        on_ok: impl Fn(&mut Window, &mut App) + 'static,
+    );
     fn close_dialog(&mut self, cx: &mut App);
     fn close_all_dialogs(&mut self, cx: &mut App);
     fn push_notification(&mut self, note: impl Into<Notification>, cx: &mut App);
@@ -309,6 +336,49 @@ impl OverlayExt for Window {
         });
     }
 
+    fn open_entity_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        build: impl Fn(Dialog, Entity<V>, &mut Window, &mut App) -> Dialog + 'static,
+    ) {
+        self.open_dialog(cx, move |dialog, window, cx| {
+            let content = entity.clone();
+            let dialog = dialog.content(move |body, _, _| body.child(content.clone()));
+            build(dialog, entity.clone(), window, cx)
+        });
+    }
+
+    fn open_sheet_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        build: impl Fn(Dialog, Entity<V>, &mut Window, &mut App) -> Dialog + 'static,
+    ) {
+        self.open_entity_dialog(cx, entity, move |dialog, entity, window, cx| {
+            build(dialog.sheet(), entity, window, cx)
+        });
+    }
+
+    fn open_locked_dialog<V: Render>(
+        &mut self,
+        cx: &mut App,
+        entity: Entity<V>,
+        is_sending: impl Fn(&V) -> bool + 'static,
+        title: impl Fn(&V) -> String + 'static,
+    ) {
+        self.open_entity_dialog(cx, entity, move |dialog, entity, _, cx| {
+            let state = entity.read(cx);
+            let sending = is_sending(state);
+            dialog
+                .title(title(state))
+                .keyboard(!sending)
+                .close_button(!sending)
+                .overlay_closable(!sending)
+                .footer(DialogActions::new())
+        });
+    }
+
     fn open_alert_dialog<F>(&mut self, cx: &mut App, build: F)
     where
         F: Fn(AlertDialog, &mut Window, &mut App) -> AlertDialog + 'static,
@@ -341,6 +411,26 @@ impl OverlayExt for Window {
             }
             alert
         });
+    }
+
+    fn confirm_destructive(
+        &mut self,
+        cx: &mut App,
+        title: impl Into<gpui::SharedString>,
+        description: impl Into<gpui::SharedString>,
+        ok_text: impl Into<gpui::SharedString>,
+        cancel_text: Option<gpui::SharedString>,
+        on_ok: impl Fn(&mut Window, &mut App) + 'static,
+    ) {
+        let mut spec = ConfirmSpec::new(title, description, ok_text, move |window, cx| {
+            on_ok(window, cx);
+            true
+        })
+        .danger();
+        if let Some(cancel) = cancel_text {
+            spec = spec.cancel_text(cancel);
+        }
+        self.confirm_dialog(cx, spec);
     }
 
     fn close_dialog(&mut self, cx: &mut App) {

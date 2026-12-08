@@ -1,3 +1,4 @@
+use crate::dsl::DbgExt as _;
 use crate::motion::STEP;
 use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
@@ -545,14 +546,14 @@ pub fn row_hairline(indent: Pixels, cx: &App) -> Div {
 }
 
 pub fn group(cx: &App) -> Raised<Div> {
-    raised(v_flex())
-        .w_full()
-        .rounded(radius_card(cx))
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().popover)
-        .shadow_md()
-        .overflow_hidden()
+    crate::dsl::StyledUiExt::border_box(
+        raised(v_flex()).w_full(),
+        radius_card(cx),
+        cx.theme().border,
+    )
+    .bg(cx.theme().popover)
+    .shadow_md()
+    .overflow_hidden()
 }
 
 pub fn grouped(rows: Vec<gpui::AnyElement>, cx: &App) -> Raised<Div> {
@@ -1173,8 +1174,7 @@ pub(crate) fn focus_ring(cx: &App) -> BoxShadow {
 
 pub fn loading_skeleton(cx: &gpui::App) -> gpui::AnyElement {
     v_flex()
-        .id("baseline-loading")
-        .debug_selector(|| "baseline-loading".into())
+        .id_dbg("baseline-loading")
         .flex_1()
         .px(px(COMPACT_PAGE_INSET))
         .pt(px(8.))

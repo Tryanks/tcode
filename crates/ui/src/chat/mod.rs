@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -44,13 +46,12 @@ use crate::{
 };
 use agent::ItemContent;
 use gpui::{
-    Action, Anchor, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity,
+    Anchor, AnyElement, App, AppContext as _, ClickEvent, ClipboardItem, Context, Entity,
     FollowMode, InteractiveElement as _, IntoElement, ListAlignment, ListOffset, ListState,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, div, list, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{ElementExt as _, StyledExt as _, h_flex, v_flex};
-use serde::Deserialize;
 use tcode_core::git::GitAction;
 use tcode_core::notice::{HostNotice, OrchestrateCallback};
 use tcode_core::session::{EntryContent, SteeringStatus, Timeline, TimelineEntry, TurnMeta};
@@ -70,19 +71,10 @@ pub use self::timeline::CaptureScroll;
 use self::timeline::TimelineLayout;
 pub(crate) use self::timeline::TimelineView;
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_chat, no_json)]
-pub(crate) struct OpenRewind {
-    pub(crate) key: String,
-    pub(crate) turn: usize,
-    pub(crate) steer: Option<String>,
-}
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_chat, no_json)]
-pub(crate) struct ForkThroughTurn {
-    pub(crate) turn: usize,
-}
+crate::actions!(tcode_chat =>
+    pub(crate) struct OpenRewind { pub(crate) key: String, pub(crate) turn: usize, pub(crate) steer: Option<String> }
+    pub(crate) struct ForkThroughTurn { pub(crate) turn: usize }
+);
 
 gpui::actions!(tcode_chat, [OpenMoveThreadDialog, RevokeSelfSettle]);
 
@@ -121,19 +113,10 @@ pub(crate) fn confirm_fork(
     );
 }
 
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_chat, no_json)]
-pub(crate) struct CopyWholeOutput {
-    pub(crate) item_id: String,
-    pub(crate) turn: usize,
-}
-
-#[derive(Action, Clone, PartialEq, Eq, Deserialize)]
-#[action(namespace = tcode_chat, no_json)]
-pub(crate) struct OpenFileDiff {
-    pub(crate) turn: usize,
-    pub(crate) path: String,
-}
+crate::actions!(tcode_chat =>
+    pub(crate) struct CopyWholeOutput { pub(crate) item_id: String, pub(crate) turn: usize }
+    pub(crate) struct OpenFileDiff { pub(crate) turn: usize, pub(crate) path: String }
+);
 
 use self::model::{
     LimitResumeAction, RowRenderArgs, Segment, activity_run_duration_ms, displayed_error_text,
@@ -708,7 +691,7 @@ impl Render for ChatView {
         }
         let side_header = self.render_side_header(window, cx);
         root.children(side_header)
-            .child(fade.render(layers).w_full().flex_1().min_h_0())
+            .child(fade.render(layers).w_full().grow_min_h())
     }
 }
 
@@ -782,7 +765,7 @@ impl ChatView {
         v_flex()
             .size_full()
             .when(!compact && !self.is_side(), |el| el.child(header))
-            .child(div().flex_1().min_h_0().w_full().child(body))
+            .child(div().grow_min_h().w_full().child(body))
     }
 
     fn render_body(
@@ -928,9 +911,8 @@ impl ChatView {
                             .child(
                                 Button::new(crate::ss!("retry-{key}"))
                                     .motion(&motion)
-                                    .ghost()
-                                    .small()
-                                    .debug_selector(|| "retry-delivery".into())
+                                    .ghost_sm()
+                                    .dbg("retry-delivery")
                                     .label(crate::tr!("chat.retry_delivery"))
                                     .on_click(move |_, _, cx| {
                                         retry_store.update(cx, |store, cx| {
@@ -941,9 +923,8 @@ impl ChatView {
                             .child(
                                 Button::new(crate::ss!("discard-{key}"))
                                     .motion(&motion)
-                                    .ghost()
-                                    .small()
-                                    .debug_selector(|| "discard-delivery".into())
+                                    .ghost_sm()
+                                    .dbg("discard-delivery")
                                     .label(crate::tr!("chat.discard_delivery"))
                                     .on_click(move |_, _, cx| {
                                         discard_store.update(cx, |store, _| {
@@ -956,7 +937,7 @@ impl ChatView {
             delivery_rows.push(
                 v_flex()
                     .id(crate::ss!("delivery-{key}"))
-                    .debug_selector(|| "pending-delivery-bubble".into())
+                    .dbg("pending-delivery-bubble")
                     .w_full()
                     .max_w(px(CONTENT_MAX_WIDTH))
                     .items_end()
@@ -991,8 +972,7 @@ impl ChatView {
         };
         let main = v_flex()
             .relative()
-            .size_full()
-            .min_h_0()
+            .full_min_h()
             .on_action(cx.listener(|this, action, window, cx| {
                 this.timeline
                     .update(cx, |timeline, cx| timeline.on_link_url(action, window, cx))
@@ -1019,8 +999,7 @@ impl ChatView {
             }))
             .map(|main| {
                 let composer = div()
-                    .id("chat-composer")
-                    .debug_selector(|| "chat-composer".into())
+                    .id_dbg("chat-composer")
                     .w_full()
                     .flex()
                     .flex_col()
@@ -1047,11 +1026,10 @@ impl ChatView {
                 main.child(
                     div()
                         .id("timeline")
-                        .debug_selector(|| "chat-timeline".into())
+                        .dbg("chat-timeline")
                         .flex()
                         .flex_col()
-                        .flex_1()
-                        .min_h_0()
+                        .grow_min_h()
                         .relative()
                         .child(self.timeline.clone())
                         .children(phone_strip),

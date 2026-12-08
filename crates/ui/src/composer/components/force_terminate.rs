@@ -51,8 +51,7 @@ impl Composer {
             .items_center()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .text_secondary(self.compact, cx)
                     .child(crate::tr!(
                         "composer.stop_unanswered",
@@ -62,7 +61,7 @@ impl Composer {
             .child(
                 Button::new("force-terminate")
                     .motion(&self.button_motion())
-                    .debug_selector(|| "force-terminate".into())
+                    .dbg("force-terminate")
                     .danger()
                     .xsmall()
                     .touch(self.compact)

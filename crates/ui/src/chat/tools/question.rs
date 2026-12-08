@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::path::Path;
 
 use agent::{AskedQuestion, ToolFamily};
@@ -44,8 +45,7 @@ impl ToolView for Ask<'_> {
             let options = question.options.iter().map(|choice| {
                 let picked = chosen.contains(&choice.label);
                 h_flex()
-                    .w_full()
-                    .min_w_0()
+                    .full_min()
                     .gap_2()
                     .items_start()
                     .child(
@@ -93,8 +93,7 @@ impl ToolView for Ask<'_> {
             });
             let selector = format!("tool-question-{}-{index}", call.id());
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1()
                 .debug_selector(move || selector.clone())
                 .child(
@@ -113,8 +112,7 @@ impl ToolView for Ask<'_> {
                 .into_any_element()
         });
         let questions = v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .gap_3()
             .text_secondary(false, cx)
             .children(questions)

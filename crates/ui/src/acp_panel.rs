@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
@@ -157,15 +158,10 @@ impl AcpPanel {
             .items_start()
             .relative()
             .child(crate::material::row_hover(gpui::px(0.), cx))
-            .child(
-                Icon::empty()
-                    .path("icons/box.svg")
-                    .text_color(cx.theme().muted_foreground),
-            )
+            .child(Icon::empty().path("icons/box.svg").muted_fg(cx))
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_w_0()
+                    .grow_min()
                     .gap_0p5()
                     .child(
                         h_flex()
@@ -334,8 +330,7 @@ impl AcpPanel {
         let rows = state.render(layers).size_full();
         v_flex()
             .w_full()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .gap_3()
             .child(Input::new(&self.search).placeholder(crate::tr!("providers.acp.search")))
             .when_some(stale, |panel, stale| {
@@ -351,8 +346,7 @@ impl AcpPanel {
             .child(
                 v_flex()
                     .w_full()
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .relative()
                     .rounded(material::radius_card(cx))
                     .bg(cx.theme().muted)
@@ -365,10 +359,8 @@ impl AcpPanel {
             )
             .child(
                 h_flex().w_full().child(
-                    Button::new("acp-custom-open")
-                        .debug_selector(|| "acp-custom-open".into())
-                        .ghost()
-                        .small()
+                    Button::new_dbg("acp-custom-open")
+                        .ghost_sm()
                         .icon(IconName::Plus)
                         .label(crate::tr!("providers.acp.custom"))
                         .on_click(cx.listener(|this, _, window, cx| {
@@ -480,8 +472,7 @@ impl Render for AcpPanel {
                 index,
                 match page {
                     PanelView::Home => v_flex()
-                        .size_full()
-                        .min_h_0()
+                        .full_min_h()
                         .child(self.render_marketplace(window, cx))
                         .into_any_element(),
                     PanelView::CustomAcp => self.render_custom(cx).into_any_element(),
@@ -489,8 +480,7 @@ impl Render for AcpPanel {
             ));
         }
         v_flex()
-            .size_full()
-            .min_h_0()
+            .full_min_h()
             .track_focus(&self.focus_handle)
             .child(pages.render(layers).size_full())
     }

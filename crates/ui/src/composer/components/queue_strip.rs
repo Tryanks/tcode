@@ -102,7 +102,7 @@ impl Composer {
                     .rounded(crate::material::radius_overlay(cx))
                     .bg(cx.theme().list_active)
                     .text_body(compact, cx)
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .overflow_hidden()
                     .child(crate::widgets::fade_text(label.clone()))
                     .into_any_element()
@@ -234,7 +234,7 @@ impl Composer {
                 .px_2()
                 .pb_1()
                 .text_token(&cx.theme().tokens.typography.xs)
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::tr!("rewind.queue_held"))
         });
         let strip = v_flex().w_full().children(held).child(strip);
@@ -333,14 +333,9 @@ impl Composer {
                             .aria_label(crate::tr!("composer.reorder_queued"))
                             .flex_none()
                             .size(px(crate::material::TOUCH_TARGET))
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            .center()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(
-                                Icon::new(IconName::GripVertical)
-                                    .text_color(cx.theme().muted_foreground),
-                            )
+                            .child(crate::muted_icon(IconName::GripVertical, cx))
                             .on_drag(dragged, begin),
                     ),
                 ),
@@ -351,10 +346,9 @@ impl Composer {
                 .children(grip)
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .text_body(self.compact, cx)
-                        .text_color(cx.theme().foreground)
+                        .fg(cx)
                         .overflow_hidden()
                         .child(crate::widgets::fade_text(label)),
                 )
@@ -414,33 +408,30 @@ impl Composer {
                     let text = message.text.clone();
                     let interactive = editable && self.interactive(cx);
                     move |menu, _, _| {
-                        menu.menu(
-                            crate::tr_s!("chat.copy_text"),
-                            Box::new(CopyText(text.clone())),
-                        )
-                        .separator()
-                        .menu_with_enable(
-                            if scheduled {
-                                crate::tr_s!("composer.send_now")
-                            } else {
-                                crate::tr_s!("composer.steer_queued")
-                            },
-                            Box::new(ComposerMenu::QueueSteer(id)),
-                            interactive && (scheduled || can_steer),
-                        )
-                        .menu_with_enable(
-                            crate::tr_s!("composer.edit_queued"),
-                            Box::new(ComposerMenu::QueueEdit {
-                                id,
-                                text: text.clone(),
-                            }),
-                            interactive,
-                        )
-                        .menu_with_enable(
-                            crate::tr_s!("composer.drop_queued"),
-                            Box::new(ComposerMenu::QueueDrop(id)),
-                            interactive,
-                        )
+                        menu.menu(crate::tr_s!("chat.copy_text"), CopyText(text.clone()))
+                            .separator()
+                            .menu_with_enable(
+                                if scheduled {
+                                    crate::tr_s!("composer.send_now")
+                                } else {
+                                    crate::tr_s!("composer.steer_queued")
+                                },
+                                ComposerMenu::QueueSteer(id),
+                                interactive && (scheduled || can_steer),
+                            )
+                            .menu_with_enable(
+                                crate::tr_s!("composer.edit_queued"),
+                                ComposerMenu::QueueEdit {
+                                    id,
+                                    text: text.clone(),
+                                },
+                                interactive,
+                            )
+                            .menu_with_enable(
+                                crate::tr_s!("composer.drop_queued"),
+                                ComposerMenu::QueueDrop(id),
+                                interactive,
+                            )
                     }
                 });
             let row = drag_ghost::slot(queued_slot(id), row, window, cx);

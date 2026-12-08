@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::path::Path;
 
 use agent::ItemStatus;
@@ -459,13 +460,11 @@ impl Desktop<'_> {
             let selector = format!("tool-step-{}-{index}", call.id());
             let target = action.target(output);
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .debug_selector(move || selector.clone())
                 .child(
                     h_flex()
-                        .w_full()
-                        .min_w_0()
+                        .full_min()
                         .gap_2()
                         .child(
                             div()
@@ -489,8 +488,7 @@ impl Desktop<'_> {
                         .when(!target.is_empty(), |row| {
                             row.child(
                                 div()
-                                    .min_w_0()
-                                    .overflow_hidden()
+                                    .clip_min()
                                     .text_color(theme.foreground.opacity(0.85))
                                     .child(crate::widgets::fade_text(target)),
                             )
@@ -530,8 +528,7 @@ impl Desktop<'_> {
                 _ => (crate::tr!("tools.expect.pending"), theme.muted_foreground),
             };
             h_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_2()
                 .pl(px(24.))
                 .child(
@@ -552,8 +549,7 @@ impl Desktop<'_> {
         section(
             &crate::tr!("tools.steps_caption"),
             v_flex()
-                .w_full()
-                .min_w_0()
+                .full_min()
                 .gap_1()
                 .text_secondary(false, cx)
                 .debug_selector({

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{cell::RefCell, sync::Arc};
 
@@ -168,8 +169,7 @@ pub(super) fn block(
     let shown = match &tree {
         Some(tree) if !show_source => div()
             .p_3()
-            .flex_1()
-            .min_w_0()
+            .grow_min()
             .child(
                 div()
                     .child(math_layout::render(
@@ -182,7 +182,7 @@ pub(super) fn block(
                     .overflow_x_scroll_area(),
             )
             .into_any_element(),
-        _ => div().flex_1().min_w_0().child(code).into_any_element(),
+        _ => div().grow_min().child(code).into_any_element(),
     };
     let body = h_flex()
         .relative()

@@ -46,7 +46,7 @@ impl TimelineView {
             self.list_state.clone(),
             cx.processor(move |this, index: usize, window, cx| {
                 let Some(row) = this.rows.get(index).cloned() else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let own_range = match &row.part {
                     RowPart::WorkLogHeader { run } => run.clone(),
@@ -72,7 +72,7 @@ impl TimelineView {
                     },
                     cx,
                 ) else {
-                    return div().into_any_element();
+                    return crate::empty();
                 };
                 let now = cx.background_executor().now();
                 let (above, below) = this.rows_motion.leaving(row.identity, now);
@@ -305,9 +305,7 @@ impl TimelineView {
                                             .top(activity_top)
                                             .w_full()
                                             .h(px(HISTORY_ACTIVITY_HEIGHT))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
+                                            .center()
                                             .child(
                                                 crate::widgets::spinner::Spinner::new()
                                                     .xsmall()
@@ -319,8 +317,7 @@ impl TimelineView {
                     })
                     .child(
                         div()
-                            .w_full()
-                            .min_w_0()
+                            .full_min()
                             .max_w(px(CONTENT_MAX_WIDTH))
                             .flex()
                             .flex_col()
@@ -345,8 +342,7 @@ impl TimelineView {
             }),
         )
         .with_sizing_behavior(gpui::ListSizingBehavior::Auto)
-        .flex_1()
-        .min_h_0()
+        .grow_min_h()
     }
 }
 
@@ -407,9 +403,8 @@ impl TimelineView {
         let pill = floating_backing(crate::material::radius_button(cx), cx).child(
             Button::new("scroll-to-end")
                 .motion(&self.motion)
-                .debug_selector(|| "scroll-to-end".into())
-                .outline()
-                .small()
+                .dbg("scroll-to-end")
+                .outline_sm()
                 .icon(IconName::ChevronDown)
                 .label(crate::tr!("chat.scroll_end"))
                 .on_click(cx.listener(|this, _, _, cx| {

@@ -116,8 +116,7 @@ impl SettingsPage {
             "settings.machine_settings",
             name = crate::machines::host_title(&self.store, cx)
         );
-        let trigger = Button::new("settings-host-selector")
-            .debug_selector(|| "settings-host-selector".into())
+        let trigger = Button::new_dbg("settings-host-selector")
             .text()
             .xsmall()
             .aria_label(crate::tr!("settings.choose_host"))
@@ -126,9 +125,7 @@ impl SettingsPage {
                     .gap_1()
                     .text_caption(cx)
                     .child(crate::widgets::fade_text(label))
-                    .child(
-                        Icon::new(IconName::ChevronDown).text_color(cx.theme().muted_foreground),
-                    ),
+                    .child(crate::muted_icon(IconName::ChevronDown, cx)),
             );
         gpui_base::h_flex()
             .pl(px(crate::material::CARD_INSET))
@@ -201,7 +198,7 @@ impl SettingsPage {
                 this.window_state
                     .update(cx, |state, cx| state.close_settings(cx));
             }))
-            .child(Icon::new(IconName::ArrowLeft).text_color(cx.theme().muted_foreground))
+            .child(crate::muted_icon(IconName::ArrowLeft, cx))
             .child(crate::widgets::fade_text(crate::tr!("settings.back"))),
         )
     }
@@ -220,8 +217,7 @@ impl SettingsPage {
         ));
         let mut tabs = v_flex()
             .relative()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .px(spacing.sm)
             .gap(spacing.xxs)
             .child(mark.rail(cx));
@@ -366,8 +362,7 @@ impl SettingsPage {
             &self.section_scroll,
             div()
                 .id("settings-section-list")
-                .flex_1()
-                .min_h_0()
+                .grow_min_h()
                 .overflow_y_scroll()
                 .lock_scroll_axis()
                 .track_scroll(&self.section_scroll)
@@ -385,9 +380,9 @@ impl SettingsPage {
         crate::material::list_row(section.id(), label.clone(), cx)
             .debug_selector(move || section.id().into())
             .text_body(true, cx)
-            .child(Icon::new(section.icon()).text_color(cx.theme().muted_foreground))
+            .child(Icon::new(section.icon()).muted_fg(cx))
             .child(div().flex_1().child(crate::widgets::fade_text(label)))
-            .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
+            .child(crate::muted_icon(IconName::ChevronRight, cx))
             .on_click(cx.listener(move |this, _, _, cx| this.select_section(section, cx)))
             .into_any_element()
     }

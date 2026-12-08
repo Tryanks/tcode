@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{
     cell::{Cell, RefCell},
@@ -127,8 +128,7 @@ impl<K: Clone + Eq + Hash> SceneFrame<K> {
                     let leaving = key != self.current;
                     div()
                         .id((id.clone(), format!("scene-layer-{}", hasher.finish())))
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .opacity(opacity)
                         .child(content)
                         .when(leaving, |el| el.child(super::shield()))

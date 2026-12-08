@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::collections::HashSet;
 
 use crate::icon::{Icon, IconName};
@@ -173,9 +174,7 @@ impl CommitDialog {
             )
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .grow_clip()
                     .text_code(cx)
                     .child(crate::widgets::fade_text(path)),
             )
@@ -224,7 +223,7 @@ impl Render for CommitDialog {
             .child(
                 div()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .child(crate::widgets::fade_text(branch_label)),
             );
 
@@ -235,9 +234,8 @@ impl Render for CommitDialog {
             body = body.child(
                 crate::material::notice(cx.theme().warning, cx).child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(cx.theme().tokens.spacing.sm)
+                        .grow_min()
+                        .gap_sm(cx)
                         .child(
                             h_flex()
                                 .gap_1p5()

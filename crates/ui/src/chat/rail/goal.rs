@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +11,6 @@ use gpui::{
 use gpui_base::v_flex;
 
 use super::RailView;
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 
 fn goal<'a>(rail: &RailView, cx: &'a App) -> Option<&'a Goal> {
@@ -85,15 +85,14 @@ pub(super) fn body(
                 .w_full()
                 .line_clamp(4)
                 .text_body(false, cx)
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .child(objective.clone())
                 .into_any_element()
         },
     );
     Some(
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .px_1()
             .child(objective)
             .children(verdict)

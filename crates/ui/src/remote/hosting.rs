@@ -1,10 +1,11 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::path::PathBuf;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Window, div, px,
+    AnyElement, App, AppContext as _, BorrowAppContext as _, Context, Entity, Global, IntoElement,
+    ParentElement as _, Render, SharedString, Styled as _, Window, div, px,
 };
 use gpui_base::v_flex;
 use tcode_client::HostLink;
@@ -489,9 +490,8 @@ impl Render for HostingPanel {
         let access = crate::motion::shown_if("remote-access-gap", hosting, window, cx)
             .map(|shown| shown.fold(div().h(gap)));
         v_flex()
-            .w_full()
-            .min_w_0()
-            .debug_selector(|| "hosting-settings".into())
+            .full_min()
+            .dbg("hosting-settings")
             .child(self.render_machine(compact, window, cx))
             .children(access)
             .child(self.access.clone())

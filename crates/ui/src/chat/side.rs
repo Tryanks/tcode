@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
 use crate::motion::STEP;
 use std::time::Duration;
@@ -994,9 +996,9 @@ impl ChatView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .child(div().absolute().inset_0().child(main))
+            .child(div().fill_abs().child(main))
             .when_some(scrim, |body, scrim| {
-                body.child(div().absolute().inset_0().bg(scrim).occlude())
+                body.child(div().fill_abs().bg(scrim).occlude())
             })
             .when_some(sheet, |body, sheet| {
                 body.child(
@@ -1014,7 +1016,7 @@ impl ChatView {
                 )
             })
             .when(slide > 0. && slide < 1., |body| {
-                body.child(div().absolute().inset_0().occlude())
+                body.child(div().fill_abs().occlude())
             })
             .into_any_element()
     }
@@ -1032,11 +1034,10 @@ impl ChatView {
             .relative()
             .key_context(SIDE_CONTEXT)
             .on_action(cx.listener(|this, _: &CloseSide, window, cx| this.close_side(window, cx)))
-            .children(under.map(|under| div().absolute().inset_0().child(under.frame.clone())))
+            .children(under.map(|under| div().fill_abs().child(under.frame.clone())))
             .children(current.map(|current| {
                 div()
-                    .absolute()
-                    .inset_0()
+                    .fill_abs()
                     .when(under.is_some(), |layer| layer.opacity(swap))
                     .child(current.frame.clone())
             }))
@@ -1107,16 +1108,15 @@ impl ChatView {
                 .into();
                 let label = up_title.clone().map(|title| {
                     div()
-                        .debug_selector(|| "side-back-title".into())
-                        .min_w_0()
-                        .overflow_hidden()
+                        .dbg("side-back-title")
+                        .clip_min()
                         .child(crate::widgets::fade_text(title))
                 });
                 shown.fold_across(
                     div().min_w_0().child(
                         Button::new("side-back")
                             .motion(&self.motion)
-                            .debug_selector(|| "side-back".into())
+                            .dbg("side-back")
                             .ghost_xs()
                             .icon(IconName::ArrowLeft)
                             .max_w(px(BACK_WIDEST))
@@ -1133,7 +1133,7 @@ impl ChatView {
             .map(|shown| {
                 shown.fold_across(
                     crate::material::chip(crate::tr_s!("agents.side_badge"), cx)
-                        .debug_selector(|| "chat-side-badge".into()),
+                        .dbg("chat-side-badge"),
                 )
             });
         let close = self
@@ -1150,16 +1150,15 @@ impl ChatView {
                 shown.fold_across(
                     Button::new("side-close")
                         .motion(&self.motion)
-                        .debug_selector(|| "side-close".into())
+                        .dbg("side-close")
                         .ghost_xs()
-                        .icon(IconName::Close)
-                        .aria_tooltip(name)
+                        .icon_aria_tip(IconName::Close, name)
                         .on_click(close),
                 )
             });
         Some(
             crate::material::bar("chat-side-header", crate::material::Bar::Toolbar, false, cx)
-                .debug_selector(|| "chat-side-header".into())
+                .dbg("chat-side-header")
                 .items_center()
                 .children(back)
                 .children(badge)
@@ -1168,10 +1167,8 @@ impl ChatView {
                 )))
                 .child(
                     div()
-                        .debug_selector(|| "chat-side-title".into())
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
+                        .dbg("chat-side-title")
+                        .grow_clip()
                         .text_body(false, cx)
                         .child(crate::widgets::fade_text(title)),
                 )

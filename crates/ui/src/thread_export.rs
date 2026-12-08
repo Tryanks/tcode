@@ -1,4 +1,5 @@
 use crate::ContextSpawnExt as _;
+use crate::dsl::StyledUiExt as _;
 use std::path::PathBuf;
 
 use gpui::{App, ClipboardItem, Context, Entity, Window};
@@ -6,7 +7,6 @@ use tcode_protocol::ThreadExportFormat;
 
 use crate::overlay::{DialogActions, Notification, OverlayExt as _};
 use crate::store::{ThreadExportArtifact, WorkspaceStore};
-use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::{Button, ButtonVariants as _};
 use gpui::{IntoElement, ParentElement as _, Styled as _, div, prelude::FluentBuilder as _};
@@ -69,7 +69,7 @@ fn open_delivery_dialog(
                     v_flex().gap_1().child(
                         div()
                             .text_body(false, cx)
-                            .text_color(cx.theme().muted_foreground)
+                            .muted_fg(cx)
                             .child(summary.clone()),
                     ),
                 )

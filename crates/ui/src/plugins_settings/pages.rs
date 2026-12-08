@@ -1,4 +1,6 @@
 use super::*;
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 
 impl PluginsSettingsPanel {
     pub(super) fn overview(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -26,8 +28,7 @@ impl PluginsSettingsPanel {
                 .debug_selector(move || id.clone())
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .child(crate::typography::body(kind.display_name(), self.touch, cx))
                         .child(crate::typography::secondary(
                             subtitle.into_owned(),
@@ -35,7 +36,7 @@ impl PluginsSettingsPanel {
                             cx,
                         )),
                 )
-                .child(Icon::new(IconName::ChevronRight).text_color(cx.theme().muted_foreground))
+                .child(crate::muted_icon(IconName::ChevronRight, cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.open(Page::Harness, kind, cx)))
                 .into_any_element()
             })
@@ -43,7 +44,7 @@ impl PluginsSettingsPanel {
         let empty = rows.is_empty();
         v_flex()
             .w_full()
-            .gap(cx.theme().tokens.spacing.lg)
+            .gap_lg(cx)
             .when(!self.touch, |page| {
                 page.child(material::group_caption(
                     crate::tr!("settings.plugins_section"),
@@ -110,8 +111,7 @@ impl PluginsSettingsPanel {
         cx: &mut Context<Self>,
     ) -> impl gpui::IntoElement {
         h_flex().w_full().child(
-            Button::new("plugins-back")
-                .debug_selector(|| "plugins-back".into())
+            Button::new_dbg("plugins-back")
                 .ghost()
                 .when(!compact, |button| button.small())
                 .icon(IconName::ChevronLeft)
@@ -280,7 +280,7 @@ impl PluginsSettingsPanel {
                         .text_color(cx.theme().danger)
                         .into_any_element()
                 } else {
-                    div().into_any_element()
+                    crate::empty()
                 };
                 let id = format!("plugins-account-{}", account.id);
                 material::chip_surface(cx.theme().secondary, cx.theme().foreground, cx)
@@ -296,10 +296,8 @@ impl PluginsSettingsPanel {
             .map(|account| account.id.clone())
             .collect();
         let refresh = if listing.is_empty() {
-            Button::new("plugins-refresh")
-                .debug_selector(|| "plugins-refresh".into())
-                .ghost()
-                .small()
+            Button::new_dbg("plugins-refresh")
+                .ghost_sm()
                 .icon(IconName::RotateCcw)
                 .tooltip(crate::tr!(
                     "providers.plugins.refresh",
@@ -307,10 +305,8 @@ impl PluginsSettingsPanel {
                 ))
                 .on_click(cx.listener(move |this, _, _, cx| this.relist(kind, cx)))
         } else {
-            Button::new("plugins-stop-listing")
-                .debug_selector(|| "plugins-stop-listing".into())
-                .ghost()
-                .small()
+            Button::new_dbg("plugins-stop-listing")
+                .ghost_sm()
                 .icon(IconName::Square)
                 .tooltip(crate::tr!(
                     "providers.plugins.stop_listing",
@@ -327,7 +323,7 @@ impl PluginsSettingsPanel {
         let installs = plugins_of(self.store.read(cx), kind).supports(PluginActionKind::Install);
         let browse = installs.then(|| {
             self.install_button("plugins-browse", kind, accounts, compact, cx)
-                .debug_selector(|| "plugins-browse".into())
+                .dbg("plugins-browse")
         });
         let description = crate::typography::secondary(
             if home_path_of(self.store.read(cx), kind) {
@@ -362,8 +358,7 @@ impl PluginsSettingsPanel {
                 .gap_3()
                 .child(
                     v_flex()
-                        .flex_1()
-                        .min_w_0()
+                        .grow_min()
                         .gap_2()
                         .child(description)
                         .child(h_flex().w_full().flex_wrap().gap_1p5().children(chips)),

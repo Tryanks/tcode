@@ -20,7 +20,7 @@ pub(crate) fn notice_label(notice: &HostNotice) -> String {
             .join(" · "),
         HostNotice::PullRequest { number, notice } => crate::tr_s!(
             "pull_requests.update_label",
-            number = number.to_string(),
+            number = number,
             kinds = crate::pull_requests::watch_notice_kinds(notice)
         ),
         HostNotice::ReportReminder => crate::tr_s!("chat.report_reminder"),

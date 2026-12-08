@@ -43,20 +43,17 @@ impl<H: ScrollbarHandle + Clone> AreaMask<H> {
 }
 
 impl<H: ScrollbarHandle + Clone + 'static> Element for AreaMask<H> {
-    type RequestLayoutState = ();
-    type PrepaintState = Hitbox;
-
-    fn id(&self) -> Option<ElementId> {
-        let axis = match self.axis {
-            Axis::Horizontal => "horizontal",
-            Axis::Vertical => "vertical",
-        };
-        Some((self.id.clone(), axis).into())
-    }
-
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
-        None
-    }
+    crate::element_head!(
+        (),
+        Hitbox,
+        this => Some((
+            this.id.clone(),
+            match this.axis {
+                Axis::Horizontal => "horizontal",
+                Axis::Vertical => "vertical",
+            },
+        ).into())
+    );
 
     fn request_layout(
         &mut self,

@@ -1,3 +1,4 @@
+use crate::dsl::StyledUiExt as _;
 use std::{collections::HashMap, rc::Rc, sync::Arc};
 
 use agent::{ItemContent, ItemStatus};
@@ -130,8 +131,7 @@ pub(in crate::chat) fn shell_body(run: ShellRun<'_>, ctx: &mut ToolCtx<'_, '_>) 
     let cx = ctx.app();
     let silent = output.trim().is_empty() && !running;
     v_flex()
-        .w_full()
-        .min_w_0()
+        .full_min()
         .gap_1()
         .debug_selector(move || format!("tool-shell-{id}"))
         .child(panel)

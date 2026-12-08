@@ -1,15 +1,16 @@
+use crate::dsl::ParentUiExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, list, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    list, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{Avatar, AvatarFallback, AvatarImage, StyledExt as _, h_flex, v_flex};
-use serde::Deserialize;
 use tcode_core::{pull_request::PullRequestState, session::ReviewSide};
 use tcode_protocol::{
     PullRequestAction, PullRequestActionResult, PullRequestCapabilities, PullRequestComment,
@@ -35,14 +36,14 @@ use crate::{
     },
 };
 
-#[derive(Action, Clone, PartialEq, Deserialize)]
-#[action(namespace = tcode_pull_requests, no_json)]
-pub(super) enum CommentMenu {
-    Edit { id: String },
-    EditDescription,
-    Quote { id: String, thread: Option<String> },
-    React { id: String },
-}
+crate::actions!(tcode_pull_requests @partial =>
+    pub(super) enum CommentMenu {
+        Edit { id: String },
+        EditDescription,
+        Quote { id: String, thread: Option<String> },
+        React { id: String },
+    }
+);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Item {
@@ -107,7 +108,7 @@ fn reply_field(cx: &App) -> gpui::Div {
         .border_color(cx.theme().input)
         .bg(cx.theme().background)
         .text_body(false, cx)
-        .text_color(cx.theme().muted_foreground)
+        .muted_fg(cx)
         .child(crate::widgets::fade_text(crate::tr!(
             "pull_requests.compose.reply_row"
         )))
@@ -129,7 +130,7 @@ fn fade_on_edit(
             let layers = [(0, text), (1, editor)]
                 .into_iter()
                 .filter_map(|(layer, element)| element.map(|element| (layer, element)));
-            fade.render(layers).w_full().min_w_0().into_any_element()
+            fade.render(layers).full_min().into_any_element()
         })
         .into_any_element(),
     )
@@ -138,8 +139,7 @@ fn fade_on_edit(
 fn reaction_chip(id: SharedString, label: String, own: bool, cx: &App) -> Button {
     Button::new(id)
         .ghost()
-        .outline()
-        .small()
+        .outline_sm()
         .rounded(material::radius_chip(cx))
         .selected(own)
         .aria_label(label)
@@ -684,7 +684,7 @@ impl PullRequestView {
             .child(
                 div()
                     .font_medium()
-                    .text_color(cx.theme().foreground)
+                    .fg(cx)
                     .child(crate::widgets::fade_text(login)),
             )
             .children(action)
@@ -712,7 +712,7 @@ impl PullRequestView {
                     "pull_requests.conversation.edited"
                 ))))
             })
-            .child(div().flex_1())
+            .spacer()
             .children(add_reaction)
             .child({
                 let host_name = self.host_name(cx);
@@ -722,7 +722,7 @@ impl PullRequestView {
                     .icon(IconName::Ellipsis)
                     .dropdown_menu(move |mut menu, _, _| {
                         for (label, action) in &writes {
-                            menu = menu.menu(crate::tr_s!(label), Box::new(action.clone()));
+                            menu = menu.menu(crate::tr_s!(label), action.clone());
                         }
                         if !writes.is_empty() {
                             menu = menu.separator();
@@ -731,20 +731,20 @@ impl PullRequestView {
                             Some(url) => menu
                                 .menu(
                                     crate::tr_s!("pull_requests.conversation.copy_comment_link"),
-                                    Box::new(CopyText(url.clone())),
+                                    CopyText(url.clone()),
                                 )
                                 .menu(
                                     crate::tr_s!(
                                         "pull_requests.open_on_host",
                                         host_name = &host_name
                                     ),
-                                    Box::new(OpenUrl(url.clone())),
+                                    OpenUrl(url.clone()),
                                 ),
                             None => menu,
                         };
                         menu.menu(
                             crate::tr_s!("pull_requests.conversation.copy_text"),
-                            Box::new(CopyText(body.clone())),
+                            CopyText(body.clone()),
                         )
                     })
             })
@@ -950,7 +950,7 @@ impl PullRequestView {
         let label = crate::tr_s!(
             "pull_requests.reactions.chip_label",
             name = crate::tr!(reaction_name(reaction.content)).into_owned(),
-            count = reaction.count.to_string()
+            count = reaction.count
         );
         let chip = reaction_chip(
             crate::ss!("pr-reaction-chip-{}-{:?}", comment_id, reaction.content),
@@ -1120,8 +1120,7 @@ impl PullRequestView {
         let empty_description = description && editing.is_none() && text.is_none();
         let body = fade_on_edit(&comment.id, editing, text);
         v_flex()
-            .w_full()
-            .min_w_0()
+            .full_min()
             .py_2()
             .gap_1()
             .border_b_1()
@@ -1199,15 +1198,12 @@ impl PullRequestView {
         let collapsed = thread.resolved && !expanded;
         let lines = thread.anchor.as_ref().map(|anchor| {
             let lines = if anchor.start_line == anchor.end_line {
-                crate::tr!(
-                    "pull_requests.conversation.line",
-                    line = anchor.end_line.to_string()
-                )
+                crate::tr!("pull_requests.conversation.line", line = anchor.end_line)
             } else {
                 crate::tr!(
                     "pull_requests.conversation.lines",
-                    start = anchor.start_line.to_string(),
-                    end = anchor.end_line.to_string()
+                    start = anchor.start_line,
+                    end = anchor.end_line
                 )
             }
             .into_owned();
@@ -1244,18 +1240,15 @@ impl PullRequestView {
             .font_family(cx.theme().font_family.clone())
             .when(!inline, |head| {
                 head.child(Icon::new(IconName::File)).child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_meta_mono(compact, cx)
-                        .text_color(cx.theme().foreground)
-                        .child(crate::widgets::fade_text(match thread.anchor.as_ref() {
+                    div().clip_min().text_meta_mono(compact, cx).fg(cx).child(
+                        crate::widgets::fade_text(match thread.anchor.as_ref() {
                             Some(anchor) if anchor.start_line != anchor.end_line => {
                                 format!("{}:{}–{}", thread.path, anchor.start_line, anchor.end_line)
                             }
                             Some(anchor) => format!("{}:{}", thread.path, anchor.end_line),
                             None => thread.path.clone(),
-                        })),
+                        }),
+                    ),
                 )
             })
             .when(inline, |head| {
@@ -1277,9 +1270,9 @@ impl PullRequestView {
                 } else {
                     "pull_requests.conversation.comment_count"
                 },
-                count = count.to_string()
+                count = count
             )))
-            .child(div().flex_1())
+            .spacer()
             .when(inline, |head| {
                 let id = id.clone();
                 head.child(
@@ -1428,10 +1421,7 @@ impl PullRequestView {
                         } else if remaining == 1 {
                             crate::tr!("pull_requests.conversation.more_replies_one")
                         } else if remaining > 1 {
-                            crate::tr!(
-                                "pull_requests.conversation.more_replies",
-                                count = remaining.to_string()
-                            )
+                            crate::tr!("pull_requests.conversation.more_replies", count = remaining)
                         } else {
                             crate::tr!("pull_requests.conversation.more_replies_unknown")
                         })
@@ -1571,7 +1561,7 @@ impl PullRequestView {
                             None if !*shown => {
                                 div().w_full().child(reply_field(cx)).into_any_element()
                             }
-                            None => div().into_any_element(),
+                            None => crate::empty(),
                         }
                     })
                 })
@@ -1586,10 +1576,8 @@ impl PullRequestView {
                 .px(px(material::CARD_INSET))
                 .gap_2()
                 .items_center()
-                .children(reply.map(|reply| div().flex_1().min_w_0().child(reply)))
-                .when(!self.can_reply(thread), |footer| {
-                    footer.child(div().flex_1())
-                })
+                .children(reply.map(|reply| div().grow_min().child(reply)))
+                .when(!self.can_reply(thread), |footer| footer.spacer())
                 .children(resolve)
                 .into_any_element(),
         )
@@ -1684,7 +1672,7 @@ impl PullRequestView {
             .into_any_element()
         } else {
             self.editor_element(&cx.entity(), &Slot::Composer, spec, cx)
-                .unwrap_or_else(|| div().into_any_element())
+                .unwrap_or_else(crate::empty)
         };
         v_flex()
             .py_3()
@@ -1707,7 +1695,7 @@ impl PullRequestView {
             items.get(index).cloned(),
             self.page().and_then(|page| page.conversation.data.clone()),
         ) else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let pending = self.pending_count(cx);
         let row = self.render_row(item, &conversation, pending, cx);
@@ -1764,21 +1752,21 @@ impl PullRequestView {
             }
             Item::Meta => match self.meta_block(cx) {
                 Some(block) => block,
-                None => div().into_any_element(),
+                None => crate::empty(),
             },
             Item::PendingReview => self.pending_review_line(pending, cx),
             Item::Composer => self.composer(cx),
             Item::Description => self.comment_card(&conversation.description, true, cx),
             Item::Comment(index) => match conversation.comments.get(index) {
                 Some(comment) => self.comment_card(comment, false, cx),
-                None => div().into_any_element(),
+                None => crate::empty(),
             },
             Item::Thread(index) => match conversation.threads.get(index) {
                 Some(thread) => div()
                     .py_1()
                     .child(self.thread_card(thread, false, cx))
                     .into_any_element(),
-                None => div().into_any_element(),
+                None => crate::empty(),
             },
             Item::Event(state, at) => {
                 let ago =
@@ -1839,7 +1827,7 @@ impl PullRequestView {
             self.open_composer(window, cx);
         }
         let Some(page) = self.page() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         let Some(conversation) = page.conversation.data.as_ref() else {
             return match &page.conversation.error {
@@ -1896,7 +1884,7 @@ impl PullRequestView {
         let items = self.items(cx);
         let pending = self.pending_count(cx);
         let Some(page) = self.page_mut() else {
-            return div().into_any_element();
+            return crate::empty();
         };
         page.conversation_view
             .sync_rows(items, page.conversation.data.as_ref(), pending, cx);
@@ -1911,8 +1899,7 @@ impl PullRequestView {
         let view = cx.entity();
         div()
             .id("pr-conversation")
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .size_full()
             .child(
                 list(state, move |index, window, cx| {
@@ -1959,7 +1946,7 @@ fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyEl
             {
                 Some(stand_in) => stand_in,
                 None if *shown => loading_media(cx).into_any_element(),
-                None => div().into_any_element(),
+                None => crate::empty(),
             })
         })
         .into_any_element(),
@@ -1971,16 +1958,10 @@ fn loading_media(cx: &App) -> gpui::Div {
         .w_full()
         .h(px(180.))
         .max_h(px(240.))
-        .flex()
-        .items_center()
-        .justify_center()
+        .center()
         .rounded(material::radius_card(cx))
         .bg(cx.theme().muted)
-        .child(
-            Icon::new(IconName::Image)
-                .size(px(20.))
-                .text_color(cx.theme().muted_foreground),
-        )
+        .child(Icon::new(IconName::Image).size(px(20.)).muted_fg(cx))
 }
 
 fn media_stand_in(
@@ -2114,12 +2095,10 @@ pub(super) fn avatar_image(
         .fallback(
             AvatarFallback::new()
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
+                .center()
                 .text_size(px(size * 0.5))
                 .font_medium()
-                .text_color(cx.theme().muted_foreground)
+                .muted_fg(cx)
                 .child(crate::widgets::fade_text(initial)),
         );
     let image = source.map(|source| {
@@ -2134,8 +2113,7 @@ pub(super) fn avatar_image(
                 cx,
             );
             Avatar::new()
-                .absolute()
-                .inset_0()
+                .fill_abs()
                 .rounded_full()
                 .overflow_hidden()
                 .opacity(arrived)

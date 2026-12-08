@@ -55,8 +55,7 @@ impl Composer {
                 });
             },
         )
-        .absolute()
-        .inset_0()
+        .fill_abs()
         .into_any_element();
         let choices = self.steer_gesture.as_ref().map(|gesture| Choices {
             bounds: gesture.bounds,
@@ -65,8 +64,7 @@ impl Composer {
             revealed: gesture.revealed,
         });
         div()
-            .absolute()
-            .inset_0()
+            .fill_abs()
             .child(touch)
             .child(crate::motion::Sampled::new(move |window, cx| {
                 let revealed = crate::motion::shown(
@@ -206,9 +204,7 @@ fn render_steer_choices(
             let content = div()
                 .relative()
                 .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
+                .center()
                 .child(
                     div()
                         .size(px(40.))
@@ -218,9 +214,7 @@ fn render_steer_choices(
                         .bg(fill)
                         .text_color(glyph)
                         .shadow_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
+                        .center()
                         .child(Icon::new(IconName::ArrowUp).size(px(18.))),
                 )
                 .child(

@@ -536,21 +536,18 @@ impl SessionsSidebar {
             return self.pending_thread_rows(window, cx);
         }
         v_flex()
-            .flex_1()
-            .min_h_0()
+            .grow_min_h()
             .relative()
             .child(
                 v_flex()
-                    .flex_1()
-                    .min_h_0()
+                    .grow_min_h()
                     .opacity(arriving)
                     .child(loaded(self, window, cx)),
             )
             .when_some(leaving, |body, leaving| {
                 body.child(
                     div()
-                        .absolute()
-                        .inset_0()
+                        .fill_abs()
                         .child(leaving.fade(crate::material::loading_skeleton(cx))),
                 )
             })

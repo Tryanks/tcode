@@ -1,3 +1,5 @@
+use crate::dsl::DbgExt as _;
+use crate::dsl::StyledUiExt as _;
 use crate::motion::STEP;
 use std::{
     any::TypeId,
@@ -214,9 +216,9 @@ impl Render for Notification {
         let present = self.transition_status != ToastTransitionStatus::Ending;
         let progress = self.motion.appear("presence", present, STEP, window, cx);
         if !present && progress <= 0. {
-            return div().into_any_element();
+            return crate::empty();
         }
-        let cover = (!present).then(|| div().absolute().inset_0().occlude());
+        let cover = (!present).then(|| div().fill_abs().occlude());
         let lift = crate::motion::lift(progress);
         if crate::window_seam::window_is_compact(window, cx) {
             let action = self
@@ -231,8 +233,7 @@ impl Render for Notification {
             });
             let spacing = &cx.theme().tokens.spacing;
             return crate::material::raised(div())
-                .id("compact-toast")
-                .debug_selector(|| "compact-toast".into())
+                .id_dbg("compact-toast")
                 .role(gpui::Role::Alert)
                 .occlude()
                 .flex()
@@ -246,7 +247,7 @@ impl Render for Notification {
                 .rounded_full()
                 .bg(cx.theme().popover)
                 .shadow_lg()
-                .text_color(cx.theme().foreground)
+                .fg(cx)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.dismiss(window, cx);
                     if this.is_error() {
@@ -295,7 +296,7 @@ impl Render for Notification {
         let spacing = &cx.theme().tokens.spacing;
         crate::material::raised(
             BaseToast::new("notification")
-                .debug_selector(|| "wide-toast".into())
+                .dbg("wide-toast")
                 .transition_status(self.transition_status),
         )
         .flex()
@@ -318,8 +319,7 @@ impl Render for Notification {
             div()
                 .flex()
                 .flex_col()
-                .flex_1()
-                .min_w_0()
+                .grow_min()
                 .gap(spacing.xs)
                 .when_some(self.title.clone(), |el, title| {
                     el.child(
