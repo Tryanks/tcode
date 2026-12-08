@@ -1,6 +1,6 @@
 use super::*;
 use crate::chat::tests::*;
-use crate::test_frames::{draw, draw_settled};
+use crate::test_frames::{click_settled, draw, draw_settled};
 use agent::ItemStatus;
 use gpui::TestAppContext;
 use std::sync::atomic::Ordering;
@@ -176,18 +176,10 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
         events
     };
     let rows = events.len() as u64;
-    let (host, session_id) = seeded_log_host(cx, events);
+    let (host, session_id) = seeded_chat_host_on(cx, events, false, None, Default::default());
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
+    let store = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
         store.read_with(cx, |store, _| store.baseline_ready())
     });
@@ -428,25 +420,9 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         path.display(),
         "Text after the screenshot.\n\n".repeat(80)
     ));
-    let (host, session_id) = seeded_chat_host(cx, timeline, false);
+    let (store, window_state, session_id, mut driver, _) =
+        seed_chat_scripted(cx, log_of(&timeline), false, None, false);
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = cx.new(|cx| {
-        WorkspaceStore::new_attached(
-            driver.link.clone(),
-            crate::store::WorkspaceAttachment::Local,
-            None,
-            None,
-            cx,
-        )
-    });
-    store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-    driver.wait_until(cx, "chat baseline", |cx| {
-        store.read_with(cx, |store, cx| {
-            store.baseline_ready() && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-        })
-    });
-    let window_state = cx.new(|_| WindowState::default());
     struct LoadedImageChat {
         chat: Entity<ChatView>,
         sources: Vec<gpui::ImageSource>,
@@ -548,7 +524,6 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         cx.debug_bounds("image-viewer-image").is_none(),
         "pill click opened the image underneath"
     );
-    driver.shutdown(cx, &host);
     std::fs::remove_file(path).unwrap();
 }
 
@@ -1130,14 +1105,7 @@ fn a_page_of_history_leaves_what_the_reader_opened_with_its_turn(cx: &mut TestAp
     let (view, cx) = thread.open(cx);
     thread.deliver(cx);
     draw_settled(cx);
-    let click = |selector: &'static str, cx: &mut VisualTestContext| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector}"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        draw_settled(cx);
-    };
-    click("worklog-header-2-cmd-3-a", cx);
+    click_settled(cx, "worklog-header-2-cmd-3-a");
     let third = cx
         .debug_bounds("changed-file-chip-file-t3_f2.rs")
         .expect("turn 3's third file");

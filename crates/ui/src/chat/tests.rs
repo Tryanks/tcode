@@ -205,16 +205,9 @@ pub(in crate::chat) fn seed_chat(
     cx: &mut TestAppContext,
     timeline: Timeline,
 ) -> (Entity<WorkspaceStore>, Entity<WindowState>, String) {
-    let (store, window_state, session_id, _) = seed_chat_with_history(cx, timeline, false);
+    let (store, window_state, session_id, _, _) =
+        seed_chat_scripted(cx, log_of(&timeline), false, None, false);
     (store, window_state, session_id)
-}
-
-pub(in crate::chat) fn seeded_chat_host(
-    cx: &mut TestAppContext,
-    timeline: Timeline,
-    paged: bool,
-) -> (tcode_runtime::pipe::SpawnedHost, String) {
-    seeded_chat_host_on(cx, log_of(&timeline), paged, None, Default::default())
 }
 
 pub(in crate::chat) fn log_of(timeline: &Timeline) -> Vec<agent::AgentEvent> {
@@ -386,16 +379,6 @@ pub(crate) fn running_thread(
     }
 }
 
-pub(in crate::chat) fn seeded_log_host(
-    cx: &mut TestAppContext,
-    log: Vec<agent::AgentEvent>,
-) -> (tcode_runtime::pipe::SpawnedHost, String) {
-    let store = chat_store(cx);
-    let meta = thread_meta(None);
-    record_thread(&store, &meta, log);
-    (spawn_chat_host(store, Default::default()), meta.id)
-}
-
 pub(crate) fn scripted_turn(
     scripts: &tcode_runtime::app::Scripts,
     driver: &mut crate::store::tests::LocalHostDriver,
@@ -529,50 +512,6 @@ impl TwoThreads {
     }
 }
 
-pub(in crate::chat) fn seed_chat_with_history(
-    cx: &mut TestAppContext,
-    timeline: Timeline,
-    paged: bool,
-) -> (
-    Entity<WorkspaceStore>,
-    Entity<WindowState>,
-    String,
-    crate::store::tests::LocalHostDriver,
-) {
-    seed_chat_with_history_on(cx, timeline, paged, None)
-}
-
-pub(in crate::chat) fn seed_chat_with_history_on(
-    cx: &mut TestAppContext,
-    timeline: Timeline,
-    paged: bool,
-    provider: Option<agent::ProviderKind>,
-) -> (
-    Entity<WorkspaceStore>,
-    Entity<WindowState>,
-    String,
-    crate::store::tests::LocalHostDriver,
-) {
-    let (store, window_state, session_id, driver, _) =
-        seed_chat_scripted(cx, log_of(&timeline), paged, provider, false);
-    (store, window_state, session_id, driver)
-}
-
-pub(in crate::chat) fn seed_chat_log_on(
-    cx: &mut TestAppContext,
-    log: Vec<agent::AgentEvent>,
-    provider: Option<agent::ProviderKind>,
-) -> (
-    Entity<WorkspaceStore>,
-    Entity<WindowState>,
-    String,
-    crate::store::tests::LocalHostDriver,
-) {
-    let (store, window_state, session_id, driver, _) =
-        seed_chat_scripted(cx, log, false, provider, false);
-    (store, window_state, session_id, driver)
-}
-
 pub(crate) type ScriptedHandles = (
     smol::channel::Receiver<agent::SessionCommand>,
     smol::channel::Sender<agent::AgentEvent>,
@@ -668,13 +607,7 @@ pub(in crate::chat) fn events_topic() -> Topic {
     }
 }
 
-pub(in crate::chat) fn user_event(id: &str, text: &str) -> agent::AgentEvent {
-    agent::test_support::ev::user(id, text)
-}
-
-pub(in crate::chat) fn answer_event(id: &str, text: &str) -> agent::AgentEvent {
-    agent::test_support::ev::assistant(id, text)
-}
+pub(in crate::chat) use agent::test_support::ev::{assistant as answer_event, user as user_event};
 
 pub(in crate::chat) fn qa_turns(count: usize, repeat: usize) -> Vec<agent::AgentEvent> {
     (0..count)

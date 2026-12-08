@@ -995,8 +995,8 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         if sent_after {
             events.push(ev::completed(item::user("user-after", "sent after")));
         }
-        let (workspace_store, window_state, session_id, _driver) =
-            seed_chat_log_on(cx, events, Some(ProviderKind::OpenCode));
+        let (workspace_store, window_state, session_id, _driver, _) =
+            seed_chat_scripted(cx, events, false, Some(ProviderKind::OpenCode), false);
         let (_view, window) =
             open_chat(cx, false, workspace_store.clone(), window_state, session_id);
         let divider = workspace_store

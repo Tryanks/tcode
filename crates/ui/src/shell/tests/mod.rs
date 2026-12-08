@@ -1289,24 +1289,14 @@ fn ev_agent(id: &str, event: agent::AgentEvent) -> (Topic, ServerEvent) {
     )
 }
 
+use agent::test_support::ev::{assistant as msg_done, turn_done, turn_started as turn_start};
+
 fn item(id: &str, content: agent::ItemContent) -> agent::ThreadItem {
     agent::ThreadItem {
         id: id.into(),
         parent_item_id: None,
         content,
     }
-}
-
-fn turn_start(id: &str) -> agent::AgentEvent {
-    agent::test_support::ev::turn_started(id)
-}
-
-fn turn_done(id: &str) -> agent::AgentEvent {
-    agent::test_support::ev::turn_done(id)
-}
-
-fn msg_done(id: &str, text: &str) -> agent::AgentEvent {
-    agent::test_support::ev::assistant(id, text)
 }
 
 fn user_done(id: &str, text: &str) -> agent::AgentEvent {
@@ -1368,9 +1358,7 @@ fn store_of(shell: &Entity<AppShell>, cx: &VisualTestContext) -> Entity<Workspac
     shell.read_with(cx, |shell, cx| shell.store(cx).expect("attached"))
 }
 
-fn session_status(session: &str, cwd: &std::path::Path) -> tcode_protocol::SessionStatus {
-    crate::test_client::session_status(session, cwd)
-}
+use crate::test_client::session_status;
 
 fn seed_wide_diff(shell: &Entity<AppShell>, host: &MountedShell, cx: &mut VisualTestContext) {
     seed_wide_diff_with(shell, host, cx, Vec::new());
