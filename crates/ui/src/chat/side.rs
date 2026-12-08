@@ -609,7 +609,7 @@ impl ChatView {
             };
         }
         let slot = self.side.slot;
-        let over = self.motion.appear(
+        let over = self.motion.appear_with(
             "side-overlay",
             open && slot == SideMode::Overlay,
             SLIDE,
@@ -618,7 +618,7 @@ impl ChatView {
         );
         let swap = self.side.host.as_ref().map_or(1., |host| {
             self.motion
-                .entered("side-swap", host.session_id.clone(), STEP, window, cx)
+                .entered("side-swap", host.session_id.clone(), window, cx)
         });
         let settled = match self.side.host {
             Some(_) => swap >= 1.,
@@ -1092,13 +1092,7 @@ impl ChatView {
         let nested = up.is_some();
         let back = self
             .motion
-            .shown(
-                "side-back",
-                (on_sheet || nested).then_some(()),
-                STEP,
-                window,
-                cx,
-            )
+            .shown("side-back", (on_sheet || nested).then_some(()), window, cx)
             .map(|shown| {
                 let name: SharedString = match &up_title {
                     Some(title) => crate::tr!("agents.back_to_parent", title = title.as_str()),
@@ -1129,7 +1123,7 @@ impl ChatView {
             });
         let badge = self
             .motion
-            .shown("side-badge", on_sheet.then_some(()), STEP, window, cx)
+            .shown("side-badge", on_sheet.then_some(()), window, cx)
             .map(|shown| {
                 shown.fold_across(
                     crate::material::chip(crate::tr_s!("agents.side_badge"), cx)
@@ -1141,7 +1135,6 @@ impl ChatView {
             .shown(
                 "side-close",
                 (!on_sheet || nested).then_some(()),
-                STEP,
                 window,
                 cx,
             )
@@ -1190,7 +1183,7 @@ fn side_grip(
         ResizeHandleState::Hovered => muted.opacity(0.3),
         ResizeHandleState::Pressed | ResizeHandleState::Dragging => muted.opacity(0.6),
     };
-    let fill = motion.transition(
+    let fill = motion.transition_with(
         "side-grip",
         Colour(fill),
         crate::material::HOVER,

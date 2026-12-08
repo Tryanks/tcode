@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -721,8 +720,8 @@ impl RemotePanel {
             let current = self.store_of(&HostKey::Local, cx).is_some() && !viewing_group;
             let failure = self.local_failure.clone();
             let failed = failure.is_some();
-            let failure = crate::motion::shown("hosts-local-failure", failure, STEP, window, cx)
-                .map(|shown| {
+            let failure =
+                crate::motion::shown("hosts-local-failure", failure, window, cx).map(|shown| {
                     shown.fold(
                         div()
                             .dbg("hosts-local-failure")
@@ -734,8 +733,10 @@ impl RemotePanel {
                             )),
                     )
                 });
-            let current = crate::motion::shown_if("hosts-local-current", current, window, cx)
-                .map(|shown| shown.fade(Self::current_glyph(cx)));
+            let current =
+                crate::motion::fade_if("hosts-local-current", current, window, cx, |_, cx| {
+                    Self::current_glyph(cx).into_any_element()
+                });
             let actions =
                 crate::motion::shown_if("hosts-local-actions", failed, window, cx).map(|shown| {
                     shown.fade(
@@ -857,7 +858,6 @@ impl RemotePanel {
             reason
                 .as_ref()
                 .map(|reason| failure_description(reason, needs_pairing)),
-            STEP,
             window,
             cx,
         )
@@ -869,8 +869,10 @@ impl RemotePanel {
                     .child(shown.value.clone()),
             )
         });
-        let status = crate::motion::shown_if(part("current"), current, window, cx)
-            .map(|shown| shown.fade(self.status_glyph(&host.host_id, window, cx)));
+        let status = crate::motion::fade_if(part("current"), current, window, cx, |window, cx| {
+            self.status_glyph(&host.host_id, window, cx)
+                .into_any_element()
+        });
         let repair =
             crate::motion::shown_if(part("repair"), needs_pairing, window, cx).map(|shown| {
                 shown.fade(
@@ -1137,7 +1139,6 @@ impl RemotePanel {
             let member_rows = crate::motion::keyed(
                 crate::ss!("hosts-group-{group_id}"),
                 member_items,
-                STEP,
                 window,
                 cx,
                 |_, (host, current, hidden), window, cx| {
@@ -1173,28 +1174,30 @@ impl RemotePanel {
                     })
                     .collect()
             };
-            let saved = crate::motion::keyed(
-                "hosts-saved",
-                saved,
-                STEP,
-                window,
-                cx,
-                |_, row, window, cx| match row {
-                    Some((host, current)) => {
-                        self.host_row(host, *current, false, local_group_id, compact, window, cx)
-                    }
-                    None => match &unreadable {
-                        Some(error) => crate::material::empty_row(
-                            crate::tr!("errors.file_unreadable", error = error),
+            let saved =
+                crate::motion::keyed("hosts-saved", saved, window, cx, |_, row, window, cx| {
+                    match row {
+                        Some((host, current)) => self.host_row(
+                            host,
+                            *current,
+                            false,
+                            local_group_id,
+                            compact,
+                            window,
                             cx,
-                        )
-                        .dbg("hosts-unreadable"),
-                        None => crate::material::empty_row(crate::tr!("hosts.empty"), cx),
+                        ),
+                        None => match &unreadable {
+                            Some(error) => crate::material::empty_row(
+                                crate::tr!("errors.file_unreadable", error = error),
+                                cx,
+                            )
+                            .dbg("hosts-unreadable"),
+                            None => crate::material::empty_row(crate::tr!("hosts.empty"), cx),
+                        }
+                        .text_secondary(compact, cx)
+                        .into_any_element(),
                     }
-                    .text_secondary(compact, cx)
-                    .into_any_element(),
-                },
-            );
+                });
             column = column.child(settings_group(
                 crate::tr!("hosts.saved"),
                 vec![saved.render(v_flex().w_full())],
@@ -1233,7 +1236,7 @@ impl RemotePanel {
             )),
             _ => None,
         };
-        let live = crate::motion::shown("hosts-invite-live", live, STEP, window, cx).map(|shown| {
+        let live = crate::motion::shown("hosts-invite-live", live, window, cx).map(|shown| {
             let (link, remaining, group) = &shown.value;
             shown.fold(access::invitation_card(
                 link,
@@ -1259,7 +1262,7 @@ impl RemotePanel {
             InvitationOffer::NotHosting | InvitationOffer::PairingOff
         )
         .then_some(offer == InvitationOffer::PairingOff);
-        let note = crate::motion::shown("hosts-invite-note", note, STEP, window, cx).map(|shown| {
+        let note = crate::motion::shown("hosts-invite-note", note, window, cx).map(|shown| {
             let note = if shown.value {
                 crate::tr!("hosts.invite.pairing_off")
             } else {
@@ -1393,20 +1396,19 @@ impl RemotePanel {
                 })
             })
             .flatten();
-        let error =
-            crate::motion::shown("hosts-pair-error", error, STEP, window, cx).map(|shown| {
-                shown.fold(frame(
-                    div()
-                        .w_full()
-                        .text_secondary(compact, cx)
-                        .min_w_0()
-                        .text_color(cx.theme().danger_foreground)
-                        .dbg("hosts-pair-error")
-                        .child(shown.value.clone())
-                        .into_any_element(),
-                    cx,
-                ))
-            });
+        let error = crate::motion::shown("hosts-pair-error", error, window, cx).map(|shown| {
+            shown.fold(frame(
+                div()
+                    .w_full()
+                    .text_secondary(compact, cx)
+                    .min_w_0()
+                    .text_color(cx.theme().danger_foreground)
+                    .dbg("hosts-pair-error")
+                    .child(shown.value.clone())
+                    .into_any_element(),
+                cx,
+            ))
+        });
         busy.into_iter().chain(error).collect()
     }
 
@@ -1430,8 +1432,8 @@ impl RemotePanel {
         } else {
             self.form.address_error(cx).map(str::to_owned)
         };
-        let error = crate::motion::shown("hosts-pair-address-error", error, STEP, window, cx).map(
-            |shown| {
+        let error =
+            crate::motion::shown("hosts-pair-address-error", error, window, cx).map(|shown| {
                 shown.fold(
                     div()
                         .pt_1p5()
@@ -1441,8 +1443,7 @@ impl RemotePanel {
                         .dbg("hosts-pair-address-error")
                         .child(shown.value.clone()),
                 )
-            },
-        );
+            });
         let busy = self.form.busy;
         Some(
             shown.fold(frame(

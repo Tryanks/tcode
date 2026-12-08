@@ -1,5 +1,4 @@
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 use std::rc::Rc;
 
 #[cfg(target_os = "ios")]
@@ -92,7 +91,7 @@ const GAP: Pixels = px(8.);
 impl RenderOnce for EditMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.id;
-        let presence = crate::motion::appear((id.clone(), "presence"), self.open, STEP, window, cx);
+        let presence = crate::motion::appear((id.clone(), "presence"), self.open, window, cx);
         if !presence.should_render() {
             return gpui::Empty.into_any_element();
         }
@@ -112,7 +111,6 @@ impl RenderOnce for EditMenu {
         let items = crate::motion::keyed_across(
             (id.clone(), "items"),
             items,
-            STEP,
             window,
             cx,
             move |_, (ix, item), _, _| {

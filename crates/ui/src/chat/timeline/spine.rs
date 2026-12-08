@@ -315,7 +315,7 @@ impl Render for SpineView {
         let count = rows.len();
 
         let unfolded = self.rested && self.pointer.is_some();
-        let presence = self.motion.transition(
+        let presence = self.motion.transition_with(
             "unfold",
             if unfolded { 1f32 } else { 0. },
             UNFOLD,
@@ -326,7 +326,7 @@ impl Render for SpineView {
         let (_, mark) = pointed(count, height, pointer);
         let at = self
             .motion
-            .transition("at", mark as f32 + 0.5, SLIDE, window, cx);
+            .transition_with("at", mark as f32 + 0.5, SLIDE, window, cx);
         let away = |index: usize| index as f32 + 0.5 - at;
         let on = |index: usize| presence * smooth(1. - away(index).abs());
         let breath = rows.iter().any(|row| row.running).then(|| {

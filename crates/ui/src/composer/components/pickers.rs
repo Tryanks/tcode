@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 use crate::{
     scroll::ScrollableElement as _,
     widgets::{
@@ -235,7 +234,6 @@ impl Composer {
                             motion.cross_fade_part(
                                 key,
                                 profile,
-                                STEP,
                                 window,
                                 cx,
                                 move |(provider, profile_id), _, cx| {
@@ -251,17 +249,9 @@ impl Composer {
                         div()
                             .clip_min()
                             .child(crate::motion::Sampled::new(move |window, cx| {
-                                motion.cross_fade_part(
-                                    key,
-                                    display,
-                                    STEP,
-                                    window,
-                                    cx,
-                                    |display, _, _| {
-                                        crate::widgets::fade_text(display.clone())
-                                            .into_any_element()
-                                    },
-                                )
+                                motion.cross_fade_part(key, display, window, cx, |display, _, _| {
+                                    crate::widgets::fade_text(display.clone()).into_any_element()
+                                })
                             }))
                     })
                     .child(folding_suffix(
@@ -447,9 +437,8 @@ impl Composer {
             .child(div().size(px(16.)).child({
                 let motion = self.motion.scope(self.motion_key("context-ring"));
                 crate::motion::Sampled::new(move |window, cx| {
-                    let curve = crate::motion::Curve::new(STEP);
-                    let pct = motion.transition("pct", pct.unwrap_or(0.0), &curve, window, cx);
-                    let color = motion.transition("color", ring_color, &curve, window, cx);
+                    let pct = motion.transition("pct", pct.unwrap_or(0.0), window, cx);
+                    let color = motion.transition("color", ring_color, window, cx);
                     crate::widgets::ring::ring_canvas(pct, color, track).into_any_element()
                 })
             }));
@@ -1010,7 +999,7 @@ fn render_model_pane(
             last.update(cx, |last, _| *last = shown_rows.clone());
         }
         let last = last.read(cx).clone();
-        let fade = crate::motion::CrossFade::new("model-picker-states", state, 3, STEP, window, cx);
+        let fade = crate::motion::CrossFade::new("model-picker-states", state, 3, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..3)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -1781,7 +1770,6 @@ fn render_effort_slider(
     let level_label = crate::motion::cross_fade_part(
         crate::ss!("effort-label-{key}"),
         levels[shown].label.clone(),
-        STEP,
         window,
         cx,
         move |label, _, _| {
@@ -2263,7 +2251,7 @@ fn render_context_meter_pane(
         window,
         cx,
     );
-    if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), STEP, window, cx) {
+    if let Some(shown) = crate::motion::shown(glide("bar"), pct.map(|_| ()), window, cx) {
         pane = pane.child(
             shown.fold(
                 div()
@@ -2297,7 +2285,6 @@ fn render_context_meter_pane(
     if let Some(shown) = crate::motion::shown(
         glide("total"),
         usage.and_then(|u| u.total_processed_tokens),
-        STEP,
         window,
         cx,
     ) {
@@ -2328,7 +2315,6 @@ fn render_context_meter_pane(
     if let Some(shown) = crate::motion::shown(
         glide("account"),
         account_usage.filter(|a| a.error.is_some() || !a.windows.is_empty()),
-        STEP,
         window,
         cx,
     ) {
@@ -2457,13 +2443,7 @@ fn folding_note(
     present: bool,
     build: impl FnOnce(&mut App) -> AnyElement + 'static,
 ) -> crate::motion::Sampled {
-    let id = id.into();
-    crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown_if(id, present, window, cx) {
-            Some(shown) => shown.fold(build(cx)),
-            None => gpui::Empty.into_any_element(),
-        }
-    })
+    crate::motion::sampled_fold_if(id, present, move |_, cx| build(cx))
 }
 
 fn model_row_key(row: &ModelRow) -> u64 {
@@ -2507,7 +2487,7 @@ fn glided_label(
             hasher.finish()
         };
         let glide = motion.glide_state("glide");
-        let text = motion.cross_fade_part("text", label, STEP, window, cx, |label, _, _| {
+        let text = motion.cross_fade_part("text", label, window, cx, |label, _, _| {
             crate::widgets::fade_text(label.clone()).into_any_element()
         });
         crate::motion::SizeGlide::new(&glide, text)

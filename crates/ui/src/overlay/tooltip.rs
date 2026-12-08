@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -216,7 +215,6 @@ impl Render for TooltipHost {
             crate::motion::appear(
                 gpui::ElementId::from(("tcode-tooltip-presence", shown.id)),
                 present,
-                STEP,
                 window,
                 cx,
             )

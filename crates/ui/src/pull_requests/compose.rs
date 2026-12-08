@@ -1,5 +1,4 @@
 use crate::ContextSpawnExt as _;
-use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
@@ -953,7 +952,7 @@ fn warning(id: String, text: Option<String>, compact: bool, cx: &App) -> AnyElem
         .text_secondary(compact, cx)
         .text_color(cx.theme().warning);
     crate::motion::Sampled::new(move |window, cx| {
-        match crate::motion::shown(SharedString::from(id), text, STEP, window, cx) {
+        match crate::motion::shown(SharedString::from(id), text, window, cx) {
             Some(kept) => kept.fold(line.child(kept.value.clone())),
             None => div().absolute().into_any_element(),
         }

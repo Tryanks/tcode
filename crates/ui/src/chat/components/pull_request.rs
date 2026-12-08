@@ -1,7 +1,6 @@
 use crate::dsl::StyledUiExt as _;
 use crate::icon::{Icon, IconName};
 use crate::material::event_card::{self, CardTone};
-use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -209,7 +208,6 @@ pub(crate) fn update_card(
             .shown(
                 format!("pull-request-update-fold-{key}"),
                 expanded.then_some(()),
-                STEP,
                 window,
                 cx,
             )

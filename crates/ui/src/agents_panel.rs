@@ -646,11 +646,10 @@ pub(crate) fn activity_line(
     cx: &mut App,
 ) -> Option<AnyElement> {
     let id = format!("{surface}-activity-{key}");
-    crate::motion::shown(SharedString::from(id.clone()), activity, STEP, window, cx).map(|shown| {
+    crate::motion::shown(SharedString::from(id.clone()), activity, window, cx).map(|shown| {
         let text = crate::motion::cross_fade_part(
             crate::ss!("{surface}-activity-text-{key}"),
             shown.value.clone(),
-            STEP,
             window,
             cx,
             |activity: &LatestActivity, _, _| {
@@ -888,7 +887,6 @@ pub(crate) fn status_mark(
     crate::motion::cross_fade_part(
         crate::ss!("agent-status-{key}"),
         working,
-        STEP,
         window,
         cx,
         move |working, _, cx| {
@@ -1420,7 +1418,6 @@ impl Entries {
         let badges = crate::motion::keyed_across(
             crate::ss!("agent-badges-{}", row.key),
             AgentsPanel::delivery_badges(row),
-            STEP,
             window,
             cx,
             |key, (style, checked), _, cx| {
@@ -1491,7 +1488,6 @@ impl Entries {
         let preview = crate::motion::shown(
             crate::ss!("agent-preview-{}", row.key),
             row.result(),
-            STEP,
             window,
             cx,
         )
@@ -1621,24 +1617,23 @@ impl Render for AgentsPanel {
             Self::on_cancel,
             Self::on_remote_op,
         );
-        let fade = crate::motion::CrossFade::new(
+        let body = crate::motion::CrossFade::binary(
             "agents-empty-or-list",
-            usize::from(!agents.is_empty()),
-            2,
-            STEP,
+            !agents.is_empty(),
             window,
             cx,
         )
         .column()
-        .span();
-        let mut layers = Vec::new();
-        if fade.shows(0) {
-            layers.push((0, Self::render_empty(cx)));
-        }
-        if fade.shows(1) {
-            layers.push((1, self.render_list(&agents, compact, window, cx)));
-        }
-        root.child(fade.render(layers).grow_min_h().w_full())
+        .span()
+        .render_pair(
+            window,
+            cx,
+            |_, cx| Self::render_empty(cx),
+            |window, cx| self.render_list(&agents, compact, window, cx),
+        )
+        .grow_min_h()
+        .w_full();
+        root.child(body)
     }
 }
 

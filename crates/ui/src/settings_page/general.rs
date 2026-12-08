@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
@@ -59,7 +58,7 @@ impl SettingsPage {
             |checked| SettingsPatch::InactiveFrameThrottleDisabled(!checked),
         )];
         let migration = self.store.read(cx).storage_migration().cloned();
-        let migration = crate::motion::shown("storage-migration", migration, STEP, window, cx)
+        let migration = crate::motion::shown("storage-migration", migration, window, cx)
             .map(|shown| shown.fold(self.storage_migration_group(&shown.value, cx)));
         v_flex()
             .gap(crate::material::section_gap(cx))

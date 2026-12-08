@@ -157,7 +157,6 @@ impl LocalPermissions {
         let chip = crate::motion::cross_fade(
             (gpui::ElementId::from(grant_id), "chip"),
             granted,
-            STEP,
             window,
             cx,
             |&granted, _, cx| {
@@ -180,7 +179,6 @@ impl LocalPermissions {
         let asking = crate::motion::shown(
             (gpui::ElementId::from(grant_id), "asking"),
             (!granted).then_some(grant_label),
-            STEP,
             window,
             cx,
         );

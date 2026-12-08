@@ -1,5 +1,4 @@
 use crate::icon::{Icon, IconName};
-use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use gpui::{
@@ -29,7 +28,7 @@ fn divider_in(
         crate::motion::Clock::from(motion.as_ref()).cross_fade(
             label_id,
             label,
-            &crate::motion::Curve::new(STEP),
+            &crate::motion::Curve::STEP,
             window,
             cx,
             build,

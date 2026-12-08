@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl HarnessDialog {
     pub(super) fn render_endpoint(
@@ -196,26 +195,27 @@ impl HarnessDialog {
                 )
                 .into_any_element(),
         );
-        let mut group = v_flex().w_full().dbg("harness-models").child(self.group(
+        let group = v_flex().w_full().dbg("harness-models").child(self.group(
             Some(crate::tr_s!("providers.models.title")),
             rows,
             cx,
         ));
-        if let Some(error) =
-            crate::motion::shown("slug-error", self.slug_error.clone(), STEP, window, cx)
-        {
-            group = group.child(
-                error.fold(
+        group
+            .children(crate::motion::fold_opt(
+                "slug-error",
+                self.slug_error.clone(),
+                window,
+                cx,
+                |error, _, cx| {
                     div()
                         .pt_1()
                         .pl(px(crate::material::CARD_INSET))
                         .text_secondary(false, cx)
                         .text_color(cx.theme().danger_foreground)
-                        .child(error.value.clone()),
-                ),
-            );
-        }
-        group.into_any_element()
+                        .child(error.clone())
+                },
+            ))
+            .into_any_element()
     }
 
     pub(super) fn model_row(

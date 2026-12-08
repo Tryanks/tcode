@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
 use agent::ProviderKind;
@@ -1042,8 +1041,7 @@ impl Render for HarnessDialog {
         const STACKED_BELOW: f32 = 640.;
         self.narrow = self.embedded || window.viewport_size().width < px(STACKED_BELOW);
         let page = self.page.clone();
-        let pages =
-            crate::motion::CrossFade::new("harness-page", page.index(), 4, STEP, window, cx);
+        let pages = crate::motion::CrossFade::new("harness-page", page.index(), 4, window, cx);
         let mut layers = Vec::new();
         for index in 0..4 {
             if !pages.shows(index) {

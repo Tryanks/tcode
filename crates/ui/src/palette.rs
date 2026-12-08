@@ -1240,7 +1240,7 @@ impl Render for CommandPalette {
         } else if !self.opened {
             self.open(focus_query, window, cx);
         }
-        let presence = self.motion.appear("presence", open, STEP, window, cx);
+        let presence = self.motion.appear("presence", open, window, cx);
         if !open && presence == 0. {
             if self.window_state.read(cx).palette_leaving() {
                 let state = self.window_state.clone();

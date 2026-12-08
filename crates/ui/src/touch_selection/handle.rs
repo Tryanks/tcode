@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -170,8 +169,7 @@ impl RenderOnce for SelectionHandles {
         let source = self.source;
         let on_drag = self.on_drag;
         let present = source(window, cx).is_some_and(|snapshot| !snapshot.is_empty());
-        let presence =
-            crate::motion::appear((self.id.clone(), "handles"), present, STEP, window, cx);
+        let presence = crate::motion::appear((self.id.clone(), "handles"), present, window, cx);
         let last = window
             .use_keyed_state((self.id, "handles-last"), cx, |_, _| {
                 Rc::new(std::cell::RefCell::new(Vec::new()))

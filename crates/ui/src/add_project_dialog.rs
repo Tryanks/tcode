@@ -1,5 +1,4 @@
 use crate::ContextSpawnExt as _;
-use crate::motion::STEP;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -996,15 +995,13 @@ impl Render for ImportProgress {
         };
         let project_id = self.project_id.clone();
         let store = self.store.clone();
-        let outcome = crate::motion::CrossFade::new(
+        let outcome = crate::motion::CrossFade::binary(
             "external-import-outcome",
-            usize::from(summary.is_some()),
-            2,
-            STEP,
+            summary.is_some(),
             window,
             cx,
         );
-        let running = crate::motion::shown("external-import-running", running, STEP, window, cx)
+        let running = crate::motion::shown("external-import-running", running, window, cx)
             .map(|running| running.value)
             .filter(|_| outcome.shows(0));
         let mut layers = Vec::new();

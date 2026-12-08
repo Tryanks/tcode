@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -234,7 +233,6 @@ pub(super) fn body(
     let rows = crate::motion::keyed(
         "rail-commands",
         rows,
-        STEP,
         window,
         cx,
         |key, line, window, cx| {
@@ -264,38 +262,32 @@ pub(super) fn body(
         },
     )
     .render(v_flex().full_min());
-    let more = crate::motion::shown(
-        "rail-commands-more",
-        (more > 0).then_some(more),
-        STEP,
-        window,
-        cx,
-    )
-    .map(|shown| {
-        let count = shown.value;
-        let fitted = fitted.clone();
-        shown.fold(
-            div()
-                .w_full()
-                .on_children_prepainted(move |bounds, _, _| {
-                    if let Some(more) = bounds.first() {
-                        fitted.borrow_mut().more = Some(f32::from(more.size.height));
-                    }
-                })
-                .child(
-                    div()
-                        .dbg("rail-commands-more")
-                        .w_full()
-                        .px_1()
-                        .pt_1()
-                        .text_secondary(false, cx)
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "rail.commands_more",
-                            count = count
-                        ))),
-                ),
-        )
-    });
+    let more = crate::motion::shown("rail-commands-more", (more > 0).then_some(more), window, cx)
+        .map(|shown| {
+            let count = shown.value;
+            let fitted = fitted.clone();
+            shown.fold(
+                div()
+                    .w_full()
+                    .on_children_prepainted(move |bounds, _, _| {
+                        if let Some(more) = bounds.first() {
+                            fitted.borrow_mut().more = Some(f32::from(more.size.height));
+                        }
+                    })
+                    .child(
+                        div()
+                            .dbg("rail-commands-more")
+                            .w_full()
+                            .px_1()
+                            .pt_1()
+                            .text_secondary(false, cx)
+                            .child(crate::widgets::fade_text(crate::tr!(
+                                "rail.commands_more",
+                                count = count
+                            ))),
+                    ),
+            )
+        });
     Some(
         v_flex()
             .full_min()
@@ -473,36 +465,29 @@ fn mark(
         Mark::Background if !ended => Glyph::Breathing,
         _ => Glyph::Settled,
     };
-    crate::motion::cross_fade_part(
-        id.clone(),
-        glyph,
-        STEP,
-        window,
-        cx,
-        move |glyph, window, cx| {
-            let theme = cx.theme();
-            match glyph {
-                Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
-                Glyph::Breathing => {
-                    return div()
-                        .id(crate::ss!("{id}-background"))
-                        .flex_none()
-                        .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
-                        .with_text_tooltip(crate::tr!("tools.status.background"))
-                        .into_any_element();
-                }
-                Glyph::Settled => {}
+    crate::motion::cross_fade_part(id.clone(), glyph, window, cx, move |glyph, window, cx| {
+        let theme = cx.theme();
+        match glyph {
+            Glyph::Spinner => return Spinner::new().color(theme.primary).into_any_element(),
+            Glyph::Breathing => {
+                return div()
+                    .id(crate::ss!("{id}-background"))
+                    .flex_none()
+                    .child(crate::widgets::breathing::BreathingDot::new(theme.primary))
+                    .with_text_tooltip(crate::tr!("tools.status.background"))
+                    .into_any_element();
             }
-            let (icon, color) = match mark {
-                Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success),
-                Mark::Failed(_) => (IconName::CircleX, theme.danger),
-                Mark::Interrupted => (IconName::CircleAlert, theme.warning),
-                Mark::Declined => (IconName::Ban, theme.muted_foreground),
-                Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
-            };
-            crate::motion::status_icon(crate::ss!("{id}-icon"), icon, color, STEP, window, cx)
-        },
-    )
+            Glyph::Settled => {}
+        }
+        let (icon, color) = match mark {
+            Mark::Running | Mark::Passed(_) => (IconName::CircleCheck, theme.success),
+            Mark::Failed(_) => (IconName::CircleX, theme.danger),
+            Mark::Interrupted => (IconName::CircleAlert, theme.warning),
+            Mark::Declined => (IconName::Ban, theme.muted_foreground),
+            Mark::Background => (IconName::CircleQuestionMark, theme.muted_foreground),
+        };
+        crate::motion::status_icon(crate::ss!("{id}-icon"), icon, color, window, cx)
+    })
 }
 
 #[cfg(test)]

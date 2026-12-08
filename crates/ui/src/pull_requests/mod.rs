@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::{Icon, IconName, IconNamed as _},
@@ -264,7 +263,6 @@ pub fn numbers(links: &[ThreadPullRequestLink], cx: &App) -> Option<AnyElement> 
             let chips = crate::motion::keyed_across(
                 "pull-request-numbers",
                 chips,
-                STEP,
                 window,
                 cx,
                 |_, (number, glyph, color), window, cx| {
@@ -1068,7 +1066,6 @@ impl PullRequestsPanel {
         let line_two = crate::motion::cross_fade(
             (row_key.clone(), "line"),
             placeholder.clone(),
-            STEP,
             window,
             cx,
             |shown, _, _| match shown {
@@ -1080,7 +1077,6 @@ impl PullRequestsPanel {
         let title = crate::motion::cross_fade(
             (row_key.clone(), "title"),
             (title.clone(), snapshot.is_none()),
-            STEP,
             window,
             cx,
             |(title, mono), _, cx| {
@@ -1134,8 +1130,7 @@ impl PullRequestsPanel {
                 .map(|operation| stack::chip_words(operation, store.host_now_secs(cx), cx));
             (stack::row_blocker(links, &key), running)
         };
-        if let Some(kept) =
-            crate::motion::shown((row_key.clone(), "blocker"), blocker, STEP, window, cx)
+        if let Some(kept) = crate::motion::shown((row_key.clone(), "blocker"), blocker, window, cx)
         {
             let blocker = kept.value.clone();
             signals = signals.child(
@@ -1150,7 +1145,7 @@ impl PullRequestsPanel {
             );
         }
         let glyph =
-            crate::motion::status_icon((row_key.clone(), "state"), glyph, color, STEP, window, cx);
+            crate::motion::status_icon((row_key.clone(), "state"), glyph, color, window, cx);
         let draft = crate::motion::shown_if(
             (row_key.clone(), "draft"),
             snapshot.is_some_and(|snapshot| {
@@ -1190,7 +1185,6 @@ impl PullRequestsPanel {
             crate::motion::cross_fade(
                 (row_key.clone(), "trailing"),
                 trailing,
-                STEP,
                 window,
                 cx,
                 |(running, updated), _, cx| match running {
@@ -1493,7 +1487,6 @@ fn snapshot_signals(
     if let Some(check) = crate::motion::shown(
         (row_key.clone(), "checks"),
         open_snapshot.and_then(|s| s.checks_state),
-        STEP,
         window,
         cx,
     ) {
@@ -1507,7 +1500,6 @@ fn snapshot_signals(
                             (row_key.clone(), "checks-icon"),
                             icon,
                             color,
-                            STEP,
                             window,
                             cx,
                         ))
@@ -1519,7 +1511,6 @@ fn snapshot_signals(
     if let Some(review) = crate::motion::shown(
         (row_key.clone(), "review"),
         open_snapshot.and_then(|s| s.review_decision),
-        STEP,
         window,
         cx,
     ) {
@@ -1533,7 +1524,6 @@ fn snapshot_signals(
                             (row_key.clone(), "review-icon"),
                             icon,
                             color,
-                            STEP,
                             window,
                             cx,
                         ))
@@ -1547,7 +1537,6 @@ fn snapshot_signals(
         open_snapshot
             .filter(|s| s.mergeability == Mergeability::Conflicting)
             .map(|s| s.base_branch.clone()),
-        STEP,
         window,
         cx,
     ) {
@@ -1649,7 +1638,6 @@ pub(crate) fn agent_sees_body(
         let rows = crate::motion::keyed(
             crate::ss!("{id}-instructions"),
             items,
-            STEP,
             window,
             cx,
             move |_, (index, injected), _, cx| {
@@ -1789,7 +1777,6 @@ impl PullRequestsPanel {
         let share = self.motion.transition(
             "pr-agent-tools-share",
             if fill { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
@@ -1919,7 +1906,6 @@ impl PullRequestsPanel {
         let entries = crate::motion::keyed(
             "pull-request-entries",
             entries,
-            STEP,
             window,
             cx,
             |_, entry, window, cx| {
@@ -1993,7 +1979,6 @@ impl PullRequestsPanel {
             "pr-monitoring-shown",
             (!read_only && watchable && tcode_core::pull_request::watched(&links).next().is_some())
                 .then_some(watches_paused),
-            STEP,
             window,
             cx,
         )
@@ -2313,7 +2298,7 @@ impl LinkDialog {
 }
 impl Render for LinkDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let error = crate::motion::shown("pr-link-error", self.error.clone(), STEP, window, cx);
+        let error = crate::motion::shown("pr-link-error", self.error.clone(), window, cx);
         let description = match self.store.read(cx).github_repository(&self.id, cx) {
             Some(repository) => {
                 crate::tr!("pull_requests.dialog_desc_repo", repository = repository)

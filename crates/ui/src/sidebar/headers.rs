@@ -1,7 +1,6 @@
 use super::*;
 use crate::dsl::DbgExt as _;
 use crate::dsl::ParentUiExt as _;
-use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn render_app_row(
@@ -747,16 +746,15 @@ impl SessionsSidebar {
             cx,
         );
         let status_id = part("status");
-        let status =
-            crate::motion::shown(status_id.clone(), status, STEP, window, cx).map(|shown| {
-                shown.fold(
-                    div()
-                        .debug_selector(move || status_id.to_string())
-                        .text_secondary(compact, cx)
-                        .overflow_hidden()
-                        .child(crate::widgets::fade_text(shown.value.clone())),
-                )
-            });
+        let status = crate::motion::shown(status_id.clone(), status, window, cx).map(|shown| {
+            shown.fold(
+                div()
+                    .debug_selector(move || status_id.to_string())
+                    .text_secondary(compact, cx)
+                    .overflow_hidden()
+                    .child(crate::widgets::fade_text(shown.value.clone())),
+            )
+        });
         let pair = crate::motion::shown_if(part("pair"), refused, window, cx).map(|shown| {
             let pair_id = part("pair-again");
             shown.fade(

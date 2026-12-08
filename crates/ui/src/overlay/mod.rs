@@ -8,7 +8,6 @@ pub use notification::{Notification, NotificationType};
 pub(crate) use tooltip::{TooltipBuilder, TooltipHost, TooltipOwner};
 
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::{
@@ -173,7 +172,6 @@ impl Render for Overlays {
                 crate::motion::appear(
                     ElementId::from(("tcode-dialog", active.id)),
                     !active.closing,
-                    STEP,
                     window,
                     cx,
                 )

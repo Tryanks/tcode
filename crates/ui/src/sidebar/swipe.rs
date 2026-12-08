@@ -1,5 +1,4 @@
 use crate::motion::Instant;
-use crate::motion::STEP;
 use std::collections::{HashSet, VecDeque};
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -439,7 +438,6 @@ fn swiped_surface(
         let shown = crate::motion::cross_fade_part(
             (gpui::ElementId::from(key), "uncovered"),
             uncovered,
-            STEP,
             window,
             cx,
             move |uncovered, _, cx| {

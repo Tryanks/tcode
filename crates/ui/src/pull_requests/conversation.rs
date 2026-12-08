@@ -126,7 +126,7 @@ fn fade_on_edit(
     let editing = editor.is_some();
     Some(
         crate::motion::Sampled::new(move |window, cx| {
-            let fade = crate::motion::CrossFade::new(id, usize::from(editing), 2, STEP, window, cx);
+            let fade = crate::motion::CrossFade::binary(id, editing, window, cx);
             let layers = [(0, text), (1, editor)]
                 .into_iter()
                 .filter_map(|(layer, element)| element.map(|element| (layer, element)));
@@ -916,7 +916,6 @@ impl PullRequestView {
                 let chips = crate::motion::keyed_across(
                     crate::ss!("pr-reactions-row-{comment_id}"),
                     chips,
-                    STEP,
                     window,
                     cx,
                     |_, reaction, _, cx| {
@@ -967,11 +966,7 @@ impl PullRequestView {
         .child({
             let id = crate::ss!("pr-reaction-count-{}-{:?}", comment_id, reaction.content);
             let count = reaction.count.to_string();
-            crate::motion::Sampled::new(move |window, cx| {
-                crate::motion::cross_fade(id, count, STEP, window, cx, |count, _, _| {
-                    div().child(count.clone()).into_any_element()
-                })
-            })
+            crate::motion::sampled_cross_fade(id, count, |count, _, _| div().child(count.clone()))
         });
         if interactive {
             let (view, id, content) = (view.clone(), comment_id.to_owned(), reaction.content);
@@ -1228,12 +1223,7 @@ impl PullRequestView {
         let chip = |label: &'static str, shown: bool, cx: &App| {
             let chip = material::semantic_chip(crate::tr!(label), cx.theme().secondary, muted, cx);
             let id = crate::ss!("pr-thread-{}-{inline}-{label}", thread.id);
-            crate::motion::Sampled::new(move |window, cx| {
-                match crate::motion::shown_if(id, shown, window, cx) {
-                    Some(kept) => kept.fade(chip),
-                    None => div().absolute().into_any_element(),
-                }
-            })
+            crate::motion::sampled_fade_if(id, shown, |_, _| chip)
         };
         let head = material::card_header_row(cx)
             .text_secondary(compact, cx)
@@ -1437,8 +1427,7 @@ impl PullRequestView {
                 .text_color(cx.theme().warning);
             card =
                 card.child(crate::motion::Sampled::new(
-                    move |window, cx| match crate::motion::shown(failed_id, error, STEP, window, cx)
-                    {
+                    move |window, cx| match crate::motion::shown(failed_id, error, window, cx) {
                         Some(kept) => kept.fold(note.child(crate::tr!(
                             "pull_requests.conversation.replies_failed",
                             reason = kept.value.clone()
@@ -1555,7 +1544,7 @@ impl PullRequestView {
                 let id = crate::ss!("pr-reply-editing-{}", thread.id);
                 let mut reply = Some(reply);
                 crate::motion::Sampled::new(move |window, cx| {
-                    crate::motion::cross_fade(id, editing, STEP, window, cx, |shown, _, cx| {
+                    crate::motion::cross_fade(id, editing, window, cx, |shown, _, cx| {
                         match reply.take().filter(|_| *shown == editing) {
                             Some(reply) => reply,
                             None if !*shown => {
@@ -1940,13 +1929,12 @@ fn settle_media(url: &str, stand_in: Option<(bool, AnyElement)>) -> Option<AnyEl
     Some(
         crate::motion::Sampled::new(move |window, cx| {
             let mut stand_in = Some(stand_in);
-            crate::motion::cross_fade(id, loading, STEP, window, cx, |shown, _, cx| match stand_in
-                .take()
-                .filter(|_| *shown == loading)
-            {
-                Some(stand_in) => stand_in,
-                None if *shown => loading_media(cx).into_any_element(),
-                None => crate::empty(),
+            crate::motion::cross_fade(id, loading, window, cx, |shown, _, cx| {
+                match stand_in.take().filter(|_| *shown == loading) {
+                    Some(stand_in) => stand_in,
+                    None if *shown => loading_media(cx).into_any_element(),
+                    None => crate::empty(),
+                }
             })
         })
         .into_any_element(),

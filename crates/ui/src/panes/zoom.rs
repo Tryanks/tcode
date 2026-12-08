@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use gpui::{
     AnyElement, App, Bounds, ElementId, Entity, FocusHandle, IntoElement, ParentElement as _,
     Pixels, Styled as _, Window, div, point, px,
@@ -80,7 +79,6 @@ impl Zoom {
         let sample = crate::motion::appear(
             ElementId::NamedInteger("pane-zoom".into(), zoomed.generation),
             zoomed.zoomed,
-            STEP,
             window,
             cx,
         );

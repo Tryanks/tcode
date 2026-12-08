@@ -555,7 +555,6 @@ impl Composer {
             self.motion_key("image-strip"),
             crate::motion::keyed::Fold::Down,
             strip,
-            STEP,
             window,
             cx,
             |_, thumbs, window, cx| {
@@ -564,7 +563,6 @@ impl Composer {
                     self.motion_key("image-thumbs"),
                     crate::motion::keyed::Fold::Across(px(0.)),
                     thumbs.clone(),
-                    STEP,
                     window,
                     cx,
                     |key, thumb, window, cx| {

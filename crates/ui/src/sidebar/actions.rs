@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 macro_rules! on_action {
     ($( $name:ident ($act:ty) |$this:ident, $a:ident, $w:ident, $cx:ident| $body:expr );* $(;)?) => {
@@ -675,9 +674,13 @@ impl SessionsSidebar {
             .map(|spaces| spaces.read(cx).sharing(&project.project_id))
             .filter(|names| !names.is_empty());
         let name = self.name(&project.host, &project.project_id);
-        let shown =
-            crate::motion::shown(crate::ss!("shared-badge-{name}"), names, STEP, window, cx)?;
-        Some(shown.fade(spaces::shared_badge(&name, &shown.value, cx)))
+        crate::motion::fade_opt(
+            crate::ss!("shared-badge-{name}"),
+            names,
+            window,
+            cx,
+            |names, _, cx| spaces::shared_badge(&name, names, cx).into_any_element(),
+        )
     }
 
     pub(super) fn on_toggle_share(

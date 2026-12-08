@@ -1,6 +1,5 @@
 use crate::ContextSpawnExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
 
@@ -1302,7 +1301,6 @@ impl Render for MergeDialog {
                     crate::motion::cross_fade(
                         "pr-merge-head",
                         head.clone(),
-                        STEP,
                         window,
                         cx,
                         |head, _, cx| {
@@ -1363,8 +1361,8 @@ impl Render for MergeDialog {
             .zip(target.project.clone())
             .map(|(method, (_, project))| (method, project));
         let make_default = self.make_default;
-        let default_box = crate::motion::shown("pr-merge-default", default_box, STEP, window, cx)
-            .map(|shown| {
+        let default_box =
+            crate::motion::shown("pr-merge-default", default_box, window, cx).map(|shown| {
                 let (method, project) = shown.value.clone();
                 let view = view.clone();
                 shown.fold(
@@ -1510,7 +1508,6 @@ impl Render for MergeDialog {
                             text.clone(),
                         )
                     }),
-                    STEP,
                     window,
                     cx,
                 )?;
@@ -1525,7 +1522,6 @@ impl Render for MergeDialog {
                 Some(Err(reason)) => Some(reason.clone()),
                 _ => None,
             },
-            STEP,
             window,
             cx,
         )
@@ -1546,7 +1542,6 @@ impl Render for MergeDialog {
             Some(Ok(_)) => 1,
             Some(Err(_)) => 2,
         };
-        let glide = crate::motion::GlideState::keyed("pr-merge-height", window, cx);
         let content = v_flex()
             .gap_3()
             .child(facts)
@@ -1573,7 +1568,7 @@ impl Render for MergeDialog {
                     .label(self.confirm_label())
                     .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
             ));
-        crate::motion::SizeGlide::new(&glide, content).on_change(read)
+        crate::motion::glide_keyed("pr-merge-height", read, content, window, cx)
     }
 }
 

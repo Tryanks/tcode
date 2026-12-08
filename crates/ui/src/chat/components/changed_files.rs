@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::path::Path;
 
 use crate::icon::IconName;
@@ -148,7 +147,6 @@ pub(crate) fn changed_files(
             "changed-files",
             crate::motion::keyed::Fold::Across(px(0.)),
             chips,
-            STEP,
             window,
             cx,
             |key, chip, _, cx| {
@@ -235,7 +233,6 @@ pub(crate) fn changed_file_rows(
             format!("changed-file-rows-{index}"),
             crate::motion::keyed::Fold::Down,
             rows,
-            STEP,
             window,
             cx,
             |key, row, _, cx| rail_row(index, &cwd, key, row, cx),

@@ -519,27 +519,20 @@ pub(crate) fn render_list<H: DiffListHost>(
     window: &mut Window,
     cx: &mut Context<H>,
 ) -> AnyElement {
-    let fade = crate::motion::CrossFade::new(
-        crate::ss!("{id}-layout"),
-        usize::from(split),
-        2,
-        STEP,
-        window,
-        cx,
-    );
-    let layers: Vec<(usize, AnyElement)> = [false, true]
-        .into_iter()
-        .filter(|shown| fade.shows(usize::from(*shown)))
-        .map(|shown| {
-            let list = render_layout(host, id, shown, wrap, shown != split, window, cx);
-            (
-                usize::from(shown),
-                v_flex().size_full().child(list).into_any_element(),
-            )
-        })
-        .collect();
-    fade.fill()
-        .render(layers)
+    crate::motion::CrossFade::binary(crate::ss!("{id}-layout"), split, window, cx)
+        .fill()
+        .render_pair(
+            window,
+            cx,
+            |window, cx| {
+                let list = render_layout(host, id, false, wrap, split, window, cx);
+                v_flex().size_full().child(list).into_any_element()
+            },
+            |window, cx| {
+                let list = render_layout(host, id, true, wrap, !split, window, cx);
+                v_flex().size_full().child(list).into_any_element()
+            },
+        )
         .grow_min_h()
         .w_full()
         .into_any_element()
@@ -1195,7 +1188,7 @@ fn render_gap<H: DiffListHost>(
             let id = crate::ss!("diff-gap-loading-{file_index}-{}", new_lines.start);
             return row
                 .child(crate::motion::Sampled::new(move |window, cx| {
-                    let shown = crate::motion::appear(id, true, STEP, window, cx).progress;
+                    let shown = crate::motion::appear(id, true, window, cx).progress;
                     div()
                         .opacity(shown)
                         .child(crate::widgets::fade_text(crate::tr!(

@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 use gpui::{Bounds, Pixels, Point, TouchDragEvent, TouchPhase, canvas, deferred};
 use gpui_base::Positioner;
 
@@ -70,7 +69,6 @@ impl Composer {
                 let revealed = crate::motion::shown(
                     "steer-choices",
                     choices.filter(|choices| choices.revealed).map(|_| ()),
-                    STEP,
                     window,
                     cx,
                 );

@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -163,11 +162,10 @@ fn status_swap<T: Clone + PartialEq + 'static, E: IntoElement>(
     build: impl Fn(&T, &mut Window, &mut App) -> E,
 ) -> Option<(crate::motion::Shown<T>, gpui::AnyElement)> {
     let id: SharedString = id.into();
-    let shown = crate::motion::shown(id.clone(), value, STEP, window, cx)?;
+    let shown = crate::motion::shown(id.clone(), value, window, cx)?;
     let content = crate::motion::cross_fade(
         (gpui::ElementId::from(id), "swap"),
         shown.value.clone(),
-        STEP,
         window,
         cx,
         build,
@@ -1348,7 +1346,7 @@ impl Render for SessionsSidebar {
                 let rest = (0..2).map(|layer| f32::from(u8::from(layer == current)));
                 crate::motion::CrossFade::sampled(id, current, rest.collect())
             } else {
-                crate::motion::CrossFade::new(id, current, 2, STEP, window, cx)
+                crate::motion::CrossFade::new(id, current, 2, window, cx)
             }
         };
         let fade = layout_fade("sidebar-layout", window, cx);

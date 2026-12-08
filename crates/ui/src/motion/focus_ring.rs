@@ -53,7 +53,7 @@ fn reveal(handle: &FocusHandle, window: &mut Window, cx: &mut App) -> f32 {
         if elapsed >= span {
             return to;
         }
-        let progress = crate::motion::Curve::new(STEP)
+        let progress = crate::motion::Curve::STEP
             .progress(STEP.mul_f32(elapsed.as_secs_f32() / span.as_secs_f32()));
         from + (to - from) * progress
     };

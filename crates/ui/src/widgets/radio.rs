@@ -1,11 +1,9 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::{theme::ActiveTheme as _, typography::TextRole as _};
 use gpui::{
     AnyElement, App, ElementId, IntoElement, ParentElement as _, RenderOnce, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder, px,
 };
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{Radio, RadioGroup, StyledExt as _, v_flex};
 use std::rc::Rc;
 
@@ -96,24 +94,21 @@ fn option_row(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
-    let settle = || Transition::new(STEP);
     let id = option.id.clone();
     let primary = cx.theme().primary;
-    let border = transition(
+    let border = crate::motion::step(
         (id.clone(), "radio-border"),
         if option.selected {
             primary
         } else {
             cx.theme().input
         },
-        settle(),
         window,
         cx,
     );
-    let dot = transition(
+    let dot = crate::motion::step(
         (id.clone(), "radio-dot"),
         if option.selected { 1. } else { 0. },
-        settle(),
         window,
         cx,
     );

@@ -523,7 +523,6 @@ impl ThreadPanel {
                     CHAT
                 },
                 3,
-                STEP,
                 window,
                 cx,
             )
@@ -774,7 +773,7 @@ fn drop_placeholder(
     cx: &mut App,
 ) -> AnyElement {
     let id = "pane-drop-placeholder";
-    let Some(shown) = crate::motion::shown(id, target, STEP, window, cx) else {
+    let Some(shown) = crate::motion::shown(id, target, window, cx) else {
         return Empty.into_any_element();
     };
     let travel = shown.leaving() || shown.progress() > 0.;
@@ -845,7 +844,6 @@ impl TabGroupRenderer for ThreadTabs {
         let fill = motion.transition(
             "row-hovered",
             if hovered { fill } else { fill.opacity(0.) },
-            STEP,
             window,
             cx,
         );

@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -97,7 +96,6 @@ pub(super) fn body(
         crate::motion::keyed(
             "rail-pull-requests",
             rows,
-            STEP,
             window,
             cx,
             |id, line, window, cx| row(id, line, &session, window, cx),
@@ -142,7 +140,6 @@ fn row(
     let watch = crate::motion::shown(
         crate::ss!("rail-pr-watch-{id}"),
         line.watched.then_some(line.key.number),
-        STEP,
         window,
         cx,
     )
@@ -216,7 +213,7 @@ fn signal<T: Copy + PartialEq + 'static>(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = crate::motion::shown(SharedString::from(id.clone()), value, STEP, window, cx)?;
+    let shown = crate::motion::shown(SharedString::from(id.clone()), value, window, cx)?;
     let appearance = appearance(shown.value, cx);
     Some(shown.fold_across(glyph(id, appearance, window, cx)))
 }
@@ -235,7 +232,6 @@ fn glyph(
             icon,
             color,
             Size::XSmall,
-            STEP,
             window,
             cx,
         ))

@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl SettingsPage {
     pub(super) fn render_usage(
@@ -48,7 +47,7 @@ impl SettingsPage {
             );
             crate::tr_s!("usage.updated", when = ago)
         });
-        if let Some(updated) = crate::motion::shown("usage-updated", updated, STEP, window, cx) {
+        if let Some(updated) = crate::motion::shown("usage-updated", updated, window, cx) {
             header = header.child(updated.fade(crate::typography::secondary(
                 crate::widgets::fade_text(updated.value.clone()),
                 compact,
@@ -84,7 +83,6 @@ impl SettingsPage {
         let cards = crate::motion::keyed(
             "usage-cards",
             cards,
-            STEP,
             window,
             cx,
             |_, (profile_id, name, kind, usage, checking), window, cx| {
@@ -121,7 +119,6 @@ impl SettingsPage {
         let plan = crate::motion::shown(
             (card_id.clone(), "plan"),
             usage.and_then(|u| u.plan.clone()),
-            STEP,
             window,
             cx,
         );
@@ -130,7 +127,6 @@ impl SettingsPage {
         let error = crate::motion::shown(
             (card_id.clone(), "error"),
             reported.and_then(|usage| usage.error.clone()),
-            STEP,
             window,
             cx,
         );
@@ -144,7 +140,6 @@ impl SettingsPage {
         let body = crate::motion::cross_fade(
             (card_id.clone(), "body"),
             slot,
-            STEP,
             window,
             cx,
             |slot, window, cx| match *slot {
@@ -172,7 +167,6 @@ impl SettingsPage {
                     let windows = crate::motion::keyed(
                         (card_id.clone(), "windows"),
                         windows,
-                        STEP,
                         window,
                         cx,
                         |_, window, _, cx| {

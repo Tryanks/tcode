@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::borrow::Cow;
 use std::time::Duration;
@@ -220,7 +219,7 @@ pub(crate) fn turn_working_indicator(
         })
         .child(crate::motion::Sampled::new(move |window, cx| {
             let id = crate::ss!("served-model-{turn}");
-            match motion.shown(id.clone(), served_model, STEP, window, cx) {
+            match motion.shown(id.clone(), served_model, window, cx) {
                 Some(served) => {
                     let tooltip = crate::tr_s!("chat.served_model_tooltip");
                     served.fade(

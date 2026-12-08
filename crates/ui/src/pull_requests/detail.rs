@@ -812,9 +812,9 @@ impl PullRequestView {
                 key.number
             ))
         };
-        let glyph = crate::motion::status_icon(id("state"), glyph, color, STEP, window, cx);
+        let glyph = crate::motion::status_icon(id("state"), glyph, color, window, cx);
         let color = crate::motion::step(id("state-chip"), color, window, cx);
-        let synced = crate::motion::shown(id("synced"), snapshot.clone(), STEP, window, cx);
+        let synced = crate::motion::shown(id("synced"), snapshot.clone(), window, cx);
         let title = snapshot
             .as_ref()
             .map(|s| s.title.clone())
@@ -925,23 +925,19 @@ impl PullRequestView {
                     id(&format!("{part}-icon")),
                     icon,
                     color,
-                    STEP,
                     window,
                     cx,
                 ))
-                .child(crate::motion::cross_fade(
-                    id(&format!("{part}-label")),
-                    label,
-                    STEP,
-                    window,
-                    cx,
-                    |label, _, _| {
-                        div()
-                            .whitespace_nowrap()
-                            .child(crate::widgets::fade_text(label.clone()))
-                            .into_any_element()
-                    },
-                ))
+                .child(
+                    div()
+                        .whitespace_nowrap()
+                        .child(crate::motion::cross_fade_text(
+                            id(&format!("{part}-label")),
+                            label,
+                            window,
+                            cx,
+                        )),
+                )
         };
         macro_rules! push_chip {
             ($part:literal, $shown:expr, $icon:expr, $color:expr, $label:expr) => {
@@ -950,20 +946,15 @@ impl PullRequestView {
                 chips = chips.child($shown.fade(chip($part, $icon, $color, $label, window, cx)));
             };
         }
-        if let Some(checks) = crate::motion::shown(
-            id("checks"),
-            open.and_then(|s| s.checks_state),
-            STEP,
-            window,
-            cx,
-        ) {
+        if let Some(checks) =
+            crate::motion::shown(id("checks"), open.and_then(|s| s.checks_state), window, cx)
+        {
             let (icon, color, label) = super::checks_appearance(checks.value, cx);
             push_chip!("checks", checks, icon, color, crate::tr_s!(label));
         }
         if let Some(review) = crate::motion::shown(
             id("review"),
             open.and_then(|s| s.review_decision),
-            STEP,
             window,
             cx,
         ) {
@@ -971,7 +962,7 @@ impl PullRequestView {
             push_chip!("review", review, icon, color, crate::tr_s!(label));
         }
         let behind = open.and_then(|snapshot| self.behind(&key, snapshot, cx));
-        if let Some(behind) = crate::motion::shown(id("behind"), behind, STEP, window, cx) {
+        if let Some(behind) = crate::motion::shown(id("behind"), behind, window, cx) {
             has_chip |= !behind.leaving();
             drawn = true;
             chips =
@@ -981,7 +972,6 @@ impl PullRequestView {
             id("conflict"),
             open.filter(|s| s.mergeability == Mergeability::Conflicting)
                 .map(|s| s.base_branch.clone()),
-            STEP,
             window,
             cx,
         ) {
@@ -1023,7 +1013,7 @@ impl PullRequestView {
                 .thread_meta(&session)
                 .is_some_and(|meta| meta.pull_request_watches_paused)
         });
-        if let Some(watching) = crate::motion::shown(id("watching"), watching, STEP, window, cx) {
+        if let Some(watching) = crate::motion::shown(id("watching"), watching, window, cx) {
             has_chip |= !watching.leaving();
             drawn = true;
             let paused = watching.value;
@@ -1046,7 +1036,7 @@ impl PullRequestView {
             None => Some("pull_requests.source_not_linked"),
             _ => None,
         };
-        let condition = crate::motion::shown(id("condition"), condition, STEP, window, cx);
+        let condition = crate::motion::shown(id("condition"), condition, window, cx);
         v_flex()
             .flex_none()
             .px(if compact {
@@ -1218,7 +1208,6 @@ impl PullRequestView {
             } else {
                 0.
             },
-            STEP,
             window,
             cx,
         );
@@ -1280,7 +1269,6 @@ impl PullRequestView {
             .child(crate::motion::cross_fade(
                 id("title"),
                 (title.clone(), known),
-                STEP,
                 window,
                 cx,
                 |(title, known), _, cx| {
@@ -1551,18 +1539,12 @@ impl PullRequestView {
             .unwrap_or_default();
         let id = |part: &str| gpui::ElementId::from(crate::ss!("pr-primary-{number}-{part}"));
         let target = self.shown_target(cx);
-        let kept = crate::motion::shown(
-            id("shown"),
-            current.map(|(_, primary)| primary),
-            STEP,
-            window,
-            cx,
-        )?;
+        let kept =
+            crate::motion::shown(id("shown"), current.map(|(_, primary)| primary), window, cx)?;
         let action = match target {
             Some(target) => crate::motion::cross_fade(
                 id("kind"),
                 kept.value,
-                STEP,
                 window,
                 cx,
                 move |primary, _, cx| {
@@ -1762,32 +1744,26 @@ impl PullRequestView {
             .as_ref()
             .map(|(_, key)| key.number)
             .unwrap_or_default();
-        let stats = crate::motion::shown(
-            crate::ss!("pr-detail-{number}-stats"),
-            stats,
-            STEP,
-            window,
-            cx,
-        )
-        .map(|kept| {
-            let (additions, deletions) = kept.value;
-            kept.fade(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .text_meta_mono(compact, cx)
-                    .child(
-                        div()
-                            .text_color(cx.theme().success)
-                            .child(format!("+{additions}")),
-                    )
-                    .child(
-                        div()
-                            .text_color(cx.theme().danger)
-                            .child(crate::widgets::fade_text(format!("−{deletions}"))),
-                    ),
-            )
-        });
+        let stats = crate::motion::shown(crate::ss!("pr-detail-{number}-stats"), stats, window, cx)
+            .map(|kept| {
+                let (additions, deletions) = kept.value;
+                kept.fade(
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .text_meta_mono(compact, cx)
+                        .child(
+                            div()
+                                .text_color(cx.theme().success)
+                                .child(format!("+{additions}")),
+                        )
+                        .child(
+                            div()
+                                .text_color(cx.theme().danger)
+                                .child(crate::widgets::fade_text(format!("−{deletions}"))),
+                        ),
+                )
+            });
         let switch = div().grow_min().child(
             TabBar::new("pr-view")
                 .segmented()
@@ -1841,7 +1817,6 @@ impl PullRequestView {
             crate::motion::shown(
                 crate::ss!("pr-detail-{number}-notice-{part}"),
                 text,
-                STEP,
                 window,
                 cx,
             )
@@ -2010,7 +1985,6 @@ impl PullRequestView {
             crate::ss!("pr-detail-{number}-{part}-loading"),
             usize::from(!loading),
             2,
-            STEP,
             window,
             cx,
         )
@@ -2144,7 +2118,6 @@ impl Render for PullRequestView {
             crate::ss!("pr-detail-{number}-tab"),
             usize::from(tab == Tab::Conversation),
             2,
-            STEP,
             window,
             cx,
         )
@@ -2162,7 +2135,7 @@ impl Render for PullRequestView {
         }
         let page = self
             .motion
-            .entered("page", key_id(self.current.as_ref()), STEP, window, cx);
+            .entered("page", key_id(self.current.as_ref()), window, cx);
         v_flex()
             .size_full()
             .opacity(page)

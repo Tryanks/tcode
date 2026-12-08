@@ -107,7 +107,6 @@ impl<T> Default for Kept<T> {
 pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
@@ -117,7 +116,7 @@ pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
         Clock::Element,
         Fold::Down,
         items,
-        curve.into(),
+        Curve::STEP,
         window,
         cx,
         build,
@@ -127,7 +126,6 @@ pub(crate) fn keyed<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
 pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     items: impl IntoIterator<Item = (SharedString, T)>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
@@ -137,7 +135,7 @@ pub(crate) fn keyed_across<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement
         Clock::Element,
         Fold::Across(px(0.)),
         items,
-        curve.into(),
+        Curve::STEP,
         window,
         cx,
         build,
@@ -155,7 +153,6 @@ pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     fold: Fold,
     items: impl IntoIterator<Item = (SharedString, T)>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
@@ -165,20 +162,18 @@ pub(crate) fn keyed_in<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
         Clock::Element,
         fold,
         items,
-        curve.into(),
+        Curve::STEP,
         window,
         cx,
         build,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>(
     motion: &super::owned::Owned,
     key: impl Into<SharedString>,
     fold: Fold,
     items: impl IntoIterator<Item = (SharedString, T)>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
@@ -190,7 +185,7 @@ pub(crate) fn keyed_owned<T: Clone + 'static, C: BorrowMut<App>, E: IntoElement>
         Clock::Owned(&motion.scope(&key)),
         fold,
         items,
-        curve.into(),
+        Curve::STEP,
         window,
         cx,
         build,

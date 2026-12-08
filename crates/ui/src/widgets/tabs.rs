@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -16,7 +15,6 @@ use gpui::{
     StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point,
     prelude::FluentBuilder, px,
 };
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{ElementExt as _, StyledExt as _, Tab, Tabs};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -193,7 +191,6 @@ impl Glide {
     ) -> Self {
         let state = window.use_keyed_state((id.clone(), "glide"), cx, |_, _| Selection::default());
         let progress_id = |change: u64| (id.clone(), crate::ss!("glide-{change}"));
-        let settle = || Transition::new(STEP);
         let (to, change) = {
             let state = state.read(cx);
             (state.to.clone(), state.change)
@@ -201,9 +198,9 @@ impl Glide {
         if to != selected {
             let from = match (&to, &selected) {
                 (Some(_), Some(_)) => {
-                    let progress = transition(progress_id(change), 1f32, settle(), window, cx);
+                    let progress = crate::motion::step(progress_id(change), 1f32, window, cx);
                     let from = blend(&state.read(cx).from, to.as_ref(), progress);
-                    transition(progress_id(change + 1), 0f32, settle(), window, cx);
+                    crate::motion::step(progress_id(change + 1), 0f32, window, cx);
                     from
                 }
                 _ => Vec::new(),
@@ -216,7 +213,7 @@ impl Glide {
         }
         let (weights, at_rest) = {
             let change = state.read(cx).change;
-            let progress = transition(progress_id(change), 1f32, settle(), window, cx);
+            let progress = crate::motion::step(progress_id(change), 1f32, window, cx);
             let state = state.read(cx);
             (
                 blend(&state.from, state.to.as_ref(), progress),
@@ -434,7 +431,6 @@ impl RenderOnce for TabBar {
             (id.clone(), "tabs"),
             fold,
             keyed,
-            STEP,
             window,
             cx,
             |key, item, window, cx| {

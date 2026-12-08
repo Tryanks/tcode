@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 
 #[derive(Clone, Copy)]
 pub(crate) enum CheckoutRowAt {
@@ -110,11 +109,9 @@ pub(crate) fn checkout_row(
                         crate::widgets::fade_text(crate::tr!("composer.worktree_base")),
                     ));
                 }
-                let fade = crate::motion::CrossFade::new(
+                let fade = crate::motion::CrossFade::binary(
                     "branch-states",
-                    usize::from(!branches.is_empty()),
-                    2,
-                    STEP,
+                    !branches.is_empty(),
                     window,
                     cx,
                 );

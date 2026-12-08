@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 use tcode_core::{
     control::SettlementAutomation,
     project::Project,
@@ -470,14 +469,9 @@ impl SettingsPage {
             (!parts.is_empty()).then(|| parts.join(" · ").into())
         };
         let compact = self.window_state.read(cx).compact;
-        let swap = self.motion.swap(
-            "project-rules-form",
-            usize::from(compact),
-            2,
-            STEP,
-            window,
-            cx,
-        );
+        let swap = self
+            .motion
+            .swap("project-rules-form", usize::from(compact), 2, window, cx);
         let mut layers = Vec::new();
         for (layer, compact) in [(0, false), (1, true)] {
             if !swap.shows(layer) {
@@ -503,7 +497,6 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "project-rules",
                     projects,
-                    STEP,
                     window,
                     cx,
                     |_, project, _, cx| {
@@ -591,7 +584,6 @@ impl SettingsPage {
                 let list = crate::motion::keyed(
                     "settle-overrides",
                     overrides,
-                    STEP,
                     window,
                     cx,
                     |_, (project, summary), _, cx| {
@@ -879,14 +871,9 @@ impl Render for ProjectRulesEditor {
             window,
             cx,
         );
-        let save = self.motion.swap(
-            "save-project-rules",
-            usize::from(compact),
-            2,
-            STEP,
-            window,
-            cx,
-        );
+        let save = self
+            .motion
+            .swap("save-project-rules", usize::from(compact), 2, window, cx);
         let layers = save.shows(1).then(|| {
             (
                 1,
@@ -935,7 +922,7 @@ fn rule_selector<T: Clone + 'static>(
     cx: &mut Context<ProjectRulesEditor>,
 ) -> AnyElement {
     let compact = crate::window_seam::window_is_compact(window, cx);
-    let swap = motion.swap(id, usize::from(compact), 2, STEP, window, cx);
+    let swap = motion.swap(id, usize::from(compact), 2, window, cx);
     let mut layers = Vec::new();
     if swap.shows(0) {
         layers.push((

@@ -19,7 +19,6 @@ pub(in crate::chat) mod web;
 pub(in crate::chat) mod window;
 
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use std::{any::Any, collections::HashMap, ops::Deref, path::Path, rc::Rc, sync::Arc};
 
@@ -711,7 +710,6 @@ fn elided_control(
             motion.cross_fade(
                 format!("load-output-state-{id}"),
                 current.clone(),
-                STEP,
                 window,
                 cx,
                 move |state, _, cx| {

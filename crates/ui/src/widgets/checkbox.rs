@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::{
     icon::{Icon, IconName},
     sizing::{Sizable, Size},
@@ -11,7 +10,6 @@ use gpui::{
 };
 use gpui_base::CheckboxIndicator;
 use gpui_base::StyledExt as _;
-use gpui_base::motion::{Transition, transition};
 
 #[derive(IntoElement)]
 pub struct Checkbox {
@@ -77,46 +75,40 @@ impl RenderOnce for Checkbox {
             Size::Medium => px(16.),
         };
         let label = self.label.clone();
-        let settle = || Transition::new(STEP);
         let (rest_bg, rest_border, primary) =
             (cx.theme().background, cx.theme().input, cx.theme().primary);
-        let bg = transition(
+        let bg = crate::motion::step(
             (self.id.clone(), "box-bg"),
             if checked { primary } else { rest_bg },
-            settle(),
             window,
             cx,
         );
-        let border = transition(
+        let border = crate::motion::step(
             (self.id.clone(), "box-border"),
             if checked { primary } else { rest_border },
-            settle(),
             window,
             cx,
         );
-        let check = transition(
+        let check = crate::motion::step(
             (self.id.clone(), "check"),
             if checked { 1. } else { 0. },
-            settle(),
             window,
             cx,
         );
         let check_scale = 0.5 + 0.5 * check;
-        let dim = transition(
+        let dim = crate::motion::step(
             (self.id.clone(), "dim"),
             if self.disabled { 1. } else { 0. },
-            settle(),
             window,
             cx,
         );
-        let label_color = transition(
+        let label_color = crate::motion::step(
             (self.id.clone(), "label"),
             if self.disabled {
                 cx.theme().muted_foreground
             } else {
                 cx.theme().foreground
             },
-            settle(),
             window,
             cx,
         );

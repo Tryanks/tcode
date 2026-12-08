@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 const HISTORY_ACTIVITY_HEIGHT: f32 = 24.;
 
@@ -231,7 +230,6 @@ impl TimelineView {
                     } else {
                         highlight.opacity(0.)
                     },
-                    STEP,
                     window,
                     cx,
                 );
@@ -241,13 +239,8 @@ impl TimelineView {
                             .workspace_store
                             .read(cx)
                             .history_loading_for(this.session_id.as_deref());
-                        this.motion.shown(
-                            "history-activity",
-                            loading.then_some(()),
-                            STEP,
-                            window,
-                            cx,
-                        )
+                        this.motion
+                            .shown("history-activity", loading.then_some(()), window, cx)
                     })
                     .flatten();
                 let unreadable = (index == 0)
@@ -397,9 +390,9 @@ impl TimelineView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let shown =
-            self.motion
-                .shown("scroll-to-end-pill", shown.then_some(()), STEP, window, cx)?;
+        let shown = self
+            .motion
+            .shown("scroll-to-end-pill", shown.then_some(()), window, cx)?;
         let pill = floating_backing(crate::material::radius_button(cx), cx).child(
             Button::new("scroll-to-end")
                 .motion(&self.motion)

@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -127,7 +126,6 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-open-shown-{key}"),
                 on_open.is_some().then_some(()),
-                STEP,
                 window,
                 cx,
             )
@@ -156,7 +154,6 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-preview-{key}"),
                 (!expanded && !form_shown).then_some(()),
-                STEP,
                 window,
                 cx,
             )
@@ -170,7 +167,6 @@ pub(crate) fn callback_card(
             .shown(
                 format!("callback-whole-{key}"),
                 expanded.then_some(()),
-                STEP,
                 window,
                 cx,
             )

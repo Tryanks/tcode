@@ -159,7 +159,7 @@ impl RenderOnce for Popover {
             .read(cx)
             .clone();
         let presence = (open || shown.get())
-            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, STEP, window, cx));
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);
@@ -312,7 +312,7 @@ impl Popover {
             .read(cx)
             .clone();
         let presence = (open || shown.get())
-            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, STEP, window, cx));
+            .then(|| crate::motion::appear((self.id.clone(), "presence"), open, window, cx));
         let leaving =
             !open && presence.is_some_and(|presence| presence.phase == PresencePhase::Exiting);
         shown.set(open || leaving);

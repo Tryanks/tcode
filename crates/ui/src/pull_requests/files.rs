@@ -1,7 +1,6 @@
 use crate::ContextSpawnExt as _;
 use crate::dsl::ParentUiExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::ops::Range;
@@ -508,7 +507,7 @@ impl PullRequestView {
     fn off_diff(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let card = self.off_diff_card(cx);
         let open = self.page()?.files_view.off_diff_open;
-        let kept = crate::motion::shown("pr-off-diff-card", card, STEP, window, cx)?;
+        let kept = crate::motion::shown("pr-off-diff-card", card, window, cx)?;
         let chevron = crate::widgets::Chevron::new("pr-off-diff-chevron", open);
         Some(self.off_diff_body(kept, open, chevron, window, cx))
     }
@@ -634,7 +633,6 @@ impl PullRequestView {
         let rows = crate::motion::keyed(
             "pr-off-diff-rows",
             rows,
-            STEP,
             window,
             cx,
             |_, row, window, cx| match row {
@@ -832,7 +830,6 @@ impl PullRequestView {
                     crate::motion::cross_fade(
                         "pr-viewed-count",
                         counter,
-                        STEP,
                         window,
                         cx,
                         |text, _, _| {
@@ -891,7 +888,6 @@ impl PullRequestView {
             .shown(
                 "file-jump",
                 (!wide_column).then_some(count_label),
-                STEP,
                 window,
                 cx,
             )
@@ -1271,7 +1267,6 @@ impl PullRequestView {
                 }
                 .into_owned()
             }),
-            STEP,
             window,
             cx,
         )
@@ -1288,25 +1283,25 @@ impl PullRequestView {
             || page.files_view.page_error.is_some())
         .then(|| page.files_view.page_error.is_some());
         let listed = page.files_view.list.is_some();
-        let footer =
-            crate::motion::shown("pr-files-footer", footer, STEP, window, cx).map(|kept| {
-                let failed = kept.value;
-                let failing = crate::motion::step(
-                    "pr-files-footer-failed",
-                    if failed { 1. } else { 0. },
-                    window,
-                    cx,
-                );
-                let loading_line = || {
-                    h_flex()
-                        .gap_2()
-                        .items_center()
-                        .child(crate::widgets::spinner::Spinner::new())
-                        .child(crate::widgets::fade_text(crate::tr!(
-                            "pull_requests.files.loading_more"
-                        )))
-                };
-                let bar = material::bar("pr-files-footer", material::Bar::Toolbar, compact, cx)
+        let footer = crate::motion::shown("pr-files-footer", footer, window, cx).map(|kept| {
+            let failed = kept.value;
+            let failing = crate::motion::step(
+                "pr-files-footer-failed",
+                if failed { 1. } else { 0. },
+                window,
+                cx,
+            );
+            let loading_line = || {
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(crate::widgets::spinner::Spinner::new())
+                    .child(crate::widgets::fade_text(crate::tr!(
+                        "pull_requests.files.loading_more"
+                    )))
+            };
+            let bar =
+                material::bar("pr-files-footer", material::Bar::Toolbar, compact, cx)
                     .items_center()
                     .text_secondary(compact, cx)
                     .when(failed && failing < 1., |row| {
@@ -1339,8 +1334,8 @@ impl PullRequestView {
                                 })),
                         )
                     });
-                kept.fold(bar)
-            });
+            kept.fold(bar)
+        });
         let body = if listed {
             render_list(self, "pr-files-body", split, wrap, window, cx)
         } else {
@@ -1361,13 +1356,9 @@ impl PullRequestView {
             )
             .children(footer);
         let review_bar = self.review_bar(window, cx);
-        let column = self.motion.transition(
-            "file-column",
-            if wide { 1f32 } else { 0. },
-            STEP,
-            window,
-            cx,
-        );
+        let column =
+            self.motion
+                .transition("file-column", if wide { 1f32 } else { 0. }, window, cx);
         let column = (column > 0.).then(|| {
             div()
                 .relative()
@@ -1568,20 +1559,15 @@ impl DiffListHost for PullRequestView {
             .text_secondary(false, cx)
             .text_color(cx.theme().warning);
         Some(
-            crate::motion::Sampled::new(move |window, cx| {
-                crate::motion::shown_if(
-                    gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
-                    changed,
-                    window,
-                    cx,
-                )
-                .map(|kept| {
-                    kept.fade(text.child(crate::widgets::fade_text(crate::tr!(
+            crate::motion::sampled_fade_if(
+                gpui::ElementId::from((gpui::ElementId::from(file), "pr-changed-since-viewed")),
+                changed,
+                |_, _| {
+                    text.child(crate::widgets::fade_text(crate::tr!(
                         "pull_requests.files.changed_since_viewed"
-                    ))))
-                })
-                .unwrap_or_else(|| div().absolute().into_any_element())
-            })
+                    )))
+                },
+            )
             .into_any_element(),
         )
     }

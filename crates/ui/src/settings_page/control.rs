@@ -1,7 +1,6 @@
 use super::*;
 use crate::control::ActivityDay;
 use crate::dsl::ParentUiExt as _;
-use crate::motion::STEP;
 use crate::store::AgentChoice;
 use crate::widgets::radio::{RadioList, RadioOption};
 use gpui_base::StyledExt as _;
@@ -834,7 +833,6 @@ impl SettingsPage {
         let body = crate::motion::cross_fade(
             "control-activity",
             state,
-            STEP,
             window,
             cx,
             |state, window, cx| {

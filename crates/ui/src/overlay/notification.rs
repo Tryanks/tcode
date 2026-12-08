@@ -214,7 +214,7 @@ impl EventEmitter<DismissEvent> for Notification {}
 impl Render for Notification {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let present = self.transition_status != ToastTransitionStatus::Ending;
-        let progress = self.motion.appear("presence", present, STEP, window, cx);
+        let progress = self.motion.appear("presence", present, window, cx);
         if !present && progress <= 0. {
             return crate::empty();
         }

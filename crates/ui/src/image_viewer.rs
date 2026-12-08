@@ -608,8 +608,7 @@ impl Render for ImageViewer {
                 Placeholder::Glyph
             }
         });
-        let placeholder =
-            crate::motion::shown("image-viewer-placeholder", placeholder, STEP, window, cx);
+        let placeholder = crate::motion::shown("image-viewer-placeholder", placeholder, window, cx);
         let stage = div()
             .id("image-viewer-stage")
             .fill_abs()
@@ -654,7 +653,6 @@ impl Render for ImageViewer {
                 placeholder.fade(crate::motion::cross_fade(
                     "image-viewer-placeholder-state",
                     state,
-                    STEP,
                     window,
                     cx,
                     move |state, _, cx| match state {
@@ -705,7 +703,6 @@ impl Render for ImageViewer {
         let transfer = crate::motion::shown(
             "image-viewer-transfer",
             show_transfer.then(|| self.original_state.clone()).flatten(),
-            STEP,
             window,
             cx,
         );

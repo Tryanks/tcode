@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::path::Path;
 
 use crate::icon::{Icon, IconName};
@@ -397,7 +396,6 @@ pub(crate) fn relay_handoff(
                 .shown(
                     format!("relay-fold-{key}"),
                     expanded.then_some(()),
-                    STEP,
                     window,
                     cx,
                 )
@@ -541,10 +539,9 @@ pub(crate) fn said_line(
     let on_toggle = std::rc::Rc::new(on_toggle);
     crate::motion::Sampled::new(move |window, cx| {
         let cut = window.use_keyed_state(crate::ss!("{key}-cut"), cx, |_, _| false);
-        let label = crate::motion::Clock::from(&motion).cross_fade(
+        let label = motion.cross_fade(
             crate::ss!("{key}-label"),
             message.clone(),
-            &crate::motion::Curve::new(STEP),
             window,
             cx,
             |message: &String, _, _| {
@@ -594,15 +591,9 @@ pub(crate) fn said_line(
                 .children(content)
                 .into_any_element()
         };
-        let body = motion
-            .shown(
-                format!("{key}-fold"),
-                expanded.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
-            .map(|fold| fold.fold(super::disclosure::disclosure_body(&key, &detail, cx)));
+        let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
+            super::disclosure::disclosure_body(&key, &detail, cx)
+        });
         v_flex()
             .id(SharedString::from(key.clone()))
             .debug_selector(selector(key.clone()))
@@ -703,13 +694,7 @@ pub(crate) fn expandable_alert(
                 .text_color(warning),
         );
         let body = motion
-            .shown(
-                format!("{key}-fold"),
-                expanded.then_some(()),
-                STEP,
-                window,
-                cx,
-            )
+            .shown(format!("{key}-fold"), expanded.then_some(()), window, cx)
             .map(|fold| {
                 fold.fold(
                     div()

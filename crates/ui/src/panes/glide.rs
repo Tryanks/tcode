@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{Along as _, App, Axis, ElementId, Pixels, Size, Window};
@@ -295,7 +294,6 @@ impl Glides {
             let sample = crate::motion::appear(
                 ElementId::NamedInteger("pane-glide".into(), glide.generation),
                 true,
-                STEP,
                 window,
                 cx,
             );

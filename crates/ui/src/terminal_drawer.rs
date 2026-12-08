@@ -1,6 +1,5 @@
 use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
-use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::button::Button;
@@ -1117,7 +1116,6 @@ impl TerminalDrawer {
             move |window, cx| match crate::motion::shown(
                 ("terminal-exited", terminal_id),
                 status,
-                STEP,
                 window,
                 cx,
             ) {

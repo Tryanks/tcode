@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::{cell::RefCell, ops::Range, rc::Rc, sync::Arc};
 
 use crate::highlight::HighlightTheme;
@@ -736,7 +735,6 @@ fn pending_images(
                         let arrived = state.read(cx).motion().transition(
                             slot.clone(),
                             if standing { 0f32 } else { 1. },
-                            STEP,
                             window,
                             cx,
                         );

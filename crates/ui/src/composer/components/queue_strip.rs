@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 use crate::motion::drag_ghost;
 use crate::scroll::ScrollableElement as _;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
@@ -194,7 +193,6 @@ impl Composer {
         let shown = self.motion.shown(
             self.motion_key("queue-strip"),
             (!queued.is_empty()).then_some(()),
-            STEP,
             window,
             cx,
         )?;
@@ -220,7 +218,6 @@ impl Composer {
             this.motion_key("queue-rows"),
             crate::motion::keyed::Fold::Down,
             rows.collect::<Vec<_>>(),
-            STEP,
             window,
             cx,
             |_, (index, message), window, cx| {

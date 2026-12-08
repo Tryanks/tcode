@@ -1,6 +1,5 @@
 use super::super::*;
 use crate::material::event_card::{self, CardTone};
-use crate::motion::STEP;
 use crate::scroll::ScrollableElement as _;
 use gpui_base::StyledExt as _;
 
@@ -18,7 +17,6 @@ impl Composer {
         self.motion.cross_fade(
             self.motion_key("approval-request"),
             (request.clone(), asker),
-            STEP,
             window,
             cx,
             |(request, asker), window, cx| {
@@ -182,7 +180,6 @@ impl Composer {
             .shown(
                 self.motion_key(format_args!("approval-delivery-{}", request.id)),
                 pending.then_some(connected),
-                STEP,
                 window,
                 cx,
             )
@@ -190,7 +187,6 @@ impl Composer {
                 let line = self.motion.cross_fade_part(
                     self.motion_key(format_args!("approval-delivery-text-{}", request.id)),
                     shown.value,
-                    STEP,
                     window,
                     cx,
                     |connected, _, _| {
@@ -216,7 +212,6 @@ impl Composer {
             .shown(
                 self.motion_key(format_args!("approval-offline-{}", request.id)),
                 (!self.interactive(cx)).then_some(()),
-                STEP,
                 window,
                 cx,
             )

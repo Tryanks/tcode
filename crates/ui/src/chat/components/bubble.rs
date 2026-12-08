@@ -234,15 +234,13 @@ pub(crate) fn user_bubble(
         let motion = motion.clone();
         move |window, cx| {
             let gap = px(2.);
-            let rewind = motion
-                .shown(rewind_id, offered, STEP, window, cx)
-                .map(|shown| {
-                    let button = match rewind.take() {
-                        Some(button) if !shown.leaving() => button,
-                        _ => rewind_button(&shown.value, compact, &motion, cx).into_any_element(),
-                    };
-                    shown.fold_across_gap(gap, button)
-                });
+            let rewind = motion.shown(rewind_id, offered, window, cx).map(|shown| {
+                let button = match rewind.take() {
+                    Some(button) if !shown.leaving() => button,
+                    _ => rewind_button(&shown.value, compact, &motion, cx).into_any_element(),
+                };
+                shown.fold_across_gap(gap, button)
+            });
             h_flex()
                 .gap(gap)
                 .items_center()

@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 use crate::widgets::menu::{ContextMenuExt as _, CopyText};
 use agent::{Goal, GoalStatus};
 
@@ -81,7 +80,6 @@ impl Composer {
                 goal.last_check
                     .clone()
                     .filter(|_| goal.status != GoalStatus::Complete),
-                STEP,
                 window,
                 cx,
             )
@@ -99,17 +97,11 @@ impl Composer {
                 )
             });
         let objective = goal.objective.clone();
-        let status_icon = crate::motion::status_icon(
-            self.motion_id("goal-status"),
-            icon,
-            color,
-            STEP,
-            window,
-            cx,
-        );
+        let status_icon =
+            crate::motion::status_icon(self.motion_id("goal-status"), icon, color, window, cx);
         let pause = self
             .motion
-            .shown(self.motion_key("goal-pause"), pause, STEP, window, cx)
+            .shown(self.motion_key("goal-pause"), pause, window, cx)
             .map(|shown| {
                 let (status, label) = shown.value;
                 let icon = if status == GoalStatus::Paused {

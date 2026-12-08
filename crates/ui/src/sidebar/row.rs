@@ -1,6 +1,5 @@
 use super::*;
 use crate::dsl::ParentUiExt as _;
-use crate::motion::STEP;
 
 pub(super) const DESKTOP_ROW_HEIGHT: f32 = 74.;
 pub(super) const DESKTOP_ROW_GAP: f32 = 6.;
@@ -436,7 +435,6 @@ impl SessionsSidebar {
         let verb = crate::motion::shown(
             crate::ss!("row-verb-{name}"),
             status.map(|status| (status.kind, status.name.is_some())),
-            STEP,
             window,
             cx,
         )
@@ -446,7 +444,6 @@ impl SessionsSidebar {
             let word = crate::motion::cross_fade(
                 crate::ss!("row-verb-swap-{name}"),
                 shown.value,
-                STEP,
                 window,
                 cx,
                 |(kind, named), _, cx| {
@@ -492,7 +489,6 @@ impl SessionsSidebar {
         let model = crate::motion::cross_fade(
             crate::ss!("row-model-{name}"),
             shows.model.clone(),
-            STEP,
             window,
             cx,
             |model, _, _| crate::widgets::fade_box(model.clone()).into_any_element(),

@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -216,7 +215,6 @@ impl Render for EnvEditor {
         let rows = crate::motion::keyed(
             crate::ss!("{id}-rows"),
             rows,
-            STEP,
             window,
             cx,
             |_, key, _, cx| {

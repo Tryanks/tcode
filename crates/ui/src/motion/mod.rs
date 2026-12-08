@@ -3,7 +3,7 @@ use std::borrow::BorrowMut;
 
 use gpui::{
     AnyElement, App, Axis, Bounds, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Size, Stateful, Styled as _, Window, div,
+    ParentElement as _, Pixels, SharedString, Size, Stateful, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::{Interpolate, PresenceSample, Transition, TransitionId, transition};
@@ -32,7 +32,7 @@ pub(crate) use keyed::{keyed, keyed_across};
 pub(crate) use list_flip::ListFlip;
 pub(crate) use list_hover::{HoverHold, ListHover};
 pub(crate) use list_scroll::{ListScroll, ScrollTarget};
-pub(crate) use size_glide::{GlideAxes, GlideState, SizeGlide, size_key};
+pub(crate) use size_glide::{GlideAxes, GlideState, SizeGlide, glide_keyed, size_key};
 pub(crate) mod bounce;
 #[cfg(all(preview_backend, any(target_os = "macos", target_os = "ios")))]
 pub(crate) mod native_fade;
@@ -42,12 +42,14 @@ pub(crate) mod owned;
 pub(crate) mod resize_glide;
 pub(crate) use owned::Clock;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub(crate) struct Curve {
     duration: std::time::Duration,
 }
 
 impl Curve {
+    pub(crate) const STEP: Self = Self { duration: STEP };
+
     pub(crate) fn new(duration: std::time::Duration) -> Self {
         Self { duration }
     }
@@ -82,7 +84,7 @@ impl From<std::time::Duration> for Curve {
 
 impl From<&Curve> for Curve {
     fn from(curve: &Curve) -> Self {
-        curve.clone()
+        *curve
     }
 }
 
@@ -99,12 +101,11 @@ pub(crate) const LIFT: Pixels = px(6.);
 pub(crate) fn appear(
     id: impl Into<TransitionId>,
     present: bool,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut App,
 ) -> PresenceSample {
     let id: ElementId = id.into().into();
-    Clock::Element.appear(id, present, &curve.into(), window, cx)
+    Clock::Element.appear(id, present, &Curve::STEP, window, cx)
 }
 
 pub(crate) fn lift(progress: f32) -> Pixels {
@@ -149,11 +150,10 @@ pub(crate) fn step<T: Interpolate + PartialEq + 'static>(
 pub(crate) fn shown<T: Clone + PartialEq + 'static>(
     id: impl Into<ElementId>,
     value: Option<T>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Shown<T>> {
-    Clock::Element.shown(id, value, &curve.into(), window, cx)
+    Clock::Element.shown(id, value, &Curve::STEP, window, cx)
 }
 
 pub(crate) fn shown_if(
@@ -162,7 +162,7 @@ pub(crate) fn shown_if(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<Shown<()>> {
-    shown(id, present.then_some(()), STEP, window, cx)
+    shown(id, present.then_some(()), window, cx)
 }
 
 pub(crate) fn fold_if<E: IntoElement>(
@@ -173,6 +173,86 @@ pub(crate) fn fold_if<E: IntoElement>(
     build: impl FnOnce(&mut Window, &mut App) -> E,
 ) -> Option<AnyElement> {
     shown_if(id, present, window, cx).map(|s| s.fold(build(window, cx)))
+}
+
+pub(crate) fn fold_opt<T: Clone + PartialEq + 'static, E: IntoElement>(
+    id: impl Into<ElementId>,
+    value: Option<T>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&T, &mut Window, &mut App) -> E,
+) -> Option<AnyElement> {
+    shown(id, value, window, cx).map(|s| {
+        let value = s.value.clone();
+        s.fold(build(&value, window, cx))
+    })
+}
+
+pub(crate) fn fade_if<E: IntoElement>(
+    id: impl Into<ElementId>,
+    present: bool,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> E,
+) -> Option<AnyElement> {
+    shown_if(id, present, window, cx).map(|s| s.fade(build(window, cx)))
+}
+
+pub(crate) fn fade_opt<T: Clone + PartialEq + 'static, E: IntoElement>(
+    id: impl Into<ElementId>,
+    value: Option<T>,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&T, &mut Window, &mut App) -> E,
+) -> Option<AnyElement> {
+    shown(id, value, window, cx).map(|s| {
+        let value = s.value.clone();
+        s.fade(build(&value, window, cx))
+    })
+}
+
+pub(crate) fn sampled_fade_if<E: IntoElement>(
+    id: impl Into<ElementId>,
+    present: bool,
+    build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+) -> Sampled {
+    let id = id.into();
+    Sampled::new(move |window, cx| {
+        fade_if(id, present, window, cx, build)
+            .unwrap_or_else(|| div().absolute().into_any_element())
+    })
+}
+
+pub(crate) fn sampled_fold_if<E: IntoElement>(
+    id: impl Into<ElementId>,
+    present: bool,
+    build: impl FnOnce(&mut Window, &mut App) -> E + 'static,
+) -> Sampled {
+    let id = id.into();
+    Sampled::new(move |window, cx| {
+        fold_if(id, present, window, cx, build)
+            .unwrap_or_else(|| div().absolute().into_any_element())
+    })
+}
+
+pub(crate) fn sampled_cross_fade<T: Clone + PartialEq + 'static, E: IntoElement>(
+    id: impl Into<ElementId>,
+    value: T,
+    mut build: impl FnMut(&T, &mut Window, &mut App) -> E + 'static,
+) -> Sampled {
+    let id = id.into();
+    Sampled::new(move |window, cx| cross_fade(id, value, window, cx, &mut build))
+}
+
+pub(crate) fn cross_fade_text(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    cross_fade(id, text.into(), window, cx, |text, _, _| {
+        crate::widgets::fade_text(text.clone()).into_any_element()
+    })
 }
 
 impl<T> Shown<T> {
@@ -418,23 +498,21 @@ impl gpui::Element for Reveal {
 pub(crate) fn cross_fade<T: Clone + PartialEq + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     value: T,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
-    Clock::Element.cross_fade(id, value, &curve.into(), window, cx, build)
+    Clock::Element.cross_fade(id, value, &Curve::STEP, window, cx, build)
 }
 
 pub(crate) fn cross_fade_part<T: Clone + PartialEq + 'static, C: BorrowMut<App>, E: IntoElement>(
     id: impl Into<ElementId>,
     value: T,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut C,
     build: impl FnMut(&T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
-    Clock::Element.cross_fade_part(id, value, &curve.into(), window, cx, build)
+    Clock::Element.cross_fade_part(id, value, &Curve::STEP, window, cx, build)
 }
 
 #[derive(Clone, Default)]
@@ -524,11 +602,19 @@ impl CrossFade {
         id: impl Into<ElementId>,
         current: usize,
         count: usize,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
-        Clock::Element.layers(id, current, count, &curve.into(), window, cx)
+        Clock::Element.layers(id, current, count, &Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn binary(
+        id: impl Into<ElementId>,
+        second: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        Self::new(id, usize::from(second), 2, window, cx)
     }
 
     pub(crate) fn sampled(id: impl Into<ElementId>, current: usize, opacity: Vec<f32>) -> Self {
@@ -562,6 +648,23 @@ impl CrossFade {
         layer == self.current
             || self.staged == Some(layer)
             || self.opacity.get(layer).is_some_and(|opacity| *opacity > 0.)
+    }
+
+    pub(crate) fn render_pair<C: BorrowMut<App>>(
+        self,
+        window: &mut Window,
+        cx: &mut C,
+        first: impl FnOnce(&mut Window, &mut C) -> AnyElement,
+        second: impl FnOnce(&mut Window, &mut C) -> AnyElement,
+    ) -> Stateful<Div> {
+        let mut layers = Vec::with_capacity(2);
+        if self.shows(0) {
+            layers.push((0, first(window, cx)));
+        }
+        if self.shows(1) {
+            layers.push((1, second(window, cx)));
+        }
+        self.render(layers)
     }
 
     pub(crate) fn render(
@@ -632,11 +735,10 @@ pub(crate) fn status_icon(
     id: impl Into<ElementId>,
     icon: crate::icon::IconName,
     color: gpui::Hsla,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    status_icon_sized(id, icon, color, None, curve, window, cx)
+    status_icon_sized(id, icon, color, None, window, cx)
 }
 
 pub(crate) fn status_icon_sized(
@@ -644,7 +746,6 @@ pub(crate) fn status_icon_sized(
     icon: crate::icon::IconName,
     color: gpui::Hsla,
     size: impl Into<Option<crate::sizing::Size>>,
-    curve: impl Into<Curve>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -652,18 +753,16 @@ pub(crate) fn status_icon_sized(
     use crate::sizing::Sizable as _;
     let id = id.into();
     let size = size.into();
-    let curve = curve.into();
     let color = transition(
         child_id(&id, "color"),
         color,
-        curve.transition(),
+        Curve::STEP.transition(),
         window,
         cx,
     );
     cross_fade_part(
         child_id(&id, "glyph"),
         icon.path(),
-        curve,
         window,
         cx,
         move |path, _, _| {

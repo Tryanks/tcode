@@ -1,6 +1,5 @@
 use crate::ContextSpawnExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::rc::Rc;
@@ -345,7 +344,6 @@ pub(super) fn operation_chip(
                     .child(crate::motion::cross_fade(
                         (gpui::ElementId::from(id.clone()), "glyph"),
                         glyph,
-                        STEP,
                         window,
                         cx,
                         |glyph, _, _| match glyph {
@@ -353,19 +351,16 @@ pub(super) fn operation_chip(
                             None => Spinner::new().into_any_element(),
                         },
                     ))
-                    .child(crate::motion::cross_fade(
-                        (gpui::ElementId::from(id), "label"),
-                        label,
-                        STEP,
-                        window,
-                        cx,
-                        |label, _, _| {
-                            div()
-                                .whitespace_nowrap()
-                                .child(crate::widgets::fade_text(label.clone()))
-                                .into_any_element()
-                        },
-                    ))
+                    .child(
+                        div()
+                            .whitespace_nowrap()
+                            .child(crate::motion::cross_fade_text(
+                                (gpui::ElementId::from(id), "label"),
+                                label,
+                                window,
+                                cx,
+                            )),
+                    )
                     .into_any_element()
             }))
     };
@@ -589,7 +584,7 @@ pub(super) fn map_selector(
                     let status =
                         status.map(|(icon, color, _)| (crate::icon::IconNamed::path(icon), color));
                     crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown("pr-layer-status", status, STEP, window, cx) {
+                        match crate::motion::shown("pr-layer-status", status, window, cx) {
                             Some(shown) => {
                                 let (path, color) = shown.value.clone();
                                 shown.fade(Icon::empty().path(path).text_color(color))
@@ -678,23 +673,17 @@ fn map_content(
                     .on_click(|_, _, cx| cx.open_url(core_pr::STACKS_DOCS_URL)),
             ),
     );
-    let operation = crate::motion::shown(
-        "pr-map-operation",
-        offer.operation.clone(),
-        STEP,
-        window,
-        cx,
-    )
-    .map(|shown| {
-        shown.fold(h_flex().px_2().py_1().child(operation_chip(
-            target.cloned(),
-            &shown.value,
-            &offer.links,
-            host_now,
-            compact,
-            cx,
-        )))
-    });
+    let operation = crate::motion::shown("pr-map-operation", offer.operation.clone(), window, cx)
+        .map(|shown| {
+            shown.fold(h_flex().px_2().py_1().child(operation_chip(
+                target.cloned(),
+                &shown.value,
+                &offer.links,
+                host_now,
+                compact,
+                cx,
+            )))
+        });
     let rows = map.rows.iter().rev().map(|row| {
         let number = row.layer.number;
         let layer_key = PullRequestKey::new(&offer.key.host, &offer.key.repository, number);
@@ -962,7 +951,7 @@ pub(super) fn caption(
                     let (operation, links) = (operation.cloned(), links.to_vec());
                     let id = crate::ss!("pr-stack-caption-operation-{}", stack.id);
                     crate::motion::Sampled::new(move |window, cx| {
-                        match crate::motion::shown(id, operation, STEP, window, cx) {
+                        match crate::motion::shown(id, operation, window, cx) {
                             Some(shown) => shown.fade(operation_chip(
                                 None,
                                 &shown.value,
@@ -1423,7 +1412,7 @@ fn changed_warning_banner(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = crate::motion::shown(ids.0, changed, STEP, window, cx)?;
+    let shown = crate::motion::shown(ids.0, changed, window, cx)?;
     let theme = cx.theme();
     Some(
         shown.fold(
@@ -1687,14 +1676,9 @@ impl Render for MergeStackDialog {
             Some(Ok(_)) => 1,
             Some(Err(_)) => 2,
         };
-        let read = crate::motion::appear(
-            crate::ss!("pr-stack-merge-phase-{phase}"),
-            true,
-            STEP,
-            window,
-            cx,
-        )
-        .progress;
+        let read =
+            crate::motion::appear(crate::ss!("pr-stack-merge-phase-{phase}"), true, window, cx)
+                .progress;
         let target = &self.target;
         let key = &target.offer.key;
         let theme = cx.theme().clone();
@@ -1747,30 +1731,28 @@ impl Render for MergeStackDialog {
             .zip(self.project.clone())
             .map(|(method, (_, project))| (method, project));
         let make_default = self.make_default;
-        let default_box =
-            crate::motion::shown("pr-stack-merge-default", default_box, STEP, window, cx).map(
-                |shown| {
-                    let (method, project) = shown.value.clone();
-                    let view = view.clone();
-                    shown.fold(
-                        Checkbox::new("pr-stack-merge-default")
-                            .label(crate::tr!(
-                                "pull_requests.merge.make_default",
-                                method = super::lifecycle::segment_label(method),
-                                project = project
-                            ))
-                            .checked(make_default)
-                            .disabled(self.sending)
-                            .on_click(move |checked, _, cx| {
-                                let checked = *checked;
-                                view.update(cx, |dialog, cx| {
-                                    dialog.make_default = checked;
-                                    cx.notify();
-                                })
-                            }),
-                    )
-                },
-            );
+        let default_box = crate::motion::shown("pr-stack-merge-default", default_box, window, cx)
+            .map(|shown| {
+                let (method, project) = shown.value.clone();
+                let view = view.clone();
+                shown.fold(
+                    Checkbox::new("pr-stack-merge-default")
+                        .label(crate::tr!(
+                            "pull_requests.merge.make_default",
+                            method = super::lifecycle::segment_label(method),
+                            project = project
+                        ))
+                        .checked(make_default)
+                        .disabled(self.sending)
+                        .on_click(move |checked, _, cx| {
+                            let checked = *checked;
+                            view.update(cx, |dialog, cx| {
+                                dialog.make_default = checked;
+                                cx.notify();
+                            })
+                        }),
+                )
+            });
         let body = v_flex().gap_3().child(facts).child(
             v_flex()
                 .w_full()
@@ -2013,7 +1995,6 @@ impl Render for MergeStackDialog {
                 let notes = crate::motion::keyed(
                     "pr-stack-merge-notes",
                     notes,
-                    STEP,
                     window,
                     cx,
                     |_, (icon, color, text), _, _| {
@@ -2047,7 +2028,6 @@ impl Render for MergeStackDialog {
         } else {
             stack_tr!("merge_confirm", count = count)
         };
-        let glide = crate::motion::GlideState::keyed("pr-stack-merge-height", window, cx);
         let content = outer.child(body).child(super::lifecycle::dialog_footer(
             "pr-stack-merge-cancel",
             self.sending,
@@ -2056,7 +2036,7 @@ impl Render for MergeStackDialog {
                 .label(confirm_label)
                 .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
         ));
-        crate::motion::SizeGlide::new(&glide, content).on_change(phase)
+        crate::motion::glide_keyed("pr-stack-merge-height", phase, content, window, cx)
     }
 }
 
@@ -2217,7 +2197,6 @@ impl RebaseStackDialog {
         let read = crate::motion::appear(
             crate::ss!("pr-stack-rebase-phase-{phase}"),
             true,
-            STEP,
             window,
             cx,
         )
@@ -2400,7 +2379,6 @@ impl Render for RebaseStackDialog {
         let shown = crate::motion::appear(
             crate::ss!("pr-stack-rebase-view-{}", self.started),
             true,
-            STEP,
             window,
             cx,
         )
@@ -2416,8 +2394,13 @@ impl Render for RebaseStackDialog {
             (false, Some(Ok(_))) => 1,
             (false, Some(Err(_))) => 2,
         };
-        let glide = crate::motion::GlideState::keyed("pr-stack-rebase-height", window, cx);
-        crate::motion::SizeGlide::new(&glide, div().opacity(shown).child(view)).on_change(shows)
+        crate::motion::glide_keyed(
+            "pr-stack-rebase-height",
+            shows,
+            div().opacity(shown).child(view),
+            window,
+            cx,
+        )
     }
 }
 
@@ -2536,7 +2519,6 @@ fn progress_view(
             let icon = crate::motion::cross_fade(
                 (row_id.clone(), "icon"),
                 step.clone(),
-                STEP,
                 window,
                 cx,
                 |(step, below), _, cx| step_parts(step, *below, &base, cx).0,
@@ -2544,7 +2526,6 @@ fn progress_view(
             let text = crate::motion::cross_fade(
                 (row_id, "text"),
                 step,
-                STEP,
                 window,
                 cx,
                 |(step, below), _, cx| {

@@ -59,7 +59,7 @@ impl GlideState {
         match glide.run {
             Some((from, at)) => {
                 let progress =
-                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
                 if progress >= 1. {
                     glide.run = None;
                 }
@@ -115,6 +115,16 @@ fn lerp(from: Size<Pixels>, to: Size<Pixels>, progress: f32, axes: GlideAxes) ->
     )
 }
 
+pub(crate) fn glide_keyed(
+    id: impl Into<ElementId>,
+    change: u64,
+    child: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> SizeGlide {
+    SizeGlide::new(&GlideState::keyed(id, window, cx), child).on_change(change)
+}
+
 pub(crate) struct SizeGlide {
     state: GlideState,
     axes: GlideAxes,
@@ -160,7 +170,7 @@ impl SizeGlide {
             None => {
                 let (from, at) = glide.run?;
                 let progress =
-                    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(at));
+                    crate::motion::Curve::STEP.progress(now.saturating_duration_since(at));
                 if progress >= 1. && glide.content.is_some() {
                     glide.run = None;
                     return None;

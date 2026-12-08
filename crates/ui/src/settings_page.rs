@@ -12,7 +12,6 @@ mod providers;
 pub(crate) mod thread_behavior;
 mod usage;
 
-use crate::motion::STEP;
 use std::rc::Rc;
 use tcode_protocol::SettingsPatch;
 
@@ -1241,9 +1240,7 @@ impl SettingsPage {
             Section::Archived => self.render_archived(window, cx),
             Section::Maintenance => self.render_maintenance(window, cx),
         };
-        let entering = self
-            .motion
-            .entered("section", self.section, STEP, window, cx);
+        let entering = self.motion.entered("section", self.section, window, cx);
         let column = if self.window_state.read(cx).compact {
             column
         } else {

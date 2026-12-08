@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use gpui::{
     Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Task,
     Window, div,
@@ -74,7 +73,6 @@ impl Render for HostPermissions {
         let status = crate::motion::cross_fade(
             "host-permissions-status",
             (self.result.clone(), self.connected),
-            STEP,
             window,
             cx,
             |(result, connected), _, cx| {

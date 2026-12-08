@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::rc::Rc;
 
 use gpui::prelude::FluentBuilder as _;
@@ -319,7 +318,6 @@ impl GroupSection {
             crate::motion::keyed(
                 "group-machines",
                 machines,
-                STEP,
                 window,
                 cx,
                 |_, machine, _, cx| {
@@ -407,7 +405,6 @@ impl GroupSection {
         let shown = crate::motion::shown(
             "group-declined",
             (!group.declined.is_empty()).then(|| group.declined.clone()),
-            STEP,
             window,
             cx,
         )?;
@@ -418,7 +415,6 @@ impl GroupSection {
         let rows = crate::motion::keyed(
             "group-declined-rows",
             devices,
-            STEP,
             window,
             cx,
             |_, device, _, cx| {
@@ -573,7 +569,6 @@ impl gpui::Render for GroupSection {
         let detail = crate::motion::shown(
             "group-detail",
             state.clone().flatten().flatten(),
-            STEP,
             window,
             cx,
         )

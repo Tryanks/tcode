@@ -1,6 +1,5 @@
 use super::*;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 
 impl PluginsSettingsPanel {
     pub(super) fn failures(
@@ -254,7 +253,6 @@ impl PluginsSettingsPanel {
             let cards = crate::motion::keyed(
                 SharedString::from(id),
                 rows,
-                STEP,
                 window,
                 cx,
                 |_, row, window, cx| {

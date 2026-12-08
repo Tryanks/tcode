@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::{cell::RefCell, rc::Rc};
 
 use crate::motion::Instant;
@@ -71,7 +70,7 @@ impl ListScroll {
         let progress = if cx.reduce_motion() {
             1.
         } else {
-            crate::motion::Curve::new(STEP).progress(
+            crate::motion::Curve::STEP.progress(
                 cx.background_executor()
                     .now()
                     .saturating_duration_since(run.at),

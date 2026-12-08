@@ -1020,8 +1020,7 @@ impl AppShell {
         } else {
             3
         };
-        let fade =
-            crate::motion::CrossFade::new("compact-panel-body", current, 4, STEP, window, cx);
+        let fade = crate::motion::CrossFade::new("compact-panel-body", current, 4, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..4)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -1043,8 +1042,8 @@ impl AppShell {
             })
             .collect();
         let body = fade.fill().render(layers).size_full();
-        let checkout = crate::motion::shown("compact-panel-checkout", checkout, STEP, window, cx)
-            .map(|shown| {
+        let checkout =
+            crate::motion::shown("compact-panel-checkout", checkout, window, cx).map(|shown| {
                 let row = crate::composer::checkout_row(
                     &workspace_store,
                     session.as_deref(),

@@ -1,6 +1,5 @@
 use crate::ContextSpawnExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::scroll::AutoscrollTarget as _;
 use crate::theme::ActiveTheme as _;
@@ -101,7 +100,6 @@ impl Render for MoveThreadDialog {
         let rows = crate::motion::keyed(
             "move-thread-project-rows",
             projects,
-            STEP,
             window,
             cx,
             |_, project, window, cx| {

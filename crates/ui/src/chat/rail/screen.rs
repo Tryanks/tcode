@@ -168,7 +168,6 @@ pub(super) fn body(
     let picture = rail.motion.cross_fade(
         "rail-screen-picture",
         current.clone(),
-        STEP,
         window,
         cx,
         |shot, window, cx| {
@@ -194,7 +193,6 @@ pub(super) fn body(
     let caption = rail.motion.cross_fade_part(
         "rail-screen-caption",
         current.clone(),
-        STEP,
         window,
         cx,
         |shot, _, cx| {
@@ -266,7 +264,6 @@ pub(super) fn body(
         .shown(
             "rail-screen-stepper",
             (total > 1).then_some((position, total)),
-            STEP,
             window,
             cx,
         )
@@ -275,7 +272,6 @@ pub(super) fn body(
             let count = rail.motion.cross_fade_part(
                 "rail-screen-count",
                 (position, total),
-                STEP,
                 window,
                 cx,
                 |&(position, total), _, cx| {

@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::{cell::RefCell, sync::Arc};
 
 use super::{
@@ -224,7 +223,6 @@ pub(super) fn actions_pinned(
     view.read(cx).motion().transition(
         format!("{path}/actions/compact"),
         if compact { 1f32 } else { 0. },
-        STEP,
         window,
         cx,
     )

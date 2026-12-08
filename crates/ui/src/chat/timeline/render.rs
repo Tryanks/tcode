@@ -1,6 +1,5 @@
 use super::*;
 use crate::chat::tools;
-use crate::motion::STEP;
 use crate::widgets::input::{InputEvent, TextareaState};
 use tcode_core::notice::CallbackEvent;
 
@@ -474,7 +473,6 @@ impl TimelineView {
             .shown(
                 "changed-files-fold",
                 (!turn.running && !changes.is_empty()).then_some(()),
-                STEP,
                 window,
                 cx,
             )
@@ -613,7 +611,6 @@ impl TimelineView {
                 motion.cross_fade(
                     "turn-status",
                     turn.running,
-                    STEP,
                     window,
                     cx,
                     move |running, window, cx| {
@@ -677,7 +674,6 @@ impl TimelineView {
             "pending-steers",
             crate::motion::keyed::Fold::Down,
             pending,
-            STEP,
             window,
             cx,
             |key, id, window, cx| {
@@ -1944,7 +1940,6 @@ impl TimelineView {
             format!("live-window-{index}-{segment_id}"),
             crate::motion::keyed::Fold::Down,
             items,
-            STEP,
             window,
             cx,
             |_, (ids, newer), window, cx| {
@@ -2295,7 +2290,6 @@ impl TimelineView {
             .shown(
                 format!("located-{item_id}"),
                 (self.located.as_deref() == Some(item_id)).then_some(()),
-                STEP,
                 window,
                 cx,
             )

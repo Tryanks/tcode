@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
@@ -36,7 +35,6 @@ pub(crate) fn content_column(
         } else {
             spacing.xl
         },
-        STEP,
         window,
         cx,
     );
@@ -73,7 +71,7 @@ pub fn grouped_keyed<T: Clone + 'static, C: std::borrow::BorrowMut<App>, E: Into
     cx: &mut C,
     mut build: impl FnMut(&SharedString, &T, &mut Window, &mut C) -> E,
 ) -> AnyElement {
-    crate::motion::keyed(id, items, STEP, window, cx, |key, value, window, cx| {
+    crate::motion::keyed(id, items, window, cx, |key, value, window, cx| {
         let row = build(key, value, window, cx);
         hairlined(row, std::borrow::Borrow::<App>::borrow(&*cx))
     })
@@ -396,7 +394,7 @@ impl RenderOnce for ToggleRow {
             .clone();
         let row_focus = focus.clone();
         let key_toggle = on_toggle.clone();
-        let error = crate::motion::shown(crate::ss!("{id}-error"), error, STEP, window, cx);
+        let error = crate::motion::shown(crate::ss!("{id}-error"), error, window, cx);
         let selector = id.clone();
         crate::material::accessible_clickable(
             crate::material::group_row(cx),

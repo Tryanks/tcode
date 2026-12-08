@@ -1,5 +1,4 @@
 use crate::dsl::{DbgExt as _, StyledUiExt as _};
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use crate::{
     icon::Icon,
@@ -414,7 +413,7 @@ impl RenderOnce for Button {
             clocks.clock().cross_fade_part(
                 clocks.channel("icon"),
                 shown,
-                &crate::motion::Curve::new(STEP),
+                &crate::motion::Curve::STEP,
                 window,
                 cx,
                 build,
@@ -562,7 +561,7 @@ impl Clocks {
         self.clock().transition(
             self.channel(channel),
             target,
-            &crate::motion::Curve::new(STEP),
+            &crate::motion::Curve::STEP,
             window,
             cx,
         )

@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 fn open_beside_menu(
     menu: crate::widgets::menu::PopupMenu,
@@ -47,7 +46,7 @@ impl SessionsSidebar {
         let row = &state.thread;
         let map = self.shown.cells(row).next().map(|_| self.shown.map.clone());
         let id = crate::ss!("pane-glyph-{}", state.name);
-        let shown = crate::motion::shown(id.clone(), map, STEP, window, cx)?;
+        let shown = crate::motion::shown(id.clone(), map, window, cx)?;
         let (filled, other) = {
             let theme = cx.theme();
             (
@@ -239,8 +238,9 @@ impl SessionsSidebar {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<gpui::AnyElement> {
-        let shown = crate::motion::shown_if(id, spinning, window, cx)?;
-        Some(shown.fade(Spinner::new().color(cx.theme().muted_foreground)))
+        crate::motion::fade_if(id, spinning, window, cx, |_, cx| {
+            Spinner::new().color(cx.theme().muted_foreground)
+        })
     }
 
     pub(super) fn follow_up_glyph(
@@ -282,7 +282,7 @@ impl SessionsSidebar {
         let links = show
             .then(|| meta.pull_requests.clone())
             .filter(|links| crate::pull_requests::badge_label(links, cx).is_some());
-        let shown = crate::motion::shown(crate::ss!("{slot}-{name}"), links, STEP, window, cx)?;
+        let shown = crate::motion::shown(crate::ss!("{slot}-{name}"), links, window, cx)?;
         let badge =
             crate::pull_requests::sidebar_badge(&shown.value, &meta.id, store.clone(), quiet, cx)?;
         Some(shown.fold_across_gap(gap, badge))

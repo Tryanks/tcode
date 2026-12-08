@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 
 impl TerminalDrawer {
     pub(super) fn render_split_body(
@@ -77,14 +76,8 @@ impl TerminalDrawer {
                 .child(pane)
                 .into_any_element()
         };
-        let starting = crate::motion::CrossFade::new(
-            "terminal-starting",
-            usize::from(first.is_some()),
-            2,
-            STEP,
-            window,
-            cx,
-        );
+        let starting =
+            crate::motion::CrossFade::binary("terminal-starting", first.is_some(), window, cx);
         let mut layers = Vec::new();
         if starting.shows(0) {
             layers.push((

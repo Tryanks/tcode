@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use std::path::Path;
 
 use crate::material::{Bar, TOUCH_TARGET, bar_height};
@@ -130,7 +129,7 @@ fn settled_state(
     let motion = motion.clone();
     crate::motion::Sampled::new(move |window, cx| {
         let running_selector = running_selector.clone();
-        motion.cross_fade_part(id, running, STEP, window, cx, move |running, window, cx| {
+        motion.cross_fade_part(id, running, window, cx, move |running, window, cx| {
             if *running {
                 let selector = running_selector.clone();
                 return div()

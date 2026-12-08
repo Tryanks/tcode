@@ -785,13 +785,8 @@ impl<T: InteractiveElement + ParentElement + Styled + IntoElement + 'static> Ren
             (state.menu.clone(), state.closing, state.position)
         };
         let presence = menu.is_some().then(|| {
-            let presence = crate::motion::appear(
-                (self.id.clone(), "context-menu"),
-                !closing,
-                STEP,
-                window,
-                cx,
-            );
+            let presence =
+                crate::motion::appear((self.id.clone(), "context-menu"), !closing, window, cx);
             let held = !closing;
             crate::motion::hold_hover_layer(self.id, held, window, cx);
             if let Some((hover, item)) = reveal {

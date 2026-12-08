@@ -425,6 +425,19 @@ impl Owned {
         &self,
         key: impl Into<SharedString>,
         target: T,
+        window: &mut Window,
+        cx: &App,
+    ) -> T
+    where
+        T: Interpolate + PartialEq + 'static,
+    {
+        self.transition_with(key, target, Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn transition_with<T>(
+        &self,
+        key: impl Into<SharedString>,
+        target: T,
         curve: impl Into<Curve>,
         window: &mut Window,
         cx: &App,
@@ -441,19 +454,17 @@ impl Owned {
         key: impl Into<SharedString>,
         current: usize,
         count: usize,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> CrossFade {
         self.clock()
-            .layers(key.into(), current, count, &curve.into(), window, cx)
+            .layers(key.into(), current, count, &Curve::STEP, window, cx)
     }
 
     pub(crate) fn cross_fade<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
         build: impl FnMut(&T, &mut Window, &mut C) -> E,
@@ -464,14 +475,13 @@ impl Owned {
         E: IntoElement,
     {
         self.clock()
-            .cross_fade(key.into(), value, &curve.into(), window, cx, build)
+            .cross_fade(key.into(), value, &Curve::STEP, window, cx, build)
     }
 
     pub(crate) fn cross_fade_part<T, C, E>(
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut C,
         build: impl FnMut(&T, &mut Window, &mut C) -> E,
@@ -482,22 +492,53 @@ impl Owned {
         E: IntoElement,
     {
         self.clock()
-            .cross_fade_part(key.into(), value, &curve.into(), window, cx, build)
+            .cross_fade_part(key.into(), value, &Curve::STEP, window, cx, build)
     }
 
     pub(crate) fn shown<T: Clone + PartialEq + 'static>(
         &self,
         key: impl Into<SharedString>,
         value: Option<T>,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Shown<T>> {
         self.clock()
-            .shown(key.into(), value, &curve.into(), window, cx)
+            .shown(key.into(), value, &Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn shown_if(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Shown<()>> {
+        self.shown(key, present.then_some(()), window, cx)
+    }
+
+    pub(crate) fn fold_if<E: IntoElement>(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+        build: impl FnOnce(&mut Window, &mut App) -> E,
+    ) -> Option<AnyElement> {
+        self.shown_if(key, present, window, cx)
+            .map(|s| s.fold(build(window, cx)))
     }
 
     pub(crate) fn appear(
+        &self,
+        key: impl Into<SharedString>,
+        present: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> f32 {
+        self.appear_with(key, present, Curve::STEP, window, cx)
+    }
+
+    pub(crate) fn appear_with(
         &self,
         key: impl Into<SharedString>,
         present: bool,
@@ -514,12 +555,11 @@ impl Owned {
         &self,
         key: impl Into<SharedString>,
         value: T,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> f32 {
         self.clock()
-            .entered(key.into(), value, &curve.into(), window, cx)
+            .entered(key.into(), value, &Curve::STEP, window, cx)
     }
 
     pub(crate) fn keep<T: Clone + Default + 'static>(&self, key: impl Into<SharedString>) -> T {
@@ -564,15 +604,12 @@ impl Owned {
         key: impl Into<SharedString>,
         current: usize,
         count: usize,
-        curve: impl Into<Curve>,
         window: &mut Window,
         cx: &mut App,
     ) -> Swap {
         let key = key.into();
         Swap {
-            fade: self
-                .layers(key.clone(), current, count, curve, window, cx)
-                .span(),
+            fade: self.layers(key.clone(), current, count, window, cx).span(),
             height: self.glide_state(key),
             current,
             axes: super::GlideAxes::Height,

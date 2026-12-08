@@ -1,7 +1,6 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::ParentUiExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -852,7 +851,7 @@ impl DiffPanel {
         let measured = self.tab_icons.get();
         let icons = measured.map(|icons| {
             self.motion
-                .transition("tab-icons", if icons { 1f32 } else { 0. }, STEP, window, cx)
+                .transition("tab-icons", if icons { 1f32 } else { 0. }, window, cx)
         });
         let tab_icons = self.tab_icons.clone();
         let panel = cx.entity_id();
@@ -868,7 +867,7 @@ impl DiffPanel {
         };
         let subject = self
             .motion
-            .shown("diff-subject", subject, STEP, window, cx)
+            .shown("diff-subject", subject, window, cx)
             .map(|shown| {
                 let label = shown.value.clone();
                 shown.fold_across(
@@ -1320,12 +1319,10 @@ impl DiffPanel {
                 })
                 .into_any_element()
         };
-        let base_selector = crate::motion::Sampled::new(move |window, cx| {
-            match crate::motion::shown_if("diff-base-selector", branch_scope, window, cx) {
-                Some(shown) => shown.fade(base_selector),
-                None => div().absolute().into_any_element(),
-            }
-        });
+        let base_selector =
+            crate::motion::sampled_fade_if("diff-base-selector", branch_scope, |_, _| {
+                base_selector
+            });
 
         let store = self.workspace_store.read(cx);
         let wrap_on = store.diff_word_wrap_for(self.session_id.as_deref());
@@ -1498,15 +1495,7 @@ impl DiffPanel {
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let loading = self.cache.is_none()
             && (self.loading_key.is_some() || self.render_loading_key.is_some());
-        let fade = crate::motion::CrossFade::new(
-            "diff-loading",
-            usize::from(!loading),
-            2,
-            STEP,
-            window,
-            cx,
-        )
-        .fill();
+        let fade = crate::motion::CrossFade::binary("diff-loading", !loading, window, cx).fill();
         let column = |body: AnyElement| {
             div()
                 .size_full()
@@ -1552,7 +1541,6 @@ impl DiffPanel {
                 } else {
                     px(0.)
                 },
-                STEP,
                 window,
                 cx,
             ))
@@ -1585,8 +1573,10 @@ impl DiffPanel {
             ("diff-truncated", truncated),
             ("diff-error", error),
         ] {
-            if let Some(shown) = crate::motion::shown(id, notice, STEP, window, cx) {
-                content = content.child(shown.fold(render_notice(shown.value.clone(), cx)));
+            if let Some(fold) = crate::motion::fold_opt(id, notice, window, cx, |notice, _, cx| {
+                render_notice(notice.clone(), cx)
+            }) {
+                content = content.child(fold);
             }
         }
 
@@ -1873,7 +1863,7 @@ impl Render for DiffPanel {
         let compact = self.compact(cx);
         let strip = self
             .motion
-            .swap("tab-strip", usize::from(!compact), 2, STEP, window, cx);
+            .swap("tab-strip", usize::from(!compact), 2, window, cx);
         let strip_layer = strip
             .shows(1)
             .then(|| (1, self.render_tab_strip(window, cx)));
@@ -1890,8 +1880,7 @@ impl Render for DiffPanel {
             RightTab::Plan => 2,
             RightTab::Agents => 3,
         };
-        let fade =
-            crate::motion::CrossFade::new("right-tab-body", layer, 4, STEP, window, cx).fill();
+        let fade = crate::motion::CrossFade::new("right-tab-body", layer, 4, window, cx).fill();
         let body = || v_flex().full_min_h();
         let mut layers = Vec::new();
         if fade.shows(0) {
@@ -1902,7 +1891,7 @@ impl Render for DiffPanel {
                     .child({
                         let toolbar =
                             self.motion
-                                .swap("toolbar", usize::from(compact), 2, STEP, window, cx);
+                                .swap("toolbar", usize::from(compact), 2, window, cx);
                         let layers = [(0, false), (1, true)]
                             .into_iter()
                             .filter(|(layer, _)| toolbar.shows(*layer))

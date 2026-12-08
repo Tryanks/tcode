@@ -1,7 +1,6 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
 use crate::motion::Instant;
-use crate::motion::STEP;
 use agent::{BackgroundKind, BackgroundStop};
 use gpui::{
     AnyElement, App, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _, Role,
@@ -155,7 +154,6 @@ pub(in crate::chat) fn stop_all(
     let shown = motion.shown(
         "background-stop-all",
         (!names.is_empty()).then_some(()),
-        STEP,
         window,
         cx,
     )?;
@@ -222,7 +220,6 @@ pub(in crate::chat) fn body(
     let rows = crate::motion::keyed(
         crate::ss!("{}-background-rows", place.key),
         rows,
-        STEP,
         window,
         cx,
         |_, row, window, cx| self::row(background, row, place, window, cx),
@@ -354,7 +351,6 @@ pub(in crate::chat) fn controls(
     let state = crate::motion::cross_fade_part(
         crate::ss!("{key}-state"),
         standing,
-        STEP,
         window,
         cx,
         |standing, _, cx| {

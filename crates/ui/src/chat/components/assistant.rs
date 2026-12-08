@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
@@ -221,7 +220,7 @@ fn fork_action(
 ) -> Option<AnyElement> {
     let selector = format!("fork-{id}");
     motion
-        .shown(crate::ss!("fork-fold-{id}"), fork, STEP, window, cx)
+        .shown(crate::ss!("fork-fold-{id}"), fork, window, cx)
         .map(|shown| {
             let TurnFork {
                 turn,
@@ -352,40 +351,40 @@ pub(crate) fn assistant(
         .items_start()
         .when(reveals, |message| message.on_hover(on_hover))
         .child(message)
-        .child(crate::motion::Sampled::new(
-            move |window, cx| match motion.shown(fold_id, below.then_some(()), STEP, window, cx) {
-                Some(fold) => {
-                    let reveal = hover.reveal(&hover_key, window, cx);
-                    let actions = h_flex()
-                        .gap(ACTION_GAP)
-                        .items_center()
-                        .child(
-                            copy_button(&key, copied, compact, on_copy, cx)
-                                .touch_in_row(compact)
-                                .motion(&motion)
-                                .debug_selector({
-                                    let selector = format!("copy-{key}");
-                                    move || selector
-                                }),
-                        )
-                        .children(fork_action(
-                            &fork_id,
-                            fork.clone(),
-                            None,
-                            compact,
-                            &motion,
-                            window,
-                            cx,
-                        ));
-                    fold.fold(
-                        div()
-                            .pt(px(MESSAGE_GAP))
-                            .child(reserve_action_row(actions, reveal, pinned, compact)),
+        .child(crate::motion::Sampled::new(move |window, cx| match motion
+            .shown_if(fold_id, below, window, cx)
+        {
+            Some(fold) => {
+                let reveal = hover.reveal(&hover_key, window, cx);
+                let actions = h_flex()
+                    .gap(ACTION_GAP)
+                    .items_center()
+                    .child(
+                        copy_button(&key, copied, compact, on_copy, cx)
+                            .touch_in_row(compact)
+                            .motion(&motion)
+                            .debug_selector({
+                                let selector = format!("copy-{key}");
+                                move || selector
+                            }),
                     )
-                }
-                None => crate::empty(),
-            },
-        ))
+                    .children(fork_action(
+                        &fork_id,
+                        fork.clone(),
+                        None,
+                        compact,
+                        &motion,
+                        window,
+                        cx,
+                    ));
+                fold.fold(
+                    div()
+                        .pt(px(MESSAGE_GAP))
+                        .child(reserve_action_row(actions, reveal, pinned, compact)),
+                )
+            }
+            None => crate::empty(),
+        }))
         .context_menu(margin_menu)
         .into_any_element()
 }

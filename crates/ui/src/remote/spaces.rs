@@ -1,6 +1,5 @@
 use crate::ContextSpawnExt as _;
 use crate::motion::Instant;
-use crate::motion::STEP;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -848,7 +847,6 @@ fn link_block(
             .link
             .is_none()
             .then(|| link_unavailable(space, refusing).unwrap_or_default()),
-        STEP,
         window,
         cx,
     )
@@ -869,7 +867,6 @@ fn link_block(
                 .clone()
                 .filter(|_| space.link_dead && space.link.is_none())
                 .map(|_| ()),
-            STEP,
             window,
             cx,
         )
@@ -892,7 +889,7 @@ fn link_block(
                 .children(fix),
         )
     });
-    let qr = crate::motion::shown(id("qr"), space.link.clone(), STEP, window, cx).map(|shown| {
+    let qr = crate::motion::shown(id("qr"), space.link.clone(), window, cx).map(|shown| {
         let link = shown.value.clone();
         let has_actions = copy || regenerate.is_some();
         let actions = h_flex()
@@ -1047,7 +1044,6 @@ mod section {
                 status
                     .as_ref()
                     .map(|(label, _, _)| SharedString::from(label.to_string())),
-                STEP,
                 window,
                 cx,
             )
@@ -1696,7 +1692,6 @@ mod section {
             let shared = crate::motion::keyed(
                 crate::ss!("space-projects-{space_id}"),
                 shared,
-                STEP,
                 window,
                 cx,
                 |_, project_ids, window, cx| match project_ids {
@@ -1712,7 +1707,6 @@ mod section {
                         crate::motion::keyed_across(
                             crate::ss!("space-project-chips-{space_id}"),
                             chips,
-                            STEP,
                             window,
                             cx,
                             |_, project_id, _, cx| chip(project_id, cx),
@@ -1816,7 +1810,6 @@ mod section {
                     let path = crate::motion::cross_fade(
                         crate::ss!("member-path-{}", member.id),
                         super::super::path_label(member.path.as_ref()),
-                        STEP,
                         window,
                         cx,
                         move |label, _, cx| {
@@ -2177,7 +2170,6 @@ mod machines {
             let status = crate::motion::cross_fade(
                 crate::ss!("machine-space-status-{id}"),
                 (status, color),
-                STEP,
                 window,
                 cx,
                 move |(status, color), _, cx| {
@@ -2204,7 +2196,6 @@ mod machines {
             let controls = crate::motion::keyed_across(
                 crate::ss!("machine-space-controls-{id}"),
                 items,
-                STEP,
                 window,
                 cx,
                 |_, control, _, cx| {

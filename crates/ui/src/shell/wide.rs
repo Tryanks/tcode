@@ -2,13 +2,11 @@ use super::compact::back_button;
 use super::*;
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 
 impl AppShell {
     pub(super) fn hosts_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let pairing = self.destination(cx) == Destination::Pair;
-        let fade =
-            crate::motion::CrossFade::new("hosts-body", usize::from(pairing), 2, STEP, window, cx);
+        let fade = crate::motion::CrossFade::new("hosts-body", usize::from(pairing), 2, window, cx);
         let layers: Vec<(usize, AnyElement)> = (0..2)
             .filter(|layer| fade.shows(*layer))
             .map(|layer| {
@@ -81,7 +79,6 @@ impl AppShell {
         let title = div().grow_min().child(crate::motion::cross_fade(
             "hosts-title",
             title,
-            STEP,
             window,
             cx,
             |title, _, cx| crate::material::bar_title(title.clone(), cx).into_any_element(),

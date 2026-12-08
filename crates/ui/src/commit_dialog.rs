@@ -342,15 +342,15 @@ impl Render for CommitDialog {
                         dialog.regenerate(window, cx);
                     })),
             );
-        body = body.child(
-            v_flex().w_full().gap_1().child(message_header).child(
-                crate::motion::SizeGlide::new(
-                    &crate::motion::GlideState::keyed("commit-message-glide", window, cx),
-                    Textarea::new(&self.message),
-                )
-                .on_change(message_key),
+        body = body.child(v_flex().w_full().gap_1().child(message_header).child(
+            crate::motion::glide_keyed(
+                "commit-message-glide",
+                message_key,
+                Textarea::new(&self.message),
+                window,
+                cx,
             ),
-        );
+        ));
 
         body
     }

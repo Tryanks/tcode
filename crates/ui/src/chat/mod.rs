@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -605,8 +604,7 @@ impl Render for ChatView {
                 SURFACE_NOTHING
             };
             self.scene.restart();
-            self.motion
-                .layers("chat-surface", unseen, 4, STEP, window, cx);
+            self.motion.layers("chat-surface", unseen, 4, window, cx);
             self.timeline.update(cx, |timeline, cx| {
                 timeline.settle_reveals(cx);
                 cx.notify();
@@ -645,7 +643,7 @@ impl Render for ChatView {
         };
         let fade = self
             .motion
-            .layers("chat-surface", surface, 4, STEP, window, cx)
+            .layers("chat-surface", surface, 4, window, cx)
             .fill()
             .stage(SURFACE_THREAD)
             .keyboard(self.focus_handle.clone());
@@ -782,14 +780,12 @@ impl ChatView {
         let presence = self.motion.transition(
             "chat-rail",
             if layout.rail() { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
         let side_presence = self.motion.transition(
             "chat-side",
             if layout.side() { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
@@ -866,7 +862,6 @@ impl ChatView {
                 } else {
                     cx.theme().muted_foreground
                 },
-                STEP,
                 window,
                 cx,
             );
@@ -880,60 +875,51 @@ impl ChatView {
                 });
                 (line, failure.is_some())
             });
-            let status = motion
-                .shown("status", status, STEP, window, cx)
-                .map(|status| {
-                    let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
-                    let line = motion.cross_fade(
-                        "status-line",
-                        status.value.clone(),
-                        STEP,
-                        window,
-                        cx,
-                        move |(line, failed), _, cx| {
-                            div()
-                                .text_secondary(false, cx)
-                                .text_color(if *failed { danger } else { muted })
-                                .child(line.clone())
-                                .into_any_element()
-                        },
-                    );
-                    status.fold(h_flex().pt_1().justify_end().child(line))
-                });
-            let actions = motion
-                .shown("actions", failure.is_some().then_some(()), STEP, window, cx)
-                .map(|actions| {
-                    actions.fold(
-                        h_flex()
-                            .pt_1()
-                            .justify_end()
-                            .gap_2()
-                            .child(
-                                Button::new(crate::ss!("retry-{key}"))
-                                    .motion(&motion)
-                                    .ghost_sm()
-                                    .dbg("retry-delivery")
-                                    .label(crate::tr!("chat.retry_delivery"))
-                                    .on_click(move |_, _, cx| {
-                                        retry_store.update(cx, |store, cx| {
-                                            store.retry_delivery(&retry_key, cx)
-                                        })
-                                    }),
-                            )
-                            .child(
-                                Button::new(crate::ss!("discard-{key}"))
-                                    .motion(&motion)
-                                    .ghost_sm()
-                                    .dbg("discard-delivery")
-                                    .label(crate::tr!("chat.discard_delivery"))
-                                    .on_click(move |_, _, cx| {
-                                        discard_store.update(cx, |store, _| {
-                                            store.discard_delivery(&discard_key)
-                                        })
-                                    }),
-                            ),
+            let status = motion.shown("status", status, window, cx).map(|status| {
+                let (danger, muted) = (cx.theme().danger, cx.theme().muted_foreground);
+                let line = motion.cross_fade(
+                    "status-line",
+                    status.value.clone(),
+                    window,
+                    cx,
+                    move |(line, failed), _, cx| {
+                        div()
+                            .text_secondary(false, cx)
+                            .text_color(if *failed { danger } else { muted })
+                            .child(line.clone())
+                            .into_any_element()
+                    },
+                );
+                status.fold(h_flex().pt_1().justify_end().child(line))
+            });
+            let actions = motion.fold_if("actions", failure.is_some(), window, cx, |_, _| {
+                h_flex()
+                    .pt_1()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        Button::new(crate::ss!("retry-{key}"))
+                            .motion(&motion)
+                            .ghost_sm()
+                            .dbg("retry-delivery")
+                            .label(crate::tr!("chat.retry_delivery"))
+                            .on_click(move |_, _, cx| {
+                                retry_store
+                                    .update(cx, |store, cx| store.retry_delivery(&retry_key, cx))
+                            }),
                     )
-                });
+                    .child(
+                        Button::new(crate::ss!("discard-{key}"))
+                            .motion(&motion)
+                            .ghost_sm()
+                            .dbg("discard-delivery")
+                            .label(crate::tr!("chat.discard_delivery"))
+                            .on_click(move |_, _, cx| {
+                                discard_store
+                                    .update(cx, |store, _| store.discard_delivery(&discard_key))
+                            }),
+                    )
+            });
             delivery_rows.push(
                 v_flex()
                     .id(crate::ss!("delivery-{key}"))

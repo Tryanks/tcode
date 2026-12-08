@@ -175,7 +175,7 @@ impl SharedMoves {
 }
 
 fn progress(travel: &Travel, now: Instant) -> f32 {
-    crate::motion::Curve::new(STEP).progress(now.saturating_duration_since(travel.at))
+    crate::motion::Curve::STEP.progress(now.saturating_duration_since(travel.at))
 }
 
 fn settled(travel: &Travel, now: Instant) -> bool {

@@ -169,7 +169,7 @@ fn part_offset(
     let now = cx.background_executor().now();
     let still = |glide: &Glide| {
         let elapsed = now.saturating_duration_since(glide.started_at);
-        (elapsed < STEP).then(|| glide.from * (1. - super::Curve::new(STEP).progress(elapsed)))
+        (elapsed < STEP).then(|| glide.from * (1. - super::Curve::STEP.progress(elapsed)))
     };
     if cx.reduce_motion() {
         state.glides.remove(key);

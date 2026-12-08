@@ -10,7 +10,6 @@ mod thread;
 
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -565,7 +564,6 @@ impl RailView {
                 let shown = self.motion.shown(
                     format!("rail-card-{}", card.key()),
                     cards.contains(&card).then_some(()),
-                    STEP,
                     window,
                     cx,
                 )?;
@@ -614,7 +612,6 @@ impl RailView {
                     self.motion.cross_fade_part(
                         format!("rail-card-summary-{key}"),
                         summary.unwrap_or_default(),
-                        STEP,
                         window,
                         cx,
                         |summary, _, _| {

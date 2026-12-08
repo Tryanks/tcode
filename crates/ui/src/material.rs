@@ -1,5 +1,4 @@
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 use crate::sizing::Sizable as _;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -776,7 +775,6 @@ where
         let fill = fill_motion.transition(
             fill_key,
             if selected { active } else { active.opacity(0.) },
-            STEP,
             window,
             cx,
         );
@@ -1209,12 +1207,10 @@ pub(crate) fn shown_error(
     window: &mut gpui::Window,
     cx: &mut App,
 ) -> Option<gpui::AnyElement> {
-    crate::motion::shown(id, error, STEP, window, cx).map(|error| {
-        error.fold(
-            div()
-                .text_secondary(false, cx)
-                .text_color(cx.theme().danger)
-                .child(error.value.clone()),
-        )
+    crate::motion::fold_opt(id, error, window, cx, |error, _, cx| {
+        div()
+            .text_secondary(false, cx)
+            .text_color(cx.theme().danger)
+            .child(error.clone())
     })
 }

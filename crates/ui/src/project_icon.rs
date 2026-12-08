@@ -500,7 +500,7 @@ impl Render for Picker {
                     }),
             )
             .when_some(
-                crate::motion::shown("icon-error", self.error.clone(), STEP, window, cx),
+                crate::motion::shown("icon-error", self.error.clone(), window, cx),
                 |el, error| {
                     el.child(
                         error.fold(

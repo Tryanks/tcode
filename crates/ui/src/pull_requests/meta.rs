@@ -1,6 +1,5 @@
 use crate::ContextSpawnExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::scroll::AutoscrollTarget as _;
 use crate::widgets::TooltipTrigger as _;
 use std::collections::BTreeMap;
@@ -130,7 +129,7 @@ impl MetaChip {
                     })
                     .child(crate::widgets::fade_text(name.clone()))
                     .child(crate::motion::Sampled::new(move |window, cx| {
-                        crate::motion::status_icon(verdict, icon, color, STEP, window, cx)
+                        crate::motion::status_icon(verdict, icon, color, window, cx)
                     }))
                     .with_text_tooltip(tooltip)
                     .into_any_element()
@@ -417,20 +416,14 @@ impl PullRequestView {
             }
             let mut edit = edit;
             crate::motion::Sampled::new(move |window, cx| {
-                let parts = crate::motion::keyed_across(
-                    selector,
-                    parts,
-                    STEP,
-                    window,
-                    cx,
-                    |_, part, _, cx| {
+                let parts =
+                    crate::motion::keyed_across(selector, parts, window, cx, |_, part, _, cx| {
                         let part = match part {
                             MetaChip::Edit => edit.take(),
                             part => Some(part.render(muted, cx)),
                         };
                         div().pl_2().children(part).into_any_element()
-                    },
-                );
+                    });
                 parts.render(
                     h_flex()
                         .debug_selector(|| selector.into())

@@ -1,5 +1,4 @@
 use super::super::*;
-use crate::motion::STEP;
 
 pub(crate) const UNANSWERED: std::time::Duration = std::time::Duration::from_secs(15);
 
@@ -36,13 +35,9 @@ impl Composer {
                 .read(cx)
                 .harness_name_for(self.session_id.as_deref(), cx)
         });
-        let shown = self.motion.shown(
-            self.motion_key("force-terminate"),
-            harness,
-            STEP,
-            window,
-            cx,
-        )?;
+        let shown = self
+            .motion
+            .shown(self.motion_key("force-terminate"), harness, window, cx)?;
         let harness = shown.value.clone();
         let row = h_flex()
             .w_full()

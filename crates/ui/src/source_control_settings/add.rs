@@ -1,6 +1,5 @@
 use super::{HostEditor, mark, slug};
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 use crate::{
     overlay::{DialogActions, OverlayExt as _},
     store::WorkspaceStore,
@@ -153,13 +152,8 @@ impl Render for AddHost {
             return div().w_full().child(editor.clone());
         }
         let compact = crate::window_seam::window_is_compact(window, cx);
-        let error = crate::motion::shown(
-            "source-control-add-error",
-            self.error.clone(),
-            STEP,
-            window,
-            cx,
-        );
+        let error =
+            crate::motion::shown("source-control-add-error", self.error.clone(), window, cx);
         let theme = cx.theme().clone();
         let kind = self.kind;
         let tiles: Vec<_> = HostKind::ALL

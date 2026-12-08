@@ -1,5 +1,4 @@
 use super::*;
-use crate::motion::STEP;
 use tcode_protocol::SettingsPatch;
 
 impl SettingsPage {
@@ -37,8 +36,7 @@ impl SettingsPage {
             );
             crate::tr_s!("providers.checked", when = ago)
         });
-        if let Some(checked) = crate::motion::shown("providers-checked", checked, STEP, window, cx)
-        {
+        if let Some(checked) = crate::motion::shown("providers-checked", checked, window, cx) {
             header = header.child(checked.fade(crate::typography::secondary(
                 crate::widgets::fade_text(checked.value.clone()),
                 compact,
@@ -62,7 +60,6 @@ impl SettingsPage {
         if let Some(update_all) = crate::motion::shown(
             "update-all-providers",
             (!automatic.is_empty()).then(|| automatic.clone()),
-            STEP,
             window,
             cx,
         ) {
@@ -148,7 +145,7 @@ impl SettingsPage {
         );
 
         let mut section = v_flex().w_full().gap_3().child(header);
-        if let Some(shown) = crate::motion::shown("provider-update-run", run, STEP, window, cx) {
+        if let Some(shown) = crate::motion::shown("provider-update-run", run, window, cx) {
             let run = &shown.value;
             section = section.child(
                 shown.fold(

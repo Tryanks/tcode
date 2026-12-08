@@ -187,7 +187,6 @@ fn row(
     let about = crate::motion::shown(
         crate::ss!("rail-agent-about-{}", line.key),
         about,
-        STEP,
         window,
         cx,
     )
@@ -198,7 +197,6 @@ fn row(
             crate::motion::cross_fade_part(
                 crate::ss!("rail-agent-state-{}", line.key),
                 state,
-                STEP,
                 window,
                 cx,
                 |state: &AgentState, _, cx| {
@@ -233,15 +231,12 @@ fn row(
         cx,
     );
     let failed = line.execution == Some(AgentExecution::Failed);
-    let result = crate::motion::shown(
+    let result = crate::motion::fold_opt(
         crate::ss!("rail-agent-result-{}", line.key),
         line.preview.clone(),
-        STEP,
         window,
         cx,
-    )
-    .map(|shown| {
-        shown.fold(
+        |preview, _, cx| {
             div()
                 .w_full()
                 .pt_0p5()
@@ -253,10 +248,9 @@ fn row(
                 } else {
                     cx.theme().muted_foreground
                 })
-                .child(crate::widgets::fade_text(shown.value.clone()))
-                .into_any_element(),
-        )
-    });
+                .child(crate::widgets::fade_text(preview.clone()))
+        },
+    );
     let origin = crate::ss!("rail-agent-{}", line.key);
     let row = crate::material::accessible_clickable(
         v_flex(),

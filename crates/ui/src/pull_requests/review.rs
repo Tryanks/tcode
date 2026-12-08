@@ -1,6 +1,5 @@
 use crate::dsl::ParentUiExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
@@ -556,7 +555,7 @@ impl PullRequestView {
             let stale = self.stale_head(draft).is_some();
             (count, stale)
         });
-        let kept = crate::motion::shown(id("shown"), shown, STEP, window, cx)?;
+        let kept = crate::motion::shown(id("shown"), shown, window, cx)?;
         let (count, stale) = kept.value;
         let summary = if count == 1 {
             crate::tr_s!("pull_requests.review.bar_one")
@@ -565,10 +564,7 @@ impl PullRequestView {
         } else {
             crate::tr_s!("pull_requests.review.bar", count = count)
         };
-        let summary =
-            crate::motion::cross_fade(id("summary"), summary, STEP, window, cx, |summary, _, _| {
-                crate::widgets::fade_text(summary.clone()).into_any_element()
-            });
+        let summary = crate::motion::cross_fade_text(id("summary"), summary, window, cx);
         let stale = crate::motion::shown_if(id("stale"), stale, window, cx);
         let finish = Button::new("pr-review-finish")
             .primary_xs()

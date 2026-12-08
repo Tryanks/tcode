@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::{
     icon::{Icon, IconName},
@@ -154,22 +153,19 @@ fn caption_button(button: CaptionButton, maximized: bool, cx: &App) -> impl Into
     let rest_fg = cx.theme().muted_foreground;
     crate::motion::Sampled::new(move |window, cx| {
         let (hovered, on_hover) = crate::motion::hovered(button.id(), window, cx);
-        let settle = || gpui_base::motion::Transition::new(STEP);
-        let fill = gpui_base::motion::transition(
+        let fill = crate::motion::step(
             (button.id(), "fill"),
             if hovered {
                 hover_bg
             } else {
                 hover_bg.opacity(0.)
             },
-            settle(),
             window,
             cx,
         );
-        let fg = gpui_base::motion::transition(
+        let fg = crate::motion::step(
             (button.id(), "fg"),
             if hovered { active_fg } else { rest_fg },
-            settle(),
             window,
             cx,
         );

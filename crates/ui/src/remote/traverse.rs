@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
@@ -516,7 +515,6 @@ fn status_chip(
     let chip = crate::motion::cross_fade(
         crate::ss!("remote-traverse-state-{key}"),
         (label.clone(), tone),
-        STEP,
         window,
         cx,
         |(label, tone), _, cx| {
@@ -609,7 +607,7 @@ fn status_detail(
     };
     let gap = cx.theme().tokens.spacing.sm;
     let error = |id: SharedString, text: Option<&str>, window: &mut Window, cx: &mut App| {
-        crate::motion::shown(id, text.map(str::to_owned), STEP, window, cx).map(|shown| {
+        crate::motion::shown(id, text.map(str::to_owned), window, cx).map(|shown| {
             shown.fold(
                 div()
                     .w_full()
@@ -651,7 +649,7 @@ fn status_detail(
             manifest_error,
         ));
     let titled = |key: &str, title: Option<SharedString>, window: &mut Window, cx: &mut App| {
-        crate::motion::shown(id(key, "heading"), title, STEP, window, cx)
+        crate::motion::shown(id(key, "heading"), title, window, cx)
             .map(|shown| shown.fold(div().pt(gap).child(heading(shown.value.clone(), cx))))
     };
     let relays_title = titled(
@@ -668,7 +666,6 @@ fn status_detail(
     let relays = crate::motion::keyed(
         id("relays", "rows"),
         relays,
-        STEP,
         window,
         cx,
         |_, relay, window, cx| {
@@ -724,7 +721,6 @@ fn status_detail(
     let lookups = crate::motion::keyed(
         id("lookups", "rows"),
         lookups,
-        STEP,
         window,
         cx,
         |_, lookup, window, cx| {
@@ -744,7 +740,6 @@ fn status_detail(
             let value = crate::motion::cross_fade(
                 id("lookup", &lookup.url),
                 (SharedString::from(value.into_owned()), color),
-                STEP,
                 window,
                 cx,
                 |(value, color), _, _| {

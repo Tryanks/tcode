@@ -1,6 +1,5 @@
 use crate::dsl::StyledUiExt as _;
 use crate::icon::{Icon, IconName};
-use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use crate::widgets::spinner::Spinner;
@@ -63,75 +62,69 @@ impl Render for PlanPanel {
         if let Some(plan) = plan {
             self.last = plan;
         }
-        let fade =
-            crate::motion::CrossFade::new("plan-panel", usize::from(!empty), 2, STEP, window, cx)
-                .fill();
-        let mut layers = Vec::new();
-        if fade.shows(0) {
-            layers.push((0, self.render_empty(cx)));
-        }
-        if fade.shows(1) {
-            let compact = crate::window_seam::window_is_compact(window, cx);
-            let inset = if compact {
-                material::COMPACT_PAGE_INSET
-            } else {
-                material::CARD_INSET
-            };
-            let (explanation, steps) = self.last.clone();
-            let column = v_flex()
-                .full_min()
-                .px(px(inset))
-                .py_3()
-                .children(render_explanation(
-                    "plan-explanation",
-                    explanation,
-                    compact,
-                    window,
-                    cx,
-                ))
-                .when(!steps.is_empty(), |column| {
-                    column.child(
-                        v_flex()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .pt_1()
-                                    .text_caption(cx)
-                                    .child(crate::widgets::fade_text(crate::tr!("tasks.steps"))),
+        let body = crate::motion::CrossFade::binary("plan-panel", !empty, window, cx)
+            .fill()
+            .render_pair(
+                window,
+                cx,
+                |_, cx| self.render_empty(cx),
+                |window, cx| {
+                    let compact = crate::window_seam::window_is_compact(window, cx);
+                    let inset = if compact {
+                        material::COMPACT_PAGE_INSET
+                    } else {
+                        material::CARD_INSET
+                    };
+                    let (explanation, steps) = self.last.clone();
+                    let column = v_flex()
+                        .full_min()
+                        .px(px(inset))
+                        .py_3()
+                        .children(render_explanation(
+                            "plan-explanation",
+                            explanation,
+                            compact,
+                            window,
+                            cx,
+                        ))
+                        .when(!steps.is_empty(), |column| {
+                            column.child(
+                                v_flex()
+                                    .w_full()
+                                    .gap_1()
+                                    .child(div().pt_1().text_caption(cx).child(
+                                        crate::widgets::fade_text(crate::tr!("tasks.steps")),
+                                    ))
+                                    .child(material::rail_detail(
+                                        render_steps(
+                                            "plan-steps",
+                                            &steps,
+                                            compact,
+                                            StepLayout::Marked,
+                                            window,
+                                            cx,
+                                        ),
+                                        cx,
+                                    )),
                             )
-                            .child(material::rail_detail(
-                                render_steps(
-                                    "plan-steps",
-                                    &steps,
-                                    compact,
-                                    StepLayout::Marked,
-                                    window,
-                                    cx,
-                                ),
-                                cx,
-                            )),
-                    )
-                });
-            layers.push((
-                1,
-                v_flex()
-                    .size_full()
-                    .child(crate::scroll::page_viewport(
-                        "plan-scroll-bounce",
-                        &self.vscroll,
-                        div()
-                            .id("plan-scroll")
-                            .grow_min_h()
-                            .overflow_y_scroll()
-                            .lock_scroll_axis()
-                            .track_scroll(&self.vscroll)
-                            .child(column),
-                    ))
-                    .into_any_element(),
-            ));
-        }
-        v_flex().size_full().child(fade.render(layers).size_full())
+                        });
+                    v_flex()
+                        .size_full()
+                        .child(crate::scroll::page_viewport(
+                            "plan-scroll-bounce",
+                            &self.vscroll,
+                            div()
+                                .id("plan-scroll")
+                                .grow_min_h()
+                                .overflow_y_scroll()
+                                .lock_scroll_axis()
+                                .track_scroll(&self.vscroll)
+                                .child(column),
+                        ))
+                        .into_any_element()
+                },
+            );
+        v_flex().size_full().child(body.size_full())
     }
 }
 
@@ -154,17 +147,14 @@ pub(crate) fn render_explanation(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let shown = crate::motion::shown(id, explanation, STEP, window, cx)?;
-    Some(
-        shown.fold(
-            div()
-                .w_full()
-                .pb(cx.theme().tokens.spacing.sm)
-                .text_secondary(compact, cx)
-                .muted_fg(cx)
-                .child(shown.value.clone()),
-        ),
-    )
+    crate::motion::fold_opt(id, explanation, window, cx, |text, _, cx| {
+        div()
+            .w_full()
+            .pb(cx.theme().tokens.spacing.sm)
+            .text_secondary(compact, cx)
+            .muted_fg(cx)
+            .child(text.clone())
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -188,17 +178,10 @@ pub(crate) fn render_steps(
         *repeat += 1;
         (key, step.clone())
     });
-    crate::motion::keyed(
-        id,
-        keyed,
-        STEP,
-        window,
-        cx,
-        |key, step, _, cx| match layout {
-            StepLayout::Marked => render_step(key, step, compact, cx),
-            StepLayout::Dense => render_dense_step(key, step, compact, cx),
-        },
-    )
+    crate::motion::keyed(id, keyed, window, cx, |key, step, _, cx| match layout {
+        StepLayout::Marked => render_step(key, step, compact, cx),
+        StepLayout::Dense => render_dense_step(key, step, compact, cx),
+    })
     .render(v_flex().full_min().gap_1())
 }
 
@@ -210,7 +193,7 @@ fn render_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &App) -> 
     let marker_id = crate::ss!("plan-step-marker-{key}");
     let text_id = crate::ss!("plan-step-text-{key}");
     let marker = crate::motion::Sampled::new(move |window, cx| {
-        crate::motion::cross_fade_part(marker_id, status, STEP, window, cx, move |status, _, _| {
+        crate::motion::cross_fade_part(marker_id, status, window, cx, move |status, _, _| {
             match status {
                 PlanStepStatus::Completed => Icon::new(IconName::CircleCheck)
                     .text_color(muted)
@@ -295,7 +278,7 @@ fn render_dense_step(key: &SharedString, step: &PlanStep, compact: bool, cx: &Ap
     };
     let spinner = crate::motion::Sampled::new(move |window, cx| {
         let running = (status == PlanStepStatus::InProgress).then_some(());
-        crate::motion::shown(spinner_id, running, STEP, window, cx)
+        crate::motion::shown(spinner_id, running, window, cx)
             .map(|shown| {
                 shown.fold_across(
                     h_flex().h(line_height).pl_2().child(

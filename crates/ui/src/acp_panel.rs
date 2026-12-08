@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use crate::overlay::{DialogActions, OverlayExt as _};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -104,7 +103,6 @@ impl AcpPanel {
                 2
             },
             3,
-            STEP,
             window,
             cx,
         );
@@ -263,14 +261,13 @@ impl AcpPanel {
                 2
             },
             3,
-            STEP,
             window,
             cx,
         )
         .fill();
-        let notice = crate::motion::shown("acp-market-error", notice, STEP, window, cx)
-            .map(|notice| notice.value);
-        let stale = crate::motion::shown("acp-market-stale", stale, STEP, window, cx);
+        let notice =
+            crate::motion::shown("acp-market-error", notice, window, cx).map(|notice| notice.value);
+        let stale = crate::motion::shown("acp-market-stale", stale, window, cx);
         let mut layers = Vec::new();
         if let Some((notice, failed)) = notice.filter(|_| state.shows(0)) {
             layers.push((
@@ -458,7 +455,6 @@ impl Render for AcpPanel {
             "acp-panel-page",
             current.unwrap_or_default(),
             PAGES.len(),
-            STEP,
             window,
             cx,
         )

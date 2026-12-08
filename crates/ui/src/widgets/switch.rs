@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use crate::theme::ActiveTheme as _;
 use crate::widgets::TooltipTrigger as _;
 use gpui::{
@@ -6,7 +5,6 @@ use gpui::{
     Styled, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::StyledExt as _;
-use gpui_base::motion::{Transition, transition};
 use gpui_base::{SwitchThumb, SwitchTrack};
 
 #[derive(IntoElement)]
@@ -48,29 +46,25 @@ impl RenderOnce for Switch {
         let checked_bg = cx.theme().primary;
         let unchecked_bg = cx.theme().muted;
         let thumb_bg = cx.theme().background;
-        let settle = || Transition::new(STEP);
-        let track_bg = transition(
+        let track_bg = crate::motion::step(
             (self.id.clone(), "track-bg"),
             if checked { checked_bg } else { unchecked_bg },
-            settle(),
             window,
             cx,
         );
-        let thumb_left = transition(
+        let thumb_left = crate::motion::step(
             (self.id.clone(), "thumb-left"),
             if checked {
                 width - thumb - inset * 2
             } else {
                 px(0.)
             },
-            settle(),
             window,
             cx,
         );
-        let opacity = transition(
+        let opacity = crate::motion::step(
             (self.id.clone(), "dim"),
             if self.disabled { 0.5 } else { 1. },
-            settle(),
             window,
             cx,
         );

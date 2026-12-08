@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use gpui::{
     AnyElement, App, ElementId, IntoElement as _, ParentElement as _, Styled as _, Window, div, px,
 };
@@ -18,14 +17,9 @@ pub(super) fn beside_qr(
 ) -> gpui::Div {
     let id = id.into();
     let qr = qrcode::QrCode::new(payload.as_bytes()).is_ok().then(|| {
-        let qr = crate::motion::cross_fade(
-            id,
-            payload.to_owned(),
-            STEP,
-            window,
-            cx,
-            |payload, _, cx| qr_element(payload, compact, cx).unwrap_or_else(crate::empty),
-        );
+        let qr = crate::motion::cross_fade(id, payload.to_owned(), window, cx, |payload, _, cx| {
+            qr_element(payload, compact, cx).unwrap_or_else(crate::empty)
+        });
         reflow.part("qr", qr)
     });
     let layout = if compact {

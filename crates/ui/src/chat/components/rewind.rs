@@ -1,7 +1,6 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::ParentUiExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -652,7 +651,6 @@ pub(crate) fn rewound_divider(
             .shown(
                 format!("rewound-fold-{key}"),
                 expanded.then_some(()),
-                STEP,
                 window,
                 cx,
             )

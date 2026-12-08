@@ -1,5 +1,4 @@
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -341,21 +340,18 @@ impl Drawer {
         let slide = motion.transition(
             "right-panel-in",
             if panel_open { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
         let cover = motion.transition(
             "right-panel-cover",
             if covering { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
         let expand = motion.transition(
             "right-panel-expand",
             if expanded { 1f32 } else { 0. },
-            STEP,
             window,
             cx,
         );
@@ -537,7 +533,6 @@ impl Drawer {
                 "right-panel-body",
                 usize::from(frame.tab == RightTab::Preview),
                 2,
-                STEP,
                 window,
                 cx,
             )

@@ -1,6 +1,5 @@
 use super::*;
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 use crate::motion::drag_ghost;
 use gpui::{DragMoveEvent, KeystrokeEvent, MouseButton, Pixels, WeakEntity, deferred};
 use gpui_base::dock::AnyDrag;
@@ -166,7 +165,6 @@ fn carried_thread(
         let badge = crate::motion::cross_fade_part(
             "thread-drag-action",
             action,
-            STEP,
             window,
             cx,
             |action, _, cx| {
@@ -198,7 +196,6 @@ fn carried_thread(
     let badge = crate::motion::cross_fade_part(
         "thread-drag-action",
         action,
-        STEP,
         window,
         cx,
         |action, _, cx| {
@@ -941,11 +938,10 @@ impl SessionsSidebar {
         let drag = self.drag.as_ref().filter(|drag| drag.scope == scope);
         let targeted = drag.map(|drag| drag.target(scope.as_ref()) == Some(section));
         let id = crate::ss!("drag-boundary-{section:?}");
-        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), STEP, window, cx);
+        let shown = crate::motion::shown(id.clone(), targeted.filter(|_| !empty), window, cx);
         let target = crate::motion::shown(
             crate::ss!("drag-boundary-target-{section:?}"),
             targeted.filter(|_| empty).map(|_| ()),
-            STEP,
             window,
             cx,
         );

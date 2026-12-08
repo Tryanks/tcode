@@ -1,6 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::ops::Range;
 
 use agent::ItemStatus;
@@ -194,13 +193,7 @@ pub(in crate::chat) fn fold(
     window: &mut Window,
     cx: &mut App,
 ) -> Option<crate::motion::Shown<()>> {
-    motion.shown(
-        format!("tool-fold-{id}"),
-        open.then_some(()),
-        STEP,
-        window,
-        cx,
-    )
+    motion.shown(format!("tool-fold-{id}"), open.then_some(()), window, cx)
 }
 
 fn glide_body(
@@ -604,42 +597,33 @@ fn status_glyph(
     let background = cx.theme().background;
     let danger = cx.theme().danger;
     crate::motion::Sampled::new(move |window, cx| {
-        motion.cross_fade_part(
-            id,
-            glyph,
-            STEP,
-            window,
-            cx,
-            move |glyph, _, _| match glyph {
-                Glyph::Running => Spinner::new().color(primary).into_any_element(),
-                Glyph::Background => BreathingDot::new(primary).into_any_element(),
-                Glyph::Settled { failed } => {
-                    let icon = Icon::empty()
-                        .path(icon.clone())
-                        .text_color(muted)
-                        .into_any_element();
-                    if !failed {
-                        return icon;
-                    }
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(icon)
-                        .child(
-                            div()
-                                .absolute()
-                                .right(px(-3.))
-                                .bottom(px(-3.))
-                                .rounded_full()
-                                .bg(background)
-                                .child(
-                                    Icon::new(IconName::CircleX).size(px(7.)).text_color(danger),
-                                ),
-                        )
-                        .into_any_element()
+        motion.cross_fade_part(id, glyph, window, cx, move |glyph, _, _| match glyph {
+            Glyph::Running => Spinner::new().color(primary).into_any_element(),
+            Glyph::Background => BreathingDot::new(primary).into_any_element(),
+            Glyph::Settled { failed } => {
+                let icon = Icon::empty()
+                    .path(icon.clone())
+                    .text_color(muted)
+                    .into_any_element();
+                if !failed {
+                    return icon;
                 }
-            },
-        )
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(icon)
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(-3.))
+                            .bottom(px(-3.))
+                            .rounded_full()
+                            .bg(background)
+                            .child(Icon::new(IconName::CircleX).size(px(7.)).text_color(danger)),
+                    )
+                    .into_any_element()
+            }
+        })
     })
     .into_any_element()
 }

@@ -128,7 +128,6 @@ impl Composer {
             crate::motion::cross_fade_part(
                 "voice-mic-mark",
                 preparing,
-                STEP,
                 window,
                 cx,
                 move |preparing, _, cx| {

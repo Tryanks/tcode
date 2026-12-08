@@ -1,6 +1,5 @@
 use super::*;
 use crate::dsl::DbgExt as _;
-use crate::motion::STEP;
 
 impl SessionsSidebar {
     pub(super) fn compact_model(
@@ -436,7 +435,6 @@ impl SessionsSidebar {
         crate::motion::keyed(
             "pending-thread-rows",
             pending,
-            STEP,
             window,
             cx,
             |name, (thread, preview), _, cx| {

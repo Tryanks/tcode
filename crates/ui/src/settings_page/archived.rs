@@ -1,6 +1,5 @@
 use super::*;
 use crate::dsl::ParentUiExt as _;
-use crate::motion::STEP;
 
 impl SettingsPage {
     pub(super) fn render_archived(
@@ -20,46 +19,42 @@ impl SettingsPage {
             "empty"
         };
         let mut groups = Some(groups).filter(|groups| !groups.is_empty());
-        let body = crate::motion::cross_fade(
-            "archived-body",
-            slot,
-            STEP,
-            window,
-            cx,
-            |slot, window, cx| match *slot {
-                "list" => match groups.take() {
-                    Some(groups) => self
-                        .render_archived_list(groups, window, cx)
+        let body =
+            crate::motion::cross_fade("archived-body", slot, window, cx, |slot, window, cx| {
+                match *slot {
+                    "list" => match groups.take() {
+                        Some(groups) => self
+                            .render_archived_list(groups, window, cx)
+                            .into_any_element(),
+                        None => crate::empty(),
+                    },
+                    slot => v_flex()
+                        .gap(crate::material::section_gap(cx))
+                        .child(crate::material::group_caption(
+                            crate::tr!("settings.archived_section"),
+                            cx,
+                        ))
+                        .child(if slot == "loading" {
+                            crate::material::empty_row(crate::tr!("settings.archived_loading"), cx)
+                        } else if slot == "failed" {
+                            crate::material::empty_row(
+                                crate::tr!(
+                                    "settings.archived_failed",
+                                    error = failure.clone().unwrap_or_default()
+                                ),
+                                cx,
+                            )
+                        } else {
+                            crate::material::empty_state(
+                                Icon::new(Section::Archived.icon()),
+                                crate::tr!("settings.archived_empty"),
+                                String::new(),
+                                cx,
+                            )
+                        })
                         .into_any_element(),
-                    None => crate::empty(),
-                },
-                slot => v_flex()
-                    .gap(crate::material::section_gap(cx))
-                    .child(crate::material::group_caption(
-                        crate::tr!("settings.archived_section"),
-                        cx,
-                    ))
-                    .child(if slot == "loading" {
-                        crate::material::empty_row(crate::tr!("settings.archived_loading"), cx)
-                    } else if slot == "failed" {
-                        crate::material::empty_row(
-                            crate::tr!(
-                                "settings.archived_failed",
-                                error = failure.clone().unwrap_or_default()
-                            ),
-                            cx,
-                        )
-                    } else {
-                        crate::material::empty_state(
-                            Icon::new(Section::Archived.icon()),
-                            crate::tr!("settings.archived_empty"),
-                            String::new(),
-                            cx,
-                        )
-                    })
-                    .into_any_element(),
-            },
-        );
+                }
+            });
         v_flex().child(body)
     }
 
@@ -156,7 +151,6 @@ impl SettingsPage {
         let projects = crate::motion::keyed(
             "archived-projects",
             projects,
-            STEP,
             window,
             cx,
             |project_id, (project_name, sessions), window, cx| {
@@ -166,7 +160,6 @@ impl SettingsPage {
                 let rows = crate::motion::keyed(
                     crate::ss!("archived-rows-{project_id}"),
                     rows,
-                    STEP,
                     window,
                     cx,
                     |_, meta, _, cx| self.archived_row(meta, now, full, compact, cx),

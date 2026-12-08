@@ -117,7 +117,6 @@ pub(crate) fn tile_row(
         id,
         crate::motion::keyed::Fold::Across(px(0.)),
         tiles,
-        STEP,
         window,
         cx,
         |_, tile, _, cx| item_tile(host, tile.clone(), &session_id, motion, cx),

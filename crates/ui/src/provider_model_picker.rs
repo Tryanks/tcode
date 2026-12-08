@@ -271,7 +271,6 @@ impl Render for ProviderModelPicker {
                     "settings-model-option-tabs",
                     current_tab,
                     profiles.len().max(1),
-                    STEP,
                     window,
                     cx,
                 );

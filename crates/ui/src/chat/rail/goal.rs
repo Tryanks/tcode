@@ -1,5 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use crate::motion::STEP;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -56,7 +55,6 @@ pub(super) fn body(
             goal.last_check
                 .clone()
                 .filter(|_| goal.status != GoalStatus::Complete),
-            STEP,
             window,
             cx,
         )
@@ -77,7 +75,6 @@ pub(super) fn body(
     let objective = rail.motion.cross_fade_part(
         "rail-goal-objective",
         goal.objective.clone(),
-        STEP,
         window,
         cx,
         |objective, _, cx| {

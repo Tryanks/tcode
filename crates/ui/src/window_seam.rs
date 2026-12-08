@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use gpui::{App, Edges, Global, Pixels, Window, px};
 
 pub(crate) const COMPACT_BREAKPOINT: f32 = 900.;
@@ -80,7 +79,7 @@ fn glide_insets(
         clock.transition(
             gpui::ElementId::NamedChild(std::sync::Arc::new(id.into()), name.into()),
             value,
-            &crate::motion::Curve::new(STEP),
+            &crate::motion::Curve::STEP,
             window,
             cx,
         )

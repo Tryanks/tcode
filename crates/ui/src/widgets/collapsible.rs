@@ -1,4 +1,3 @@
-use crate::motion::STEP;
 use gpui::{
     AnyElement, App, Div, ElementId, IntoElement, ParentElement as _, RenderOnce, StyleRefinement,
     Styled, Window, div, prelude::FluentBuilder as _,
@@ -49,7 +48,7 @@ impl RenderOnce for Collapsible {
         let fold = crate::motion::Clock::from(self.motion.as_ref()).shown(
             self.id,
             open,
-            &crate::motion::Curve::new(STEP),
+            &crate::motion::Curve::STEP,
             window,
             cx,
         );
@@ -102,7 +101,7 @@ impl Chevron {
         let turn = crate::motion::Clock::from(self.motion.as_ref()).transition(
             (self.id, "chevron"),
             target,
-            &crate::motion::Curve::new(STEP),
+            &crate::motion::Curve::STEP,
             window,
             cx,
         );
