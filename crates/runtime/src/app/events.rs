@@ -121,51 +121,38 @@ impl AppState {
                 self.interrupt_native_subagent_work(session_id, cx);
                 self.close_orchestrator_children(session_id, cx);
                 let is_active = self.residents.live.contains_key(session_id);
-                if !is_active {
-                    if self.resident(session_id).is_some() {
-                        self.record_event(session_id, &event, cx);
-                        let has_queued = self.resident_mut(session_id).is_some_and(|parked| {
-                            parked.mark_dead();
-                            !parked.queue.is_empty()
-                        });
-                        self.repair_orphaned_turn(session_id, cx);
-                        let is_child = self.sessions.iter().any(|meta| {
-                            meta.id == session_id
-                                && (meta.parent_session_id.is_some()
-                                    || meta.remote_parent.is_some())
-                        });
-                        if is_child && !has_queued {
-                            self.fail_child_expectation(
-                                session_id,
-                                &format!("the provider closed: {reason:?}"),
-                                cx,
-                            );
-                        }
-                        if !has_queued {
-                            self.residents.take_parked(session_id);
-                            self.release_stale_session_logs(cx);
-                        }
-                    }
+                if !is_active && self.resident(session_id).is_none() {
                     return;
                 }
-
                 self.record_event(session_id, &event, cx);
-                self.fail_child_expectation(
-                    session_id,
-                    &format!("the provider closed: {reason:?}"),
-                    cx,
-                );
-                if let Some(active) = self.resident_mut(session_id) {
-                    active.mark_dead();
+                let has_queued = self.resident_mut(session_id).is_some_and(|resident| {
+                    resident.mark_dead();
+                    !resident.queue.is_empty()
+                });
+                let is_child = self.sessions.iter().any(|meta| {
+                    meta.id == session_id
+                        && (meta.parent_session_id.is_some() || meta.remote_parent.is_some())
+                });
+                if is_active || (is_child && !has_queued) {
+                    self.fail_child_expectation(
+                        session_id,
+                        &format!("the provider closed: {reason:?}"),
+                        cx,
+                    );
                 }
                 self.repair_orphaned_turn(session_id, cx);
-                self.report_error(
-                    RuntimeError::ProviderClosed {
-                        harness: self.thread_harness_name(session_id),
-                        reason: reason.clone(),
-                    },
-                    cx,
-                );
+                if is_active {
+                    self.report_error(
+                        RuntimeError::ProviderClosed {
+                            harness: self.thread_harness_name(session_id),
+                            reason: reason.clone(),
+                        },
+                        cx,
+                    );
+                } else if !has_queued {
+                    self.residents.take_parked(session_id);
+                    self.release_stale_session_logs(cx);
+                }
                 return;
             }
 
@@ -207,63 +194,48 @@ impl AppState {
                 selections,
             } => {
                 let apply = |active: &mut ActiveSession| {
-                    if matches!(
+                    let wire = matches!(
                         active.meta.provider.caps().option_descriptors,
                         OptionDescriptors::Wire
-                    ) {
+                    );
+                    if wire {
                         let current_ids: HashSet<_> =
                             descriptors.iter().map(OptionDescriptor::id).collect();
                         let retired_ids: HashSet<_> = active
                             .provider_options
                             .iter()
-                            .filter_map(|descriptor| {
-                                let id = descriptor.id();
-                                (!current_ids.contains(id)).then(|| id.to_owned())
-                            })
+                            .map(OptionDescriptor::id)
+                            .filter(|id| !current_ids.contains(id))
+                            .map(str::to_owned)
                             .collect();
-                        active
-                            .meta
-                            .option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
-                        active
-                            .live_option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
-                        active
-                            .confirmed_option_selections
-                            .retain(|selection| !retired_ids.contains(&selection.id));
+                        for list in [
+                            &mut active.meta.option_selections,
+                            &mut active.live_option_selections,
+                            &mut active.confirmed_option_selections,
+                        ] {
+                            list.retain(|s| !retired_ids.contains(&s.id));
+                        }
                         active.provider_options = descriptors.clone();
                     } else {
                         for descriptor in descriptors {
                             let id = descriptor.id();
-                            active
-                                .provider_options
-                                .retain(|existing| existing.id() != id);
+                            active.provider_options.retain(|e| e.id() != id);
                             active.provider_options.push(descriptor.clone());
                         }
                     }
                     let launch_permission_id = active.permission_restart_id(selections);
-                    let wire = matches!(
-                        active.meta.provider.caps().option_descriptors,
-                        OptionDescriptors::Wire
-                    );
+                    let upsert = |list: &mut Vec<OptionSelection>, selection: &OptionSelection| {
+                        list.retain(|value| value.id != selection.id);
+                        list.push(selection.clone());
+                    };
                     for selection in selections {
-                        active
-                            .confirmed_option_selections
-                            .retain(|value| value.id != selection.id);
-                        active.confirmed_option_selections.push(selection.clone());
+                        upsert(&mut active.confirmed_option_selections, selection);
                         if !wire || selection.value.is_null() {
                             continue;
                         }
-                        active
-                            .live_option_selections
-                            .retain(|value| value.id != selection.id);
-                        active.live_option_selections.push(selection.clone());
+                        upsert(&mut active.live_option_selections, selection);
                         if launch_permission_id.as_deref() != Some(selection.id.as_str()) {
-                            active
-                                .meta
-                                .option_selections
-                                .retain(|value| value.id != selection.id);
-                            active.meta.option_selections.push(selection.clone());
+                            upsert(&mut active.meta.option_selections, selection);
                         }
                     }
                 };

@@ -96,7 +96,7 @@ pub struct ProviderCatalog {
     version_rounds: HashMap<u64, VersionCheckRound>,
     next_version_round: u64,
     update_run: Option<UpdateRun>,
-    pub tcode_update: TcodeUpdateState,
+    pub tcode_update: TcodeUpdateStatus,
     pub provider_snapshots: HashMap<String, ProviderSnapshot>,
     pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
     pub usage_checking: HashSet<String>,
@@ -132,7 +132,12 @@ impl ProviderCatalog {
             version_rounds: HashMap::new(),
             next_version_round: 0,
             update_run: None,
-            tcode_update: TcodeUpdateState::default(),
+            tcode_update: TcodeUpdateStatus {
+                current: option_env!("TCODE_BUILD_VERSION")
+                    .unwrap_or(env!("CARGO_PKG_VERSION"))
+                    .to_string(),
+                ..Default::default()
+            },
             provider_snapshots: HashMap::new(),
             provider_usage: HashMap::new(),
             usage_checking: HashSet::new(),
@@ -319,14 +324,7 @@ impl ProviderCatalog {
                 })
                 .collect(),
             update_run: self.update_run.as_ref().map(|run| run.status.clone()),
-            tcode_update: TcodeUpdateStatus {
-                current: self.tcode_update.current.clone(),
-                latest: self.tcode_update.latest.clone(),
-                release_url: self.tcode_update.release_url.clone(),
-                update_available: self.tcode_update.update_available,
-                check_error: self.tcode_update.check_error.clone(),
-                checking: self.tcode_update.checking,
-            },
+            tcode_update: self.tcode_update.clone(),
             provider_snapshots: self.provider_snapshots.clone(),
             provider_usage: self.provider_usage.clone(),
             usage_checking: self.usage_checking.clone(),

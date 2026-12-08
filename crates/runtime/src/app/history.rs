@@ -32,11 +32,7 @@ fn wire_len(value: &impl serde::Serialize) -> usize {
 }
 
 fn output_tail(text: &str) -> &str {
-    let mut start = text.len().saturating_sub(OUTPUT_PREVIEW_BYTES);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    &text[start..]
+    &text[text.ceil_char_boundary(text.len().saturating_sub(OUTPUT_PREVIEW_BYTES))..]
 }
 
 fn oversized_output(event: &AgentEvent) -> bool {
@@ -146,19 +142,9 @@ fn wire_event(event: &AgentEvent) -> Option<(AgentEvent, Option<u64>)> {
                 if !image.data_base64.is_empty()
                     && let Some(text) = &mut preview
                 {
-                    let mut matches = text.match_indices(image.data_base64.as_str());
-                    if let Some((first, matched)) = matches.next() {
-                        let mut replaced = String::with_capacity(text.len() - matched.len() + 7);
-                        replaced.push_str(&text[..first]);
-                        replaced.push_str("[image]");
-                        let mut end = first + matched.len();
-                        for (start, matched) in matches {
-                            replaced.push_str(&text[end..start]);
-                            replaced.push_str("[image]");
-                            end = start + matched.len();
-                        }
-                        replaced.push_str(&text[end..]);
-                        removed |= replaced.len() != text.len();
+                    let replaced = text.replace(image.data_base64.as_str(), "[image]");
+                    if replaced.len() != text.len() {
+                        removed = true;
                         *text = Cow::Owned(replaced);
                     }
                 }

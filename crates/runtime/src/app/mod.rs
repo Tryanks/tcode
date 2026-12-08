@@ -314,31 +314,6 @@ pub struct ProviderVersionState {
     pub installation: Option<Installation>,
 }
 
-#[derive(Debug, Clone)]
-pub struct TcodeUpdateState {
-    pub current: String,
-    pub latest: Option<String>,
-    pub release_url: Option<String>,
-    pub update_available: bool,
-    pub check_error: Option<String>,
-    pub checking: bool,
-}
-
-impl Default for TcodeUpdateState {
-    fn default() -> Self {
-        Self {
-            current: option_env!("TCODE_BUILD_VERSION")
-                .unwrap_or(env!("CARGO_PKG_VERSION"))
-                .to_string(),
-            latest: None,
-            release_url: None,
-            update_available: false,
-            check_error: None,
-            checking: false,
-        }
-    }
-}
-
 pub struct AppState {
     store: SessionStore,
     user_directories: user_files::UserDirectories,
