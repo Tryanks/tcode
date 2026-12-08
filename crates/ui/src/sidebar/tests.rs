@@ -17,6 +17,78 @@ use tcode_protocol::{
 use tcode_runtime::pipe::{HostServices, spawn_host};
 use tcode_services::store::SessionStore;
 
+fn english_locale(cx: &mut TestAppContext) -> crate::settings::TestLocaleGuard {
+    let guard = crate::settings::TestLocaleGuard::acquire();
+    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    cx.update(|cx| cx.set_reduce_motion(true));
+    guard
+}
+
+fn proj(id: &str, quick_chat: bool) -> Project {
+    let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
+    project.id = id.into();
+    project.quick_chat = quick_chat;
+    project
+}
+
+fn thread_meta(
+    id: &str,
+    project_id: &str,
+    updated_at: u64,
+    settled_at: Option<u64>,
+) -> SessionMeta {
+    let mut meta = session(id, None);
+    meta.project_id = Some(project_id.into());
+    meta.created_at = updated_at;
+    meta.updated_at = updated_at;
+    meta.settled_at = settled_at;
+    meta
+}
+
+fn pinned_meta(id: &str, project_id: &str, created: u64, key: Option<&str>) -> SessionMeta {
+    let mut meta = thread_meta(id, project_id, created, None);
+    meta.pinned_at = Some(created);
+    meta.pin_order = key.map(str::to_owned);
+    meta
+}
+
+fn sidebar_root<'a>(
+    stores: Vec<Entity<WorkspaceStore>>,
+    window_state: &Entity<WindowState>,
+    cx: &'a mut TestAppContext,
+) -> (Entity<SessionsSidebar>, &'a mut VisualTestContext) {
+    let sidebar = cx.new(|cx| SessionsSidebar::new(stores, window_state.clone(), cx));
+    let (_, cx) =
+        cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
+    (sidebar, cx)
+}
+
+fn scroll_to_ix(
+    sidebar: &Entity<SessionsSidebar>,
+    list: &gpui::ListState,
+    item_ix: usize,
+    offset_y: Pixels,
+    cx: &mut VisualTestContext,
+) {
+    list.scroll_to(gpui::ListOffset {
+        item_ix,
+        offset_in_item: offset_y,
+    });
+    sidebar.update(cx, |_, cx| cx.notify());
+    draw(cx);
+}
+
+fn drag_point(cx: &mut VisualTestContext, from: gpui::Point<Pixels>, to: gpui::Point<Pixels>) {
+    let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_down(from, left, none);
+    cx.simulate_mouse_move(from + gpui::point(px(0.), px(8.)), left, none);
+    draw(cx);
+    cx.simulate_mouse_move(to, left, none);
+    draw_settled(cx);
+    cx.simulate_mouse_up(to, left, none);
+    draw(cx);
+}
+
 fn local(id: impl Into<String>) -> ThreadKey {
     ThreadKey {
         host: HostKey::Local,
@@ -413,10 +485,7 @@ fn sidebar_over_two_hosts<'a>(
         TestHost::remote(cx, "host-b", b),
     );
     let window_state = cx.new(|_| WindowState::default());
-    let stores = vec![a.store.clone(), b.store.clone()];
-    let sidebar = cx.new(|cx| SessionsSidebar::new(stores, window_state.clone(), cx));
-    let (_, cx) =
-        cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
+    let (sidebar, cx) = sidebar_root(vec![a.store.clone(), b.store.clone()], &window_state, cx);
     resize(cx, 320., height);
     draw_settled(cx);
     (sidebar, window_state, a, b, cx)
@@ -427,18 +496,15 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
     cx.update(crate::window_seam::force_mobile_layout);
     let mut live = LiveHost::new(cx, "sidebar-rename-test", |session_store, root| {
         let project = Project::from_root(root.to_path_buf());
-        let mut meta = SessionMeta::new(ProviderKind::Codex, root.to_path_buf(), None);
+        let mut meta = session("rename-thread", None);
         meta.project_id = Some(project.id.clone());
         meta.title = "Original title".into();
-        meta.id = "rename-thread".into();
         session_store.upsert_project(&project).unwrap();
         session_store.upsert_meta(&meta).unwrap();
     });
     let store = live.store.clone();
     let window_state = cx.new(|_| WindowState::default());
-    let sidebar = cx.new(|cx| SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx));
-    let (_, cx) =
-        cx.add_window_view(|window, cx| gpui_base::Root::new(sidebar.clone(), window, cx));
+    let (sidebar, cx) = sidebar_root(vec![store.clone()], &window_state, cx);
     window_state.update(cx, |state, cx| {
         state.set_compact(true, cx);
         state.go(crate::window_state::Destination::Threads, cx);
@@ -453,77 +519,53 @@ fn canceling_inline_rename_on_the_phone_discards_the_unsaved_title(cx: &mut Test
     tap(cx, 1, rename);
     draw_settled(cx);
     cx.simulate_input("Edited");
-    assert_eq!(
-        sidebar.read_with(cx, |sidebar, cx| sidebar
-            .renaming
-            .as_ref()
-            .expect("Rename starts editing")
-            .input
-            .read(cx)
-            .value()
-            .to_string()),
-        "Edited",
-        "Rename starts with the whole title selected, so typing replaces it"
-    );
-    let caret = sidebar.read_with(cx, |sidebar, cx| {
-        sidebar
-            .renaming
-            .as_ref()
-            .unwrap()
-            .input
-            .read(cx)
-            .text_bounds()
-            .unwrap()
-            .center()
-    });
+    let rename_input = |cx: &VisualTestContext| {
+        sidebar.read_with(cx, |s, cx| {
+            let input = s
+                .renaming
+                .as_ref()
+                .expect("Rename starts editing")
+                .input
+                .clone();
+            (
+                input.read(cx).value().to_string(),
+                input.read(cx).text_bounds().unwrap().center(),
+            )
+        })
+    };
+    let (val, caret) = rename_input(cx);
+    assert_eq!(val, "Edited", "Rename starts with the whole title selected");
     tap(cx, 1, caret);
     assert_eq!(
-        window_state.read_with(cx, |state, _| state.destination()),
+        window_state.read_with(cx, |s, _| s.destination()),
         crate::window_state::Destination::Threads,
         "tapping the rename editor must not open the thread"
     );
     cx.simulate_click(caret, gpui::Modifiers::default());
     draw(cx);
     assert_eq!(
-        window_state.read_with(cx, |state, _| state.destination()),
+        window_state.read_with(cx, |s, _| s.destination()),
         crate::window_state::Destination::Threads,
         "clicking the rename editor must not open the thread"
     );
     cx.update(|window, cx| {
         sidebar.update(cx, |sidebar, cx| {
-            let input = sidebar
-                .renaming
-                .as_ref()
-                .expect("Rename starts editing")
-                .input
-                .clone();
+            let input = sidebar.renaming.as_ref().unwrap().input.clone();
             input.update(cx, |input, cx| input.set_value("Unsaved title", window, cx));
         });
     });
-
     draw(cx);
-    sidebar.read_with(cx, |sidebar, cx| {
-        let input = &sidebar
-            .renaming
-            .as_ref()
-            .expect("mounted rename editor")
-            .input;
-        assert_eq!(input.read(cx).value().as_str(), "Unsaved title");
-    });
+    assert_eq!(rename_input(cx).0, "Unsaved title");
     cx.simulate_click(gpui::point(px(340.), px(760.)), gpui::Modifiers::default());
     draw(cx);
-    cx.update(|_, cx| {
-        assert!(sidebar.read(cx).renaming.is_none());
-    });
+    cx.update(|_, cx| assert!(sidebar.read(cx).renaming.is_none()));
     live.round_trip(cx);
     assert_eq!(
-        store.read_with(cx, |store, _| store
+        store.read_with(cx, |s, _| s
             .thread_meta("rename-thread")
-            .map(|meta| meta.title.clone())),
-        Some("Original title".into()),
-        "the host keeps the title the rename never saved"
+            .map(|m| m.title.clone())),
+        Some("Original title".into())
     );
-
     live.shutdown(cx);
 }
 
@@ -730,15 +772,12 @@ fn compact_recent_orders_projects_and_switches_to_persisted_grouped_view(cx: &mu
 
 #[gpui::test]
 fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
+    let _locale_guard = english_locale(cx);
     let host = ScriptedHost::remote("studio", "Studio", cx);
     let store = host.store.clone();
     cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
-    let mut project = Project::from_root(PathBuf::from("/a"));
-    project.id = "a".into();
-    let mut thread = session("thread", None);
-    thread.project_id = Some(project.id.clone());
+    let project = proj("a", false);
+    let thread = thread_meta("thread", &project.id, 1, None);
     host.seed_settings(Default::default());
     host.seed_index(vec![project], vec![thread]);
     let window_state = cx.new(|_| WindowState::default());
@@ -777,15 +816,11 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
                     group: None,
                 };
                 match message.payload {
-                    ClientPayload::Subscribe(subscription)
-                        if subscription.topic == Topic::Hosting =>
-                    {
-                        host.push_req(
-                            message.id,
-                            Topic::Hosting,
-                            ServerEvent::HostingReplaced(Box::new(state(&shared, hidden))),
-                        );
-                    }
+                    ClientPayload::Subscribe(s) if s.topic == Topic::Hosting => host.push_req(
+                        message.id,
+                        Topic::Hosting,
+                        ServerEvent::HostingReplaced(Box::new(state(&shared, hidden))),
+                    ),
                     ClientPayload::Query(Query::Hosting { action }) => {
                         match action {
                             HostingAction::Spaces(SpaceAction::SetProjects {
@@ -822,27 +857,19 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         space_id: "design".into(),
         project_id: "a".into(),
     };
-    sidebar.update_in(cx, |sidebar, window, cx| {
-        sidebar.on_toggle_share(&share, window, cx)
-    });
+    sidebar.update_in(cx, |s, w, cx| s.on_toggle_share(&share, w, cx));
     serve(cx);
-    assert!(
-        cx.debug_bounds("project-shared-a").is_some(),
-        "a shared project is marked"
-    );
+    assert!(cx.debug_bounds("project-shared-a").is_some());
     assert!(cx.debug_bounds("sidebar-thread-thread").is_some());
     cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Flat, cx));
     serve(cx);
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("sidebar-thread-thread").is_some(),
-        "sharing alone keeps a project in the threads view"
-    );
+    assert!(cx.debug_bounds("sidebar-thread-thread").is_some());
 
     let spaces = cx.update(|_, cx| spaces::for_store(&store, cx)).unwrap();
     spaces
-        .update(cx, |spaces, cx| {
-            spaces.act(
+        .update(cx, |s, cx| {
+            s.act(
                 vec![SpaceAction::SetHiddenFromThreads {
                     id: "design".into(),
                     hidden: true,
@@ -853,19 +880,11 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
         .detach();
     serve(cx);
     draw_settled(cx);
-    assert!(
-        cx.debug_bounds("sidebar-thread-thread").is_none(),
-        "the threads view leaves a hiding space's projects out"
-    );
+    assert!(cx.debug_bounds("sidebar-thread-thread").is_none());
 
-    sidebar.update_in(cx, |sidebar, window, cx| {
-        sidebar.on_toggle_share(&share, window, cx)
-    });
+    sidebar.update_in(cx, |s, w, cx| s.on_toggle_share(&share, w, cx));
     serve(cx);
-    assert!(
-        cx.debug_bounds("sidebar-thread-thread").is_some(),
-        "a project out of the hiding space returns to the threads view"
-    );
+    assert!(cx.debug_bounds("sidebar-thread-thread").is_some());
     cx.update(|_, cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx));
     serve(cx);
     draw_settled(cx);
@@ -876,23 +895,12 @@ fn the_share_item_toggles_the_project_in_a_space_on_its_machine(cx: &mut TestApp
 
 #[gpui::test]
 fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppContext) {
-    let mut project = Project::from_root(PathBuf::from("/project"));
-    project.id = "project".into();
-    let mut sessions = (0..60)
-        .map(|index| {
-            let mut meta = session(&format!("virtual-{index}"), None);
-            meta.project_id = Some(project.id.clone());
-            meta.updated_at = 1_000 - index;
-            meta.created_at = meta.updated_at;
-            meta
-        })
-        .collect::<Vec<_>>();
-    let mut other = Project::from_root(PathBuf::from("/other"));
-    other.id = "other".into();
-    let mut other_thread = session("other-0", None);
-    other_thread.project_id = Some(other.id.clone());
-    other_thread.updated_at = 1;
-    sessions.push(other_thread.clone());
+    let project = proj("project", false);
+    let other = proj("other", false);
+    let mut sessions: Vec<_> = (0..60)
+        .map(|index| thread_meta(&format!("virtual-{index}"), "project", 1_000 - index, None))
+        .collect();
+    sessions.push(thread_meta("other-0", "other", 1, None));
     let host = scripted_sidebar(
         cx,
         sessions.clone(),
@@ -915,72 +923,53 @@ fn the_grouped_list_keeps_the_readers_place_as_threads_change(cx: &mut TestAppCo
             .position(|(_, id)| id == "virtual-30")
             .unwrap()
     };
-    sidebar.update(cx, |sidebar, cx| {
-        sidebar.grouped_list_state.scroll_to(gpui::ListOffset {
-            item_ix: far_row(sidebar),
-            offset_in_item: px(0.),
-        });
-        cx.notify();
-    });
-    draw(cx);
+    let list = sidebar.read_with(cx, |s, _| s.grouped_list_state.clone());
+    scroll_to_ix(
+        &sidebar,
+        &list,
+        sidebar.read_with(cx, |s, _| far_row(s)),
+        px(0.),
+        cx,
+    );
     assert!(cx.debug_bounds("sidebar-thread-virtual-30").is_some());
 
-    let mut newer = session("virtual-new", None);
-    newer.project_id = Some(project.id.clone());
-    newer.updated_at = 2_000;
-    newer.created_at = 2_000;
-    sessions.insert(0, newer);
+    sessions.insert(0, thread_meta("virtual-new", "project", 2_000, None));
     let apply = |sessions: &Vec<SessionMeta>, cx: &mut VisualTestContext| {
         host.seed_index(vec![project.clone(), other.clone()], sessions.clone());
         cx.run_until_parked();
         draw(cx);
     };
     apply(&sessions, cx);
-    sidebar.read_with(cx, |sidebar, _| {
+    sidebar.read_with(cx, |s, _| {
         assert_eq!(
-            sidebar.grouped_list_state.logical_scroll_top().item_ix,
-            far_row(sidebar),
-            "a new thread above the viewport keeps the visible thread anchored"
+            s.grouped_list_state.logical_scroll_top().item_ix,
+            far_row(s)
         );
     });
     assert!(cx.debug_bounds("sidebar-thread-virtual-30").is_some());
 
-    let top = sidebar.read_with(cx, |sidebar, _| far_row(sidebar));
+    let top = sidebar.read_with(cx, |s, _| far_row(s));
     sessions
         .iter_mut()
-        .find(|meta| meta.id == "virtual-30")
+        .find(|m| m.id == "virtual-30")
         .unwrap()
         .archived_at = Some(1);
     apply(&sessions, cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        assert_eq!(
-            sidebar.grouped_list_state.logical_scroll_top().item_ix,
-            top,
-            "archiving the top thread leaves the list where it was"
-        );
+    sidebar.read_with(cx, |s, _| {
+        assert_eq!(s.grouped_list_state.logical_scroll_top().item_ix, top)
     });
     assert!(cx.debug_bounds("sidebar-thread-virtual-31").is_some());
 
-    sidebar.update(cx, |sidebar, cx| {
-        sidebar
-            .grouped_list_state
-            .scroll_to(gpui::ListOffset::default());
-        cx.notify();
-    });
-    draw(cx);
+    scroll_to_ix(&sidebar, &list, 0, px(0.), cx);
     sessions
         .iter_mut()
-        .find(|meta| meta.id == "other-0")
+        .find(|m| m.id == "other-0")
         .unwrap()
         .updated_at = 5_000;
     apply(&sessions, cx);
-    sidebar.read_with(cx, |sidebar, _| {
-        assert_eq!(sidebar.grouped_row_keys[0].1, "other");
-        assert_eq!(
-            sidebar.grouped_list_state.logical_scroll_top().item_ix,
-            0,
-            "a list at its top shows the project that moved up"
-        );
+    sidebar.read_with(cx, |s, _| {
+        assert_eq!(s.grouped_row_keys[0].1, "other");
+        assert_eq!(s.grouped_list_state.logical_scroll_top().item_ix, 0);
     });
     assert!(cx.debug_bounds("sidebar-thread-other-0").is_some());
 }
@@ -1033,30 +1022,19 @@ fn new_sidebar_shelf<'a>(
 fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_rows(
     cx: &mut TestAppContext,
 ) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let mut project = Project::from_root(PathBuf::from("/sample"));
-    project.id = "sample".into();
+    let _locale_guard = english_locale(cx);
+    let project = proj("sample", false);
     let sessions = (0..8)
-        .map(|index| {
-            let mut meta = session(&format!("active-{index}"), None);
-            meta.project_id = Some(project.id.clone());
-            meta.created_at = 100 - index;
-            meta.updated_at = meta.created_at;
-            meta
-        })
-        .chain((0..40).map(|index| {
-            let mut meta = session(&format!("settled-{index}"), None);
-            meta.project_id = Some(project.id.clone());
-            meta.settled_at = Some(100 - index);
-            meta
-        }))
+        .map(|i| thread_meta(&format!("active-{i}"), &project.id, 100 - i, None))
+        .chain(
+            (0..40)
+                .map(|i| thread_meta(&format!("settled-{i}"), &project.id, 100 - i, Some(100 - i))),
+        )
         .collect();
     let (shelf, cx) = new_sidebar_shelf(
         cx,
         sessions,
-        vec![project, Project::from_root(PathBuf::from("/other-sample"))],
+        vec![project, proj("other-sample", false)],
         "settled-39",
         |_, _| {},
     );
@@ -1073,15 +1051,13 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
             };
             format!("{prefix}-{id}").leak()
         };
-        let expected = |limit: usize| {
-            (0..8)
-                .map(|index| format!("active-{index}"))
-                .chain((0..limit).map(|index| format!("settled-{index}")))
+        let verify = |cx: &mut VisualTestContext, limit: usize| {
+            let expected: Vec<String> = (0..8)
+                .map(|i| format!("active-{i}"))
+                .chain((0..limit).map(|i| format!("settled-{i}")))
                 .chain(std::iter::once("settled-39".into()))
-                .collect::<Vec<_>>()
-        };
-        let verify = |cx: &mut VisualTestContext, limit| {
-            assert_row_order(sidebar, &expected(limit), compact, cx);
+                .collect();
+            assert_row_order(sidebar, &expected, compact, cx);
         };
         verify(cx, 0);
         assert!(cx.debug_bounds(selector("settled-0")).is_none());
@@ -1096,21 +1072,17 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
         click_draw(cx, "settled-recent");
         verify(cx, 10);
         if !compact {
-            sidebar.update(cx, |sidebar, cx| {
-                sidebar.project_filter = Some(ProjectKey {
+            sidebar.update(cx, |s, cx| {
+                s.project_filter = Some(ProjectKey {
                     host: HostKey::Local,
                     project_id: "missing-project".into(),
                 });
                 cx.notify();
             });
             draw(cx);
-            assert!(
-                sidebar
-                    .update(cx, |sidebar, cx| sidebar.navigation_ids(cx))
-                    .is_empty()
-            );
-            sidebar.update(cx, |sidebar, cx| {
-                sidebar.project_filter = None;
+            assert!(sidebar.update(cx, |s, cx| s.navigation_ids(cx)).is_empty());
+            sidebar.update(cx, |s, cx| {
+                s.project_filter = None;
                 cx.notify();
             });
             draw(cx);
@@ -1123,24 +1095,14 @@ fn settled_shelf_pages_without_expanding_for_selection_and_navigation_matches_ro
 
 #[gpui::test]
 fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let mut project = Project::from_root(PathBuf::from("/sample"));
-    project.id = "sample".into();
+    let _locale_guard = english_locale(cx);
+    let project = proj("sample", false);
     let sessions = (0..40)
-        .map(|index| {
-            let mut meta = session(&format!("active-{index}"), None);
-            meta.project_id = Some(project.id.clone());
-            meta.updated_at = 1_000 - index;
-            meta
-        })
-        .chain((0..30).map(|index| {
-            let mut meta = session(&format!("settled-{index}"), None);
-            meta.project_id = Some(project.id.clone());
-            meta.settled_at = Some(500 - index);
-            meta
-        }))
+        .map(|i| thread_meta(&format!("active-{i}"), &project.id, 1_000 - i, None))
+        .chain(
+            (0..30)
+                .map(|i| thread_meta(&format!("settled-{i}"), &project.id, 500 - i, Some(500 - i))),
+        )
         .collect();
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, vec![project], "settled-20", |store, cx| {
         crate::store::tests::place_shown_threads(store, cx);
@@ -1150,62 +1112,45 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
     cx.run_until_parked();
     cx.simulate_resize(size(px(393.), px(852.)));
     draw(cx);
-    let list = sidebar.read_with(cx, |sidebar, _| sidebar.flat_list_state.clone());
-    list.scroll_to(gpui::ListOffset {
-        item_ix: 35,
-        offset_in_item: px(20.),
-    });
-    sidebar.update(cx, |_, cx| cx.notify());
-    draw(cx);
+    let list = sidebar.read_with(cx, |s, _| s.flat_list_state.clone());
+    scroll_to_ix(sidebar, &list, 35, px(20.), cx);
     let offset = list.logical_scroll_top();
     let first = |cx: &mut VisualTestContext| {
-        sidebar.read_with(cx, |sidebar, _| {
-            sidebar.flat_row_keys[sidebar.flat_list_state.logical_scroll_top().item_ix].clone()
+        sidebar.read_with(cx, |s, _| {
+            s.flat_row_keys[s.flat_list_state.logical_scroll_top().item_ix].clone()
         })
     };
     let top_row = first(cx);
     let unchanged = |cx: &mut VisualTestContext, after: &str| {
-        assert_eq!(first(cx), top_row, "the top row after {after}");
+        assert_eq!(first(cx), top_row, "top row after {after}");
         assert_eq!(
             list.logical_scroll_top().offset_in_item,
             offset.offset_in_item,
-            "the offset after {after}"
+            "offset after {after}"
         );
     };
-    let tap = |cx: &mut VisualTestContext, selector: &'static str| {
-        let bounds = cx.debug_bounds(selector).unwrap();
-        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
-        draw(cx);
-    };
 
-    tap(cx, "settled-recent");
+    click_draw(cx, "settled-recent");
     assert!(cx.debug_bounds("sidebar-thread-settled-0").is_some());
     unchanged(cx, "opening the shelf");
-    tap(cx, "settled-recent");
+    click_draw(cx, "settled-recent");
     assert!(cx.debug_bounds("sidebar-thread-settled-0").is_none());
     unchanged(cx, "closing the shelf");
 
-    tap(cx, "settled-recent");
-    let listed =
-        |cx: &mut VisualTestContext| sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx));
+    click_draw(cx, "settled-recent");
+    let listed = |cx: &mut VisualTestContext| sidebar.update(cx, |s, cx| s.navigation_ids(cx));
     assert!(listed(cx).contains(&"settled-20".to_string()));
-    tap(cx, "sidebar-thread-active-35");
-    assert_eq!(
-        store.read_with(cx, |store, _| store.open_threads()),
-        ["active-35"]
-    );
-    assert!(
-        !listed(cx).contains(&"settled-20".to_string()),
-        "the settled row left with the selection"
-    );
+    click_draw(cx, "sidebar-thread-active-35");
+    assert_eq!(store.read_with(cx, |s, _| s.open_threads()), ["active-35"]);
+    assert!(!listed(cx).contains(&"settled-20".to_string()));
     unchanged(cx, "selecting a row");
 
     let (kind, lifted) = top_row.clone();
     assert_eq!(kind, "thread");
-    let mut sessions = store.read_with(cx, |store, _| store.sidebar_sessions().to_vec());
+    let mut sessions = store.read_with(cx, |s, _| s.sidebar_sessions().to_vec());
     sessions
         .iter_mut()
-        .find(|meta| meta.id == lifted)
+        .find(|m| m.id == lifted)
         .unwrap()
         .updated_at = 2_000;
     crate::test_client::push_event(
@@ -1213,66 +1158,40 @@ fn the_threads_list_keeps_its_offset_across_the_shelf_and_selection(cx: &mut Tes
         tcode_protocol::Topic::Index,
         tcode_protocol::ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
             sessions,
-            projects: store.read_with(cx, |store, _| store.projects()),
+            projects: store.read_with(cx, |s, _| s.projects()),
             summary: Default::default(),
         }),
     );
     cx.run_until_parked();
     cx.run_until_parked();
     draw(cx);
-    assert_eq!(
-        sidebar.update(cx, |sidebar, cx| sidebar.navigation_ids(cx))[0],
-        lifted
-    );
+    assert_eq!(listed(cx)[0], lifted);
     let top = list.logical_scroll_top();
     assert_eq!(
         (top.item_ix, top.offset_in_item),
-        (offset.item_ix, offset.offset_in_item),
-        "the lifted row is not followed"
+        (offset.item_ix, offset.offset_in_item)
     );
 }
 
 #[gpui::test]
 fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
-    let projects = ["lead", "mixed", "many"].map(|id| {
-        let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
-        project.id = id.into();
-        project.quick_chat = id == "lead";
-        project
-    });
-    let thread = |id: &str, project: &str, updated: u64| {
-        let mut meta = session(id, None);
-        meta.project_id = Some(project.into());
-        meta.created_at = 1;
-        meta.updated_at = updated;
-        meta
-    };
-    let settled = |id: &str, project: &str, updated: u64, settled_at: u64| {
-        let mut meta = thread(id, project, updated);
-        meta.settled_at = Some(settled_at);
-        meta
-    };
-    let mut pinned = thread("lead-pinned", "lead", 50);
-    pinned.pinned_at = Some(50);
-    pinned.pin_order = Some("n".into());
-    let mut agent = thread("lead-agent", "lead", 900);
+    let _locale_guard = english_locale(cx);
+    let projects = ["lead", "mixed", "many"].map(|id| proj(id, id == "lead"));
+    let mut agent = thread_meta("lead-agent", "lead", 900, None);
     agent.parent_session_id = Some("lead-settled-0".into());
     let mut sessions = vec![
-        settled("lead-settled-0", "lead", 60, 60),
-        pinned,
-        settled("lead-settled-1", "lead", 30, 70),
-        settled("lead-settled-2", "lead", 20, 20),
+        thread_meta("lead-settled-0", "lead", 60, Some(60)),
+        pinned_meta("lead-pinned", "lead", 50, Some("n")),
+        thread_meta("lead-settled-1", "lead", 30, Some(70)),
+        thread_meta("lead-settled-2", "lead", 20, Some(20)),
         agent,
-        thread("mixed-a", "mixed", 300),
-        settled("mixed-old", "mixed", 200, 200),
-        thread("mixed-b", "mixed", 100),
+        thread_meta("mixed-a", "mixed", 300, None),
+        thread_meta("mixed-old", "mixed", 200, Some(200)),
+        thread_meta("mixed-b", "mixed", 100, None),
     ];
-    sessions.extend((0..8).map(|index| thread(&format!("many-{index}"), "many", 10 + index)));
-    sessions.push(settled("many-settled-0", "many", 41, 41));
-    sessions.push(settled("many-settled-1", "many", 40, 40));
+    sessions.extend((0..8).map(|i| thread_meta(&format!("many-{i}"), "many", 10 + i, None)));
+    sessions.push(thread_meta("many-settled-0", "many", 41, Some(41)));
+    sessions.push(thread_meta("many-settled-1", "many", 40, Some(40)));
     let (shelf, cx) = new_sidebar_shelf(cx, sessions, projects.to_vec(), "mixed-a", |_, cx| {
         cx.update(|cx| DevicePreferences::set_sidebar_layout(SidebarLayout::Grouped, cx))
     });
@@ -1421,22 +1340,17 @@ fn the_project_view_keeps_a_settled_shelf_per_project(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    let _locale_guard = english_locale(cx);
     let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
-    let projects = ["alpha", "beta"].map(|id| {
-        let mut project = Project::from_root(PathBuf::from(format!("/{id}")));
-        project.id = id.into();
-        project
-    });
+    let projects = ["alpha", "beta"].map(|id| proj(id, false));
     let mut sessions: Vec<_> = (0..60)
-        .map(|index| {
-            let mut meta = session(&format!("thread-{index}"), None);
-            meta.project_id = Some(projects[index as usize % 2].id.clone());
-            meta.created_at = 1_000 - index;
-            meta.updated_at = meta.created_at;
-            meta
+        .map(|i| {
+            thread_meta(
+                &format!("thread-{i}"),
+                &projects[i as usize % 2].id,
+                1_000 - i,
+                None,
+            )
         })
         .collect();
     for (meta, key) in sessions.iter_mut().zip(["h", "n"]) {
@@ -1452,27 +1366,19 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         store.read_with(cx, |store, _| !store.flat_sessions().is_empty())
     });
     let window_state = cx.new(|_| WindowState::default());
-    let mut sidebar = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx));
-        sidebar = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let sidebar = sidebar.unwrap();
+    let (sidebar, cx) = sidebar_root(vec![store.clone()], &window_state, cx);
     resize_phone(cx);
 
     for (compact, id) in [(false, "thread-30"), (true, "thread-40")] {
-        window_state.update(cx, |state, cx| {
-            state.compact = compact;
-            cx.notify();
-        });
-        sidebar.update(cx, |sidebar, _| sidebar.compact_model_dirty = true);
-        draw(cx);
-        let selector: &'static str = if compact {
-            format!("compact-row-{id}")
-        } else {
-            format!("sidebar-thread-{id}")
-        }
+        switch_compact(&window_state, &sidebar, compact, false, cx);
+        let selector: &'static str = format!(
+            "{}-{id}",
+            if compact {
+                "compact-row"
+            } else {
+                "sidebar-thread"
+            }
+        )
         .leak();
         let list = sidebar.read_with(cx, |sidebar, _| {
             if compact {
@@ -1493,12 +1399,7 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         } else {
             28
         };
-        list.scroll_to(gpui::ListOffset {
-            item_ix: target,
-            offset_in_item: px(0.),
-        });
-        sidebar.update(cx, |_, cx| cx.notify());
-        draw(cx);
+        scroll_to_ix(&sidebar, &list, target, px(0.), cx);
         assert!(cx.debug_bounds(selector).is_some(), "{id} is on screen");
 
         sidebar.update_in(cx, |sidebar, window, cx| {
@@ -1545,24 +1446,11 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
         );
     }
 
-    window_state.update(cx, |state, cx| {
-        state.compact = false;
-        cx.notify();
-    });
-    draw(cx);
+    switch_compact(&window_state, &sidebar, false, false, cx);
     let list = sidebar.read_with(cx, |sidebar, _| sidebar.flat_list_state.clone());
-    list.scroll_to(gpui::ListOffset {
-        item_ix: 28,
-        offset_in_item: px(0.),
-    });
-    sidebar.update(cx, |_, cx| cx.notify());
-    draw(cx);
+    scroll_to_ix(&sidebar, &list, 28, px(0.), cx);
     let anchor = sidebar.read_with(cx, |sidebar, _| sidebar.flat_row_keys[28].clone());
-    let mut started = session("started-elsewhere", None);
-    started.project_id = Some("alpha".into());
-    started.created_at = 2_000;
-    started.updated_at = 2_000;
-    sessions.push(started);
+    sessions.push(thread_meta("started-elsewhere", "alpha", 2_000, None));
     host.seed_index(projects.to_vec(), sessions.clone());
     driver.wait_until(cx, "the new thread", |cx| {
         store.read_with(cx, |store, _| {
@@ -1578,45 +1466,24 @@ fn a_thread_pinned_from_a_scrolled_list_leads_pinned_on_screen(cx: &mut TestAppC
 
 #[gpui::test]
 fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext) {
-    let _locale_guard = crate::settings::TestLocaleGuard::acquire();
-    crate::settings::apply_locale(Some(crate::LANGUAGE_ENGLISH));
-    cx.update(|cx| cx.set_reduce_motion(true));
+    let _locale_guard = english_locale(cx);
     let host = ScriptedHost::manual(crate::store::WorkspaceAttachment::Local, cx);
-    let mut project = Project::from_root(PathBuf::from("/sample"));
-    project.id = "sample".into();
-    let thread = |id: &str, created: u64| {
-        let mut meta = session(id, None);
-        meta.project_id = Some("sample".into());
-        meta.created_at = created;
-        meta.updated_at = created;
-        meta
-    };
-    let pinned = |id: &str, created: u64, key: Option<&str>| {
-        let mut meta = thread(id, created);
-        meta.pinned_at = Some(created);
-        meta.pin_order = key.map(str::to_owned);
-        meta
-    };
-    let mut reopened = thread("reopened", 10);
+    let mut reopened = thread_meta("reopened", "sample", 10, None);
     reopened.unsettled_at = Some(99);
-    let mut busy = thread("busy", 50);
-    busy.updated_at = 1_000;
-    let mut settled = thread("settled", 60);
-    settled.settled_at = Some(70);
     let sessions = vec![
-        settled,
-        thread("shown", 100),
-        busy,
+        thread_meta("settled", "sample", 60, Some(70)),
+        thread_meta("shown", "sample", 100, None),
+        thread_meta("busy", "sample", 1_000, None),
         reopened,
-        thread("fresh", 95),
-        pinned("pin-old", 80, None),
-        pinned("pin-new", 90, None),
-        pinned("pin-c", 3, Some("w")),
-        pinned("pin-b", 1, Some("t")),
-        pinned("pin-a", 2, Some("f")),
+        thread_meta("fresh", "sample", 95, None),
+        pinned_meta("pin-old", "sample", 80, None),
+        pinned_meta("pin-new", "sample", 90, None),
+        pinned_meta("pin-c", "sample", 3, Some("w")),
+        pinned_meta("pin-b", "sample", 1, Some("t")),
+        pinned_meta("pin-a", "sample", 2, Some("f")),
     ];
     host.seed_settings(Default::default());
-    host.seed_index(vec![project], sessions);
+    host.seed_index(vec![proj("sample", false)], sessions);
     let store = host.store.clone();
     store.update(cx, |store, cx| store.show_alone("shown".into(), cx));
     let mut driver = LocalHostDriver::from_link(host.link.clone());
@@ -1634,13 +1501,7 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
         store.read_with(cx, |store, _| !store.flat_sessions().is_empty())
     });
     let window_state = cx.new(|_| WindowState::default());
-    let mut sidebar = None;
-    let (_, cx) = cx.add_window_view(|window, cx| {
-        let view = cx.new(|cx| SessionsSidebar::new(vec![store.clone()], window_state.clone(), cx));
-        sidebar = Some(view.clone());
-        gpui_base::Root::new(view, window, cx)
-    });
-    let sidebar = sidebar.unwrap();
+    let (sidebar, cx) = sidebar_root(vec![store.clone()], &window_state, cx);
     resize(cx, 393., 2000.);
     let sent = |cx: &mut VisualTestContext, driver: &mut LocalHostDriver, expected: usize| {
         driver.wait_until(cx, "lifecycle commands reach the host", |_| {
@@ -1661,43 +1522,30 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
         switch_compact(&window_state, &sidebar, compact, false, cx);
         assert_row_order(&sidebar, &order, compact, cx);
     }
-    window_state.update(cx, |state, cx| {
-        state.compact = false;
-        cx.notify();
-    });
-    draw(cx);
+    switch_compact(&window_state, &sidebar, false, false, cx);
 
-    let left = gpui::MouseButton::Left;
-    let none = gpui::Modifiers::default();
     let row = |cx: &mut VisualTestContext, id: &str| {
         cx.debug_bounds(format!("sidebar-thread-{id}").leak())
             .unwrap()
     };
-    let start = row(cx, "fresh").center();
-    cx.simulate_mouse_down(start, left, none);
-    cx.simulate_mouse_move(start + gpui::point(px(0.), px(8.)), left, none);
-    draw(cx);
-    let target = row(cx, "busy");
-    let over = gpui::point(target.center().x, target.top() + px(4.));
-    cx.simulate_mouse_move(over, left, none);
-    draw(cx);
-    cx.simulate_mouse_up(over, left, none);
-    draw(cx);
+    let (from, target) = (row(cx, "fresh").center(), row(cx, "busy"));
+    drag_point(
+        cx,
+        from,
+        gpui::point(target.center().x, target.top() + px(4.)),
+    );
     assert_eq!(
         sent(cx, &mut driver, 0),
         vec![],
         "Active is not arranged by hand"
     );
 
-    let start = row(cx, "fresh").center();
-    cx.simulate_mouse_down(start, left, none);
-    cx.simulate_mouse_move(start + gpui::point(px(0.), px(8.)), left, none);
-    draw(cx);
-    let target = row(cx, "pin-b");
-    let over = gpui::point(target.center().x, target.top() + px(4.));
-    cx.simulate_mouse_move(over, left, none);
-    draw(cx);
-    cx.simulate_mouse_up(over, left, none);
+    let (from, target) = (row(cx, "fresh").center(), row(cx, "pin-b"));
+    drag_point(
+        cx,
+        from,
+        gpui::point(target.center().x, target.top() + px(4.)),
+    );
     let commands = sent(cx, &mut driver, 1);
     let [
         Command::PinSession {
@@ -1711,6 +1559,7 @@ fn pinned_rows_lead_and_a_drag_or_undo_writes_their_keys(cx: &mut TestAppContext
     assert_eq!(session_id, "fresh");
     assert!("f" < key.as_str() && key.as_str() < "t", "{key}");
 
+    let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::default());
     let start = row(cx, "busy").center();
     cx.simulate_mouse_down(start, left, none);
     cx.simulate_mouse_move(start + gpui::point(px(0.), px(8.)), left, none);
@@ -2000,16 +1849,12 @@ fn a_thread_carried_over_another_hosts_row_lands_among_its_own(cx: &mut TestAppC
         "the pinned rows of two hosts merge by time"
     );
 
-    let (left, none) = (gpui::MouseButton::Left, gpui::Modifiers::default());
     let (from, over) = (row("host-a/a3", cx), row("host-b/b1", cx));
-    cx.simulate_mouse_down(from.center(), left, none);
-    cx.simulate_mouse_move(from.center() + gpui::point(px(0.), px(8.)), left, none);
-    draw(cx);
-    let to = gpui::point(over.center().x, over.top() + px(4.));
-    cx.simulate_mouse_move(to, left, none);
-    crate::test_frames::draw_settled(cx);
-    cx.simulate_mouse_up(to, left, none);
-    draw(cx);
+    drag_point(
+        cx,
+        from.center(),
+        gpui::point(over.center().x, over.top() + px(4.)),
+    );
     let store = a.store.clone();
     a.driver.wait_until(cx, "the move", |cx| {
         store.read_with(cx, |store, _| {

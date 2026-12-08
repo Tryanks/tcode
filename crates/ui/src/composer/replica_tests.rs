@@ -1,11 +1,11 @@
 use super::*;
 use crate::test_client::{LiveHost, ScratchDir, ScriptedHost, draft_status};
-use crate::test_frames::{draw, draw_settled, resize_desktop, tap, touch};
-use gpui::{Modifiers, TestAppContext};
+use crate::test_frames::{click_draw, draw, draw_settled, resize_desktop, tap, touch};
+use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use std::time::Duration;
 use tcode_protocol::{
-    CommandResponse, Query, QueryResponse, ServerEvent, SessionStatus, Topic,
-    test_support::session_snapshot,
+    Command, CommandResponse, Query, QueryResponse, QueuedMessageStatus, ServerEvent,
+    SessionStatus, Topic, test_support::session_snapshot,
 };
 
 fn attach(cx: &mut TestAppContext) -> (ScriptedHost, SessionStatus) {
@@ -30,38 +30,69 @@ fn attach_as(
     (host, status)
 }
 
-fn paint(cx: &mut gpui::VisualTestContext) {
+fn paint(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-fn focus_composer(composer: &Entity<Composer>, cx: &mut gpui::VisualTestContext) {
+fn focus_composer(composer: &Entity<Composer>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         composer.update(cx, |composer, cx| composer.focus(window, cx));
     });
 }
 
-fn composer_on<'a>(
-    host: &ScriptedHost,
-    mut status: SessionStatus,
+fn composer_view<'a>(
+    store: &Entity<WorkspaceStore>,
+    session_id: Option<String>,
     cx: &'a mut TestAppContext,
-) -> (Entity<Composer>, &'a mut gpui::VisualTestContext) {
-    status.draft = false;
-    let session_id = status.session_id.clone();
-    host.seed_status(status);
-    cx.run_until_parked();
-    let store = host.store.clone();
+) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    let store = store.clone();
     let (composer, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
-        cx.new(|cx| Composer::new(store, Some(session_id), window, cx))
+        cx.new(|cx| Composer::new(store, session_id, window, cx))
     });
     cx.update(|_, cx| cx.set_reduce_motion(true));
-    cx.simulate_resize(gpui::size(px(1024.), px(768.)));
+    resize_desktop(cx);
     focus_composer(&composer, cx);
     draw_settled(cx);
     (composer, cx)
 }
 
-fn drop_paths(paths: Vec<PathBuf>, cx: &mut gpui::VisualTestContext) {
+fn composer_on<'a>(
+    host: &ScriptedHost,
+    mut status: SessionStatus,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Composer>, &'a mut VisualTestContext) {
+    status.draft = false;
+    let session_id = status.session_id.clone();
+    host.seed_status(status);
+    cx.run_until_parked();
+    composer_view(&host.store, Some(session_id), cx)
+}
+
+fn commands_matching<T>(host: &ScriptedHost, mut f: impl FnMut(&Command) -> Option<T>) -> Vec<T> {
+    host.commands()
+        .into_iter()
+        .filter_map(|(_, cmd)| f(&cmd))
+        .collect()
+}
+
+fn queued(
+    id: u64,
+    editable: bool,
+    text: &str,
+    fire_at_unix_secs: Option<u64>,
+) -> QueuedMessageStatus {
+    QueuedMessageStatus {
+        id,
+        editable,
+        delivery_key: None,
+        text: text.into(),
+        fire_at_unix_secs,
+        space_held: false,
+    }
+}
+
+fn drop_paths(paths: Vec<PathBuf>, cx: &mut VisualTestContext) {
     let position = cx.debug_bounds("composer-card").unwrap().center();
     cx.simulate_event(gpui::FileDropEvent::Entered {
         position,
@@ -77,17 +108,27 @@ fn sent_texts(host: &ScriptedHost) -> Vec<String> {
 }
 
 fn sent_turns(host: &ScriptedHost) -> Vec<(String, Vec<PathBuf>)> {
-    host.commands()
-        .into_iter()
-        .filter_map(|(_, command)| match command {
-            tcode_protocol::Command::SendTurn {
-                text,
-                attachment_paths,
-                ..
-            } => Some((text, attachment_paths)),
-            _ => None,
-        })
-        .collect()
+    commands_matching(host, |cmd| match cmd {
+        Command::SendTurn {
+            text,
+            attachment_paths,
+            ..
+        } => Some((text.clone(), attachment_paths.clone())),
+        _ => None,
+    })
+}
+
+fn field_text(composer: &Entity<Composer>, cx: &VisualTestContext) -> String {
+    composer.read_with(cx, |composer, cx| {
+        composer.input.read(cx).value().to_string()
+    })
+}
+
+fn respond_user_inputs(host: &ScriptedHost) -> Vec<serde_json::Map<String, serde_json::Value>> {
+    commands_matching(host, |cmd| match cmd {
+        Command::RespondUserInput { answers, .. } => Some(answers.clone()),
+        _ => None,
+    })
 }
 
 fn answer_upload(
@@ -517,37 +558,22 @@ fn unavailable_permission_rows_cannot_be_chosen(cx: &mut TestAppContext) {
     status.provider_option_descriptors.push(descriptor);
     host.seed_status(status);
     cx.run_until_parked();
-    let (_composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), session_id.clone(), window, cx)
-    });
-    resize_desktop(cx);
+    let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let _ = host.drain_outgoing();
     let sent = || {
-        host.commands()
-            .into_iter()
-            .filter_map(|(_, command)| match command {
-                tcode_protocol::Command::SetActiveOption { id, value, .. } => Some((id, value)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
+        commands_matching(&host, |cmd| match cmd {
+            Command::SetActiveOption { id, value, .. } => Some((id.clone(), value.clone())),
+            _ => None,
+        })
     };
-    let click_row = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
-        let bounds = cx
-            .debug_bounds(selector)
-            .unwrap_or_else(|| panic!("{selector}"));
-        cx.simulate_click(bounds.center(), Modifiers::default());
-        draw(cx);
-    };
-    click_row(cx, "permission-chip");
-    click_row(cx, "permission-row-1");
-    cx.run_until_parked();
+    click_draw(cx, "permission-chip");
+    click_draw(cx, "permission-row-1");
     assert_eq!(sent(), []);
     assert!(
         cx.debug_bounds("permission-pane").is_some(),
         "the menu stays open"
     );
-    click_row(cx, "permission-row-0");
-    cx.run_until_parked();
+    click_draw(cx, "permission-row-0");
     assert_eq!(sent(), [(id, Some(serde_json::Value::String(chosen)))]);
 }
 
@@ -1017,23 +1043,12 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     status.preparing_turn = true;
     host.seed_status(status.clone());
     cx.run_until_parked();
-    let (_root, cx) = cx.add_window_view(|window, cx| {
-        let composer =
-            cx.new(|cx| Composer::new(host.store.clone(), session_id.clone(), window, cx));
-        gpui_base::Root::new(composer, window, cx)
-    });
-    cx.simulate_resize(gpui::size(px(1024.), px(768.)));
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    draw(cx);
+    let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let _ = host.drain_outgoing();
-    let stop = cx.debug_bounds("stop-turn").expect("Stop is offered");
-    cx.simulate_click(stop.center(), Modifiers::default());
-    cx.run_until_parked();
-    assert!(
-        host.commands()
-            .into_iter()
-            .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::Interrupt { .. }))
-    );
+    let has_cmd =
+        |f: fn(&Command) -> bool| !commands_matching(&host, |c| f(c).then_some(())).is_empty();
+    click_draw(cx, "stop-turn");
+    assert!(has_cmd(|c| matches!(c, Command::Interrupt { .. })));
 
     status.preparing_turn = false;
     status.activity.turn_running = true;
@@ -1041,27 +1056,14 @@ fn an_unanswered_stop_offers_force_terminate_behind_a_confirmation(cx: &mut Test
     status.stopping_since = Some(1);
     host.seed_status(status);
     draw(cx);
-    assert!(
-        cx.debug_bounds("force-terminate").is_none(),
-        "a stop just seen is not offered"
-    );
+    assert!(cx.debug_bounds("force-terminate").is_none());
 
     cx.executor().advance_clock(crate::composer::UNANSWERED);
     draw(cx);
     let _ = host.drain_outgoing();
-    let button = cx
-        .debug_bounds("force-terminate")
-        .expect("offered after the wait");
-    cx.simulate_click(button.center(), Modifiers::default());
-    cx.run_until_parked();
+    click_draw(cx, "force-terminate");
     assert!(cx.update(|window, cx| crate::overlay::dialog_open(window, cx)));
-    assert!(
-        !host
-            .commands()
-            .into_iter()
-            .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::ForceTerminate { .. })),
-        "the process is killed only once the user confirms"
-    );
+    assert!(!has_cmd(|c| matches!(c, Command::ForceTerminate { .. })));
 }
 
 #[gpui::test]
@@ -1091,16 +1093,8 @@ fn a_chosen_option_is_the_answer_whatever_the_custom_field_holds(cx: &mut TestAp
     cx.simulate_keystrokes("2");
     cx.executor().advance_clock(Duration::from_millis(200));
     cx.run_until_parked();
-    let answers: Vec<_> = host
-        .commands()
-        .into_iter()
-        .filter_map(|(_, cmd)| match cmd {
-            tcode_protocol::Command::RespondUserInput { answers, .. } => Some(answers),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        answers,
+        respond_user_inputs(&host),
         [serde_json::Map::from_iter([(
             "color".to_owned(),
             serde_json::json!("Blue")
@@ -1129,20 +1123,14 @@ fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
     });
     let (_composer, cx) = composer_on(&host, status, cx);
     let _ = host.drain_outgoing();
-    let answer = |text: &str, cx: &mut gpui::VisualTestContext| {
+    let answer = |text: &str, cx: &mut VisualTestContext| {
         if !text.is_empty() {
             cx.simulate_input(text);
         }
         cx.simulate_keystrokes("enter");
         cx.executor().advance_clock(Duration::from_millis(200));
         cx.run_until_parked();
-        host.commands()
-            .into_iter()
-            .filter_map(|(_, cmd)| match cmd {
-                tcode_protocol::Command::RespondUserInput { answers, .. } => Some(answers),
-                _ => None,
-            })
-            .collect::<Vec<serde_json::Map<String, serde_json::Value>>>()
+        respond_user_inputs(&host)
     };
     assert!(answer("", cx).is_empty());
     assert!(answer("eu-west", cx).is_empty());
@@ -1158,61 +1146,47 @@ fn an_optional_question_is_submitted_empty(cx: &mut TestAppContext) {
 #[gpui::test]
 fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
-    let session_id = Some(status.session_id.clone());
-    status.queued_messages = vec![tcode_protocol::QueuedMessageStatus {
-        id: 7,
-        editable: false,
-        delivery_key: None,
-        text: "Keep this queued until the host accepts the edit".into(),
-        fire_at_unix_secs: Some(u64::MAX),
-        space_held: false,
-    }];
+    let session_id = status.session_id.clone();
+    status.queued_messages = vec![queued(
+        7,
+        false,
+        "Keep this queued until the host accepts the edit",
+        Some(u64::MAX),
+    )];
     host.seed_status(status.clone());
     cx.run_until_parked();
     let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), session_id.clone(), window, cx)
+        Composer::new(host.store.clone(), Some(session_id), window, cx)
     });
     cx.simulate_resize(gpui::size(px(1024.), px(768.)));
     cx.update(|_, cx| cx.set_reduce_motion(true));
     draw(cx);
-    let send = |cx: &mut gpui::VisualTestContext| {
-        let button = cx.debug_bounds("send-message").expect("the send button");
-        cx.simulate_click(button.center(), Modifiers::default());
-        draw(cx);
+    let send = |cx: &mut VisualTestContext| {
+        click_draw(cx, "send-message");
         sent_texts(&host)
     };
     for action in ["queue-drop-7", "queue-steer-7"] {
-        let button = cx.debug_bounds(action).expect("queue action visible");
-        cx.simulate_click(button.center(), Modifiers::default());
-        draw(cx);
+        click_draw(cx, action);
     }
-    for (_, cmd) in host.commands() {
-        assert!(
-            !matches!(
-                cmd,
-                tcode_protocol::Command::DropQueued { .. }
-                    | tcode_protocol::Command::SteerQueued { .. }
-            ),
-            "disabled actions must not send queue commands"
-        );
-    }
+    assert!(
+        commands_matching(&host, |c| matches!(
+            c,
+            Command::DropQueued { .. } | Command::SteerQueued { .. }
+        )
+        .then_some(()))
+        .is_empty()
+    );
     status.queued_messages[0].editable = true;
     host.seed_status(status.clone());
     cx.run_until_parked();
     draw(cx);
-    let drop_button = cx.debug_bounds("queue-drop-7").unwrap();
-    cx.simulate_click(drop_button.center(), Modifiers::default());
-    draw(cx);
+    click_draw(cx, "queue-drop-7");
     assert!(
-        host.commands()
-            .into_iter()
-            .any(|(_, cmd)| matches!(cmd, tcode_protocol::Command::DropQueued { id: 7, .. })),
-        "the enabled drop must reach the host"
+        !commands_matching(&host, |c| matches!(c, Command::DropQueued { id: 7, .. })
+            .then_some(()))
+        .is_empty()
     );
-    assert!(
-        cx.debug_bounds("queued-row-7").is_some(),
-        "the pending host drop is still queued"
-    );
+    assert!(cx.debug_bounds("queued-row-7").is_some());
     status.queued_messages.clear();
     host.seed_status(status.clone());
     cx.run_until_parked();
@@ -1222,22 +1196,15 @@ fn queue_edit_waits_for_host_removal_and_in_flight_actions_are_disabled(cx: &mut
         send(cx),
         ["Keep this queued until the host accepts the edit"]
     );
+
     status
         .queued_messages
-        .push(tcode_protocol::QueuedMessageStatus {
-            id: 8,
-            editable: true,
-            delivery_key: None,
-            text: "Queued text".into(),
-            fire_at_unix_secs: None,
-            space_held: false,
-        });
+        .push(queued(8, true, "Queued text", None));
     host.seed_status(status.clone());
     cx.run_until_parked();
     draw(cx);
-    let drop_button = cx.debug_bounds("queue-drop-8").unwrap();
-    cx.simulate_click(drop_button.center(), Modifiers::default());
-    cx.update(|window, cx| composer.update(cx, |composer, cx| composer.focus(window, cx)));
+    click_draw(cx, "queue-drop-8");
+    focus_composer(&composer, cx);
     cx.simulate_input("New draft while the drop is pending");
     cx.run_until_parked();
     status.queued_messages.clear();
@@ -1252,24 +1219,13 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
     let session_id = Some(status.session_id.clone());
     status.queued_messages = (1..=3)
-        .map(|id| tcode_protocol::QueuedMessageStatus {
-            id,
-            editable: true,
-            delivery_key: None,
-            text: format!("Queued {id}"),
-            fire_at_unix_secs: None,
-            space_held: false,
-        })
+        .map(|id| queued(id, true, &format!("Queued {id}"), None))
         .collect();
     host.seed_status(status);
     cx.run_until_parked();
-    let (_composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), session_id.clone(), window, cx)
-    });
-    cx.simulate_resize(gpui::size(px(1024.), px(768.)));
-    draw(cx);
+    let (_composer, cx) = composer_view(&host.store, session_id, cx);
     let left = gpui::MouseButton::Left;
-    let drag = |cx: &mut gpui::VisualTestContext, id: u64, to: gpui::Point<gpui::Pixels>| {
+    let drag = |cx: &mut VisualTestContext, id: u64, to: gpui::Point<gpui::Pixels>| {
         let start = cx
             .debug_bounds(format!("queued-row-{id}").leak())
             .unwrap()
@@ -1287,13 +1243,10 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
         draw(cx);
     };
     let moves = || {
-        host.commands()
-            .into_iter()
-            .filter_map(|(_, cmd)| match cmd {
-                tcode_protocol::Command::MoveQueued { id, before, .. } => Some((id, before)),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
+        commands_matching(&host, |cmd| match cmd {
+            Command::MoveQueued { id, before, .. } => Some((*id, *before)),
+            _ => None,
+        })
     };
 
     let first = cx.debug_bounds("queued-row-1").unwrap();
@@ -1312,7 +1265,7 @@ fn dragging_a_queued_row_moves_it_in_the_host_queue(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     let (host, mut status) = attach(cx);
-    let session_id = Some(status.session_id.clone());
+    let session_id = status.session_id.clone();
     status.control = Some(tcode_protocol::ControlStatus {
         self_settle: None,
         tools_offered: true,
@@ -1324,14 +1277,10 @@ fn an_at_thread_is_written_into_the_message_as_a_link(cx: &mut TestAppContext) {
     host.seed_index(Vec::new(), vec![other]);
     host.seed_status(status);
     cx.run_until_parked();
-    let (composer, cx) = cx.add_window_view(|window, cx| {
-        Composer::new(host.store.clone(), session_id.clone(), window, cx)
-    });
-    focus_composer(&composer, cx);
+    let (_composer, cx) = composer_view(&host.store, Some(session_id), cx);
     cx.simulate_input("@release");
     draw_settled(cx);
-    let row = cx.debug_bounds("menu-row-0").expect("thread row");
-    cx.simulate_click(row.center(), Modifiers::default());
+    click_draw(cx, "menu-row-0");
     cx.simulate_input("go");
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
@@ -1352,25 +1301,18 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         .read_with(cx, |store, cx| {
             store
                 .session_status_for(Some(&draft_id), cx)
-                .and_then(|status| status.project_id.clone())
+                .and_then(|s| s.project_id.clone())
         })
         .expect("draft project id");
-    let (composer, cx) = cx.add_window_view({
-        let draft_id = draft_id.clone();
-        let store = store.clone();
-        move |window, cx| Composer::new(store, Some(draft_id), window, cx)
-    });
-    cx.update(|_, cx| cx.set_reduce_motion(true));
-    focus_composer(&composer, cx);
-    draw_settled(cx);
+    let (composer, cx) = composer_view(&store, Some(draft_id.clone()), cx);
 
-    let set_remote_draft = |env: &mut DraftHost, cx: &mut gpui::VisualTestContext, text: &str| {
+    let set_remote = |env: &mut DraftHost, cx: &mut VisualTestContext, text: &str| {
         let link = env.live.driver.link.clone();
         env.live
             .driver
             .await_with_events(
                 cx,
-                link.command(tcode_protocol::Command::SetDraftText {
+                link.command(Command::SetDraftText {
                     session_id: draft_id.clone(),
                     text: text.into(),
                 }),
@@ -1383,68 +1325,48 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         });
         draw_settled(cx);
     };
-    let field_text = |cx: &mut gpui::VisualTestContext| {
-        composer.read_with(cx, |composer, cx| {
-            composer.input.read(cx).value().to_string()
-        })
+    let switch_to = |env: &mut DraftHost, cx: &mut VisualTestContext, id: &str| {
+        store.update(cx, |store, cx| store.show_alone(id.to_owned(), cx));
+        composer.update(cx, |c, cx| c.set_session(Some(id.to_owned()), cx));
+        env.live.wait_until(cx, "draft status", |cx| {
+            store.read_with(cx, |store, cx| {
+                store.session_status_for(Some(id), cx).is_some()
+            })
+        });
+        draw_settled(cx);
     };
 
-    set_remote_draft(&mut env, cx, "From remote");
-    assert_eq!(field_text(cx), "From remote");
-
-    set_remote_draft(&mut env, cx, "From remote, edited");
-    assert_eq!(field_text(cx), "From remote, edited");
+    for text in ["From remote", "From remote, edited"] {
+        set_remote(&mut env, cx, text);
+        assert_eq!(field_text(&composer, cx), text);
+    }
 
     let link = env.live.driver.link.clone();
     let cwd = env.live.root().to_path_buf();
     let CommandResponse::SessionId(Some(other_id)) = env
         .live
         .driver
-        .await_with_events(
-            cx,
-            link.command(tcode_protocol::Command::StartDraft { project_id, cwd }),
-        )
+        .await_with_events(cx, link.command(Command::StartDraft { project_id, cwd }))
         .unwrap()
     else {
         panic!("expected second draft");
     };
     assert_ne!(other_id, draft_id);
-    store.update(cx, |store, cx| store.show_alone(other_id.clone(), cx));
-    composer.update(cx, |composer, cx| {
-        composer.set_session(Some(other_id.clone()), cx)
-    });
-    env.live.wait_until(cx, "second draft status", |cx| {
-        store.read_with(cx, |store, cx| {
-            store.session_status_for(Some(&other_id), cx).is_some()
-        })
-    });
-    draw_settled(cx);
+    switch_to(&mut env, cx, &other_id);
+    set_remote(&mut env, cx, "Edited while away");
+    switch_to(&mut env, cx, &draft_id);
+    assert_eq!(field_text(&composer, cx), "Edited while away");
 
-    set_remote_draft(&mut env, cx, "Edited while away");
-
-    store.update(cx, |store, cx| store.show_alone(draft_id.clone(), cx));
-    composer.update(cx, |composer, cx| {
-        composer.set_session(Some(draft_id.clone()), cx)
-    });
-    env.live.wait_until(cx, "first draft status", |cx| {
-        store.read_with(cx, |store, cx| {
-            store.session_status_for(Some(&draft_id), cx).is_some()
-        })
-    });
-    draw_settled(cx);
-    assert_eq!(field_text(cx), "Edited while away");
-
-    set_remote_draft(&mut env, cx, "");
-    assert_eq!(field_text(cx), "");
-
-    set_remote_draft(&mut env, cx, "Ready to send");
-    assert_eq!(field_text(cx), "Ready to send");
+    for text in ["", "Ready to send"] {
+        set_remote(&mut env, cx, text);
+        assert_eq!(field_text(&composer, cx), text);
+    }
     let link = env.live.driver.link.clone();
     env.live
         .driver
         .await_with_events(
             cx,
-            link.command(tcode_protocol::Command::SendTurn {
+            link.command(Command::SendTurn {
                 session_id: draft_id.clone(),
                 text: "Ready to send".into(),
                 attachment_paths: Vec::new(),
@@ -1455,12 +1377,11 @@ fn draft_composer_follows_host_edits_across_live_cached_and_committed_states(
         store.read_with(cx, |store, cx| {
             store
                 .session_status_for(Some(&draft_id), cx)
-                .is_some_and(|status| !status.draft)
+                .is_some_and(|s| !s.draft)
         })
     });
     draw_settled(cx);
-    assert_eq!(field_text(cx), "");
-
+    assert_eq!(field_text(&composer, cx), "");
     env.live.shutdown(cx);
 }
 
@@ -1475,18 +1396,19 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     host.seed_index(Vec::new(), vec![meta.clone()]);
     host.seed_status(status);
     cx.run_until_parked();
-    let (composer, cx) = cx.add_window_view({
-        let store = host.store.clone();
-        let session_id = session_id.clone();
-        move |window, cx| Composer::new(store, Some(session_id), window, cx)
-    });
-    focus_composer(&composer, cx);
+    let (composer, cx) = composer_view(&host.store, Some(session_id), cx);
 
     let take_draft_saves = || {
+        commands_matching(&host, |cmd| match cmd {
+            Command::SetDraftText { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    };
+    let take_save_ids = || {
         host.commands()
             .into_iter()
             .filter_map(|(id, cmd)| match cmd {
-                tcode_protocol::Command::SetDraftText { text, .. } => Some((id, text)),
+                Command::SetDraftText { text, .. } => Some((id, text)),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -1499,17 +1421,11 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
             ServerEvent::IndexUpsertSession(Box::new(updated)),
         );
     };
-    let field_text = |cx: &mut gpui::VisualTestContext| {
-        composer.read_with(cx, |composer, cx| {
-            composer.input.read(cx).value().to_string()
-        })
-    };
 
     cx.simulate_input("h");
-    let saves = take_draft_saves();
-    assert_eq!(saves.len(), 1);
-    let (first_id, first_text) = &saves[0];
-    assert_eq!(first_text, "h");
+    let first = take_save_ids();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].1, "h");
 
     cx.simulate_input("ello");
     assert!(take_draft_saves().is_empty());
@@ -1517,26 +1433,21 @@ fn draft_composer_ignores_stale_host_echoes_while_typing(cx: &mut TestAppContext
     cx.background_executor
         .advance_clock(DRAFT_SAVE_PAUSE + Duration::from_millis(50));
     cx.run_until_parked();
-    let saves = take_draft_saves();
-    assert_eq!(saves.len(), 1);
-    let (second_id, second_text) = &saves[0];
-    assert_eq!(second_text, "hello");
+    let second = take_save_ids();
+    assert_eq!(second.len(), 1);
+    assert_eq!(second[0].1, "hello");
 
-    host.ack(*first_id, Ok(CommandResponse::Unit));
-    host.ack(*second_id, Ok(CommandResponse::Unit));
+    host.ack(first[0].0, Ok(CommandResponse::Unit));
+    host.ack(second[0].0, Ok(CommandResponse::Unit));
     cx.run_until_parked();
-    upsert("h");
-    cx.run_until_parked();
-    paint(cx);
-    assert_eq!(field_text(cx), "hello");
-
-    upsert("hello");
-    cx.run_until_parked();
-    paint(cx);
-    assert_eq!(field_text(cx), "hello");
-
-    upsert("hello from peer");
-    cx.run_until_parked();
-    paint(cx);
-    assert_eq!(field_text(cx), "hello from peer");
+    for (remote_text, expected) in [
+        ("h", "hello"),
+        ("hello", "hello"),
+        ("hello from peer", "hello from peer"),
+    ] {
+        upsert(remote_text);
+        cx.run_until_parked();
+        paint(cx);
+        assert_eq!(field_text(&composer, cx), expected);
+    }
 }

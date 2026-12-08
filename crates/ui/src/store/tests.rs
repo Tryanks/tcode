@@ -55,6 +55,49 @@ where
     events
 }
 
+fn answer_archived(
+    requests: &async_channel::Receiver<String>,
+    replies: &async_channel::Sender<String>,
+    link: &tcode_client::HostLink,
+    result: Result<tcode_protocol::ArchivedSessions, tcode_protocol::ProtocolError>,
+) {
+    let query = std::iter::from_fn(|| requests.try_recv().ok())
+        .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
+        .find(|m| {
+            m.payload
+                == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
+        })
+        .expect("fetches archived threads");
+    crate::test_client::push_query(
+        replies,
+        query.id,
+        result.map(tcode_protocol::QueryResponse::ArchivedSessions),
+    );
+    crate::test_client::poll_link(link);
+}
+
+fn archived_reply(
+    sessions: Vec<SessionMeta>,
+) -> Result<tcode_protocol::ArchivedSessions, tcode_protocol::ProtocolError> {
+    Ok(tcode_protocol::ArchivedSessions {
+        sessions,
+        worktree_shared: Default::default(),
+        revision: 0,
+    })
+}
+
+fn open_seeded_host(
+    name: &str,
+    seed: impl FnOnce(&SessionStore, &std::path::Path),
+) -> (ScratchDir, SpawnedHost) {
+    let root = ScratchDir::new(name);
+    let disk = SessionStore::open_at(root.0.clone()).unwrap();
+    disk.upsert_project(&project_at("p", &root)).unwrap();
+    seed(&disk, &root.0);
+    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
+    (root, host)
+}
+
 fn archived_queries(host: &ScriptedHost) -> Vec<u64> {
     host.queries()
         .into_iter()
@@ -62,21 +105,37 @@ fn archived_queries(host: &ScriptedHost) -> Vec<u64> {
         .collect()
 }
 
-fn answer_archived_query(host: &ScriptedHost, id: u64, revision: u64, title: &str) {
-    let mut meta = SessionMeta::new(ProviderKind::Codex, "/archive".into(), None);
-    meta.id = "archived".into();
-    meta.title = title.into();
-    meta.archived_at = Some(1);
-    host.reply_query(
-        id,
-        Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-            tcode_protocol::ArchivedSessions {
-                sessions: vec![meta],
-                worktree_shared: Default::default(),
-                revision,
-            },
-        )),
-    );
+fn space_info(id: &str, project_ids: Vec<String>) -> tcode_protocol::SpaceInfo {
+    tcode_protocol::SpaceInfo {
+        id: id.into(),
+        name: id.into(),
+        created_unix: 1,
+        project_ids,
+        link: None,
+        link_enabled: true,
+        link_dead: false,
+        members: vec![],
+        policy: tcode_protocol::SpacePolicy::unrestricted(),
+        hidden_from_threads: false,
+    }
+}
+
+fn space_hosting(
+    created_space_id: Option<String>,
+    spaces: Vec<tcode_protocol::SpaceInfo>,
+) -> tcode_protocol::HostingState {
+    tcode_protocol::HostingState {
+        created_space_id,
+        spaces,
+        enabled: true,
+        expires_in_secs: 0,
+        host_id: "machine".into(),
+        host_name: "Studio".into(),
+        invite: None,
+        devices: vec![],
+        traverse: vec![],
+        group: None,
+    }
 }
 
 struct ScriptedSpace {
@@ -222,46 +281,27 @@ impl ScriptedSpace {
                             );
                             let spaces = ["created", "concurrent"]
                                 .into_iter()
-                                .map(|id| tcode_protocol::SpaceInfo {
-                                    id: id.into(),
-                                    name: id.into(),
-                                    created_unix: 1,
-                                    project_ids: if shared && id == "created" {
-                                        vec!["shared".into()]
-                                    } else {
-                                        vec![]
-                                    },
-                                    link: None,
-                                    link_enabled: true,
-                                    link_dead: false,
-                                    members: vec![],
-                                    policy: tcode_protocol::SpacePolicy::unrestricted(),
-                                    hidden_from_threads: false,
+                                .map(|id| {
+                                    space_info(
+                                        id,
+                                        if shared && id == "created" {
+                                            vec!["shared".into()]
+                                        } else {
+                                            vec![]
+                                        },
+                                    )
                                 })
                                 .collect();
                             HostMessage::QueryResult {
                                 id: request.id,
-                                result: Ok(tcode_protocol::QueryResponse::Hosting(
-                                    tcode_protocol::HostingState {
-                                        created_space_id: created.then(|| "created".into()),
-                                        spaces: if matches!(
-                                            action,
-                                            tcode_protocol::HostingAction::State
-                                        ) {
-                                            vec![]
-                                        } else {
-                                            spaces
-                                        },
-                                        enabled: true,
-                                        expires_in_secs: 0,
-                                        host_id: "machine".into(),
-                                        host_name: "Studio".into(),
-                                        invite: None,
-                                        devices: vec![],
-                                        traverse: vec![],
-                                        group: None,
+                                result: Ok(tcode_protocol::QueryResponse::Hosting(space_hosting(
+                                    created.then(|| "created".into()),
+                                    if matches!(action, tcode_protocol::HostingAction::State) {
+                                        vec![]
+                                    } else {
+                                        spaces
                                     },
-                                )),
+                                ))),
                             }
                         }
                         ClientPayload::Query(tcode_protocol::Query::Ping) => {
@@ -483,12 +523,13 @@ fn a_second_account_lists_the_cli_catalog_and_a_third_party_endpoint_only_its_ca
 
 #[gpui::test]
 fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut TestAppContext) {
+    use tcode_protocol::{ClientPayload, Scope, ServerEvent, Subscription};
     cx.update(crate::test_client::init);
     cx.update(|cx| cx.set_reduce_motion(true));
     let mut host = ScriptedSpace::new();
     let workspace = host.store(cx);
     host.driver.wait_until(cx, "member baseline", |cx| {
-        workspace.read_with(cx, |store, _| store.baseline_ready())
+        workspace.read_with(cx, |s, _| s.baseline_ready())
     });
     host.barrier(cx);
     workspace.read_with(cx, |store, _| {
@@ -513,10 +554,8 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         .lock()
         .unwrap()
         .iter()
-        .filter_map(|request| match &request.payload {
-            tcode_protocol::ClientPayload::Subscribe(subscription) => {
-                Some(subscription.topic.clone())
-            }
+        .filter_map(|req| match &req.payload {
+            ClientPayload::Subscribe(sub) => Some(sub.topic.clone()),
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -543,41 +582,33 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
     cx.update(|window, cx| {
         let _ = window.draw(cx);
     });
-    assert!(
-        cx.debug_bounds("project-header-shared").is_some(),
-        "the scoped project renders in the sidebar"
-    );
-    assert!(
-        cx.debug_bounds("sidebar-thread-shared-thread").is_some(),
-        "the scoped conversation renders in the sidebar"
-    );
-    *host.scope.lock().unwrap() = tcode_protocol::Scope::Space {
+    assert!(cx.debug_bounds("project-header-shared").is_some());
+    assert!(cx.debug_bounds("sidebar-thread-shared-thread").is_some());
+    *host.scope.lock().unwrap() = Scope::Space {
         space_id: "space-two".into(),
         space_name: "Moved".into(),
         projects: vec![project_at("other", std::path::Path::new("/other"))],
         providers: Vec::new(),
         policy: tcode_protocol::SpacePolicy::unrestricted(),
     };
-    workspace.update(cx, |store, _| {
-        cycle_reconnect(store);
-    });
+    workspace.update(cx, |store, _| cycle_reconnect(store));
     host.driver.wait_until(cx, "new space baseline", |cx| {
-        workspace.read_with(cx, |store, _| {
-            store.projects().first().is_some_and(|p| p.id == "other") && store.index_hydrated()
+        workspace.read_with(cx, |s, _| {
+            s.projects().first().is_some_and(|p| p.id == "other") && s.index_hydrated()
         })
     });
     host.barrier(cx);
     let requests = host.requests.lock().unwrap();
     let new_space = requests
         .iter()
-        .find_map(|request| match &request.payload {
-            tcode_protocol::ClientPayload::Subscribe(subscription)
-                if subscription.topic
+        .find_map(|req| match &req.payload {
+            ClientPayload::Subscribe(sub)
+                if sub.topic
                     == (Topic::SpaceIndex {
                         space_id: "space-two".into(),
                     }) =>
             {
-                Some(subscription)
+                Some(sub)
             }
             _ => None,
         })
@@ -596,73 +627,69 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
             }
         );
     });
-    assert!(
-        host.requests
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|request| !matches!(
-                &request.payload,
-                tcode_protocol::ClientPayload::Subscribe(tcode_protocol::Subscription {
-                    topic: Topic::Index
-                        | Topic::Settings
-                        | Topic::Providers
-                        | Topic::RuntimeEvents
-                        | Topic::Preview { .. }
-                        | Topic::PreviewSession { .. }
-                        | Topic::ExternalImport { .. },
-                    ..
-                })
-            ))
-    );
+    assert!(host.requests.lock().unwrap().iter().all(|req| !matches!(
+        &req.payload,
+        ClientPayload::Subscribe(Subscription {
+            topic: Topic::Index
+                | Topic::Settings
+                | Topic::Providers
+                | Topic::RuntimeEvents
+                | Topic::Preview { .. }
+                | Topic::PreviewSession { .. }
+                | Topic::ExternalImport { .. },
+            ..
+        })
+    )));
     assert!(
         cx.update(|_, cx| crate::remote::spaces::for_store(&workspace, cx))
             .is_none()
     );
-    *host.scope.lock().unwrap() = tcode_protocol::Scope::Full;
-    workspace.update(cx, |store, _| {
-        cycle_reconnect(store);
-    });
+    *host.scope.lock().unwrap() = Scope::Full;
+    workspace.update(cx, |store, _| cycle_reconnect(store));
     host.driver.wait_until(cx, "full scope baseline", |cx| {
-        workspace.read_with(cx, |store, _| {
-            store.scope().is_full() && store.baseline_ready()
-        })
+        workspace.read_with(cx, |s, _| s.scope().is_full() && s.baseline_ready())
     });
 
     let spaces = cx
         .update(|_, cx| crate::remote::spaces::for_store(&workspace, cx))
         .expect("Full may manage its host without pair-time metadata");
-    let created = spaces.update(cx, |spaces, cx| {
-        spaces.create("Created".into(), Some("shared".into()), cx)
+    let created = spaces.update(cx, |s, cx| {
+        s.create("Created".into(), Some("shared".into()), cx)
     });
-    let result = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let captured = result.clone();
-    cx.spawn(async move |_| {
-        *captured.borrow_mut() = Some(created.await);
-    })
-    .detach();
-    host.driver
-        .wait_until(cx, "created space and project share", |_| {
-            result.borrow().is_some()
-        });
+    let created = host
+        .driver
+        .await_with_events(cx, created)
+        .expect("created space");
+    assert_eq!(created.id, "created");
+    assert!(host.requests.lock().unwrap().iter().any(|req| matches!(
+        &req.payload,
+        ClientPayload::Query(tcode_protocol::Query::Hosting {
+            action: tcode_protocol::HostingAction::Spaces(tcode_protocol::SpaceAction::SetProjects { id, .. })
+        }) if id == "created"
+    )));
     assert_eq!(
-        result.borrow().as_ref().unwrap().as_ref().unwrap().id,
-        "created"
-    );
-    assert!(host.requests.lock().unwrap().iter().any(|request| matches!(&request.payload,
-            tcode_protocol::ClientPayload::Query(tcode_protocol::Query::Hosting {
-                action: tcode_protocol::HostingAction::Spaces(tcode_protocol::SpaceAction::SetProjects { id, .. })
-            }) if id == "created")));
-    assert_eq!(
-        spaces.read_with(cx, |spaces, _| spaces.sharing("shared")),
+        spaces.read_with(cx, |s, _| s.sharing("shared")),
         ["created"]
     );
-    *host.scope.lock().unwrap() = tcode_protocol::Scope::Space {
+    *host.scope.lock().unwrap() = Scope::Space {
         space_id: "space-one".into(),
         space_name: "Current".into(),
         projects: vec![],
         providers: vec![],
         policy: tcode_protocol::SpacePolicy::unrestricted(),
+    };
+    let send_full_scope = |store: &mut WorkspaceStore, cx: &mut gpui::Context<WorkspaceStore>| {
+        store.receive(
+            envelope(
+                Topic::Scope,
+                ServerEvent::ScopeSnapshot {
+                    scope: Scope::Full,
+                    host_unix_ms: crate::time::now_millis(cx),
+                    view_only: false,
+                },
+            ),
+            cx,
+        );
     };
     workspace.update(cx, |store, cx| {
         let state = tcode_client::ConnectionState::Reconnecting {
@@ -671,17 +698,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         };
         store.host.set_connection_state(state.clone());
         store.apply_connection_state(state);
-        store.receive(
-            envelope(
-                Topic::Scope,
-                ServerEvent::ScopeSnapshot {
-                    scope: tcode_protocol::Scope::Full,
-                    host_unix_ms: crate::time::now_millis(cx),
-                    view_only: false,
-                },
-            ),
-            cx,
-        );
+        send_full_scope(store, cx);
         assert!(
             !store.can_manage_host(),
             "an uncorrelated scope cannot establish a role while pending"
@@ -694,7 +711,7 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
             .is_none()
     );
     assert!(
-        spaces.read_with(cx, |spaces, _| spaces.spaces().is_empty()),
+        spaces.read_with(cx, |s, _| s.spaces().is_empty()),
         "the cached share badges are invalidated"
     );
     workspace.update(cx, |store, _| {
@@ -703,22 +720,10 @@ fn member_scope_seeds_only_the_space_index_and_reseeds_on_reconnect(cx: &mut Tes
         store.apply_connection_state(state);
     });
     host.driver.wait_until(cx, "moved member baseline", |cx| {
-        workspace.read_with(cx, |store, _| {
-            !store.scope().is_full() && store.baseline_ready()
-        })
+        workspace.read_with(cx, |s, _| !s.scope().is_full() && s.baseline_ready())
     });
     workspace.update(cx, |store, cx| {
-        store.receive(
-            envelope(
-                Topic::Scope,
-                ServerEvent::ScopeSnapshot {
-                    scope: tcode_protocol::Scope::Full,
-                    host_unix_ms: crate::time::now_millis(cx),
-                    view_only: false,
-                },
-            ),
-            cx,
-        );
+        send_full_scope(store, cx);
         assert!(!store.scope().is_full());
         assert!(store.machine_label().contains("Current"));
     });
@@ -1040,12 +1045,27 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
             },
         ))
     };
+    let reply_archived = |host: &ScriptedHost, id, revision, title: &str| {
+        let mut meta = thread(std::path::Path::new("/archive"), "archived", "p", None);
+        meta.title = title.into();
+        meta.archived_at = Some(1);
+        host.reply_query(
+            id,
+            Ok(tcode_protocol::QueryResponse::ArchivedSessions(
+                tcode_protocol::ArchivedSessions {
+                    sessions: vec![meta],
+                    worktree_shared: Default::default(),
+                    revision,
+                },
+            )),
+        );
+    };
 
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     let store = host.store.clone();
-    store.update(cx, |store, cx| {
-        store.receive(revision_event(10), cx);
-        store.hold_archived_sessions(cx);
+    store.update(cx, |s, cx| {
+        s.receive(revision_event(10), cx);
+        s.hold_archived_sessions(cx);
     });
     cx.run_until_parked();
     let asked = archived_queries(&host);
@@ -1059,68 +1079,64 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
     );
     host.poll();
     cx.run_until_parked();
-    store.read_with(cx, |store, _| {
+    store.read_with(cx, |s, _| {
         assert_eq!(
-            store.archived_failure(),
+            s.archived_failure(),
             Some("the archive index is unreadable")
         );
-        assert!(!store.archived_loading());
+        assert!(!s.archived_loading());
     });
-    store.update(cx, |store, cx| store.receive(revision_event(10), cx));
+    store.update(cx, |s, cx| s.receive(revision_event(10), cx));
     cx.run_until_parked();
     assert!(
         archived_queries(&host).is_empty(),
-        "the same revision is not asked again"
+        "same revision is not asked again"
     );
-    store.update(cx, |store, cx| store.receive(revision_event(11), cx));
+    store.update(cx, |s, cx| s.receive(revision_event(11), cx));
     cx.run_until_parked();
-    assert_eq!(
-        archived_queries(&host).len(),
-        1,
-        "a new revision is asked for"
-    );
+    assert_eq!(archived_queries(&host).len(), 1);
     host.link.close();
 
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     let store = host.store.clone();
-    store.update(cx, |store, cx| {
-        store.receive(revision_event(10), cx);
-        store.hold_archived_sessions(cx);
+    store.update(cx, |s, cx| {
+        s.receive(revision_event(10), cx);
+        s.hold_archived_sessions(cx);
     });
     cx.run_until_parked();
     let first = archived_queries(&host);
     assert_eq!(first.len(), 1);
-    store.update(cx, |store, cx| {
-        store.receive(revision_event(11), cx);
-        store.receive(revision_event(12), cx);
+    store.update(cx, |s, cx| {
+        s.receive(revision_event(11), cx);
+        s.receive(revision_event(12), cx);
     });
     cx.run_until_parked();
-    answer_archived_query(&host, first[0], 10, "Stale title");
+    reply_archived(&host, first[0], 10, "Stale title");
     host.poll();
     cx.run_until_parked();
     let second = archived_queries(&host);
     assert_eq!(second.len(), 1);
-    assert!(store.read_with(cx, |store, _| store.archived_loading()));
-    answer_archived_query(&host, second[0], 12, "Current title");
+    assert!(store.read_with(cx, |s, _| s.archived_loading()));
+    reply_archived(&host, second[0], 12, "Current title");
     host.poll();
     cx.run_until_parked();
-    store.read_with(cx, |store, _| {
-        let archived = store.archived_replica.as_ref().unwrap();
+    store.read_with(cx, |s, _| {
+        let a = s.archived_replica.as_ref().unwrap();
         assert_eq!(
-            (archived.revision, archived.sessions[0].title.as_str()),
+            (a.revision, a.sessions[0].title.as_str()),
             (12, "Current title")
         );
     });
-    store.update(cx, |store, cx| store.receive(revision_event(13), cx));
+    store.update(cx, |s, cx| s.receive(revision_event(13), cx));
     cx.run_until_parked();
     let third = archived_queries(&host);
-    assert_eq!(third.len(), 1, "an archived rename invalidates a held list");
-    answer_archived_query(&host, third[0], 13, "Renamed again");
+    assert_eq!(third.len(), 1);
+    reply_archived(&host, third[0], 13, "Renamed again");
     host.poll();
     cx.run_until_parked();
-    store.update(cx, |store, cx| {
-        cycle_reconnect(store);
-        store.receive(
+    store.update(cx, |s, cx| {
+        cycle_reconnect(s);
+        s.receive(
             index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
                 summary: tcode_protocol::IndexSummary {
                     archived_revision: 1,
@@ -1135,7 +1151,7 @@ fn archived_list_coalesces_revisions_and_reports_failures(cx: &mut TestAppContex
     cx.run_until_parked();
     let reconnect = archived_queries(&host);
     assert_eq!(reconnect.len(), 1);
-    answer_archived_query(&host, reconnect[0], 1, "New host baseline");
+    reply_archived(&host, reconnect[0], 1, "New host baseline");
     host.poll();
     cx.run_until_parked();
     store.update(cx, |store, cx| {
@@ -1222,13 +1238,11 @@ fn threads_wait_for_baseline_before_rendering_empty(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deleted_thread_keeps_its_pending_and_rejected_send_visible(cx: &mut TestAppContext) {
-    let root = ScratchDir::new("tcode-deleted-pending");
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root)).unwrap();
-    disk.upsert_meta(&thread(&root, "deleted", "p", None))
-        .unwrap();
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
-    let mux = tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+    let (_root, host) = open_seeded_host("tcode-deleted-pending", |disk, root| {
+        disk.upsert_meta(&thread(root, "deleted", "p", None))
+            .unwrap();
+    });
+    let mux = test_mux(&host);
     let (mut driver, mut elsewhere) = (attach(&mux), attach(&mux));
     let link = driver.link.clone();
     let workspace = driver.workspace(cx);
@@ -1982,12 +1996,10 @@ impl WorkspaceStore {
 #[gpui::test]
 fn reconnect_restores_workspace_readiness_once_the_link_answers(cx: &mut TestAppContext) {
     use tcode_client::{ConnectionFailure, ConnectionState};
-    let root = scratch_root("delayed-reconnect");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root)).unwrap();
-    disk.upsert_meta(&thread(&root, "one", "p", None)).unwrap();
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
-    let mux = tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+    let (_root, host) = open_seeded_host("delayed-reconnect", |disk, root| {
+        disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
+    });
+    let mux = test_mux(&host);
     let connection = mux.attach(
         tcode_protocol::Principal::Full,
         tcode_client::attachment::AttachmentPolicy::network(),
@@ -2067,7 +2079,6 @@ fn reconnect_restores_workspace_readiness_once_the_link_answers(cx: &mut TestApp
     host.to_host.close();
     host.from_host.close();
     host.stopped.recv_blocking().unwrap();
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[cfg(preview_backend)]
@@ -2077,12 +2088,10 @@ fn show_here_moves_a_threads_preview_between_clients(
     laptop_cx: &mut TestAppContext,
 ) {
     use crate::store::{PreviewPlace, PreviewReleased};
-    let root = ScratchDir::new("preview-handover");
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root)).unwrap();
-    disk.upsert_meta(&thread(&root, "one", "p", None)).unwrap();
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
-    let mux = tcode_traverse::mux::HostMux::new(host.attachments.clone(), host.from_host.clone());
+    let (_root, host) = open_seeded_host("preview-handover", |disk, root| {
+        disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
+    });
+    let mux = test_mux(&host);
     let client = |name: &str, cx: &mut TestAppContext| {
         let connection = mux.attach(
             tcode_protocol::Principal::Full,
@@ -2172,11 +2181,9 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     cx: &mut TestAppContext,
 ) {
     use tcode_client::ConnectionState;
-    let root = scratch_root("baseline-replay");
-    let disk = SessionStore::open_at(root.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root)).unwrap();
-    disk.upsert_meta(&thread(&root, "one", "p", None)).unwrap();
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
+    let (_root, host) = open_seeded_host("baseline-replay", |disk, root| {
+        disk.upsert_meta(&thread(root, "one", "p", None)).unwrap();
+    });
     let (to_host, requests) = async_channel::unbounded::<String>();
     let replayed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = replayed.clone();
@@ -2335,7 +2342,6 @@ fn reconnect_replays_current_index_fingerprint_and_retains_replicas_until_baseli
     driver.shutdown(cx, &host);
     driver.link.close();
     forwarder.join().unwrap();
-    let _ = std::fs::remove_dir_all(root);
 }
 
 #[gpui::test]
@@ -2521,73 +2527,54 @@ fn delete_confirmation_counts_archived_descendants(cx: &mut TestAppContext) {
         meta.archived_at = Some(1);
         meta
     };
-    store.update(cx, |store, cx| {
-        store.receive(
-            index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                summary: Default::default(),
-                sessions: vec![
+    store.update(cx, |s, cx| {
+        s.receive(
+            index_envelope(index_snapshot(
+                Vec::new(),
+                vec![
                     thread(root, "parent", "p", None),
                     thread(root, "other", "p", None),
                 ],
-                projects: Vec::new(),
-            })),
+            )),
             cx,
         );
     });
 
-    let count = std::rc::Rc::new(std::cell::Cell::new(None));
-    let result = count.clone();
-    store.update(cx, |store, cx| {
-        let task = store.fetch_deletion_count("parent", cx);
-        cx.spawn(async move |_, _| result.set(Some(task.await)))
-            .detach();
-    });
-    cx.run_until_parked();
-    let query = std::iter::from_fn(|| requests.try_recv().ok())
-        .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
-        .find(|message| {
-            message.payload
-                == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
-        })
-        .expect("the count fetches the archived threads");
-    crate::test_client::push_query(
+    let fetch = |cx: &mut TestAppContext| {
+        let count = std::rc::Rc::new(std::cell::Cell::new(None));
+        let result = count.clone();
+        store.update(cx, |s, cx| {
+            let task = s.fetch_deletion_count("parent", cx);
+            cx.spawn(async move |_, _| result.set(Some(task.await)))
+                .detach();
+        });
+        cx.run_until_parked();
+        count
+    };
+
+    let count = fetch(cx);
+    answer_archived(
+        &requests,
         &replies,
-        query.id,
-        Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-            tcode_protocol::ArchivedSessions {
-                sessions: vec![archived("child", "parent"), archived("grandchild", "child")],
-                worktree_shared: Default::default(),
-                revision: 0,
-            },
-        )),
+        &link,
+        archived_reply(vec![
+            archived("child", "parent"),
+            archived("grandchild", "child"),
+        ]),
     );
-    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     assert_eq!(count.take(), Some(Ok(3)));
 
-    let result = count.clone();
-    store.update(cx, |store, cx| {
-        let task = store.fetch_deletion_count("parent", cx);
-        cx.spawn(async move |_, _| result.set(Some(task.await)))
-            .detach();
-    });
-    cx.run_until_parked();
-    let query = std::iter::from_fn(|| requests.try_recv().ok())
-        .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
-        .find(|message| {
-            message.payload
-                == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
-        })
-        .expect("the count fetches the archived threads");
-    crate::test_client::push_query(
+    let count = fetch(cx);
+    answer_archived(
+        &requests,
         &replies,
-        query.id,
+        &link,
         Err(tcode_protocol::ProtocolError::new(
             "store",
             "the index could not be read",
         )),
     );
-    crate::test_client::poll_link(&link);
     cx.run_until_parked();
     assert_eq!(
         count.take(),
@@ -2607,44 +2594,20 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
     let delete_all = |cx: &mut TestAppContext, index, archived| {
         let (store, requests, replies, link) =
             crate::test_client::manual_store(WorkspaceAttachment::Local, cx);
-        store.update(cx, |store, cx| {
-            store.show_alone("other".into(), cx);
-            store.receive(
-                index_envelope(ServerEvent::IndexSnapshot(tcode_protocol::IndexSnapshot {
-                    summary: Default::default(),
-                    sessions: index,
-                    projects: vec![project_at("p", root)],
-                })),
+        store.update(cx, |s, cx| {
+            s.show_alone("other".into(), cx);
+            s.receive(
+                index_envelope(index_snapshot(vec![project_at("p", root)], index)),
                 cx,
             );
-            store.hold_archived_sessions(cx);
+            s.hold_archived_sessions(cx);
         });
         cx.run_until_parked();
-        let query = std::iter::from_fn(|| requests.try_recv().ok())
-            .map(|line| tcode_protocol::decode_client_line(&line).unwrap())
-            .find(|message| {
-                message.payload
-                    == tcode_protocol::ClientPayload::Query(tcode_protocol::Query::ArchivedSessions)
-            })
-            .expect("the Archived page fetches the archived threads");
-        crate::test_client::push_query(
-            &replies,
-            query.id,
-            Ok(tcode_protocol::QueryResponse::ArchivedSessions(
-                tcode_protocol::ArchivedSessions {
-                    sessions: archived,
-                    worktree_shared: Default::default(),
-                    revision: 0,
-                },
-            )),
-        );
-        crate::test_client::poll_link(&link);
+        answer_archived(&requests, &replies, &link, archived_reply(archived));
         cx.run_until_parked();
-        let deletion = store
-            .read_with(cx, |store, _| store.archived_deletion())
-            .expect("the archived threads are held");
+        let deletion = store.read_with(cx, |s, _| s.archived_deletion()).unwrap();
         let counts = (deletion.archived, deletion.unarchived);
-        store.update(cx, |store, _| store.delete_archived(deletion));
+        store.update(cx, |s, _| s.delete_archived(deletion));
         cx.run_until_parked();
         let deleted: Vec<String> = std::iter::from_fn(|| requests.try_recv().ok())
             .filter_map(
@@ -2661,21 +2624,25 @@ fn delete_all_archived_counts_unarchived_descendants_once(cx: &mut TestAppContex
         (counts, deleted)
     };
 
-    let (counts, deleted) = delete_all(
-        cx,
-        vec![
-            thread(root, "child", "p", Some("parent")),
-            thread(root, "other", "p", None),
-        ],
-        vec![archived("parent", None)],
+    assert_eq!(
+        delete_all(
+            cx,
+            vec![
+                thread(root, "child", "p", Some("parent")),
+                thread(root, "other", "p", None)
+            ],
+            vec![archived("parent", None)],
+        ),
+        ((1, 1), vec!["parent".to_string()])
     );
-    assert_eq!((counts, deleted), ((1, 1), vec!["parent".to_string()]));
-    let (counts, deleted) = delete_all(
-        cx,
-        vec![thread(root, "other", "p", None)],
-        vec![archived("child", Some("parent")), archived("parent", None)],
+    assert_eq!(
+        delete_all(
+            cx,
+            vec![thread(root, "other", "p", None)],
+            vec![archived("child", Some("parent")), archived("parent", None)],
+        ),
+        ((2, 0), vec!["parent".to_string()])
     );
-    assert_eq!((counts, deleted), ((2, 0), vec!["parent".to_string()]));
 }
 
 #[gpui::test]
@@ -2753,13 +2720,9 @@ fn archiving_the_viewed_child_returns_to_its_parent(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
     cx.update(crate::test_client::init);
-    let root = ScratchDir::new("draft-beside");
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    disk.upsert_meta(&thread(&root, "first", "p", None))
-        .expect("persist session");
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
+    let (_root, host) = open_seeded_host("draft-beside", |disk, root| {
+        disk.upsert_meta(&thread(root, "first", "p", None)).unwrap();
+    });
     let mut driver = LocalHostDriver::new(&host);
     let workspace = driver.attach_local(cx);
     driver.wait_until(cx, "workspace baseline", |cx| {
@@ -2809,15 +2772,11 @@ fn a_draft_beside_an_open_thread_leaves_it_open(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_baseline_subscribes_every_open_thread(cx: &mut TestAppContext) {
     cx.update(crate::test_client::init);
-    let root = ScratchDir::new("baseline-every-thread");
-    let disk = SessionStore::open_at(root.0.clone()).unwrap();
-    disk.upsert_project(&project_at("p", &root))
-        .expect("persist project");
-    for id in ["one", "two"] {
-        disk.upsert_meta(&thread(&root, id, "p", None))
-            .expect("persist session");
-    }
-    let host = spawn_host(disk, HostServices::default()).expect("spawn test host");
+    let (_root, host) = open_seeded_host("baseline-every-thread", |disk, root| {
+        for id in ["one", "two"] {
+            disk.upsert_meta(&thread(root, id, "p", None)).unwrap();
+        }
+    });
     let mut driver = LocalHostDriver::new(&host);
     let workspace = cx.new(|cx| {
         let mut store = WorkspaceStore::new_attached(
@@ -3207,17 +3166,33 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
             .unwrap();
     };
 
+    let rewind_and_answer = |host: &mut LiveHost,
+                             cx: &mut TestAppContext,
+                             session_id: &str,
+                             turn: usize,
+                             provider: &tcode_runtime::app::ScriptedProvider,
+                             prefill: &str| {
+        workspace.update(cx, |store, _| {
+            store.rewind_turn_for(
+                session_id.into(),
+                turn,
+                None,
+                None,
+                agent::RewindMode::Conversation,
+            )
+        });
+        answer(&mut host.driver, cx, provider, prefill);
+    };
+
     let provider = scripts.script(ProviderKind::ClaudeCode);
-    workspace.update(cx, |store, _| {
-        store.rewind_turn_for(
-            first.id.clone(),
-            1,
-            None,
-            None,
-            agent::RewindMode::Conversation,
-        )
-    });
-    answer(&mut host.driver, cx, &provider, "first parked prefill");
+    rewind_and_answer(
+        &mut host,
+        cx,
+        &first.id,
+        1,
+        &provider,
+        "first parked prefill",
+    );
     host.wait_until(cx, "the first thread's prompt back", |cx| {
         workspace.read_with(cx, |store, cx| {
             store.composer_text_waiting_for(Some(&first.id), cx)
@@ -3240,16 +3215,14 @@ fn rewind_prefills_reach_only_their_client_and_stay_keyed_to_parked_sessions(
     });
     host.round_trip(cx);
     let provider = scripts.script(ProviderKind::ClaudeCode);
-    workspace.update(cx, |store, _| {
-        store.rewind_turn_for(
-            second.id.clone(),
-            1,
-            None,
-            None,
-            agent::RewindMode::Conversation,
-        )
-    });
-    answer(&mut host.driver, cx, &provider, "second parked prefill");
+    rewind_and_answer(
+        &mut host,
+        cx,
+        &second.id,
+        1,
+        &provider,
+        "second parked prefill",
+    );
     host.wait_until(cx, "the second thread's prompt back", |cx| {
         workspace.read_with(cx, |store, cx| {
             store.composer_text_waiting_for(Some(&second.id), cx)
