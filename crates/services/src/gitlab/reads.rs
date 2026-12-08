@@ -156,7 +156,7 @@ impl Mr<'_> {
             viewer = viewer.or_else(|| text(&data["currentUser"], "username"));
             let page = &mr["discussions"];
             discussions.extend(nodes(page).cloned());
-            let next = page["pageInfo"]["hasNextPage"].as_bool() == Some(true);
+            let next = page["pageInfo"].flag("hasNextPage");
             after = text(&page["pageInfo"], "endCursor");
             first.get_or_insert(mr);
             if !next || after.is_none() {
@@ -168,7 +168,7 @@ impl Mr<'_> {
     pub(super) fn diff_stats(&self) -> Result<Option<(u64, u64)>, ForgeError> {
         let data = self.graphql(DIFF_STATS, json!({}), "DiffStats")?;
         let stats = &data["project"]["mergeRequest"]["diffStatsSummary"];
-        Ok(stats["additions"].as_u64().zip(stats["deletions"].as_u64()))
+        Ok(stats.u64_at("additions").zip(stats.u64_at("deletions")))
     }
     pub(super) fn may_update(&self) -> Result<(bool, bool), ForgeError> {
         if self.api.credential(self.authority())?.is_none() {
@@ -177,8 +177,8 @@ impl Mr<'_> {
         let data = self.graphql(VIEWER_PERMISSIONS, json!({}), "ViewerPermissions")?;
         let permissions = &data["project"]["mergeRequest"]["userPermissions"];
         Ok((
-            permissions["updateMergeRequest"].as_bool() == Some(true),
-            permissions["pushToSourceBranch"].as_bool() == Some(true),
+            permissions.flag("updateMergeRequest"),
+            permissions.flag("pushToSourceBranch"),
         ))
     }
     pub(super) fn merge_message(
@@ -204,7 +204,7 @@ impl Mr<'_> {
         let labels = &data["project"]["labels"];
         Ok((
             nodes(labels).cloned().collect(),
-            labels["pageInfo"]["hasNextPage"].as_bool() != Some(true),
+            !labels["pageInfo"].flag("hasNextPage"),
         ))
     }
     pub(super) fn blobs(
@@ -236,7 +236,7 @@ impl Mr<'_> {
 pub(super) use crate::forge::rest::text;
 
 pub(super) fn nodes(connection: &Value) -> impl Iterator<Item = &Value> {
-    connection["nodes"].as_array().into_iter().flatten()
+    connection.arr_slice("nodes").iter()
 }
 
 pub(super) fn rest_id(global: &str) -> Option<String> {
@@ -245,7 +245,7 @@ pub(super) fn rest_id(global: &str) -> Option<String> {
 }
 
 pub(super) fn state(mr: &Value) -> Option<PullRequestState> {
-    match mr["state"].as_str()? {
+    match mr.str_at("state")? {
         "merged" => Some(PullRequestState::Merged),
         "closed" => Some(PullRequestState::Closed),
         "opened" | "locked" => Some(PullRequestState::Open),
@@ -353,12 +353,12 @@ pub(super) fn snapshot(
 }
 
 pub(super) fn merge_methods(project: &Value) -> Vec<PullRequestMergeMethod> {
-    let base = match project["merge_method"].as_str() {
+    let base = match project.str_at("merge_method") {
         Some("merge") => Some(PullRequestMergeMethod::Merge),
         Some("rebase_merge" | "ff") => Some(PullRequestMergeMethod::Rebase),
         _ => None,
     };
-    match project["squash_option"].as_str() {
+    match project.str_at("squash_option") {
         Some("always") => vec![PullRequestMergeMethod::Squash],
         Some("default_on" | "default_off") => base
             .into_iter()
@@ -622,9 +622,9 @@ pub(super) fn conversation(
     let mut reviewers: Vec<PullRequestReviewerState> = nodes(&mr["reviewers"])
         .filter_map(|user| {
             Some(PullRequestReviewerState {
-                reviewer: user_reviewer(rest_id(user["id"].as_str()?)?, text(user, "username")?),
+                reviewer: user_reviewer(rest_id(user.str_at("id")?)?, text(user, "username")?),
                 avatar_url: absolute(authority, text(user, "avatarUrl")),
-                verdict: match user["mergeRequestInteraction"]["reviewState"].as_str() {
+                verdict: match user.str_ptr("/mergeRequestInteraction/reviewState") {
                     Some("APPROVED") => Some(PullRequestReviewState::Approved),
                     Some("REQUESTED_CHANGES") => Some(PullRequestReviewState::ChangesRequested),
                     Some("REVIEWED") => Some(PullRequestReviewState::Commented),
@@ -634,10 +634,8 @@ pub(super) fn conversation(
         })
         .collect();
     for user in nodes(&mr["approvedBy"]) {
-        let (Some(id), Some(login)) = (
-            user["id"].as_str().and_then(rest_id),
-            text(user, "username"),
-        ) else {
+        let (Some(id), Some(login)) = (user.str_at("id").and_then(rest_id), text(user, "username"))
+        else {
             continue;
         };
         if let Some(known) = reviewers

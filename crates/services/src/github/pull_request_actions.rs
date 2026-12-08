@@ -8,6 +8,7 @@ use super::{
 use crate::forge::{
     Anchoring, Moved, Step, anchors::in_hunks, in_order, percent_encode, rest::check_non_empty,
 };
+use agent::JsonValueExt as _;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use tcode_core::{
@@ -47,25 +48,22 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
     if pr.is_null() {
         return Err(GitHubError::NotFound);
     }
-    let id = pr["id"].as_str().ok_or(GitHubError::InvalidResponse)?;
-    let head = pr["headRefOid"]
-        .as_str()
+    let id = pr.str_at("id").ok_or(GitHubError::InvalidResponse)?;
+    let head = pr
+        .str_at("headRefOid")
         .filter(|head| is_revision(head))
         .ok_or(GitHubError::InvalidResponse)?;
-    let contexts: Vec<Value> = pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"]
-        ["nodes"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-    let checks = pull_request_watch::checks(&contexts);
+    let contexts =
+        pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["contexts"].arr_slice("nodes");
+    let checks = pull_request_watch::checks(contexts);
     let checks_summary = crate::forge::rest::checks_summary(&checks);
     let writes = matches!(
-        repository["viewerPermission"].as_str(),
+        repository.str_at("viewerPermission"),
         Some("ADMIN" | "MAINTAIN" | "WRITE")
     );
     let state = PullRequestActionState {
         head: head.to_owned(),
-        merge_state: match pr["mergeStateStatus"].as_str() {
+        merge_state: match pr.str_at("mergeStateStatus") {
             Some("CLEAN") => PullRequestMergeState::Clean,
             Some("UNSTABLE") => PullRequestMergeState::Unstable,
             Some("HAS_HOOKS") => PullRequestMergeState::HasHooks,
@@ -75,29 +73,27 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
             Some("DRAFT") => PullRequestMergeState::Draft,
             _ => PullRequestMergeState::Unknown,
         },
-        behind_by: pr["baseRef"]["compare"]["behindBy"].as_u64(),
-        merge_queue: pr["isMergeQueueEnabled"].as_bool() == Some(true),
+        behind_by: pr.u64_ptr("/baseRef/compare/behindBy"),
+        merge_queue: pr.flag("isMergeQueueEnabled"),
         merge_methods: [
             ("mergeCommitAllowed", PullRequestMergeMethod::Merge),
             ("squashMergeAllowed", PullRequestMergeMethod::Squash),
             ("rebaseMergeAllowed", PullRequestMergeMethod::Rebase),
         ]
         .into_iter()
-        .filter(|(field, _)| repository[*field].as_bool() == Some(true))
+        .filter(|(field, _)| repository.flag(field))
         .map(|(_, method)| method)
         .collect(),
-        auto_merge_allowed: repository["autoMergeAllowed"].as_bool() == Some(true),
-        auto_merge: pr["autoMergeRequest"]["mergeMethod"]
-            .as_str()
+        auto_merge_allowed: repository.flag("autoMergeAllowed"),
+        auto_merge: pr
+            .str_ptr("/autoMergeRequest/mergeMethod")
             .and_then(method_of),
         queued: pr["mergeQueueEntry"].is_object(),
-        queue_position: pr["mergeQueueEntry"]["position"]
-            .as_u64()
-            .map(|position| position as u32),
+        queue_position: pr.u64_ptr("/mergeQueueEntry/position").map(|p| p as u32),
         failing_checks: checks_summary.0,
         pending_checks: checks_summary.1,
-        can_update: pr["viewerCanUpdate"].as_bool() == Some(true),
-        can_update_branch: pr["viewerCanUpdateBranch"].as_bool() == Some(true),
+        can_update: pr.flag("viewerCanUpdate"),
+        can_update_branch: pr.flag("viewerCanUpdateBranch"),
         can_merge: writes,
         capabilities: PullRequestCapabilities::ALL,
     };
@@ -105,16 +101,14 @@ fn action_state(response: &Value) -> Result<(String, PullRequestActionState), Gi
 }
 
 fn merge_outcome(pr: &Value) -> Outcome {
-    if pr["merged"].as_bool() == Some(true) {
+    if pr.flag("merged") {
         Outcome::Applied
     } else if pr["mergeQueueEntry"].is_object() {
         Outcome::Queued {
-            position: pr["mergeQueueEntry"]["position"]
-                .as_u64()
-                .map(|position| position as u32),
+            position: pr.u64_ptr("/mergeQueueEntry/position").map(|p| p as u32),
         }
-    } else if let Some(method) = pr["autoMergeRequest"]["mergeMethod"]
-        .as_str()
+    } else if let Some(method) = pr
+        .str_ptr("/autoMergeRequest/mergeMethod")
         .and_then(method_of)
     {
         Outcome::AutoMergeEnabled { method }
@@ -306,13 +300,15 @@ impl Reader<'_> {
             )
             .map_err(rejection)?;
         let data = &response["data"];
-        let expected = data["repository"]["pullRequest"]["id"].as_str();
+        let expected = data.str_ptr("/repository/pullRequest/id");
         let node = &data["node"];
-        let actual = node["pullRequest"]["id"].as_str().or(node["id"].as_str());
+        let actual = node
+            .str_ptr("/pullRequest/id")
+            .or_else(|| node.str_at("id"));
         if expected.is_none() || actual != expected {
             return Err(Rejection::ForeignSubject);
         }
-        Ok(node["__typename"].as_str().unwrap_or_default().to_owned())
+        Ok(node.str_owned("__typename").unwrap_or_default())
     }
 }
 

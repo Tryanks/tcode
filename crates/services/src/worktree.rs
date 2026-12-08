@@ -140,11 +140,11 @@ pub fn worktree_path(
 }
 
 fn repository_key(checkout: &Path) -> Result<String, WorktreeError> {
-    let common = run_git(checkout, &["rev-parse", "--git-common-dir"]).map_err(WorktreeError)?;
+    let common = wt_git(checkout, &["rev-parse", "--git-common-dir"])?;
     let common = checkout
         .join(common.trim())
         .canonicalize()
-        .map_err(|error| WorktreeError(format!("cannot resolve the Git directory: {error}")))?;
+        .map_err(|e| WorktreeError(format!("cannot resolve the Git directory: {e}")))?;
     let directory = if common.file_name().is_some_and(|name| name == ".git") {
         common.parent().and_then(Path::file_name)
     } else {
@@ -259,6 +259,10 @@ struct RegisteredWorktree {
 
 fn wt_git<S: AsRef<std::ffi::OsStr>>(root: &Path, args: &[S]) -> Result<String, WorktreeError> {
     crate::git::run_git_os(root, args).map_err(WorktreeError)
+}
+
+fn path_err(what: &str, path: &Path, err: impl std::fmt::Display) -> WorktreeError {
+    WorktreeError(format!("cannot {what} {}: {err}", path.display()))
 }
 
 fn registered_worktrees(root: &Path) -> Result<Vec<RegisteredWorktree>, WorktreeError> {
@@ -605,12 +609,9 @@ struct SeedPlan {
 }
 
 fn read_seed_plan(root: &Path) -> Result<SeedPlan, WorktreeError> {
-    let canonical_root = root.canonicalize().map_err(|error| {
-        WorktreeError(format!(
-            "cannot resolve repository root {}: {error}",
-            root.display()
-        ))
-    })?;
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|e| path_err("resolve repository root", root, e))?;
     let manifest = root.join(".worktreeinclude");
     let mut plan = SeedPlan {
         manifest_found: false,
@@ -621,12 +622,7 @@ fn read_seed_plan(root: &Path) -> Result<SeedPlan, WorktreeError> {
     let contents = match std::fs::read_to_string(&manifest) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(plan),
-        Err(error) => {
-            return Err(WorktreeError(format!(
-                "cannot read {}: {error}",
-                manifest.display()
-            )));
-        }
+        Err(error) => return Err(path_err("read", &manifest, error)),
     };
     plan.manifest_found = true;
     let mut builder = ignore::gitignore::GitignoreBuilder::new(&plan.root);
@@ -638,7 +634,7 @@ fn read_seed_plan(root: &Path) -> Result<SeedPlan, WorktreeError> {
     }
     let matcher = builder
         .build()
-        .map_err(|error| WorktreeError(format!("cannot read {}: {error}", manifest.display())))?;
+        .map_err(|e| path_err("read", &manifest, e))?;
     if matcher.is_empty() {
         return Ok(plan);
     }
@@ -661,7 +657,7 @@ fn read_seed_plan(root: &Path) -> Result<SeedPlan, WorktreeError> {
             "--exclude-standard",
         ];
         args.extend_from_slice(paths);
-        run_git(root, &args).map_err(WorktreeError)
+        wt_git(root, &args)
     };
     let listed = ignored(&["--directory"])?;
     let mut directories = Vec::new();
@@ -729,12 +725,9 @@ fn may_hold_selected(patterns: &[&str], directory: &str) -> bool {
 }
 
 fn seed(worktree: &Path, plan: SeedPlan) -> Result<WorktreeSeedSummary, WorktreeError> {
-    let canonical_worktree = worktree.canonicalize().map_err(|error| {
-        WorktreeError(format!(
-            "cannot resolve new worktree {}: {error}",
-            worktree.display()
-        ))
-    })?;
+    let canonical_worktree = worktree
+        .canonicalize()
+        .map_err(|e| path_err("resolve new worktree", worktree, e))?;
     let mut summary = WorktreeSeedSummary {
         manifest_found: plan.manifest_found,
         skipped: plan.unusable,
@@ -754,22 +747,15 @@ fn copy_seed_file(
 ) -> Result<(), WorktreeError> {
     let source = source_root.join(path);
     let destination = destination_root.join(path);
-    let metadata = std::fs::symlink_metadata(&source).map_err(|error| {
-        WorktreeError(format!(
-            "cannot inspect seed source {}: {error}",
-            source.display()
-        ))
-    })?;
+    let metadata = std::fs::symlink_metadata(&source)
+        .map_err(|e| path_err("inspect seed source", &source, e))?;
     if metadata.file_type().is_symlink() {
         summary.skipped.push(path.to_string());
         return Ok(());
     }
-    let canonical_source = source.canonicalize().map_err(|error| {
-        WorktreeError(format!(
-            "cannot resolve seed source {}: {error}",
-            source.display()
-        ))
-    })?;
+    let canonical_source = source
+        .canonicalize()
+        .map_err(|e| path_err("resolve seed source", &source, e))?;
     if !canonical_source.starts_with(source_root) {
         return Err(WorktreeError(format!(
             ".worktreeinclude path {path:?} resolves outside the repository"

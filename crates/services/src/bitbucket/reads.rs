@@ -318,12 +318,10 @@ fn anchor(raw: &Value) -> Option<PullRequestReviewAnchor> {
 fn roots(comments: &[Value]) -> HashMap<u64, u64> {
     let parents: HashMap<u64, u64> = comments
         .iter()
-        .filter_map(|comment| Some((comment["id"].as_u64()?, comment["parent"]["id"].as_u64()?)))
+        .filter_map(|c| Some((c.u64_at("id")?, c["parent"].u64_at("id")?)))
         .collect();
-    let known: std::collections::HashSet<u64> = comments
-        .iter()
-        .filter_map(|comment| comment["id"].as_u64())
-        .collect();
+    let known: std::collections::HashSet<u64> =
+        comments.iter().filter_map(|c| c.u64_at("id")).collect();
     known
         .iter()
         .map(|id| {

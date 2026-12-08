@@ -318,9 +318,8 @@ fn check_status(raw: &Value) -> CheckStatus {
     {
         return CheckStatus::Pending;
     }
-    let verdict = raw["conclusion"]
-        .as_str()
-        .or_else(|| raw["state"].as_str())
+    let verdict = raw
+        .first_str(&["conclusion", "state"])
         .map(|value| value.trim().to_ascii_uppercase());
     match verdict.as_deref() {
         Some("SUCCESS") => CheckStatus::Success,
@@ -337,8 +336,8 @@ fn current(contexts: &[Value]) -> impl Iterator<Item = &Value> {
     let run = |raw: &Value| {
         let run = &raw["checkSuite"]["workflowRun"];
         Some((
-            run["workflow"]["databaseId"].as_i64()?,
-            run["runNumber"].as_i64()?,
+            run.ptr_at("/workflow/databaseId")?.as_i64()?,
+            run.i64_at("runNumber")?,
         ))
     };
     let mut newest: HashMap<i64, i64> = HashMap::new();
@@ -367,7 +366,7 @@ pub(super) fn checks(contexts: &[Value]) -> Vec<PullRequestCheck> {
             name: name.clone(),
             status: check_status(raw),
             url: trimmed(&raw["detailsUrl"]).or_else(|| trimmed(&raw["targetUrl"])),
-            required: raw["isRequired"].as_bool(),
+            required: raw.bool_at("isRequired"),
         };
         let key = format!("{} {name}", workflow.clone().unwrap_or_default());
         match positions.get(&key) {

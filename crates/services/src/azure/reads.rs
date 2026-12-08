@@ -130,7 +130,7 @@ impl Pr<'_> {
             Err(failure) => return Err(failure),
         };
         let mut checks = status_checks(&statuses);
-        let Some(project) = pr["repository"]["project"]["id"].as_str() else {
+        let Some(project) = pr.str_ptr("/repository/project/id") else {
             return Ok(checks);
         };
         let artifact = crate::forge::percent_encode(&format!(
@@ -164,7 +164,7 @@ pub(super) fn head(pr: &Value) -> Option<String> {
 }
 
 pub(super) fn state(pr: &Value) -> Option<PullRequestState> {
-    match pr["status"].as_str()? {
+    match pr.str_at("status")? {
         "active" => Some(PullRequestState::Open),
         "completed" => Some(PullRequestState::Merged),
         "abandoned" => Some(PullRequestState::Closed),
@@ -180,7 +180,7 @@ pub(super) fn branch(reference: &str) -> String {
 }
 
 pub(super) fn mergeability(pr: &Value) -> Mergeability {
-    match pr["mergeStatus"].as_str() {
+    match pr.str_at("mergeStatus") {
         Some("succeeded") => Mergeability::Clean,
         Some("conflicts") => Mergeability::Conflicting,
         Some("queued" | "notSet") => Mergeability::Pending,
@@ -206,13 +206,11 @@ pub(super) fn merge_strategy(method: PullRequestMergeMethod) -> &'static str {
 }
 
 pub(super) fn auto_complete(pr: &Value) -> Option<PullRequestMergeMethod> {
-    pr["autoCompleteSetBy"]["id"].as_str()?;
+    pr.str_ptr("/autoCompleteSetBy/id")?;
     let options = &pr["completionOptions"];
-    match options["mergeStrategy"].as_str() {
+    match options.str_at("mergeStrategy") {
         Some(strategy) => merge_method(strategy),
-        None if options["squashMerge"].as_bool() == Some(true) => {
-            Some(PullRequestMergeMethod::Squash)
-        }
+        None if options.flag("squashMerge") => Some(PullRequestMergeMethod::Squash),
         None => Some(PullRequestMergeMethod::Merge),
     }
 }
@@ -313,7 +311,7 @@ pub(super) fn actor(identity: &Value) -> Option<PullRequestActor> {
 }
 
 fn vote(reviewer: &Value) -> Option<PullRequestReviewState> {
-    match reviewer["vote"].as_i64()? {
+    match reviewer.i64_at("vote")? {
         vote if vote > 0 => Some(PullRequestReviewState::Approved),
         vote if vote < 0 => Some(PullRequestReviewState::ChangesRequested),
         _ => None,
@@ -321,21 +319,18 @@ fn vote(reviewer: &Value) -> Option<PullRequestReviewState> {
 }
 
 fn review_decision(pr: &Value) -> Option<ReviewDecision> {
-    let reviewers: Vec<&Value> = pr["reviewers"].as_array().into_iter().flatten().collect();
+    let reviewers = pr.arr_slice("reviewers");
     if reviewers
         .iter()
-        .any(|reviewer| reviewer["vote"].as_i64().is_some_and(|vote| vote < 0))
+        .any(|r| r.i64_at("vote").is_some_and(|vote| vote < 0))
     {
         Some(ReviewDecision::ChangesRequested)
-    } else if reviewers.iter().any(|reviewer| {
-        reviewer["isRequired"].as_bool() == Some(true)
-            && reviewer["vote"].as_i64().unwrap_or(0) <= 0
-    }) {
-        Some(ReviewDecision::Required)
     } else if reviewers
         .iter()
-        .any(|reviewer| reviewer["vote"].as_i64().unwrap_or(0) > 0)
+        .any(|r| r.flag("isRequired") && r.i64_at("vote").unwrap_or(0) <= 0)
     {
+        Some(ReviewDecision::Required)
+    } else if reviewers.iter().any(|r| r.i64_at("vote").unwrap_or(0) > 0) {
         Some(ReviewDecision::Approved)
     } else {
         None
@@ -374,12 +369,12 @@ pub(super) fn snapshot(
 }
 
 fn thread_url(pr_url: &str, thread: &Value) -> Option<String> {
-    Some(format!("{pr_url}?discussionId={}", thread["id"].as_u64()?))
+    Some(format!("{pr_url}?discussionId={}", thread.u64_at("id")?))
 }
 
 fn edited_at(comment: &Value) -> Option<String> {
-    let published = comment["publishedDate"].as_str()?;
-    let changed = comment["lastContentUpdatedDate"].as_str()?;
+    let published = comment.str_at("publishedDate")?;
+    let changed = comment.str_at("lastContentUpdatedDate")?;
     (changed != published).then(|| changed.to_owned())
 }
 
@@ -410,7 +405,7 @@ fn comment(
 
 fn resolved(thread: &Value) -> bool {
     matches!(
-        thread["status"].as_str(),
+        thread.str_at("status"),
         Some("fixed" | "wontFix" | "closed" | "byDesign")
     )
 }
@@ -423,7 +418,7 @@ pub(super) struct Iteration {
 
 pub(super) fn iteration(raw: &Value) -> Option<Iteration> {
     Some(Iteration {
-        id: raw["id"].as_u64()?,
+        id: raw.u64_at("id")?,
         head: text(&raw["sourceRefCommit"], "commitId")?,
         base: text(&raw["commonRefCommit"], "commitId")?,
     })
