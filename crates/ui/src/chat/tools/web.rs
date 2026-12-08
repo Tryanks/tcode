@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
@@ -57,14 +57,10 @@ impl ToolView for Fetch<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "tools.copy_url", self.url);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_url", self.url),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }
 
@@ -146,13 +142,9 @@ impl ToolView for Search<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "tools.copy_query", self.query);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_query", self.query),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }

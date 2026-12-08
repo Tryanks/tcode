@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::window::{Header, Verb, first_line};
 use super::{
-    Bound, Call, ToolCtx, ToolView, code_section, copy, output_section, thumbnails_titled,
+    Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails_titled,
 };
 use crate::chat::model::one_line;
 use crate::icon::IconName;
@@ -75,15 +75,11 @@ impl ToolView for Script<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if let Some(code) = self.code {
-            copy(&mut items, "tools.copy_code", code);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs(
+            self.code
+                .map(|code| ("tools.copy_code", code))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }

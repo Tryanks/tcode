@@ -24,11 +24,12 @@ impl Composer {
             self.ui_expanded = current
                 .as_ref()
                 .is_some_and(|pending| pending.delivery.is_blocking());
-            let prefill = current
-                .as_ref()
-                .and_then(|pending| pending.questions.first())
-                .and_then(|question| question.prefill.as_deref())
-                .unwrap_or_default();
+            let prefill = question_prefill(
+                current
+                    .as_ref()
+                    .map_or(&[][..], |pending| pending.questions.as_slice()),
+                0,
+            );
             self.user_input_custom.update(cx, |state, cx| {
                 state.set_value(prefill, window, cx);
             });
@@ -305,52 +306,35 @@ impl Composer {
         };
         let answer_focused = custom_input.read(cx).focus_handle(cx).is_focused(window);
         let answer_height = self.user_input_custom_height.clone();
-        let custom_answer = h_flex()
-            .dbg("ui-custom-answer")
-            .w_full()
-            .items_center()
-            .gap_2()
-            .pl_2()
-            .rounded(crate::material::radius_input(cx))
-            .border_1()
-            .border_color(cx.theme().input)
-            .bg(cx.theme().background)
-            .child(
-                div().grow_min().child(
-                    crate::motion::SizeGlide::new(
-                        &self.user_input_custom_glide,
-                        Textarea::new(&self.user_input_custom)
-                            .placeholder(crate::tr!("userinput.custom_placeholder"))
-                            .appearance(false),
-                    )
-                    .on_change(answer_key),
-                ),
+        let send = Button::new("ui-custom-submit")
+            .motion(&self.button_motion())
+            .icon(IconName::ArrowUp)
+            .ghost_xs()
+            .touch(self.compact)
+            .disabled(!custom_has_text && !skips)
+            .tooltip(question_send_tooltip(skips))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.submit_custom_user_input(&custom_input, window, cx);
+            }));
+        let custom_answer = question_custom_box(
+            crate::motion::SizeGlide::new(
+                &self.user_input_custom_glide,
+                Textarea::new(&self.user_input_custom)
+                    .placeholder(crate::tr!("userinput.custom_placeholder"))
+                    .appearance(false),
             )
-            .on_prepaint(move |bounds, window, cx| {
-                let asked = window.take_autoscroll().is_some();
-                let grew = answer_height.replace(bounds.size.height) != bounds.size.height;
-                if asked || (answer_focused && grew) {
-                    window.request_autoscroll(bounds.dilate(cx.theme().tokens.spacing.sm));
-                }
-            })
-            .child(
-                div().flex_none().self_end().child(
-                    Button::new("ui-custom-submit")
-                        .motion(&self.button_motion())
-                        .ghost_xs()
-                        .touch(self.compact)
-                        .icon(IconName::ArrowUp)
-                        .disabled(!custom_has_text && !skips)
-                        .tooltip(if skips {
-                            crate::tr!("userinput.skip")
-                        } else {
-                            crate::tr!("userinput.submit_custom")
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.submit_custom_user_input(&custom_input, window, cx);
-                        })),
-                ),
-            );
+            .on_change(answer_key),
+            send,
+            cx,
+        )
+        .dbg("ui-custom-answer")
+        .on_prepaint(move |bounds, window, cx| {
+            let asked = window.take_autoscroll().is_some();
+            let grew = answer_height.replace(bounds.size.height) != bounds.size.height;
+            if asked || (answer_focused && grew) {
+                window.request_autoscroll(bounds.dilate(cx.theme().tokens.spacing.sm));
+            }
+        });
 
         let hint = if multi {
             Some(crate::tr!("userinput.multi_hint"))
@@ -436,80 +420,30 @@ impl Composer {
                 window,
                 cx,
             );
-            let mark = div()
-                .size(px(16.))
-                .center()
-                .rounded(if multi {
-                    px(5.)
-                } else {
-                    crate::material::radius_input(cx)
-                })
-                .border_1()
-                .border_color(self.motion.transition(
-                    self.motion_key(format_args!(
-                        "ui-opt-border-{request_id}-{}-{opt_index}",
-                        question.id
-                    )),
-                    if is_selected { primary } else { muted },
-                    window,
-                    cx,
-                ))
-                .bg(primary.opacity(chosen))
-                .child(
-                    div()
-                        .size(px(6.) * chosen)
-                        .rounded_full()
-                        .bg(gpui::white().opacity(chosen)),
-                );
+            let border = self.motion.transition(
+                self.motion_key(format_args!(
+                    "ui-opt-border-{request_id}-{}-{opt_index}",
+                    question.id
+                )),
+                if is_selected { primary } else { muted },
+                window,
+                cx,
+            );
             options = options.child(
-                crate::material::menu_item_frame(
+                question_option_row(
+                    ("ui-opt", opt_index),
                     self.compact,
-                    crate::material::ItemFill::Hover,
+                    is_selected,
+                    multi,
+                    border,
+                    chosen,
+                    blocking.then_some(opt_index + 1),
+                    option,
                     cx,
                 )
-                .id(("ui-opt", opt_index))
                 .debug_selector(move || format!("ui-opt-{opt_index}"))
-                .role(Role::ListBoxOption)
-                .aria_label(option.label.clone())
-                .aria_selected(is_selected)
-                .flex_none()
-                .w_full()
-                .items_start()
-                .text_body(self.compact, cx)
                 .when(!view_only, |row| row.cursor_pointer())
                 .bg(cx.theme().list_active.opacity(chosen))
-                .child(
-                    div()
-                        .flex_none()
-                        .pt(cx.theme().tokens.spacing.xxs)
-                        .child(mark),
-                )
-                .child(
-                    v_flex()
-                        .grow_min()
-                        .gap_0p5()
-                        .child(
-                            h_flex()
-                                .gap_1p5()
-                                .items_center()
-                                .when(blocking, |row| {
-                                    row.child(
-                                        div()
-                                            .flex_none()
-                                            .text_color(muted)
-                                            .child(format!("{}", opt_index + 1)),
-                                    )
-                                })
-                                .child(div().child(option.label.clone())),
-                        )
-                        .when(!option.description.is_empty(), |this| {
-                            this.child(crate::typography::secondary(
-                                option.description.clone(),
-                                self.compact,
-                                cx,
-                            ))
-                        }),
-                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.view_only(cx) {
                         return;
@@ -655,10 +589,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let prefill = questions
-            .get(self.ui_question_index)
-            .and_then(|question| question.prefill.as_deref())
-            .unwrap_or_default();
+        let prefill = question_prefill(questions, self.ui_question_index);
         self.user_input_custom
             .update(cx, |state, cx| state.set_value(prefill, window, cx));
     }
@@ -726,6 +657,102 @@ impl Composer {
         });
         cx.notify();
     }
+}
+
+pub(crate) fn question_send_tooltip(skips: bool) -> Cow<'static, str> {
+    if skips {
+        crate::tr!("userinput.skip")
+    } else {
+        crate::tr!("userinput.submit_custom")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn question_option_row(
+    id: impl Into<gpui::ElementId>,
+    compact: bool,
+    selected: bool,
+    multi: bool,
+    border: gpui::Hsla,
+    chosen: f32,
+    number: Option<usize>,
+    option: &agent::UserInputOption,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let mark = div()
+        .size(px(16.))
+        .flex_none()
+        .center()
+        .rounded(if multi {
+            px(5.)
+        } else {
+            crate::material::radius_input(cx)
+        })
+        .border_1()
+        .border_color(border)
+        .bg(theme.primary.opacity(chosen))
+        .child(
+            div()
+                .size(px(6.) * chosen)
+                .rounded_full()
+                .bg(gpui::white().opacity(chosen)),
+        );
+    crate::material::menu_item_frame(compact, crate::material::ItemFill::Hover, cx)
+        .id(id)
+        .role(gpui::Role::ListBoxOption)
+        .aria_label(option.label.clone())
+        .aria_selected(selected)
+        .flex_none()
+        .w_full()
+        .items_start()
+        .text_body(compact, cx)
+        .child(div().flex_none().pt(theme.tokens.spacing.xxs).child(mark))
+        .child(
+            v_flex()
+                .grow_min()
+                .gap_0p5()
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .when_some(number, |row, n| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(theme.muted_foreground)
+                                    .child(n.to_string()),
+                            )
+                        })
+                        .child(div().child(option.label.clone())),
+                )
+                .when(!option.description.is_empty(), |this| {
+                    this.child(crate::typography::secondary(
+                        option.description.clone(),
+                        compact,
+                        cx,
+                    ))
+                }),
+        )
+}
+
+pub(crate) fn question_custom_box(
+    input: impl gpui::IntoElement,
+    send: impl gpui::IntoElement,
+    cx: &App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    h_flex()
+        .w_full()
+        .items_center()
+        .gap_2()
+        .pl_2()
+        .rounded(crate::material::radius_input(cx))
+        .border_1()
+        .border_color(theme.input)
+        .bg(theme.background)
+        .child(div().grow_min().child(input))
+        .child(div().flex_none().self_end().child(send))
 }
 
 #[cfg(test)]

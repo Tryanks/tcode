@@ -374,6 +374,27 @@ impl ChatView {
         ))
     }
 
+    fn header_pill(&self, id: &'static str) -> Button {
+        Button::new(id)
+            .motion(&self.motion)
+            .dbg(id)
+            .ghost()
+            .outline()
+            .chip()
+    }
+
+    fn toggle_tab_button(&self, pill: Button, tab: RightTab) -> Button {
+        let store = self.workspace_store.clone();
+        let session_id = self.session_id.clone();
+        pill.on_click(move |_, _, cx| {
+            if let Some(session_id) = session_id.clone() {
+                store.update(cx, |store, cx| {
+                    store.toggle_tab_panel_for(&session_id, tab, cx)
+                });
+            }
+        })
+    }
+
     fn render_background_pill(
         &self,
         count: usize,
@@ -383,12 +404,8 @@ impl ChatView {
         let label: SharedString = crate::tr_s!("background.pill", count = count).into();
         let place = self.background_place("popover", cx)?;
         let view = cx.entity().downgrade();
-        let pill = Button::new("background-pill")
-            .motion(&self.motion)
-            .dbg("background-pill")
-            .ghost()
-            .outline()
-            .chip()
+        let pill = self
+            .header_pill("background-pill")
             .text_body(false, cx)
             .aria_label(label.clone())
             .child(
@@ -467,12 +484,7 @@ impl ChatView {
             count => crate::tr_s!("agents.pill", count = count),
         }
         .into();
-        Button::new("agents-pill")
-            .motion(&self.motion)
-            .dbg("agents-pill")
-            .ghost()
-            .outline()
-            .chip()
+        self.header_pill("agents-pill")
             .text_body(false, cx)
             .icon(IconName::Bot)
             .label(label)
@@ -487,16 +499,7 @@ impl ChatView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let store = self.workspace_store.clone();
-        let session_id = self.session_id.clone();
-        self.agents_pill_button(count, cue, window, cx)
-            .on_click(move |_, _, cx| {
-                if let Some(session_id) = session_id.clone() {
-                    store.update(cx, |store, cx| {
-                        store.toggle_tab_panel_for(&session_id, tab, cx)
-                    });
-                }
-            })
+        self.toggle_tab_button(self.agents_pill_button(count, cue, window, cx), tab)
             .into_any_element()
     }
 
@@ -596,12 +599,8 @@ impl ChatView {
     fn render_fork_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (title, thread_id) = self.fork_source(cx)?;
         let label = crate::tr_s!("fork.forked_from", title = title);
-        let link = Button::new("fork-origin")
-            .motion(&self.motion)
-            .dbg("fork-origin")
-            .ghost()
-            .outline()
-            .chip()
+        let link = self
+            .header_pill("fork-origin")
             .text_body(false, cx)
             .max_w(px(240.))
             .icon(IconName::GitBranch)
@@ -664,26 +663,14 @@ impl ChatView {
                         .child(Icon::new(IconName::Eye).xsmall().muted_fg(cx)),
                 )
             });
-        let pill = Button::new("phone-pr-pill")
-            .motion(&self.motion)
-            .dbg("phone-pr-pill")
-            .ghost()
-            .outline()
-            .chip()
+        let pill = self
+            .header_pill("phone-pr-pill")
             .aria_label(label)
             .child(numbers);
         if !compact {
-            let store = self.workspace_store.clone();
-            let session_id = self.session_id.clone();
             return Some(
-                pill.on_click(move |_, _, cx| {
-                    if let Some(session_id) = session_id.clone() {
-                        store.update(cx, |store, cx| {
-                            store.toggle_tab_panel_for(&session_id, RightTab::PullRequests, cx)
-                        });
-                    }
-                })
-                .into_any_element(),
+                self.toggle_tab_button(pill, RightTab::PullRequests)
+                    .into_any_element(),
             );
         }
         let panel = self.pull_requests.clone();

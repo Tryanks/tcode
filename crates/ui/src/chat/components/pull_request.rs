@@ -204,31 +204,27 @@ pub(crate) fn update_card(
             )
             .text_color(muted),
         );
-        let body = motion
-            .shown(
-                format!("pull-request-update-fold-{key}"),
-                expanded.then_some(()),
-                window,
-                cx,
-            )
-            .map(|fold| {
-                fold.fold(
-                    event_card::section(cx).child(
+        let body = event_card::fold_section(
+            &motion,
+            format!("pull-request-update-fold-{key}"),
+            expanded,
+            window,
+            cx,
+            |_, cx| {
+                div()
+                    .id(crate::ss!("pull-request-update-body-{key}"))
+                    .w_full()
+                    .max_h(px(BODY_MAX_HEIGHT))
+                    .overflow_y_scroll_area()
+                    .child(
                         div()
-                            .id(crate::ss!("pull-request-update-body-{key}"))
                             .w_full()
-                            .max_h(px(BODY_MAX_HEIGHT))
-                            .overflow_y_scroll_area()
-                            .child(
-                                div()
-                                    .w_full()
-                                    .text_body(false, cx)
-                                    .text_color(muted)
-                                    .child(message.clone()),
-                            ),
-                    ),
-                )
-            });
+                            .text_body(false, cx)
+                            .text_color(muted)
+                            .child(message.clone()),
+                    )
+            },
+        );
         let selector = key.clone();
         event_card::event_card(tone, cx)
             .debug_selector(move || selector)

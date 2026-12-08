@@ -3,8 +3,8 @@ use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
 use gpui::{
-    AnyElement, App, Div, Hsla, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, Hsla, IntoElement, ParentElement as _, SharedString, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::{StyledExt as _, h_flex, v_flex};
 
@@ -171,6 +171,19 @@ pub(crate) fn section(cx: &App) -> Div {
         .border_t_1()
         .border_color(theme.border)
         .text_token(&theme.tokens.typography.sm)
+}
+
+pub(crate) fn fold_section<E: IntoElement>(
+    motion: &crate::motion::owned::Owned,
+    key: impl Into<SharedString>,
+    expanded: bool,
+    window: &mut Window,
+    cx: &mut App,
+    build: impl FnOnce(&mut Window, &mut App) -> E,
+) -> Option<AnyElement> {
+    motion.fold_if(key, expanded, window, cx, |window, cx| {
+        section(cx).child(build(window, cx))
+    })
 }
 
 pub(crate) fn footer(cx: &App) -> Div {

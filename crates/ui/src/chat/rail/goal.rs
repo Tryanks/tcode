@@ -1,6 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use agent::{Goal, GoalStatus};
 use gpui::{
@@ -43,11 +41,9 @@ pub(super) fn body(
     window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail.motion.keep::<Rc<RefCell<Option<Goal>>>>("rail-goal");
-    if let Some(goal) = goal(rail, cx) {
-        last.replace(Some(goal.clone()));
-    }
-    let goal = last.borrow().clone()?;
+    let goal = rail
+        .motion
+        .keep_last("rail-goal", goal(rail, cx).cloned())?;
     let verdict = rail
         .motion
         .shown(

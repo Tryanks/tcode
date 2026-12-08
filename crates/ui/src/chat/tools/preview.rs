@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::outline;
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, code_section, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, code_section, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 
@@ -101,37 +101,26 @@ enum Tool<'a> {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let on = |name: &str| call.served(SERVERS, &[name]);
-    let tool = if on("preview_open") {
-        Tool::Open(call.input::<Url<'a>>()?.url)
-    } else if on("preview_navigate") {
-        Tool::Navigate(call.input::<Url<'a>>()?.url?)
-    } else if on("preview_status") {
-        Tool::Status
-    } else if on("preview_snapshot") {
-        Tool::Snapshot
-    } else if on("preview_screenshot") {
-        Tool::Screenshot
-    } else if on("preview_click") {
-        Tool::Click(call.input::<Target<'a>>()?.handle()?)
-    } else if on("preview_type") {
-        let input = call.input::<Target<'a>>()?;
-        Tool::Type {
-            selector: input.handle()?,
-            text: input.text?,
+    let tool = match call.served_name(SERVERS)? {
+        "preview_open" => Tool::Open(call.input::<Url<'a>>()?.url),
+        "preview_navigate" => Tool::Navigate(call.input::<Url<'a>>()?.url?),
+        "preview_status" => Tool::Status,
+        "preview_snapshot" => Tool::Snapshot,
+        "preview_screenshot" => Tool::Screenshot,
+        "preview_click" => Tool::Click(call.input::<Target<'a>>()?.handle()?),
+        "preview_type" => {
+            let input = call.input::<Target<'a>>()?;
+            Tool::Type {
+                selector: input.handle()?,
+                text: input.text?,
+            }
         }
-    } else if on("preview_press") {
-        Tool::Press(call.input()?)
-    } else if on("preview_scroll") {
-        Tool::Scroll(call.input()?)
-    } else if on("preview_wait_for") {
-        Tool::Wait(call.input()?)
-    } else if on("preview_resize") {
-        Tool::Resize(call.input()?)
-    } else if on("preview_evaluate") {
-        Tool::Evaluate(call.input::<Evaluate<'a>>()?.js)
-    } else {
-        return None;
+        "preview_press" => Tool::Press(call.input()?),
+        "preview_scroll" => Tool::Scroll(call.input()?),
+        "preview_wait_for" => Tool::Wait(call.input()?),
+        "preview_resize" => Tool::Resize(call.input()?),
+        "preview_evaluate" => Tool::Evaluate(call.input::<Evaluate<'a>>()?.js),
+        _ => return None,
     };
     Some(Box::new(Preview { tool }))
 }
@@ -292,20 +281,18 @@ impl ToolView for Preview<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        match &self.tool {
-            Tool::Open(Some(url)) | Tool::Navigate(url) => copy(&mut items, "tools.copy_url", url),
-            Tool::Evaluate(js) => copy(&mut items, "tools.copy_code", js),
+        let first = match &self.tool {
+            Tool::Open(Some(url)) | Tool::Navigate(url) => Some(("tools.copy_url", *url)),
+            Tool::Evaluate(js) => Some(("tools.copy_code", *js)),
             Tool::Click(selector) | Tool::Type { selector, .. } => {
-                copy(&mut items, "tools.copy_selector", selector)
+                Some(("tools.copy_selector", *selector))
             }
-            _ => {}
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+            _ => None,
+        };
+        copy_pairs(
+            first
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }

@@ -647,14 +647,13 @@ pub(crate) fn rewound_divider(
                 )
                 .child(undo)
             });
-        let body = motion
-            .shown(
-                format!("rewound-fold-{key}"),
-                expanded.then_some(()),
-                window,
-                cx,
-            )
-            .map(|fold| fold.fold(removed_turns(&key, &rewound, &harness, cx)));
+        let body = motion.fold_if(
+            format!("rewound-fold-{key}"),
+            expanded,
+            window,
+            cx,
+            |_, cx| removed_turns(&key, &rewound, &harness, cx),
+        );
         v_flex()
             .w_full()
             .gap_1()

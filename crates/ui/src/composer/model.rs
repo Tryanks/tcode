@@ -444,6 +444,13 @@ pub(crate) fn submit_typed_user_input(
     true
 }
 
+pub(crate) fn question_prefill(questions: &[UserInputQuestion], index: usize) -> &str {
+    questions
+        .get(index)
+        .and_then(|question| question.prefill.as_deref())
+        .unwrap_or_default()
+}
+
 pub(crate) enum UserInputStep {
     Send(serde_json::Map<String, serde_json::Value>),
     Question(usize),

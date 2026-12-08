@@ -566,6 +566,18 @@ impl Owned {
         self.kept(self.key(key.into()))
     }
 
+    pub(crate) fn keep_last<T: Clone + 'static>(
+        &self,
+        key: impl Into<SharedString>,
+        current: Option<T>,
+    ) -> Option<T> {
+        let slot: Rc<RefCell<Option<T>>> = self.keep(key);
+        if let Some(value) = current {
+            slot.replace(Some(value));
+        }
+        slot.borrow().clone()
+    }
+
     fn kept<T: Clone + Default + 'static>(&self, key: SharedString) -> T {
         let mut values = self.values();
         let entry = Self::entry(&mut values, key, T::default);

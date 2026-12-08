@@ -4,7 +4,7 @@ use agent::ToolFamily;
 use gpui::AnyElement;
 
 use super::window::{Argument, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
 use crate::chat::model::{format_elapsed, one_line};
 use crate::icon::IconName;
 
@@ -43,22 +43,25 @@ impl ToolView for Other<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if let Kind::GenerateImage(prompt) = self.kind {
-            copy(&mut items, "tools.copy_prompt", prompt.unwrap_or_default());
-            for image in call.images {
-                copy(
-                    &mut items,
-                    "chat.copy_path",
-                    image.source_path.as_deref().unwrap_or_default(),
-                );
-            }
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        let extra = match self.kind {
+            Kind::GenerateImage(prompt) => Some(("tools.copy_prompt", prompt.unwrap_or_default())),
+            Kind::Wait(_) => None,
+        };
+        let images = if matches!(self.kind, Kind::GenerateImage(_)) {
+            call.images
+        } else {
+            &[]
+        };
+        copy_pairs(
+            extra
+                .into_iter()
+                .chain(images.iter().filter_map(|image| {
+                    image
+                        .source_path
+                        .as_deref()
+                        .map(|path| ("chat.copy_path", path))
+                }))
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }

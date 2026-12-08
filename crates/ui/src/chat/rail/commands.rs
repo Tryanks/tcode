@@ -181,13 +181,12 @@ pub(super) fn summary(rail: &RailView, _cx: &App) -> Option<SharedString> {
 }
 
 fn listed(rail: &RailView) -> Rc<[Line]> {
-    let last = rail
-        .motion
-        .keep::<Rc<RefCell<Rc<[Line]>>>>("rail-commands-lines");
-    if !rail.commands.lines.is_empty() {
-        last.replace(rail.commands.lines.clone());
-    }
-    last.borrow().clone()
+    rail.motion
+        .keep_last(
+            "rail-commands-lines",
+            (!rail.commands.lines.is_empty()).then(|| rail.commands.lines.clone()),
+        )
+        .unwrap_or_default()
 }
 
 fn fitted(rail: &RailView) -> Rc<RefCell<Fitted>> {

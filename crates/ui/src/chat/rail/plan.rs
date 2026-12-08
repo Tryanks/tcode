@@ -1,6 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use agent::{PlanStep, PlanStepStatus};
 use gpui::prelude::FluentBuilder as _;
@@ -51,13 +49,13 @@ pub(super) fn body(
     window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let (explanation, steps) = rail
         .motion
-        .keep::<Rc<RefCell<(Option<String>, Vec<PlanStep>)>>>("rail-plan-steps");
-    if let Some(plan) = plan(rail, cx) {
-        last.replace((crate::plan_panel::explanation(plan), plan.steps.clone()));
-    }
-    let (explanation, steps) = last.borrow().clone();
+        .keep_last(
+            "rail-plan-steps",
+            plan(rail, cx).map(|plan| (crate::plan_panel::explanation(plan), plan.steps.clone())),
+        )
+        .unwrap_or_default();
     if steps.is_empty() && explanation.is_none() {
         return None;
     }

@@ -73,11 +73,16 @@ impl<'a> Call<'a> {
         })
     }
 
-    pub(in crate::chat) fn served(&self, servers: &[&str], names: &[&str]) -> bool {
+    pub(in crate::chat) fn served_name(&self, servers: &[&str]) -> Option<&'a str> {
         self.name
             .server
-            .is_some_and(|server| servers.contains(&server))
-            && names.contains(&self.name.tool)
+            .filter(|server| servers.contains(server))
+            .map(|_| self.name.tool)
+    }
+
+    pub(in crate::chat) fn served(&self, servers: &[&str], names: &[&str]) -> bool {
+        self.served_name(servers)
+            .is_some_and(|name| names.contains(&name))
     }
 
     pub(in crate::chat) fn input<T: Deserialize<'a>>(&self) -> Option<T> {
@@ -99,7 +104,9 @@ pub(crate) fn subject(name: ToolName<'_>) -> String {
 pub(in crate::chat) trait ToolView {
     fn header(&self, call: &Call<'_>, cwd: &Path) -> Header;
     fn body(&self, call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> AnyElement;
-    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)>;
+    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
+        copy_pairs([("chat.copy_output", call.output.unwrap_or_default())])
+    }
     fn path(&self) -> Option<&str> {
         None
     }
@@ -301,6 +308,16 @@ pub(in crate::chat) fn copy(items: &mut Vec<(String, String)>, key: &str, text: 
     if !text.trim().is_empty() {
         items.push((crate::tr_s!(key), text.to_owned()));
     }
+}
+
+pub(in crate::chat) fn copy_pairs<'s>(
+    pairs: impl IntoIterator<Item = (&'s str, &'s str)>,
+) -> Vec<(String, String)> {
+    let mut items = Vec::new();
+    for (key, text) in pairs {
+        copy(&mut items, key, text);
+    }
+    items
 }
 
 pub(in crate::chat) enum ElidedOutput {

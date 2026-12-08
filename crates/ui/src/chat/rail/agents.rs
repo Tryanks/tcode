@@ -51,14 +51,19 @@ pub(super) fn body(
     _: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let lines = rail
         .motion
-        .keep::<Rc<RefCell<Rc<[AgentLine]>>>>("rail-agents-lines");
-    if let (Some(lead), Some(agents)) = (rail.session_id.as_deref(), agents(rail, cx)) {
-        let store = rail.workspace_store.read(cx);
-        last.replace(agents.with_results(store, lead, cx).lines().into());
-    }
-    let lines = last.borrow().clone();
+        .keep_last(
+            "rail-agents-lines",
+            rail.session_id
+                .as_deref()
+                .zip(agents(rail, cx))
+                .map(|(lead, agents)| {
+                    let store = rail.workspace_store.read(cx);
+                    Rc::<[AgentLine]>::from(agents.with_results(store, lead, cx).lines())
+                }),
+        )
+        .unwrap_or_default();
     if lines.is_empty() {
         return None;
     }

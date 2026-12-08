@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::{StyledExt as _, h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Call, ToolCtx, ToolView, copy};
+use super::{Call, ToolCtx, ToolView, copy_pairs};
 use crate::chat::model::one_line;
 use crate::icon::{Icon, IconName};
 use crate::theme::ActiveTheme as _;
@@ -125,19 +125,15 @@ impl ToolView for Ask<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
         let questions = self
             .questions
             .iter()
             .map(|question| question.question.as_str())
             .collect::<Vec<_>>()
             .join("\n");
-        copy(&mut items, "chat.copy_text", &questions);
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("chat.copy_text", questions.as_str()),
+            ("chat.copy_output", call.output.unwrap_or_default()),
+        ])
     }
 }

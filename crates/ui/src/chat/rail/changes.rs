@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use agent::{ChangeCompleteness, FileChange};
@@ -100,13 +100,9 @@ pub(super) fn body(
     window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let turn = rail
         .motion
-        .keep::<Rc<Cell<Option<usize>>>>("rail-changes-turn");
-    if let Some(turn) = latest(rail, cx) {
-        last.set(Some(turn));
-    }
-    let turn = last.get()?;
+        .keep_last("rail-changes-turn", latest(rail, cx))?;
     let motion = rail.motion.scope("rail-changes");
     Some(
         rail.motion

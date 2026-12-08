@@ -8,7 +8,7 @@ use serde_json::Value;
 use tcode_core::session::{identifying_argument, other_argument};
 
 use super::window::{Argument, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section, thumbnails};
 use crate::chat::model::one_line;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -42,18 +42,16 @@ impl ToolView for Generic {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if !is_empty(call.input) {
-            let input =
-                serde_json::to_string_pretty(call.input).unwrap_or_else(|_| call.input.to_string());
-            copy(&mut items, "tools.copy_arguments", &input);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        let input = (!is_empty(call.input)).then(|| {
+            serde_json::to_string_pretty(call.input).unwrap_or_else(|_| call.input.to_string())
+        });
+        copy_pairs(
+            input
+                .as_deref()
+                .map(|input| ("tools.copy_arguments", input))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }
 

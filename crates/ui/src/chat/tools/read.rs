@@ -10,7 +10,7 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section, thumbnails};
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -87,12 +87,11 @@ impl ToolView for Read<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(&mut items, "chat.copy_path", self.path);
-        if let Some(output) = call.output {
-            copy(&mut items, "tools.copy_content", output);
-        }
-        items
+        copy_pairs(
+            [("chat.copy_path", self.path)]
+                .into_iter()
+                .chain(call.output.map(|output| ("tools.copy_content", output))),
+        )
     }
 
     fn path(&self) -> Option<&str> {

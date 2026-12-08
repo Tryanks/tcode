@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::outline::{self, Node};
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section, thumbnails};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, output_section, thumbnails};
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
@@ -112,25 +112,16 @@ enum Tool<'a> {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let on = |name: &str| call.served(SERVER, &[name]);
-    let tool = if on("find_roots") {
-        Tool::FindRoots(call.input().unwrap_or_default())
-    } else if on("observe_ui") {
-        Tool::Observe(call.input()?)
-    } else if on("search_ui") {
-        Tool::Search(call.input()?)
-    } else if on("expand_ui") {
-        Tool::Expand(call.input()?)
-    } else if on("inspect_ui") {
-        Tool::Inspect(call.input()?)
-    } else if on("act_ui") {
-        Tool::Act(call.input()?)
-    } else if on("wait_for") && call.input.get("state_id").is_some() {
-        Tool::Wait(call.input()?)
-    } else if on("read_text") {
-        Tool::ReadText(call.input()?)
-    } else {
-        return None;
+    let tool = match call.served_name(SERVER)? {
+        "find_roots" => Tool::FindRoots(call.input().unwrap_or_default()),
+        "observe_ui" => Tool::Observe(call.input()?),
+        "search_ui" => Tool::Search(call.input()?),
+        "expand_ui" => Tool::Expand(call.input()?),
+        "inspect_ui" => Tool::Inspect(call.input()?),
+        "act_ui" => Tool::Act(call.input()?),
+        "wait_for" if call.input.get("state_id").is_some() => Tool::Wait(call.input()?),
+        "read_text" => Tool::ReadText(call.input()?),
+        _ => return None,
     };
     Some(Box::new(Desktop { tool }))
 }
@@ -662,16 +653,6 @@ impl ToolView for Desktop<'_> {
             Tool::Inspect(_) => output_section(call, Bound::HEAD, ctx).into_iter().collect(),
         };
         super::body(sections.into_iter().chain(control))
-    }
-
-    fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
     }
 }
 

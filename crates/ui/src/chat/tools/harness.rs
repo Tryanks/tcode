@@ -7,7 +7,7 @@ use gpui::{
 use gpui_base::h_flex;
 
 use super::window::{Argument, Chip, Header, Verb, first_line, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
@@ -123,17 +123,13 @@ impl ToolView for Harness<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
         match self.kind {
             Kind::LoadTools { tools, .. } => {
-                copy(&mut items, "chat.copy_output", &tools.join("\n"))
+                copy_pairs([("chat.copy_output", tools.join("\n").as_str())])
             }
-            Kind::Skill(_) | Kind::Review { .. } => copy(
-                &mut items,
-                "chat.copy_output",
-                call.output.unwrap_or_default(),
-            ),
+            Kind::Skill(_) | Kind::Review { .. } => {
+                copy_pairs([("chat.copy_output", call.output.unwrap_or_default())])
+            }
         }
-        items
     }
 }

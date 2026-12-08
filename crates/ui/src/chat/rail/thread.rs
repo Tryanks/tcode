@@ -1,7 +1,5 @@
 use crate::dsl::DbgExt as _;
 use crate::dsl::StyledUiExt as _;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, IntoElement as _, ParentElement as _, Role, SharedString,
@@ -50,13 +48,9 @@ pub(super) fn body(
     _window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
+    let Shown { source, watched } = rail
         .motion
-        .keep::<Rc<RefCell<Option<Shown>>>>("rail-thread-shown");
-    if let Some(shown) = shown(rail, cx) {
-        last.replace(Some(shown));
-    }
-    let Shown { source, watched } = last.borrow().clone()?;
+        .keep_last("rail-thread-shown", shown(rail, cx))?;
     let fork = source.map(|(title, thread_id)| {
         let label = crate::tr_s!("fork.forked_from", title = title.as_str());
         row(

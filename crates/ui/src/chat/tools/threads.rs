@@ -12,7 +12,7 @@ use serde_json::Value;
 use tcode_core::session::TimelineEntry;
 
 use super::window::{Argument, Chip, Header, Verb, section};
-use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, bounded_text, copy_pairs, output_section};
 use crate::chat::model::one_line;
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
@@ -41,37 +41,22 @@ enum Kind {
 }
 
 pub(in crate::chat) fn tool_call<'a>(call: &Call<'a>) -> Option<Box<dyn ToolView + 'a>> {
-    let control = |names: &[&str]| call.served(CONTROL, names);
-    let kind = if control(&["outline"]) {
-        Kind::Outline
-    } else if control(&["read"]) {
-        Kind::Read
-    } else if control(&["search"]) {
-        Kind::Search
-    } else if control(&["search_in_item"]) {
-        Kind::SearchInItem
-    } else if control(&["get_thread"]) {
-        Kind::GetThread
-    } else if control(&["list_threads"]) {
-        Kind::ListThreads
-    } else if control(&["list_machines"]) {
-        Kind::ListMachines
-    } else if control(&["send_message"]) {
-        Kind::Message
-    } else if control(&["start_thread", "start_thread_on_machine"]) {
-        Kind::StartThread
-    } else if control(&["update_threads", "control_thread"]) {
-        Kind::Update
-    } else if control(&["notify_when"]) {
-        Kind::NotifyWhen
-    } else if control(&["settle_self"]) {
-        Kind::SettleSelf
-    } else if control(&["respond_approval"]) {
-        Kind::Approve
-    } else if control(&["report_result"]) {
-        Kind::Report
-    } else {
-        return None;
+    let kind = match call.served_name(CONTROL)? {
+        "outline" => Kind::Outline,
+        "read" => Kind::Read,
+        "search" => Kind::Search,
+        "search_in_item" => Kind::SearchInItem,
+        "get_thread" => Kind::GetThread,
+        "list_threads" => Kind::ListThreads,
+        "list_machines" => Kind::ListMachines,
+        "send_message" => Kind::Message,
+        "start_thread" | "start_thread_on_machine" => Kind::StartThread,
+        "update_threads" | "control_thread" => Kind::Update,
+        "notify_when" => Kind::NotifyWhen,
+        "settle_self" => Kind::SettleSelf,
+        "respond_approval" => Kind::Approve,
+        "report_result" => Kind::Report,
+        _ => return None,
     };
     call.input
         .is_object()
@@ -515,16 +500,12 @@ impl ToolView for Threads {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        if let Some(text) = carried(call.input) {
-            copy(&mut items, "chat.copy_text", text);
-        }
-        copy(
-            &mut items,
-            "chat.copy_output",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs(
+            carried(call.input)
+                .map(|text| ("chat.copy_text", text))
+                .into_iter()
+                .chain([("chat.copy_output", call.output.unwrap_or_default())]),
+        )
     }
 }
 

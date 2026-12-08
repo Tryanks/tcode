@@ -1564,11 +1564,7 @@ impl TimelineView {
         {
             return (draft.index, draft.selections.clone(), draft.input.clone());
         }
-        let prefill = pending
-            .questions
-            .first()
-            .and_then(|question| question.prefill.clone())
-            .unwrap_or_default();
+        let prefill = crate::composer::model::question_prefill(&pending.questions, 0).to_owned();
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .input_action(gpui::TextInputAction::Enter)
@@ -1662,14 +1658,9 @@ impl TimelineView {
                 true
             }
         };
-        let prefill = |index: usize| {
-            questions
-                .get(index)
-                .and_then(|question| question.prefill.clone())
-                .unwrap_or_default()
-        };
         let mut answers = None;
-        let mut value = (draft.index != at).then(|| prefill(draft.index));
+        let mut value = (draft.index != at)
+            .then(|| crate::composer::model::question_prefill(questions, draft.index).to_owned());
         match moves_on
             .then(|| user_input_step(questions, &draft.selections, at))
             .flatten()
@@ -1682,7 +1673,7 @@ impl TimelineView {
             }
             Some(UserInputStep::Question(next)) => {
                 draft.index = next;
-                value = Some(prefill(next));
+                value = Some(crate::composer::model::question_prefill(questions, next).to_owned());
             }
             None => {}
         }

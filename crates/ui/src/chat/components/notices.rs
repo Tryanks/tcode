@@ -392,14 +392,13 @@ pub(crate) fn relay_handoff(
                 .into_any_element()
         });
         let body = relayed.and_then(|relayed| {
-            motion
-                .shown(
-                    format!("relay-fold-{key}"),
-                    expanded.then_some(()),
-                    window,
-                    cx,
-                )
-                .map(|fold| fold.fold(super::disclosure::disclosure_body(&key, &relayed, cx)))
+            motion.fold_if(
+                format!("relay-fold-{key}"),
+                expanded,
+                window,
+                cx,
+                |_, cx| super::disclosure::disclosure_body(&key, &relayed, cx),
+            )
         });
         let muted = cx.theme().muted_foreground;
         v_flex()
@@ -693,29 +692,23 @@ pub(crate) fn expandable_alert(
                 .owned(&motion)
                 .text_color(warning),
         );
-        let body = motion
-            .shown(format!("{key}-fold"), expanded.then_some(()), window, cx)
-            .map(|fold| {
-                fold.fold(
-                    div()
-                        .id(crate::ss!("{key}-body"))
-                        .debug_selector(selector(format!("{key}-body")))
+        let body = motion.fold_if(format!("{key}-fold"), expanded, window, cx, |_, cx| {
+            div()
+                .id(crate::ss!("{key}-body"))
+                .debug_selector(selector(format!("{key}-body")))
+                .w_full()
+                .max_h(px(BODY_MAX_HEIGHT))
+                .overflow_y_scroll_area()
+                .child(
+                    v_flex()
                         .w_full()
-                        .max_h(px(BODY_MAX_HEIGHT))
-                        .overflow_y_scroll_area()
-                        .child(
-                            v_flex()
-                                .w_full()
-                                .gap_1()
-                                .pl(px(31.))
-                                .text_token(&cx.theme().tokens.typography.xs)
-                                .muted_fg(cx)
-                                .children(
-                                    texts.iter().map(|text| div().w_full().child(text.clone())),
-                                ),
-                        ),
+                        .gap_1()
+                        .pl(px(31.))
+                        .text_token(&cx.theme().tokens.typography.xs)
+                        .muted_fg(cx)
+                        .children(texts.iter().map(|text| div().w_full().child(text.clone()))),
                 )
-            });
+        });
         v_flex()
             .w_full()
             .gap_1()

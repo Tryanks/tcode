@@ -17,6 +17,9 @@ pub(crate) use components::approval::{
 pub(crate) use components::checkout::{CheckoutRowAt, checkout_row};
 use components::images::PendingImage;
 use components::steer_gesture::SteerGesture;
+pub(crate) use components::user_input::{
+    question_custom_box, question_option_row, question_send_tooltip,
+};
 #[cfg(feature = "voice")]
 use components::voice::Voice;
 use model::*;

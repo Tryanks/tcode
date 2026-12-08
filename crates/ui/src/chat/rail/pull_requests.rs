@@ -1,6 +1,4 @@
 use crate::dsl::StyledUiExt as _;
-use std::cell::RefCell;
-use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Context, Hsla, InteractiveElement as _, IntoElement as _, ParentElement as _,
@@ -69,9 +67,6 @@ pub(super) fn body(
     window: &mut Window,
     cx: &mut Context<RailView>,
 ) -> Option<AnyElement> {
-    let last = rail
-        .motion
-        .keep::<Rc<RefCell<Vec<Line>>>>("rail-pull-request-lines");
     let watched = rail
         .session_id
         .as_deref()
@@ -81,10 +76,13 @@ pub(super) fn body(
     let lines: Vec<Line> = links(rail, cx)
         .map(|link| Line::of(link, &watched))
         .collect();
-    if !lines.is_empty() {
-        last.replace(lines);
-    }
-    let lines = last.borrow().clone();
+    let lines = rail
+        .motion
+        .keep_last(
+            "rail-pull-request-lines",
+            (!lines.is_empty()).then_some(lines),
+        )
+        .unwrap_or_default();
     if lines.is_empty() {
         return None;
     }

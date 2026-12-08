@@ -10,7 +10,7 @@ use gpui::{
 use gpui_base::{h_flex, v_flex};
 
 use super::window::{Argument, Chip, Header, Verb};
-use super::{Bound, Call, ToolCtx, ToolView, copy, output_section};
+use super::{Bound, Call, ToolCtx, ToolView, copy_pairs, output_section};
 use crate::icon::IconName;
 use crate::theme::ActiveTheme as _;
 use crate::typography::TextRole as _;
@@ -134,18 +134,10 @@ impl ToolView for Search<'_> {
     }
 
     fn copy_items(&self, call: &Call<'_>) -> Vec<(String, String)> {
-        let mut items = Vec::new();
-        copy(
-            &mut items,
-            "tools.copy_pattern",
-            self.pattern.unwrap_or_default(),
-        );
-        copy(
-            &mut items,
-            "tools.copy_results",
-            call.output.unwrap_or_default(),
-        );
-        items
+        copy_pairs([
+            ("tools.copy_pattern", self.pattern.unwrap_or_default()),
+            ("tools.copy_results", call.output.unwrap_or_default()),
+        ])
     }
 }
 

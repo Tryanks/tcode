@@ -1,3 +1,4 @@
+use crate::composer::{question_custom_box, question_option_row, question_send_tooltip};
 use crate::dsl::StyledUiExt as _;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -150,40 +151,34 @@ pub(crate) fn callback_card(
                 })
                 .child(text)
         };
-        let preview = motion
-            .shown(
-                format!("callback-preview-{key}"),
-                (!expanded && !form_shown).then_some(()),
-                window,
-                cx,
-            )
-            .map(|fold| {
-                fold.fold(
-                    body_text(preview.clone().unwrap_or_else(|| full.clone()), cx)
-                        .line_clamp(PREVIEW_LINES),
-                )
-            });
-        let whole = motion
-            .shown(
-                format!("callback-whole-{key}"),
-                expanded.then_some(()),
-                window,
-                cx,
-            )
-            .map(|fold| {
-                fold.fold(
-                    div()
-                        .id(crate::ss!("callback-body-{key}"))
-                        .w_full()
-                        .max_h(px(BODY_MAX_HEIGHT))
-                        .overflow_y_scroll_area()
-                        .debug_selector({
-                            let selector = format!("callback-card-body-{key}");
-                            move || selector
-                        })
-                        .child(body_text(full.clone(), cx)),
-                )
-            });
+        let preview = motion.fold_if(
+            format!("callback-preview-{key}"),
+            !expanded && !form_shown,
+            window,
+            cx,
+            |_, cx| {
+                body_text(preview.clone().unwrap_or_else(|| full.clone()), cx)
+                    .line_clamp(PREVIEW_LINES)
+            },
+        );
+        let whole = motion.fold_if(
+            format!("callback-whole-{key}"),
+            expanded,
+            window,
+            cx,
+            |_, cx| {
+                div()
+                    .id(crate::ss!("callback-body-{key}"))
+                    .w_full()
+                    .max_h(px(BODY_MAX_HEIGHT))
+                    .overflow_y_scroll_area()
+                    .debug_selector({
+                        let selector = format!("callback-card-body-{key}");
+                        move || selector
+                    })
+                    .child(body_text(full.clone(), cx))
+            },
+        );
         let body = (preview.is_some() || whole.is_some()).then(|| {
             event_card::section(cx)
                 .gap_0()
@@ -404,105 +399,65 @@ fn question_form(
         .gap_1();
     for (option_index, option) in question.options.iter().enumerate() {
         let chosen = selected.iter().any(|label| label == &option.label);
-        let mark = div()
-            .size(px(16.))
-            .flex_none()
-            .center()
-            .rounded(if multi {
-                px(5.)
-            } else {
-                crate::material::radius_input(cx)
-            })
-            .border_1()
-            .border_color(if chosen {
-                theme.primary
-            } else {
-                theme.muted_foreground
-            })
-            .when(chosen, |mark| {
-                mark.bg(theme.primary)
-                    .child(div().size(px(6.)).rounded_full().bg(gpui::white()))
-            });
         let label = option.label.clone();
         let act = act.clone();
         options = options.child(
-            crate::material::menu_item_frame(false, crate::material::ItemFill::Hover, cx)
-                .id(crate::ss!("callback-question-option-{key}-{option_index}"))
-                .debug_selector({
-                    let selector = format!("callback-card-option-{key}-{option_index}");
-                    move || selector
+            question_option_row(
+                crate::ss!("callback-question-option-{key}-{option_index}"),
+                false,
+                chosen,
+                multi,
+                if chosen {
+                    theme.primary
+                } else {
+                    theme.muted_foreground
+                },
+                if chosen { 1. } else { 0. },
+                None,
+                option,
+                cx,
+            )
+            .debug_selector({
+                let selector = format!("callback-card-option-{key}-{option_index}");
+                move || selector
+            })
+            .when(chosen, |row| row.bg(theme.list_active))
+            .when(enabled, |row| {
+                row.cursor_pointer().on_click(move |_, window, cx| {
+                    act(QuestionAction::Choose(label.clone()), window, cx)
                 })
-                .role(Role::ListBoxOption)
-                .aria_label(option.label.clone())
-                .aria_selected(chosen)
-                .flex_none()
-                .w_full()
-                .items_start()
-                .text_body(false, cx)
-                .when(chosen, |row| row.bg(theme.list_active))
-                .child(div().flex_none().pt(theme.tokens.spacing.xxs).child(mark))
-                .child(
-                    v_flex()
-                        .grow_min()
-                        .gap_0p5()
-                        .child(div().child(option.label.clone()))
-                        .when(!option.description.is_empty(), |this| {
-                            this.child(crate::typography::secondary(
-                                option.description.clone(),
-                                false,
-                                cx,
-                            ))
-                        }),
-                )
-                .when(enabled, |row| {
-                    row.cursor_pointer().on_click(move |_, window, cx| {
-                        act(QuestionAction::Choose(label.clone()), window, cx)
-                    })
-                }),
+            }),
         );
     }
 
     let typed = !input.read(cx).value().trim().is_empty();
     let skips = question.optional && !typed;
-    let typed_answer = h_flex()
-        .debug_selector({
-            let selector = format!("callback-card-answer-{key}");
-            move || selector
-        })
-        .w_full()
-        .items_center()
-        .gap_2()
-        .pl_2()
-        .rounded(crate::material::radius_input(cx))
-        .border_1()
-        .border_color(theme.input)
-        .bg(theme.background)
-        .child(
-            div().grow_min().child(
-                Textarea::new(&input)
-                    .placeholder(crate::tr!("userinput.custom_placeholder"))
-                    .appearance(false)
-                    .disabled(!enabled),
-            ),
-        )
-        .child(div().flex_none().self_end().child({
-            let act = act.clone();
-            Button::new(crate::ss!("callback-question-send-{key}"))
-                .motion(motion)
-                .ghost_xs()
-                .icon(IconName::ArrowUp)
-                .disabled(!enabled || (!typed && !skips))
-                .tooltip(if skips {
-                    crate::tr!("userinput.skip")
-                } else {
-                    crate::tr!("userinput.submit_custom")
-                })
-                .debug_selector({
-                    let selector = format!("callback-card-send-{key}");
-                    move || selector
-                })
-                .on_click(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
-        }));
+    let send = {
+        let act = act.clone();
+        Button::new(crate::ss!("callback-question-send-{key}"))
+            .motion(motion)
+            .ghost_xs()
+            .icon(IconName::ArrowUp)
+            .disabled(!enabled || (!typed && !skips))
+            .tooltip(question_send_tooltip(skips))
+            .debug_selector({
+                let selector = format!("callback-card-send-{key}");
+                move || selector
+            })
+            .on_click(move |_, window, cx| act(QuestionAction::SendTyped, window, cx))
+    };
+    let typed_answer = question_custom_box(
+        Textarea::new(&input)
+            .placeholder(crate::tr!("userinput.custom_placeholder"))
+            .appearance(false)
+            .disabled(!enabled),
+        send,
+        cx,
+    )
+    .debug_selector({
+        let selector = format!("callback-card-answer-{key}");
+        move || selector
+    });
 
     let confirm = (multi && crate::composer::model::user_input_answered(question, &selections))
         .then(|| {
