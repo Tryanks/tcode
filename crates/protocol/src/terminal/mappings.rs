@@ -170,35 +170,18 @@ enum SpecialKey {
 }
 
 fn special_key(key: &str) -> Option<SpecialKey> {
+    let nav = |ch, ss3| SpecialKey::Nav { ch, ss3 };
     Some(match key {
-        "up" => SpecialKey::Nav {
-            ch: 'A',
-            ss3: false,
-        },
-        "down" => SpecialKey::Nav {
-            ch: 'B',
-            ss3: false,
-        },
-        "right" => SpecialKey::Nav {
-            ch: 'C',
-            ss3: false,
-        },
-        "left" => SpecialKey::Nav {
-            ch: 'D',
-            ss3: false,
-        },
-        "home" => SpecialKey::Nav {
-            ch: 'H',
-            ss3: false,
-        },
-        "end" => SpecialKey::Nav {
-            ch: 'F',
-            ss3: false,
-        },
-        "f1" => SpecialKey::Nav { ch: 'P', ss3: true },
-        "f2" => SpecialKey::Nav { ch: 'Q', ss3: true },
-        "f3" => SpecialKey::Nav { ch: 'R', ss3: true },
-        "f4" => SpecialKey::Nav { ch: 'S', ss3: true },
+        "up" => nav('A', false),
+        "down" => nav('B', false),
+        "right" => nav('C', false),
+        "left" => nav('D', false),
+        "home" => nav('H', false),
+        "end" => nav('F', false),
+        "f1" => nav('P', true),
+        "f2" => nav('Q', true),
+        "f3" => nav('R', true),
+        "f4" => nav('S', true),
         "insert" => SpecialKey::Tilde(2),
         "delete" => SpecialKey::Tilde(3),
         "pageup" => SpecialKey::Tilde(5),
@@ -353,32 +336,14 @@ fn shifted_key(ch: char, shift: bool) -> (char, char) {
     if ch.is_ascii_alphabetic() {
         return (ch.to_ascii_lowercase(), ch.to_ascii_uppercase());
     }
-    const PAIRS: &[(char, char)] = &[
-        ('`', '~'),
-        ('1', '!'),
-        ('2', '@'),
-        ('3', '#'),
-        ('4', '$'),
-        ('5', '%'),
-        ('6', '^'),
-        ('7', '&'),
-        ('8', '*'),
-        ('9', '('),
-        ('0', ')'),
-        ('-', '_'),
-        ('=', '+'),
-        ('[', '{'),
-        (']', '}'),
-        ('\\', '|'),
-        (';', ':'),
-        ('\'', '"'),
-        (',', '<'),
-        ('.', '>'),
-        ('/', '?'),
-    ];
-    PAIRS
+    b"`~1!2@3#4$5%6^7&8*9(0)-_=+[{]}\\|;:'\",<.>/?"
+        .as_chunks::<2>()
+        .0
         .iter()
-        .find_map(|&(base, shifted)| (ch == base || ch == shifted).then_some((base, shifted)))
+        .find_map(|&[b, s]| {
+            let (base, shifted) = (b as char, s as char);
+            (ch == base || ch == shifted).then_some((base, shifted))
+        })
         .unwrap_or((ch, ch))
 }
 

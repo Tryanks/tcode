@@ -5,7 +5,6 @@ use agent::{
     ApprovalRequest, OptionDescriptor, OptionSelection, PlanStep, ProviderCommand, ProviderKind,
     RewindMode, TokenUsage,
 };
-use serde::{Deserialize, Serialize};
 use tcode_core::{
     git::{GitAction, GitStatus},
     project::{Project, SessionMeta, WorktreeInfo},
@@ -16,289 +15,245 @@ use tcode_core::{
     ui::{TerminalSplitDirection, WorkspaceMode},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum Topic {
-    SessionEvents {
-        session_id: String,
-    },
-    SessionStatus {
-        session_id: String,
-    },
-    SessionPlan {
-        session_id: String,
-    },
-    Index,
-    SpaceIndex {
-        space_id: String,
-    },
-    Scope,
-    Settings,
-    Providers,
-    GitStatus {
-        session_id: String,
-    },
-    RuntimeEvents,
+pub use tcode_core::control::ControlActivityEntry;
 
-    Terminal {
-        terminal_id: u64,
-    },
-    CommandOutput {
-        session_id: String,
-        item_id: String,
-        cols: u16,
-    },
-    Preview {
-        client: crate::PreviewClient,
-    },
-    PreviewSession {
-        session_id: String,
-    },
-    DevServers {
-        session_id: String,
-    },
-    ExternalImport {
-        project_id: String,
-    },
-    Hosting,
-    StorageMigration,
-    DiskUsage,
-    ProjectMoves,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EventEnvelope {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub request_id: Option<u64>,
-    pub topic: Topic,
-    pub event: ServerEvent,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum ServerEvent {
-    TerminalFrame {
-        terminal_id: u64,
-        frame: Box<crate::terminal::TerminalFrame>,
-    },
-    TerminalDelta {
-        terminal_id: u64,
-        delta: Box<crate::terminal::TerminalDelta>,
-    },
-    CommandOutputReplaced(Box<crate::terminal::TerminalFrame>),
-    CommandOutputDelta(Box<crate::terminal::TerminalDelta>),
-    PreviewRequest {
-        request_id: u64,
-        session_id: String,
-        request: crate::PreviewRequest,
-    },
-    PreviewRequestCancelled {
-        request_id: u64,
-    },
-    PreviewRenderingReplaced(Vec<crate::PreviewSession>),
-    PreviewSessionReplaced(crate::PreviewSession),
-    DevServersReplaced(Vec<crate::DevServer>),
-    SessionEvent(StoredEvent),
-    SessionStatusReplaced(Box<SessionStatus>),
-    SessionUsageChanged {
-        usage: Option<TokenUsage>,
-        context_window: Option<u64>,
-    },
-    SessionPlanReplaced(SessionPlan),
-    ProvidersReplaced(ProvidersStatus),
-    ProviderUsageChanged {
-        provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
-        usage_checking: HashSet<String>,
-    },
-    GitStatusReplaced(GitStatusStatus),
-    IndexUpsertSession(Box<SessionMeta>),
-    IndexUpsertProject(Project),
-    IndexSummaryReplaced(IndexSummary),
-    IndexActivitiesChanged {
-        upserts: HashMap<String, SessionActivity>,
-        removed: Vec<String>,
-    },
-    IndexUnchanged {
-        fingerprint: String,
-        archived_revision: u64,
-    },
-    IndexRemoveSession {
-        session_id: String,
-    },
-    IndexRemoveProject {
-        project_id: String,
-    },
-    SettingsReplaced(Settings),
-    HostingReplaced(Box<crate::HostingState>),
-    LastVisitedChanged(HashMap<String, u64>),
-    Runtime(RuntimeNotification),
-
-    RewindPrefill {
-        session_id: String,
-        client_id: String,
-        text: String,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        attachments: Vec<String>,
-    },
-    SessionSnapshot {
-        from: u64,
-        end: u64,
-        records: Vec<StoredEvent>,
-        total: u64,
-        total_turns: u64,
-        truncated: bool,
-    },
-    SessionHistoryError(crate::ProtocolError),
-    IndexSnapshot(IndexSnapshot),
-    ScopeSnapshot {
-        scope: Scope,
-        host_unix_ms: u64,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        view_only: bool,
-    },
-    SettingsSnapshot(Settings),
-    ExternalImportStatusReplaced {
-        project_id: String,
-        status: Option<ExternalImportStatus>,
-    },
-    StorageMigrationReplaced(Option<StorageMigration>),
-    DiskUsageReplaced(DiskUsageState),
-    ProjectMovesReplaced(crate::ProjectMovesState),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum Scope {
-    Full,
-    Space {
-        space_id: String,
-        space_name: String,
-        projects: Vec<Project>,
-        providers: Vec<ScopedProviderChoice>,
-        policy: crate::SpacePolicy,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ScopedProviderChoice {
-    pub provider: ProviderKind,
-    pub profile_id: Option<String>,
-    pub name: String,
-    pub models: Vec<agent::ModelSpec>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ExternalImportStatus {
-    pub run_id: u64,
-    pub state: ExternalImportState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StorageMigration {
-    pub moved: u64,
-    pub total: u64,
-    pub waiting_for_space: bool,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiskUsageState {
-    pub last: Option<DiskUsage>,
-    pub measuring: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiskUsage {
-    pub measured_at: u64,
-    pub tcode: TcodeDiskUsage,
-    pub providers: Vec<ProviderDiskUsage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TcodeDiskUsage {
-    pub dir: String,
-    pub conversations: u64,
-    pub images: u64,
-    pub worktrees: u64,
-    pub other: u64,
+crate::wire::wire_types! {
+    pub enum Topic @hash @tagged {
+        SessionEvents { session_id: String }, SessionStatus { session_id: String }, SessionPlan { session_id: String },
+        Index, SpaceIndex { space_id: String }, Scope, Settings, Providers,
+        GitStatus { session_id: String }, RuntimeEvents,
+        Terminal { terminal_id: u64 },
+        CommandOutput { session_id: String, item_id: String, cols: u16 },
+        Preview { client: crate::PreviewClient }, PreviewSession { session_id: String },
+        DevServers { session_id: String }, ExternalImport { project_id: String },
+        Hosting, StorageMigration, DiskUsage, ProjectMoves,
+    }
+    pub struct EventEnvelope @part { ? pub request_id: u64, pub topic: Topic, pub event: ServerEvent }
+    pub enum ServerEvent @tagged @part {
+        TerminalFrame { terminal_id: u64, frame: Box<crate::terminal::TerminalFrame> },
+        TerminalDelta { terminal_id: u64, delta: Box<crate::terminal::TerminalDelta> },
+        CommandOutputReplaced(Box<crate::terminal::TerminalFrame>),
+        CommandOutputDelta(Box<crate::terminal::TerminalDelta>),
+        PreviewRequest { request_id: u64, session_id: String, request: crate::PreviewRequest },
+        PreviewRequestCancelled { request_id: u64 },
+        PreviewRenderingReplaced(Vec<crate::PreviewSession>),
+        PreviewSessionReplaced(crate::PreviewSession),
+        DevServersReplaced(Vec<crate::DevServer>),
+        SessionEvent(StoredEvent),
+        SessionStatusReplaced(Box<SessionStatus>),
+        SessionUsageChanged { usage: Option<TokenUsage>, context_window: Option<u64> },
+        SessionPlanReplaced(SessionPlan),
+        ProvidersReplaced(ProvidersStatus),
+        ProviderUsageChanged { provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>, usage_checking: HashSet<String> },
+        GitStatusReplaced(GitStatusStatus),
+        IndexUpsertSession(Box<SessionMeta>),
+        IndexUpsertProject(Project),
+        IndexSummaryReplaced(IndexSummary),
+        IndexActivitiesChanged { upserts: HashMap<String, SessionActivity>, removed: Vec<String> },
+        IndexUnchanged { fingerprint: String, archived_revision: u64 },
+        IndexRemoveSession { session_id: String },
+        IndexRemoveProject { project_id: String },
+        SettingsReplaced(Settings),
+        HostingReplaced(Box<crate::HostingState>),
+        LastVisitedChanged(HashMap<String, u64>),
+        Runtime(RuntimeNotification),
+        RewindPrefill { session_id: String, client_id: String, text: String, * attachments: String },
+        SessionSnapshot { from: u64, end: u64, records: Vec<StoredEvent>, total: u64, total_turns: u64, truncated: bool },
+        SessionHistoryError(crate::ProtocolError),
+        IndexSnapshot(IndexSnapshot),
+        ScopeSnapshot { scope: Scope, host_unix_ms: u64, ! view_only: bool },
+        SettingsSnapshot(Settings),
+        ExternalImportStatusReplaced { project_id: String, status: Option<ExternalImportStatus> },
+        StorageMigrationReplaced(Option<StorageMigration>),
+        DiskUsageReplaced(DiskUsageState),
+        ProjectMovesReplaced(crate::ProjectMovesState),
+    }
+    pub enum Scope @tagged @part { Full, Space { space_id: String, space_name: String, projects: Vec<Project>, providers: Vec<ScopedProviderChoice>, policy: crate::SpacePolicy } }
+    pub struct ScopedProviderChoice @part { pub provider: ProviderKind, pub profile_id: Option<String>, pub name: String, pub models: Vec<agent::ModelSpec> }
+    pub struct ExternalImportStatus { pub run_id: u64, pub state: ExternalImportState }
+    pub struct StorageMigration { pub moved: u64, pub total: u64, pub waiting_for_space: bool }
+    pub struct DiskUsageState @default { pub last: Option<DiskUsage>, pub measuring: bool }
+    pub struct DiskUsage { pub measured_at: u64, pub tcode: TcodeDiskUsage, pub providers: Vec<ProviderDiskUsage> }
+    pub struct TcodeDiskUsage { pub dir: String, pub conversations: u64, pub images: u64, pub worktrees: u64, pub other: u64 }
+    pub struct ProviderDiskUsage { pub provider: ProviderKind, pub bytes: u64, pub accounts: Vec<AccountDiskUsage> }
+    pub struct AccountDiskUsage { pub profile_id: String, pub dirs: Vec<String>, pub bytes: u64, pub parts: Vec<DiskUsagePart> }
+    pub struct DiskUsagePart { pub name: String, pub bytes: u64 }
+    pub enum ExternalImportState @tagged { Progress { done: usize, total: usize, tool: String }, Finished { imported: usize, skipped: usize, * failed: ImportFailure } }
+    pub struct ImportFailure { pub file: PathBuf, pub error: String }
+    pub struct ProvidersStatus @part @default {
+        pub model_catalogs: HashMap<ProviderKind, Vec<agent::ModelSpec>>,
+        pub models_loading: HashMap<ProviderKind, bool>,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")] pub model_errors: HashMap<ProviderKind, String>,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")] pub model_problems: HashMap<ProviderKind, Vec<String>>,
+        #[serde(default, skip_serializing_if = "HashMap::is_empty")] pub acp_models: HashMap<String, Vec<agent::ModelSpec>>,
+        pub provider_versions: HashMap<ProviderKind, ProviderVersionStatus>,
+        pub update_run: Option<ProviderUpdateRun>,
+        pub tcode_update: TcodeUpdateStatus,
+        pub provider_snapshots: HashMap<String, ProviderSnapshot>,
+        pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
+        pub usage_checking: HashSet<String>,
+        pub acp_marketplace_items: Vec<AcpMarketplaceItem>,
+        pub acp_registry_error: Option<String>,
+        pub acp_registry_loaded: bool,
+        pub acp_installing: HashSet<String>,
+        pub providers_checked_at: Option<u64>,
+        pub providers_checking: bool,
+        pub secret_names: HashMap<String, HashSet<String>>,
+        pub secrets_unreadable: Option<String>,
+        ? pub login_shell_unread: String,
+        pub plugins: Vec<ProviderPluginCatalog>,
+        pub harnesses: Vec<HarnessDescription>,
+    }
+    pub struct HarnessDescription {
+        pub provider: ProviderKind, pub acp_agent_id: Option<String>, pub binary_name: Option<String>, pub launch_summary: Option<String>,
+        pub install_command: Option<String>, pub doctor_command: Option<String>, pub sign_in_command: Option<String>,
+        pub config_dir_env: Option<String>, pub default_config_dir: Option<String>, pub endpoint: Option<EndpointDescription>,
+        pub toggles: Vec<String>, pub account_login: bool, pub launch_args: bool, pub plugins: PluginsDescription,
+        pub home_path: bool, pub mcp_servers: bool, pub native_computer_use: bool, pub native_mcp_config: bool,
+        pub permission: Option<HarnessPermission>, pub registry_update: Option<String>,
+    }
+    pub struct PluginsDescription @default { pub actions: Vec<agent::PluginActionKind>, pub marketplaces: bool, pub scopes: Vec<agent::PluginScope>, pub source_install: bool, pub unmanaged: Option<agent::UnmanagedPluginsKind> }
+    pub struct HarnessPermission { pub id: String, pub options: Vec<agent::SelectOption>, pub recommended: Option<String> }
+    pub struct EndpointDescription { pub base_url_env: String, pub key_env: String, pub model_env: Option<String>, pub profiles: bool, pub presets: Vec<EndpointPresetDescription> }
+    pub struct EndpointPresetDescription { pub name: String, pub base_url: String, pub model: Option<String> }
+    pub struct ProviderPluginCatalog {
+        pub profile_id: String, pub context_cwd: Option<PathBuf>, pub marketplaces: Vec<agent::ProviderPluginMarketplace>,
+        pub marketplace_actions: Vec<agent::MarketplaceAction>, pub entries: Vec<agent::ProviderPluginEntry>, pub errors: Vec<String>,
+        pub state: PluginCatalogState, pub loading: bool, pub pending: Vec<String>, pub challenges: Vec<PluginChallenge>,
+    }
+    pub enum PluginCatalogState @tagged { Fresh, Stale { reason: PluginStaleReason }, Error { message: String } }
+    pub enum PluginStaleReason @copy @snake { NotLoaded, ContextChanged, Changed, Stopped }
+    pub struct PluginChallenge { pub op_id: RuntimeOperationId, pub profile_id: String, pub entry_id: String, pub kind: PluginChallengeKind, pub native_text: Option<String> }
+    pub enum PluginChallengeKind @tagged { AcceptCommand { command: String, sha256: String, mode: Option<String> }, ConfirmDestructive { uninstalls: Vec<String> } }
+    pub enum PluginOperationTarget @tagged {
+        Plugin { action: agent::PluginActionKind, scope: agent::PluginScope, plugin: String },
+        AddMarketplace { source: String }, RemoveMarketplace { name: String },
+    }
+    pub struct ProviderUpdateRun { pub total: usize, pub completed: usize, pub current: Option<ProviderKind>, pub failed: Vec<ProviderKind> }
+    pub struct ProviderUpdateAvailable { pub provider: ProviderKind, pub version: String, pub automatic: bool }
+    pub struct ProviderVersionStatus @default { pub installed: Option<String>, pub latest: Option<String>, pub update_available: bool, ? pub latest_error: String, pub checking: bool, pub updating: bool, pub update_command: Option<String>, ? pub update_command_summary: String, pub update_requires_terminal: bool }
+    pub struct TcodeUpdateStatus @default { pub current: String, pub latest: Option<String>, pub release_url: Option<String>, pub update_available: bool, ? pub check_error: String, pub checking: bool }
+    pub struct AcpMarketplaceItem { pub id: String, pub name: String, pub version: String, pub description: String, pub installed: bool, pub installing: bool, pub supported: bool }
+    pub struct GitStatusStatus @default { pub status: Option<GitStatus>, ? pub error: String, pub busy: bool }
+    pub enum ForkAvailability @copy @snake { Available, Unsupported, Empty, Running }
+    pub struct SessionActivity {
+        pub working: bool, pub turn_running: bool,
+        #[serde(default, skip_serializing_if = "BackgroundActivity::is_idle")] pub background: BackgroundActivity,
+        ~ pub unsettled: u32,
+        #[serde(default, skip_serializing_if = "ThreadWakes::is_empty")] pub wakes: ThreadWakes,
+        pub waiting_for_approval: bool, pub waiting_for_input: bool, * pub asking: SubagentAsking,
+        pub settle_blocked: bool, pub failed: bool, pub unread: bool, ? pub last_activity_at: u64,
+        pub fork: ForkAvailability, ? pub agent: AgentStatus, ? pub latest_activity: LatestActivity,
+    }
+    pub struct SubagentAsking { pub item_id: String, pub agent_type: String, pub description: String, pub kind: AskingKind }
+    pub enum AskingKind @copy @snake { Approval, Question }
+    pub struct BackgroundActivity @copy @default { pub tasks: u32, pub agents: u32 }
+    pub struct ThreadWakes @default { * pub pull_requests: tcode_core::pull_request::PullRequestKey, ? pub scheduled_at: u64, ~ pub notify: u32 }
+    pub struct NativeSubagentStatus { pub item_id: String, pub agent_type: String, pub description: String, pub status: agent::ItemStatus, ! pub background: bool, ? pub preview: String, ? pub model: String, ? pub effort: String, ? pub started_at: u64 }
+    pub struct BackgroundTaskStatus { pub task: agent::BackgroundTask, pub listed: bool, ? pub stopping_since: u64, ! pub ended: bool }
+    pub struct AgentStatus @copy { pub execution: AgentExecution, pub delivery: AgentDelivery, pub report: AgentReport, ? pub run_started_at: u64, ? pub run_completed_at: u64 }
+    pub struct SessionPlan @part { pub session_id: String, pub steps: Vec<PlanStep>, ? pub explanation: String }
+    pub struct SessionStatus @part {
+        pub session_id: String, pub title: String, pub cwd: PathBuf, pub attachments_dir: PathBuf,
+        pub provider: ProviderKind, pub requested_model: Option<String>, pub requested_profile_id: Option<String>,
+        pub acp_agent_id: Option<String>, ? pub collaboration_id: String, pub project_id: Option<String>,
+        pub queued_messages: Vec<QueuedMessageStatus>, * pub background_tasks: BackgroundTaskStatus,
+        * pub native_subagents: NativeSubagentStatus, pub review_comment_drafts: Vec<ReviewComment>,
+        pub terminals: Vec<TerminalStatus>, pub active_terminal_id: Option<u64>,
+        pub terminal_splits: Vec<TerminalSplitStatus>, pub terminal_contexts: Vec<TerminalContextStatus>,
+        pub terminal_open: bool, pub terminal_height: f32, pub delivery_in_flight: Option<u64>,
+        pub activity: SessionActivity, ! pub preparing_turn: bool, pub stopping: bool,
+        ? pub stopping_since: u64, ? pub turn_retry: agent::TurnRetry, ? pub goal: agent::Goal,
+        ? pub goal_control: agent::GoalControl, ! pub manual_compaction: bool,
+        ! pub harness_option_labels: bool, ? pub background_control: agent::BackgroundControl,
+        ? pub rewind: RewindStatus, ? pub fork_at: ForkStatus, ! pub queue_held: bool,
+        pub checkout_blocked: bool, pub conversation_read_only: bool, pub terminal_limit_reached: bool,
+        pub terminal_split_available: bool, pub usage: Option<TokenUsage>, pub context_window: Option<u64>,
+        pub running_turn: Option<RunningTurn>, pub pending_approvals: Vec<ApprovalRequest>,
+        pub pending_user_input: Option<PendingUserInput>, * pub child_requests: ChildRequests,
+        #[serde(rename = "supports_steering")] pub steering_supported: bool,
+        pub provider_option_descriptors: Vec<OptionDescriptor>, pub provider_option_selections: Vec<OptionSelection>,
+        * pub provider_option_unconfirmed: String, pub provider_option_requested_selections: Vec<OptionSelection>,
+        ? pub running_model: String, ! pub model_unconfirmed: bool, pub provider_commands: Vec<ProviderCommand>,
+        pub git_branch: Option<String>, pub branches: Vec<String>, pub draft: bool, pub draft_workspace: WorkspaceMode,
+        pub worktree: Option<WorktreeInfo>, pub preparing_worktree: bool, pub relay_confirmation: Option<(String, String)>,
+        pub model_pending_restart: bool, pub options_pending_restart: bool,
+        ? pub injected_tools: InjectedTools, ? pub control: ControlStatus,
+    }
+    pub struct ChildRequests @part { pub child_id: String, * pub approvals: ApprovalRequest, ? pub user_input: PendingUserInput }
+    pub struct ForkStatus @copy { ! pub blocked: bool, ! pub left_only: bool }
+    pub struct RewindStatus { pub modes: Vec<RewindMode>, pub first_turn_conversation: bool, pub steer_targets: bool, pub later_history: agent::LaterHistory, pub preview: agent::RewindPreviewKind, pub restores_command_edits: bool, ? pub blocked: RewindBlocked, ? pub pending: PendingRewind }
+    pub enum RewindBlocked @copy @snake { InProgress, Delivering }
+    pub struct PendingRewind { pub checkpoint_id: String, pub mode: RewindMode, ! pub undo: bool }
+    pub struct ControlStatus { pub self_settle: Option<tcode_core::control::SelfSettleGrant>, pub tools_offered: bool }
+    pub struct InjectedTools { pub tools: Vec<(String, String)>, pub servers: Vec<InjectedServer>, pub attached: bool, pub instructions: Vec<InjectedInstructions> }
+    pub struct InjectedServer { pub name: String, pub tools: usize }
+    pub struct InjectedInstructions { pub channel: InjectedChannel, pub text: String }
+    pub enum InjectedChannel @snake { Linking(agent::InstructionChannel), Collaboration(agent::InstructionChannel), McpServer(String), DeveloperInstructions }
+    pub struct TerminalStatus { pub id: u64, pub title: String, pub exited: bool }
+    pub struct TerminalSplitStatus @copy { pub first: u64, pub second: u64, pub direction: TerminalSplitDirection }
+    pub struct TerminalContextStatus { pub id: u64, pub terminal_label: String, pub line_start: usize, pub line_end: usize, pub text: String }
+    pub struct QueuedMessageStatus { pub id: u64, pub editable: bool, ? pub delivery_key: String, pub text: String, pub fire_at_unix_secs: Option<u64>, ! pub space_held: bool }
+    pub struct IndexSnapshot @part { #[serde(flatten)] pub summary: IndexSummary, pub sessions: Vec<SessionMeta>, pub projects: Vec<Project> }
+    pub struct IndexSummary @default { pub activity: HashMap<String, SessionActivity>, pub title_generating: HashSet<String>, pub archived_counts: HashMap<String, usize>, pub settled_counts: HashMap<String, usize>, pub outside_updated_at: HashMap<String, u64>, pub worktree_shared: HashSet<String>, pub archived_revision: u64 }
+    pub struct SessionPage @part @default { pub sessions: Vec<SessionMeta>, pub activity: HashMap<String, SessionActivity>, pub worktree_shared: HashSet<String> }
+    pub struct SettledScope @default @hash { ? pub project_id: String, * pub except_projects: String }
+    pub struct SettledCursor { pub at: u64, pub id: String }
+    pub struct ArchivedSessions @part { pub sessions: Vec<SessionMeta>, pub worktree_shared: HashSet<String>, pub revision: u64 }
+    pub enum RuntimeNotification @tagged { Error(RuntimeError), Notice(RuntimeNotice), Toast(RuntimeToast), Effect(RuntimeEffect) }
+    pub enum RuntimeEffect @tagged { ApplyLocale { language: Option<String> }, CopyToClipboard { text: String } }
+    pub struct RuntimeOperationId(pub u64) @copy @hash;
+    pub struct GitActionRequest { pub session_id: String, pub action: GitAction, pub message: Option<String>, pub included: Option<Vec<String>>, pub feature_branch: Option<String> }
+    pub enum MergeWorktreeFailure @copy @snake { Missing, DirtyWorktree, DestinationDetached, DirtyDestination, DivergedConflict, Git }
+    pub enum RuntimeToast @tagged {
+        PullRequestWatch { session_id: String, number: u64, notice: tcode_core::pull_request_watch::WatchNotice },
+        PullRequestStack { session_id: String, target: tcode_core::pull_request::PullRequestKey, stack: u64, layers: Vec<u64>, base: String, result: crate::PullRequestActionResult, late: bool },
+        ProviderUpdatesAvailable { updates: Vec<ProviderUpdateAvailable> },
+        ProviderUpdateStarted { operation: RuntimeOperationId, run: ProviderUpdateRun },
+        ProviderUpdateProgress { operation: RuntimeOperationId, run: ProviderUpdateRun },
+        ProviderUpdateFinished { operation: RuntimeOperationId, run: ProviderUpdateRun },
+        ProviderUpdateCancelled { operation: RuntimeOperationId, run: ProviderUpdateRun },
+        GitBusy,
+        GitStarted { operation: RuntimeOperationId, action: GitAction },
+        GitSucceeded { operation: RuntimeOperationId, action: GitAction },
+        GitFailed { operation: RuntimeOperationId, detail: String, retry: GitActionRequest },
+        CommitMessageGenerated { message: String },
+        CommitMessageFailed { detail: String },
+        AcpInstallStarted { operation: RuntimeOperationId, id: String, name: String },
+        AcpInstallSucceeded { operation: RuntimeOperationId, name: String },
+        AcpInstallFailed { operation: RuntimeOperationId, name: String, detail: String },
+        AcpInstallCancelled { operation: RuntimeOperationId, name: String },
+        PluginOperationStarted { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget },
+        PluginOperationSucceeded { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget },
+        PluginOperationFailed { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget, detail: String },
+        PluginOperationCancelled { operation: RuntimeOperationId, profile_id: String, target: PluginOperationTarget },
+    }
+    pub struct LeftOrphan { pub path: PathBuf, pub error: String }
+    pub enum RuntimeError @tagged {
+        External(String), PersistSettings { error: String }, SettingsUnreadable { error: String },
+        FileUnreadable { error: String }, McpUnavailable { error: String }, TerminalStart { error: String },
+        TerminalRestart { error: String }, PersistProject { error: String }, WorktreeRemove { error: String },
+        OrphanSweepSkipped { error: String }, OrphansLeft { left: Vec<LeftOrphan> }, MoveLeftBehind { error: String },
+        DeleteSession { error: String }, DeleteProject { error: String }, PersistEvent { error: String },
+        WorktreeAdd { error: String }, PersistSession { error: String }, TitleGenerationFailed, TitleGenerationEmpty,
+        TitleAttachmentUnreadable { path: PathBuf, error: String }, ProcessGone, SteerUnsupported { agent: String },
+        DirtyTree, ProviderStart { harness: String, error: String }, ProviderBatchLineBreak { program: PathBuf },
+        WorkingDirectoryMissing { session_id: String, project_id: Option<String>, cwd: PathBuf },
+        ProviderClosed { harness: String, reason: Option<String> }, PersistSessionIndex { error: String },
+        ProviderMessage(String), ProfileConfig { error: String },
+    }
+    pub enum RuntimeNotice @tagged {
+        UsageLimitReached { harness: String }, TcodeUpdateAvailable { version: String }, SwitchedBranch { branch: String },
+        WorktreeSeeded { copied_files: usize, skipped: Vec<String> }, WorktreeMergedFastForward, WorktreeMergedCommit,
+        WorktreeMergeFailed { reason: MergeWorktreeFailure, detail: Option<String> },
+    }
+    pub enum NoticeSeverity @copy @plain { Success, Warning }
 }
 
 impl TcodeDiskUsage {
     pub fn total(&self) -> u64 {
         self.conversations + self.images + self.worktrees + self.other
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderDiskUsage {
-    pub provider: ProviderKind,
-    pub bytes: u64,
-    pub accounts: Vec<AccountDiskUsage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AccountDiskUsage {
-    pub profile_id: String,
-    pub dirs: Vec<String>,
-    pub bytes: u64,
-    pub parts: Vec<DiskUsagePart>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiskUsagePart {
-    pub name: String,
-    pub bytes: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum ExternalImportState {
-    Progress {
-        done: usize,
-        total: usize,
-        tool: String,
-    },
-    Finished {
-        imported: usize,
-        skipped: usize,
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        failed: Vec<ImportFailure>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ImportFailure {
-    pub file: PathBuf,
-    pub error: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct ProvidersStatus {
-    pub model_catalogs: HashMap<ProviderKind, Vec<agent::ModelSpec>>,
-    pub models_loading: HashMap<ProviderKind, bool>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub model_errors: HashMap<ProviderKind, String>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub model_problems: HashMap<ProviderKind, Vec<String>>,
-    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
-    pub acp_models: HashMap<String, Vec<agent::ModelSpec>>,
-    pub provider_versions: HashMap<ProviderKind, ProviderVersionStatus>,
-    pub update_run: Option<ProviderUpdateRun>,
-    pub tcode_update: TcodeUpdateStatus,
-    pub provider_snapshots: HashMap<String, ProviderSnapshot>,
-    pub provider_usage: HashMap<String, tcode_core::usage::ProviderUsage>,
-    pub usage_checking: HashSet<String>,
-    pub acp_marketplace_items: Vec<AcpMarketplaceItem>,
-    pub acp_registry_error: Option<String>,
-    pub acp_registry_loaded: bool,
-    pub acp_installing: HashSet<String>,
-    pub providers_checked_at: Option<u64>,
-    pub providers_checking: bool,
-    pub secret_names: HashMap<String, HashSet<String>>,
-    pub secrets_unreadable: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub login_shell_unread: Option<String>,
-    pub plugins: Vec<ProviderPluginCatalog>,
-    pub harnesses: Vec<HarnessDescription>,
 }
 
 impl ProvidersStatus {
@@ -313,39 +268,6 @@ impl ProvidersStatus {
         }
         .map_or(&[], Vec::as_slice)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HarnessDescription {
-    pub provider: ProviderKind,
-    pub acp_agent_id: Option<String>,
-    pub binary_name: Option<String>,
-    pub launch_summary: Option<String>,
-    pub install_command: Option<String>,
-    pub doctor_command: Option<String>,
-    pub sign_in_command: Option<String>,
-    pub config_dir_env: Option<String>,
-    pub default_config_dir: Option<String>,
-    pub endpoint: Option<EndpointDescription>,
-    pub toggles: Vec<String>,
-    pub account_login: bool,
-    pub launch_args: bool,
-    pub plugins: PluginsDescription,
-    pub home_path: bool,
-    pub mcp_servers: bool,
-    pub native_computer_use: bool,
-    pub native_mcp_config: bool,
-    pub permission: Option<HarnessPermission>,
-    pub registry_update: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginsDescription {
-    pub actions: Vec<agent::PluginActionKind>,
-    pub marketplaces: bool,
-    pub scopes: Vec<agent::PluginScope>,
-    pub source_install: bool,
-    pub unmanaged: Option<agent::UnmanagedPluginsKind>,
 }
 
 impl PluginsDescription {
@@ -368,13 +290,6 @@ impl PluginsDescription {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HarnessPermission {
-    pub id: String,
-    pub options: Vec<agent::SelectOption>,
-    pub recommended: Option<String>,
-}
-
 impl HarnessPermission {
     fn of(provider: ProviderKind) -> Option<Self> {
         match agent::permission_control(provider)? {
@@ -391,22 +306,6 @@ impl HarnessPermission {
             _ => None,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EndpointDescription {
-    pub base_url_env: String,
-    pub key_env: String,
-    pub model_env: Option<String>,
-    pub profiles: bool,
-    pub presets: Vec<EndpointPresetDescription>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EndpointPresetDescription {
-    pub name: String,
-    pub base_url: String,
-    pub model: Option<String>,
 }
 
 impl HarnessDescription {
@@ -459,195 +358,6 @@ impl HarnessDescription {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderPluginCatalog {
-    pub profile_id: String,
-    pub context_cwd: Option<PathBuf>,
-    pub marketplaces: Vec<agent::ProviderPluginMarketplace>,
-    pub marketplace_actions: Vec<agent::MarketplaceAction>,
-    pub entries: Vec<agent::ProviderPluginEntry>,
-    pub errors: Vec<String>,
-    pub state: PluginCatalogState,
-    pub loading: bool,
-    pub pending: Vec<String>,
-    pub challenges: Vec<PluginChallenge>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum PluginCatalogState {
-    Fresh,
-    Stale { reason: PluginStaleReason },
-    Error { message: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PluginStaleReason {
-    NotLoaded,
-    ContextChanged,
-    Changed,
-    Stopped,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginChallenge {
-    pub op_id: RuntimeOperationId,
-    pub profile_id: String,
-    pub entry_id: String,
-    pub kind: PluginChallengeKind,
-    pub native_text: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum PluginChallengeKind {
-    AcceptCommand {
-        command: String,
-        sha256: String,
-        mode: Option<String>,
-    },
-    ConfirmDestructive {
-        uninstalls: Vec<String>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum PluginOperationTarget {
-    Plugin {
-        action: agent::PluginActionKind,
-        scope: agent::PluginScope,
-        plugin: String,
-    },
-    AddMarketplace {
-        source: String,
-    },
-    RemoveMarketplace {
-        name: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderUpdateRun {
-    pub total: usize,
-    pub completed: usize,
-    pub current: Option<ProviderKind>,
-    pub failed: Vec<ProviderKind>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProviderUpdateAvailable {
-    pub provider: ProviderKind,
-    pub version: String,
-    pub automatic: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct ProviderVersionStatus {
-    pub installed: Option<String>,
-    pub latest: Option<String>,
-    pub update_available: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latest_error: Option<String>,
-    pub checking: bool,
-    pub updating: bool,
-    pub update_command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub update_command_summary: Option<String>,
-    pub update_requires_terminal: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct TcodeUpdateStatus {
-    pub current: String,
-    pub latest: Option<String>,
-    pub release_url: Option<String>,
-    pub update_available: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check_error: Option<String>,
-    pub checking: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AcpMarketplaceItem {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub description: String,
-    pub installed: bool,
-    pub installing: bool,
-    pub supported: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct GitStatusStatus {
-    pub status: Option<GitStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    pub busy: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ForkAvailability {
-    Available,
-    Unsupported,
-    Empty,
-    Running,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SessionActivity {
-    pub working: bool,
-    pub turn_running: bool,
-    #[serde(default, skip_serializing_if = "BackgroundActivity::is_idle")]
-    pub background: BackgroundActivity,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub unsettled: u32,
-    #[serde(default, skip_serializing_if = "ThreadWakes::is_empty")]
-    pub wakes: ThreadWakes,
-    pub waiting_for_approval: bool,
-    pub waiting_for_input: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub asking: Vec<SubagentAsking>,
-    pub settle_blocked: bool,
-    pub failed: bool,
-    pub unread: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_activity_at: Option<u64>,
-    pub fork: ForkAvailability,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<AgentStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latest_activity: Option<LatestActivity>,
-}
-
-fn is_zero(count: &u32) -> bool {
-    *count == 0
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SubagentAsking {
-    pub item_id: String,
-    pub agent_type: String,
-    pub description: String,
-    pub kind: AskingKind,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AskingKind {
-    Approval,
-    Question,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackgroundActivity {
-    pub tasks: u32,
-    pub agents: u32,
-}
-
 impl BackgroundActivity {
     pub fn is_idle(&self) -> bool {
         self.tasks == 0 && self.agents == 0
@@ -658,186 +368,10 @@ impl BackgroundActivity {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ThreadWakes {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pull_requests: Vec<tcode_core::pull_request::PullRequestKey>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scheduled_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub notify: u32,
-}
-
 impl ThreadWakes {
     pub fn is_empty(&self) -> bool {
         self.pull_requests.is_empty() && self.scheduled_at.is_none() && self.notify == 0
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct NativeSubagentStatus {
-    pub item_id: String,
-    pub agent_type: String,
-    pub description: String,
-    pub status: agent::ItemStatus,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub background: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preview: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub started_at: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackgroundTaskStatus {
-    pub task: agent::BackgroundTask,
-    pub listed: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stopping_since: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub ended: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AgentStatus {
-    pub execution: AgentExecution,
-    pub delivery: AgentDelivery,
-    pub report: AgentReport,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_started_at: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub run_completed_at: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionPlan {
-    pub session_id: String,
-    pub steps: Vec<PlanStep>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub explanation: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SessionStatus {
-    pub session_id: String,
-    pub title: String,
-    pub cwd: PathBuf,
-    pub attachments_dir: PathBuf,
-    pub provider: ProviderKind,
-    pub requested_model: Option<String>,
-    pub requested_profile_id: Option<String>,
-    pub acp_agent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub collaboration_id: Option<String>,
-    pub project_id: Option<String>,
-    pub queued_messages: Vec<QueuedMessageStatus>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub background_tasks: Vec<BackgroundTaskStatus>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub native_subagents: Vec<NativeSubagentStatus>,
-    pub review_comment_drafts: Vec<ReviewComment>,
-    pub terminals: Vec<TerminalStatus>,
-    pub active_terminal_id: Option<u64>,
-    pub terminal_splits: Vec<TerminalSplitStatus>,
-    pub terminal_contexts: Vec<TerminalContextStatus>,
-    pub terminal_open: bool,
-    pub terminal_height: f32,
-    pub delivery_in_flight: Option<u64>,
-    pub activity: SessionActivity,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub preparing_turn: bool,
-    pub stopping: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stopping_since: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn_retry: Option<agent::TurnRetry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal: Option<agent::Goal>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub goal_control: Option<agent::GoalControl>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub manual_compaction: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub harness_option_labels: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub background_control: Option<agent::BackgroundControl>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rewind: Option<RewindStatus>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fork_at: Option<ForkStatus>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub queue_held: bool,
-    pub checkout_blocked: bool,
-    pub conversation_read_only: bool,
-    pub terminal_limit_reached: bool,
-    pub terminal_split_available: bool,
-    pub usage: Option<TokenUsage>,
-    pub context_window: Option<u64>,
-    pub running_turn: Option<RunningTurn>,
-    pub pending_approvals: Vec<ApprovalRequest>,
-    pub pending_user_input: Option<PendingUserInput>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub child_requests: Vec<ChildRequests>,
-    #[serde(rename = "supports_steering")]
-    pub steering_supported: bool,
-    pub provider_option_descriptors: Vec<OptionDescriptor>,
-    pub provider_option_selections: Vec<OptionSelection>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub provider_option_unconfirmed: Vec<String>,
-    pub provider_option_requested_selections: Vec<OptionSelection>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub running_model: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub model_unconfirmed: bool,
-    pub provider_commands: Vec<ProviderCommand>,
-    pub git_branch: Option<String>,
-    pub branches: Vec<String>,
-    pub draft: bool,
-    pub draft_workspace: WorkspaceMode,
-    pub worktree: Option<WorktreeInfo>,
-    pub preparing_worktree: bool,
-    pub relay_confirmation: Option<(String, String)>,
-    pub model_pending_restart: bool,
-    pub options_pending_restart: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub injected_tools: Option<InjectedTools>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub control: Option<ControlStatus>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ChildRequests {
-    pub child_id: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub approvals: Vec<ApprovalRequest>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_input: Option<PendingUserInput>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ForkStatus {
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub blocked: bool,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub left_only: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RewindStatus {
-    pub modes: Vec<RewindMode>,
-    pub first_turn_conversation: bool,
-    pub steer_targets: bool,
-    pub later_history: agent::LaterHistory,
-    pub preview: agent::RewindPreviewKind,
-    pub restores_command_edits: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<RewindBlocked>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pending: Option<PendingRewind>,
 }
 
 impl RewindStatus {
@@ -848,127 +382,6 @@ impl RewindStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RewindBlocked {
-    InProgress,
-    Delivering,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingRewind {
-    pub checkpoint_id: String,
-    pub mode: RewindMode,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub undo: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ControlStatus {
-    pub self_settle: Option<tcode_core::control::SelfSettleGrant>,
-    pub tools_offered: bool,
-}
-
-pub use tcode_core::control::ControlActivityEntry;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InjectedTools {
-    pub tools: Vec<(String, String)>,
-    pub servers: Vec<InjectedServer>,
-    pub attached: bool,
-    pub instructions: Vec<InjectedInstructions>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InjectedServer {
-    pub name: String,
-    pub tools: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InjectedInstructions {
-    pub channel: InjectedChannel,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InjectedChannel {
-    Linking(agent::InstructionChannel),
-    Collaboration(agent::InstructionChannel),
-    McpServer(String),
-    DeveloperInstructions,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalStatus {
-    pub id: u64,
-    pub title: String,
-    pub exited: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalSplitStatus {
-    pub first: u64,
-    pub second: u64,
-    pub direction: TerminalSplitDirection,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalContextStatus {
-    pub id: u64,
-    pub terminal_label: String,
-    pub line_start: usize,
-    pub line_end: usize,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct QueuedMessageStatus {
-    pub id: u64,
-    pub editable: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub delivery_key: Option<String>,
-    pub text: String,
-    pub fire_at_unix_secs: Option<u64>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub space_held: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct IndexSnapshot {
-    #[serde(flatten)]
-    pub summary: IndexSummary,
-    pub sessions: Vec<SessionMeta>,
-    pub projects: Vec<Project>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct IndexSummary {
-    pub activity: HashMap<String, SessionActivity>,
-    pub title_generating: HashSet<String>,
-    pub archived_counts: HashMap<String, usize>,
-    pub settled_counts: HashMap<String, usize>,
-    pub outside_updated_at: HashMap<String, u64>,
-    pub worktree_shared: HashSet<String>,
-    pub archived_revision: u64,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SessionPage {
-    pub sessions: Vec<SessionMeta>,
-    pub activity: HashMap<String, SessionActivity>,
-    pub worktree_shared: HashSet<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SettledScope {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub except_projects: Vec<String>,
-}
-
 impl SettledScope {
     pub fn holds(&self, project_id: Option<&str>) -> bool {
         match (&self.project_id, project_id) {
@@ -977,279 +390,6 @@ impl SettledScope {
             (None, None) => true,
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SettledCursor {
-    pub at: u64,
-    pub id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ArchivedSessions {
-    pub sessions: Vec<SessionMeta>,
-    pub worktree_shared: HashSet<String>,
-    pub revision: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RuntimeNotification {
-    Error(RuntimeError),
-    Notice(RuntimeNotice),
-    Toast(RuntimeToast),
-    Effect(RuntimeEffect),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RuntimeEffect {
-    ApplyLocale { language: Option<String> },
-    CopyToClipboard { text: String },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct RuntimeOperationId(pub u64);
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GitActionRequest {
-    pub session_id: String,
-    pub action: GitAction,
-    pub message: Option<String>,
-    pub included: Option<Vec<String>>,
-    pub feature_branch: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MergeWorktreeFailure {
-    Missing,
-    DirtyWorktree,
-    DestinationDetached,
-    DirtyDestination,
-    DivergedConflict,
-    Git,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RuntimeToast {
-    PullRequestWatch {
-        session_id: String,
-        number: u64,
-        notice: tcode_core::pull_request_watch::WatchNotice,
-    },
-    PullRequestStack {
-        session_id: String,
-        target: tcode_core::pull_request::PullRequestKey,
-        stack: u64,
-        layers: Vec<u64>,
-        base: String,
-        result: crate::PullRequestActionResult,
-        late: bool,
-    },
-    ProviderUpdatesAvailable {
-        updates: Vec<ProviderUpdateAvailable>,
-    },
-    ProviderUpdateStarted {
-        operation: RuntimeOperationId,
-        run: ProviderUpdateRun,
-    },
-    ProviderUpdateProgress {
-        operation: RuntimeOperationId,
-        run: ProviderUpdateRun,
-    },
-    ProviderUpdateFinished {
-        operation: RuntimeOperationId,
-        run: ProviderUpdateRun,
-    },
-    ProviderUpdateCancelled {
-        operation: RuntimeOperationId,
-        run: ProviderUpdateRun,
-    },
-    GitBusy,
-    GitStarted {
-        operation: RuntimeOperationId,
-        action: GitAction,
-    },
-    GitSucceeded {
-        operation: RuntimeOperationId,
-        action: GitAction,
-    },
-    GitFailed {
-        operation: RuntimeOperationId,
-        detail: String,
-        retry: GitActionRequest,
-    },
-    CommitMessageGenerated {
-        message: String,
-    },
-    CommitMessageFailed {
-        detail: String,
-    },
-    AcpInstallStarted {
-        operation: RuntimeOperationId,
-        id: String,
-        name: String,
-    },
-    AcpInstallSucceeded {
-        operation: RuntimeOperationId,
-        name: String,
-    },
-    AcpInstallFailed {
-        operation: RuntimeOperationId,
-        name: String,
-        detail: String,
-    },
-    AcpInstallCancelled {
-        operation: RuntimeOperationId,
-        name: String,
-    },
-    PluginOperationStarted {
-        operation: RuntimeOperationId,
-        profile_id: String,
-        target: PluginOperationTarget,
-    },
-    PluginOperationSucceeded {
-        operation: RuntimeOperationId,
-        profile_id: String,
-        target: PluginOperationTarget,
-    },
-    PluginOperationFailed {
-        operation: RuntimeOperationId,
-        profile_id: String,
-        target: PluginOperationTarget,
-        detail: String,
-    },
-    PluginOperationCancelled {
-        operation: RuntimeOperationId,
-        profile_id: String,
-        target: PluginOperationTarget,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LeftOrphan {
-    pub path: PathBuf,
-    pub error: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RuntimeError {
-    External(String),
-    PersistSettings {
-        error: String,
-    },
-    SettingsUnreadable {
-        error: String,
-    },
-    FileUnreadable {
-        error: String,
-    },
-    McpUnavailable {
-        error: String,
-    },
-    TerminalStart {
-        error: String,
-    },
-    TerminalRestart {
-        error: String,
-    },
-    PersistProject {
-        error: String,
-    },
-    WorktreeRemove {
-        error: String,
-    },
-    OrphanSweepSkipped {
-        error: String,
-    },
-    OrphansLeft {
-        left: Vec<LeftOrphan>,
-    },
-    MoveLeftBehind {
-        error: String,
-    },
-    DeleteSession {
-        error: String,
-    },
-    DeleteProject {
-        error: String,
-    },
-    PersistEvent {
-        error: String,
-    },
-    WorktreeAdd {
-        error: String,
-    },
-    PersistSession {
-        error: String,
-    },
-    TitleGenerationFailed,
-    TitleGenerationEmpty,
-    TitleAttachmentUnreadable {
-        path: PathBuf,
-        error: String,
-    },
-    ProcessGone,
-    SteerUnsupported {
-        agent: String,
-    },
-    DirtyTree,
-    ProviderStart {
-        harness: String,
-        error: String,
-    },
-    ProviderBatchLineBreak {
-        program: PathBuf,
-    },
-    WorkingDirectoryMissing {
-        session_id: String,
-        project_id: Option<String>,
-        cwd: PathBuf,
-    },
-    ProviderClosed {
-        harness: String,
-        reason: Option<String>,
-    },
-    PersistSessionIndex {
-        error: String,
-    },
-    ProviderMessage(String),
-    ProfileConfig {
-        error: String,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum RuntimeNotice {
-    UsageLimitReached {
-        harness: String,
-    },
-    TcodeUpdateAvailable {
-        version: String,
-    },
-    SwitchedBranch {
-        branch: String,
-    },
-    WorktreeSeeded {
-        copied_files: usize,
-        skipped: Vec<String>,
-    },
-    WorktreeMergedFastForward,
-    WorktreeMergedCommit,
-    WorktreeMergeFailed {
-        reason: MergeWorktreeFailure,
-        detail: Option<String>,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoticeSeverity {
-    Success,
-    Warning,
 }
 
 impl RuntimeNotice {

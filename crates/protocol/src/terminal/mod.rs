@@ -1,7 +1,5 @@
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
-
 pub mod mappings;
 
 pub const MAX_TERMINAL_CELLS: u16 = 1000;
@@ -57,12 +55,11 @@ impl KeyboardModes {
     pub const NO_MODE: Self = Self::empty();
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalModes {
-    pub mode: u32,
-    pub keyboard: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub modify_other_keys: Option<u8>,
+crate::wire::wire_types! {
+    pub struct TerminalModes @copy @default { pub mode: u32, pub keyboard: u8, ? pub modify_other_keys: u8 }
+    pub enum CursorShape @copy @default @snake { #[default] Block, Underline, Beam, Hidden }
+    pub struct TerminalCursor @copy { pub row: u16, pub col: u16, ~ pub shape: CursorShape, ! pub blinking: bool }
+    pub enum TerminalColor @copy @hash @tagged { Foreground, Background, Cursor, Indexed(u8), Rgb { r: u8, g: u8, b: u8 } }
 }
 
 impl TerminalModes {
@@ -73,36 +70,6 @@ impl TerminalModes {
     pub fn keyboard(&self) -> KeyboardModes {
         KeyboardModes::from_bits_truncate(self.keyboard)
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CursorShape {
-    #[default]
-    Block,
-    Underline,
-    Beam,
-    Hidden,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalCursor {
-    pub row: u16,
-    pub col: u16,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub shape: CursorShape,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub blinking: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum TerminalColor {
-    Foreground,
-    Background,
-    Cursor,
-    Indexed(u8),
-    Rgb { r: u8, g: u8, b: u8 },
 }
 
 bitflags::bitflags! {
@@ -127,14 +94,29 @@ bitflags::bitflags! {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct TerminalStyle {
-    pub fg: TerminalColor,
-    pub bg: TerminalColor,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub underline_color: Option<TerminalColor>,
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub flags: u16,
+crate::wire::wire_types! {
+    pub struct TerminalStyle @copy @hash { pub fg: TerminalColor, pub bg: TerminalColor, ? pub underline_color: TerminalColor, ~ pub flags: u16 }
+    pub enum CellWidth @copy @default @snake { #[default] Narrow, Wide, Spacer }
+    pub struct TerminalLink { pub uri: String, ? pub id: String }
+    pub struct TerminalCell @default { ~ pub text: String, ~ pub width: CellWidth, ~ pub style: u16, ? pub link: TerminalLink }
+    pub struct TerminalRow @default { * pub cells: TerminalCell, ! pub wrapped: bool }
+    pub struct TerminalRowUpdate { pub index: u16, pub row: TerminalRow }
+    pub enum TerminalHistoryUpdate @tagged { Appended(Vec<TerminalRow>), Replaced(Vec<TerminalRow>) }
+    pub struct TerminalExit @copy { pub exited: bool, ? pub code: i32 }
+    pub struct TerminalClipboard { ! pub selection: bool, pub text: String }
+    pub struct TerminalFrame @default {
+        pub cols: u16, pub rows: u16, pub modes: TerminalModes, ? pub cursor: TerminalCursor,
+        pub styles: Vec<TerminalStyle>, pub visible: Vec<TerminalRow>, * pub history: TerminalRow,
+        ~ pub lines_evicted: u64, pub title: String, ? pub working_directory: PathBuf,
+        ! pub exited: bool, ? pub exit_code: i32,
+    }
+    pub struct TerminalDelta @default {
+        pub cols: u16, pub rows: u16, pub modes: TerminalModes, ? pub cursor: TerminalCursor,
+        ~ pub lines_evicted: u64, * pub styles: TerminalStyle, ~ pub scrolled: u16,
+        * pub rows_replaced: TerminalRowUpdate, ? pub history: TerminalHistoryUpdate,
+        ? pub title: String, ? pub working_directory: PathBuf, ? pub exit: TerminalExit,
+        ! pub bell: bool, ? pub clipboard: TerminalClipboard,
+    }
 }
 
 impl Default for TerminalStyle {
@@ -152,120 +134,6 @@ impl TerminalStyle {
     pub fn flags(&self) -> CellFlags {
         CellFlags::from_bits_truncate(self.flags)
     }
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CellWidth {
-    #[default]
-    Narrow,
-    Wide,
-    Spacer,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalLink {
-    pub uri: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalCell {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub text: String,
-    #[serde(default, skip_serializing_if = "is_default")]
-    pub width: CellWidth,
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub style: u16,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<TerminalLink>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalRow {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub cells: Vec<TerminalCell>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub wrapped: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalRowUpdate {
-    pub index: u16,
-    pub row: TerminalRow,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "content", rename_all = "snake_case")]
-pub enum TerminalHistoryUpdate {
-    Appended(Vec<TerminalRow>),
-    Replaced(Vec<TerminalRow>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalExit {
-    pub exited: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub code: Option<i32>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalClipboard {
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub selection: bool,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalFrame {
-    pub cols: u16,
-    pub rows: u16,
-    pub modes: TerminalModes,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<TerminalCursor>,
-    pub styles: Vec<TerminalStyle>,
-    pub visible: Vec<TerminalRow>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub history: Vec<TerminalRow>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub lines_evicted: u64,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_directory: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub exited: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit_code: Option<i32>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TerminalDelta {
-    pub cols: u16,
-    pub rows: u16,
-    pub modes: TerminalModes,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cursor: Option<TerminalCursor>,
-    #[serde(default, skip_serializing_if = "is_zero_u64")]
-    pub lines_evicted: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub styles: Vec<TerminalStyle>,
-    #[serde(default, skip_serializing_if = "is_zero_u16")]
-    pub scrolled: u16,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub rows_replaced: Vec<TerminalRowUpdate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub history: Option<TerminalHistoryUpdate>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub working_directory: Option<PathBuf>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exit: Option<TerminalExit>,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub bell: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub clipboard: Option<TerminalClipboard>,
 }
 
 pub const HISTORY_LIMIT: usize = 1000;
@@ -339,20 +207,4 @@ fn restyle_row(mut row: TerminalRow, styles: &[u16]) -> TerminalRow {
         cell.style = styles[usize::from(cell.style)];
     }
     row
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-fn is_zero_u16(value: &u16) -> bool {
-    *value == 0
-}
-
-fn is_zero_u64(value: &u64) -> bool {
-    *value == 0
-}
-
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
-    *value == T::default()
 }
