@@ -507,10 +507,7 @@ impl Desktop<'_> {
                     .full_min()
                     .gap_1()
                     .text_secondary(false, cx)
-                    .debug_selector({
-                        let id = call.id().to_owned();
-                        move || format!("tool-steps-{id}")
-                    }),
+                    .dbg(format!("tool-steps-{}", call.id())),
                 ..rows,
                 ..expect
             ),

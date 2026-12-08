@@ -59,12 +59,10 @@ impl TerminalDrawer {
         let paired = frame.mounted(1);
         let gutter = |pane: AnyElement, leading: bool| {
             div()
-                .debug_selector(move || {
-                    if leading {
-                        "terminal-pane-first".into()
-                    } else {
-                        "terminal-pane-second".into()
-                    }
+                .dbg(if leading {
+                    "terminal-pane-first"
+                } else {
+                    "terminal-pane-second"
                 })
                 .size_full()
                 .when(paired, |pane| match (axis, leading) {

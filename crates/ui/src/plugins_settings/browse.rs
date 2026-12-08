@@ -329,11 +329,9 @@ impl PluginsSettingsPanel {
                 .install
                 .as_ref()
                 .is_some_and(|draft| draft.entry_id == entry.id);
-            let trigger_id = format!("plugin-install-open-{}", entry.id);
             let entry_id = entry.id.clone();
             let accounts_for = accounts.to_vec();
-            let trigger = Button::new(SharedString::from(trigger_id.clone()))
-                .debug_selector(move || trigger_id.clone())
+            let trigger = Button::new_dbg(ss!("plugin-install-open-{}", entry.id))
                 .outline()
                 .small()
                 .label(tr!("providers.plugins.install_more"))
@@ -387,8 +385,7 @@ impl PluginsSettingsPanel {
             )
         });
         kids!(material::group_row_stacked(cx)
-            .id(SharedString::from(row_id.clone()))
-            .debug_selector(move || row_id.clone())
+            .id_dbg(SharedString::from(row_id))
             .flex_row()
             .items_start()
             .gap_3(), if !compact => Icon::new(IconName::Puzzle).text_color(muted).mt_0p5(), kids!(v_flex()

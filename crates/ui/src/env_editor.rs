@@ -251,8 +251,7 @@ impl Render for EnvEditor {
                     .grow_min()
                     .text_secondary(false, cx)
                     .child_if(any_sensitive, || tr!("providers.env.security_help")),
-                Button::new(ss!("{id}-add"))
-                    .debug_selector(clone_move!(id => move || format!("{id}-add")))
+                Button::new_dbg(ss!("{id}-add"))
                     .outline_xs()
                     .icon(IconName::Plus)
                     .label(tr!("providers.env.add"))

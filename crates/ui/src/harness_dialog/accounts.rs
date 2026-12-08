@@ -158,10 +158,7 @@ impl HarnessDialog {
             label,
             cx,
         )
-        .debug_selector({
-            let id = id.clone();
-            move || format!("harness-account-{id}")
-        })
+        .dbg(format!("harness-account-{id}"))
         .grow_min()
         .gap_md(cx)
         .items_center()

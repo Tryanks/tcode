@@ -430,7 +430,7 @@ impl TimelineView {
             ..action,
             div()
                 .flex_none()
-                .debug_selector(clone_move!(id => move || format!("thread-card-status-{id}")))
+                .dbg(format!("thread-card-status-{id}"))
                 .child(status)
         );
         let theme = cx.theme();
@@ -471,7 +471,6 @@ impl TimelineView {
         } else {
             CardTone::Neutral
         };
-        let selector = clone_move!(id => move || format!("thread-card-{id}"));
         let surface = kids!(event_card::event_card(tone, cx)
             .relative(), if card.opens.is_some() => self.hover
                         .layer(format!("thread-card-{id}"), theme.accent, radius), header, ..failure, ..message, ..notes);
@@ -488,7 +487,7 @@ impl TimelineView {
                     label,
                     cx,
                 )
-                .debug_selector(selector)
+                .dbg(format!("thread-card-{id}"))
                 .with_text_tooltip(tr!("tools.open_thread"))
                 .rounded(radius)
                 .cursor_pointer()
@@ -501,13 +500,7 @@ impl TimelineView {
                         window,
                         cx,
                     ),
-                    Opens::Thread(thread) => window.dispatch_action(
-                        Box::new(crate::markdown::OpenThreadAnchor {
-                            thread_id: thread.clone(),
-                            position: None,
-                        }),
-                        cx,
-                    ),
+                    Opens::Thread(thread) => crate::shell::open_thread(thread.clone(), window, cx),
                     Opens::Elsewhere { machine, thread } => {
                         crate::machines::open_thread(machine, thread, None, cx);
                     }
@@ -516,11 +509,10 @@ impl TimelineView {
             }
             None => match card.closed.clone() {
                 Some(closed) => surface
-                    .id(ss!("thread-card-{id}"))
-                    .debug_selector(selector)
+                    .id_dbg(ss!("thread-card-{id}"))
                     .with_text_tooltip(closed.to_string())
                     .into_any_element(),
-                None => surface.debug_selector(selector).into_any_element(),
+                None => surface.dbg(format!("thread-card-{id}")).into_any_element(),
             },
         };
         let copy = card.copy;

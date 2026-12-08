@@ -75,10 +75,7 @@ fn input_section(call: &Call<'_>, ctx: &mut ToolCtx<'_, '_>) -> Option<AnyElemen
             v_flex()
                 .full_min()
                 .gap_1()
-                .debug_selector({
-                    let id = call.id().to_owned();
-                    move || format!("tool-input-{id}")
-                })
+                .dbg(format!("tool-input-{}", call.id()))
                 .children(rows)
                 .into_any_element()
         }

@@ -44,7 +44,7 @@ impl SessionsSidebar {
         let radius = crate::material::radius_input(cx);
         kids!(
             crate::material::accessible_clickable(h_flex(), id, Role::Button, label.clone(), cx)
-                .debug_selector(move || id.into())
+                .dbg(id)
                 .relative()
                 .h(px(crate::material::input_height(compact)))
                 .px(crate::material::selectable_row_inset(compact))
@@ -483,15 +483,10 @@ impl SessionsSidebar {
                 cx,
             )
             .aria_expanded(!collapsed)
-            .debug_selector({
-                let name_id = name_id.clone();
-                move || {
-                    if quick_chat {
-                        "quick-chats-header".into()
-                    } else {
-                        format!("project-header-{name_id}")
-                    }
-                }
+            .dbg(if quick_chat {
+                "quick-chats-header".into()
+            } else {
+                format!("project-header-{name_id}")
             })
             .text_body(false, cx)
             .cursor_pointer()
@@ -511,10 +506,9 @@ impl SessionsSidebar {
         )
         .when(!view_only, |header| {
             let store = store.clone();
-            let selector = format!("new-thread-{name_id}");
             header.child(
                 Button::new(plus_id)
-                    .debug_selector(move || selector.clone())
+                    .dbg(format!("new-thread-{name_id}"))
                     .track_focus(&plus_focus)
                     .ghost_xs()
                     .icon(crate::muted_icon(IconName::Plus, cx))
@@ -612,11 +606,9 @@ impl SessionsSidebar {
             crate::move_project_dialog::LineForm::Row,
         );
         let open = project.clone();
-        let selector = format!("project-move-{name_id}");
         kids!(
             v_flex()
-                .id(SharedString::from(selector.clone()))
-                .debug_selector(move || selector.clone())
+                .id_dbg(ss!("project-move-{name_id}"))
                 .role(Role::Button)
                 .aria_label(line.clone())
                 .w_full()
@@ -692,17 +684,15 @@ impl SessionsSidebar {
         let status = crate::motion::shown(status_id.clone(), status, window, cx).map(|shown| {
             shown.fold(
                 div()
-                    .debug_selector(move || status_id.to_string())
+                    .dbg(status_id.as_ref())
                     .text_secondary(compact, cx)
                     .overflow_hidden()
                     .child(fade_text(shown.value.clone())),
             )
         });
         let pair = crate::motion::shown_if(part("pair"), refused, window, cx).map(|shown| {
-            let pair_id = part("pair-again");
             shown.fade(
-                Button::new(pair_id.clone())
-                    .debug_selector(move || pair_id.to_string())
+                Button::new_dbg(part("pair-again"))
                     .primary_xs()
                     .compact()
                     .label(tr!("hosts.pair_again"))
@@ -773,10 +763,7 @@ impl SessionsSidebar {
                 false,
                 cx,
             )
-            .debug_selector({
-                let id = id.clone();
-                move || format!("host-heading-{id}")
-            })
+            .dbg(format!("host-heading-{id}"))
             .text_body(false, cx)
             .when_some(collapsed, |heading, collapsed| {
                 heading
@@ -867,12 +854,11 @@ impl SessionsSidebar {
                 };
                 item.child(
                     div().w_full().pl(px(THREAD_INDENT)).child(
-                        Button::new(ss!("show-more-{name}"))
+                        Button::new_dbg(ss!("show-more-{name}"))
                             .text()
                             .xsmall()
                             .label(label.clone())
                             .aria_expanded(*expanded)
-                            .debug_selector(move || format!("show-more-{name}"))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if !this.expanded_groups.remove(&toggle) {
                                     this.expanded_groups.insert(toggle.clone());
@@ -952,7 +938,7 @@ impl SessionsSidebar {
 pub(super) fn view_only_mark(id: SharedString, compact: bool, cx: &App) -> impl IntoElement {
     div()
         .flex_none()
-        .debug_selector(move || id.to_string())
+        .dbg(id.as_ref())
         .text_secondary(compact, cx)
         .child(tr!("machines.access.mark"))
 }

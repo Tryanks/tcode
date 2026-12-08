@@ -524,13 +524,10 @@ impl TimelineView {
                                 .max_w(px(CONTENT_MAX_WIDTH))
                                 .child(
                                     div()
-                                        .debug_selector(move || {
-                                            if side {
-                                                "chat-side-track"
-                                            } else {
-                                                "chat-track"
-                                            }
-                                            .into()
+                                        .dbg(if side {
+                                            "chat-side-track"
+                                        } else {
+                                            "chat-track"
                                         })
                                         .absolute()
                                         .top_0()

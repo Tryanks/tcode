@@ -332,8 +332,7 @@ impl GroupSection {
                                 ), if !machine.this_machine => secondary(accepts_line(machine))), if machine.this_machine => div()
                                 .flex_none()
                                 .text_secondary(compact, cx)
-                                .child(fade_text(t!("machines.this"))), Button::new(ss!("group-machine-rename-{}", machine.id))
-                            .debug_selector(clone_move!(id = machine.id => move || format!("group-machine-rename-{id}")))
+                                .child(fade_text(t!("machines.this"))), Button::new_dbg(ss!("group-machine-rename-{}", machine.id))
                             .ghost_compact()
                             .label(tr!("machines.label.rename"))
                             .on_click(cx.listener(move |section, _, window, cx| {

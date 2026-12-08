@@ -642,8 +642,7 @@ impl PlanDialog {
                 _subscriptions: subscriptions,
             }
         });
-        window.open_dialog(cx, move |builder, _, cx| {
-            let content = dialog.clone();
+        window.open_entity_dialog(cx, dialog, move |builder, dialog, _, cx| {
             builder
                 .title(if existing {
                     ts!("dialog.edit")
@@ -651,7 +650,6 @@ impl PlanDialog {
                     ts!("dialog.new")
                 })
                 .wide()
-                .content(move |body, _, _| body.child(content.clone()))
                 .footer(Self::footer(&dialog, cx))
         });
     }
@@ -986,9 +984,7 @@ impl Render for PlanDialog {
                         .spacer(),
                         self.template_menu(index, cx),
                         Button::new(("collaboration-member-remove", index))
-                            .debug_selector(move || {
-                                format!("collaboration-member-remove-{index}")
-                            })
+                            .dbg(format!("collaboration-member-remove-{index}"))
                             .ghost_xs()
                             .icon(IconName::Close)
                             .tooltip(t!("members.remove"))
@@ -1124,12 +1120,10 @@ impl GuideDialog {
                 _subscriptions: subscriptions,
             }
         });
-        window.open_dialog(cx, move |builder, _, cx| {
-            let content = dialog.clone();
+        window.open_entity_dialog(cx, dialog, move |builder, dialog, _, cx| {
             builder
                 .title(title.clone())
                 .wide()
-                .content(move |body, _, _| body.child(content.clone()))
                 .footer(Self::footer(&dialog, cx))
         });
     }

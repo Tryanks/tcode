@@ -961,18 +961,14 @@ impl CommandPalette {
             .pb_1()
             .child(
                 kids!(
-                    row.debug_selector({
-                        let action = action.clone();
-                        let hosts = self.hosts.len();
-                        move || match &action {
-                            Action::NewThread {
-                                host, project_id, ..
-                            } => format!(
-                                "palette-new-thread-{}",
-                                crate::sidebar::named(hosts, host, project_id)
-                            ),
-                            _ => format!("palette-row-{index}"),
-                        }
+                    row.dbg(match &action {
+                        Action::NewThread {
+                            host, project_id, ..
+                        } => format!(
+                            "palette-new-thread-{}",
+                            crate::sidebar::named(self.hosts.len(), host, project_id)
+                        ),
+                        _ => format!("palette-row-{index}"),
                     })
                     .role(Role::ListBoxOption)
                     .aria_label(item.label.clone())
@@ -1135,19 +1131,15 @@ impl CommandPalette {
             .pb_1()
             .child(
                 kids!(
-                    row.debug_selector({
-                        let action = action.clone();
-                        let hosts = self.hosts.len();
-                        move || match &action {
-                            Action::NewThread {
-                                host, project_id, ..
-                            } => format!(
-                                "picker-project-{}",
-                                crate::sidebar::named(hosts, host, project_id)
-                            ),
-                            Action::QuickChat(_) => "picker-quick".into(),
-                            _ => format!("palette-row-{index}"),
-                        }
+                    row.dbg(match &action {
+                        Action::NewThread {
+                            host, project_id, ..
+                        } => format!(
+                            "picker-project-{}",
+                            crate::sidebar::named(self.hosts.len(), host, project_id)
+                        ),
+                        Action::QuickChat(_) => "picker-quick".into(),
+                        _ => format!("palette-row-{index}"),
                     })
                     .role(Role::ListBoxOption)
                     .aria_label(aria_label)

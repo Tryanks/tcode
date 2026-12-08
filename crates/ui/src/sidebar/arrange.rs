@@ -1321,10 +1321,7 @@ impl SessionsSidebar {
             tr!("sidebar.arrange_handle", title = meta.title.clone()),
             cx,
         )
-        .debug_selector({
-            let name = name.clone();
-            move || format!("arrange-handle-{name}")
-        })
+        .dbg(format!("arrange-handle-{name}"))
         .flex_none()
         .size(px(ARRANGE_HANDLE_SIZE))
         .center()

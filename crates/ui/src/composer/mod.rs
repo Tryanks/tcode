@@ -1959,12 +1959,10 @@ impl Composer {
         ]);
         kids!(
             v_flex()
-                .debug_selector(move || {
-                    if subagent {
-                        "composer-subagent".into()
-                    } else {
-                        "composer-card".into()
-                    }
+                .dbg(if subagent {
+                    "composer-subagent"
+                } else {
+                    "composer-card"
                 })
                 .relative()
                 .w_full()

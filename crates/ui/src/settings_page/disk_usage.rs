@@ -167,7 +167,7 @@ impl SettingsPage {
                 .children(parts.into_iter().map(|(key, label, bytes, color)| {
                     kids!(
                         h_flex()
-                            .debug_selector(move || format!("disk-usage-tcode-{key}"))
+                            .dbg(format!("disk-usage-tcode-{key}"))
                             .gap_1p5()
                             .items_center()
                             .text_secondary(compact, cx),
@@ -294,8 +294,7 @@ impl SettingsPage {
                 )
             }));
         kids!(
-            crate::material::group_row_stacked(cx)
-                .debug_selector(move || format!("disk-usage-provider-{key}")),
+            crate::material::group_row_stacked(cx).dbg(format!("disk-usage-provider-{key}")),
             header,
             crate::widgets::Collapsible::new(ss!("disk-usage-fold-{key}"), open)
                 .motion(&self.motion)

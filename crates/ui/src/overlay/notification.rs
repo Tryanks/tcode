@@ -255,7 +255,7 @@ impl Render for Notification {
                         .or_else(|| self.title.clone())
                         .unwrap_or_default();
                     div()
-                        .debug_selector(clone_move!(says => move || format!("toast-says-{says}")))
+                        .dbg(format!("toast-says-{says}"))
                         .min_w_0()
                         .line_clamp(2)
                         .child(says)
@@ -309,28 +309,18 @@ impl Render for Notification {
                     .flex_col()
                     .grow_min()
                     .gap(spacing.xs)
-                    .when_some(self.title.clone(), |el, title| {
-                        el.child(
-                            div()
-                                .debug_selector(
-                                    clone_move!(title => move || format!("toast-says-{title}")),
-                                )
-                                .font_semibold()
-                                .child(title),
-                        )
+                    .child_opt(self.title.clone(), |title| {
+                        div()
+                            .dbg(format!("toast-says-{title}"))
+                            .font_semibold()
+                            .child(title)
                     })
-                    .when_some(self.message.clone(), |el, message| {
-                        el.child(
-                            div()
-                                .debug_selector(
-                                    clone_move!(message => move || format!("toast-says-{message}")),
-                                )
-                                .child(message),
-                        )
+                    .child_opt(self.message.clone(), |message| {
+                        div().dbg(format!("toast-says-{message}")).child(message)
                     })
-                    .when_some(content, |el, content| el.child(content)),
+                    .child_opt(content, |content| content),
             )
-            .when_some(action, |el, action| el.child(action)),
+            .child_opt(action, |action| action),
             div().absolute().top_1().right_1().child(
                 Button::new("notification-close")
                     .ghost_xs()

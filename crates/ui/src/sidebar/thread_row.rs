@@ -145,10 +145,7 @@ impl SessionsSidebar {
             crate::material::accessible_clickable(base.bg(fill), row_id, Role::Button, label, cx)
                 .text_body(false, cx)
                 .aria_selected(light == RowLight::Current)
-                .debug_selector({
-                    let name = state.name.clone();
-                    move || format!("sidebar-thread-{name}")
-                })
+                .dbg(format!("sidebar-thread-{}", state.name))
                 .cursor_pointer()
                 .on_click(
                     cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {

@@ -139,10 +139,7 @@ pub(crate) fn plan_block(
     };
     event_card::event_card(tone, cx)
         .id(ss!("plan-{id}"))
-        .debug_selector({
-            let id = id.to_owned();
-            move || format!("plan-card-{id}")
-        })
+        .dbg(format!("plan-card-{id}"))
         .flex_none()
         .child(header)
         .when_some(body, |card, body| {

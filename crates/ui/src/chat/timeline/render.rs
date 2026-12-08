@@ -2312,12 +2312,10 @@ impl TimelineView {
 
     fn background_link(&self, item_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let item = item_id.to_owned();
-        let selector = item.clone();
         let chat = self.chat.clone();
         kids!(
             h_flex()
-                .id(ss!("background-link-{item_id}"))
-                .debug_selector(move || format!("background-link-{selector}"))
+                .id_dbg(ss!("background-link-{item_id}"))
                 .flex_none()
                 .gap_0p5()
                 .items_center()
@@ -2339,12 +2337,10 @@ impl TimelineView {
 
     fn move_to_background(&self, item_id: &str) -> AnyElement {
         let item = item_id.to_owned();
-        let selector = item.clone();
         let store = self.workspace_store.clone();
         let session_id = self.session_id.clone();
-        Button::new(ss!("move-to-background-{item_id}"))
+        Button::new_dbg(ss!("move-to-background-{item_id}"))
             .motion(&self.motion)
-            .debug_selector(move || format!("move-to-background-{selector}"))
             .ghost_xs()
             .focusable(false)
             .label(tr!("background.move"))

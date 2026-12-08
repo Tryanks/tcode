@@ -262,15 +262,14 @@ pub(in crate::chat) fn tool_window(
             label,
             cx,
         )
-        .debug_selector(clone_move!(key => move || format!("activity-row-{key}")))
+        .dbg(format!("activity-row-{key}"))
         .aria_expanded(open)
         .rounded(radius)
         .cursor_pointer()
         .on_click(on_toggle)
         .into_any_element()
     } else {
-        row.debug_selector(clone_move!(key => move || format!("activity-row-{key}")))
-            .into_any_element()
+        row.dbg(format!("activity-row-{key}")).into_any_element()
     };
 
     let body = |body: AnyElement| {
@@ -545,10 +544,7 @@ pub(in crate::chat) fn status_chip(key: &str, status: ItemStatus, cx: &App) -> O
     };
     Some(
         crate::material::semantic_chip(label.into_owned(), color.opacity(0.12), color, cx)
-            .debug_selector({
-                let key = key.to_owned();
-                move || format!("tool-status-chip-{key}")
-            })
+            .dbg(format!("tool-status-chip-{key}"))
             .into_any_element(),
     )
 }

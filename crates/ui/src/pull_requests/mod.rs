@@ -1580,12 +1580,7 @@ pub(crate) fn open_agent_sees(
     cx: &mut App,
 ) {
     let view = cx.new(|cx| AgentSees::new(store, session_id, cx));
-    window.open_dialog(cx, move |dialog, _, _| {
-        let view = view.clone();
-        dialog
-            .title(ts!("agent_sees"))
-            .content(move |content, _, _| content.child(view.clone()))
-    });
+    window.open_entity_dialog(cx, view, |d, _, _, _| d.title(ts!("agent_sees")));
 }
 
 struct AgentSees {

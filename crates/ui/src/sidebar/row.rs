@@ -335,17 +335,11 @@ impl SessionsSidebar {
                 div()
                     .flex_initial()
                     .clip_min()
-                    .when(compact, |label| {
-                        let project = project.clone();
-                        label.debug_selector(move || format!("compact-project-{project}"))
-                    })
+                    .when(compact, |label| label.dbg(format!("compact-project-{project}")))
                     .child(fade_text(project))
             }), ..shows.host.clone().map(|host| {
                 div()
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("flat-host-{name}")
-                    })
+                    .dbg(format!("flat-host-{name}"))
                     .min_w_0()
                     .flex_shrink(1000.)
                     .overflow_hidden()
@@ -389,11 +383,10 @@ impl SessionsSidebar {
                 } else {
                     cx.theme().sidebar_foreground
                 })
-                .debug_selector({
-                    let name = name.clone();
-                    let list = if compact { "compact" } else { "flat" };
-                    move || format!("{list}-title-{name}")
-                })
+                .dbg(format!(
+                    "{}-title-{name}",
+                    if compact { "compact" } else { "flat" }
+                ))
                 .child(shows.title.clone())
                 .into_any_element()
         };
@@ -407,10 +400,7 @@ impl SessionsSidebar {
             status
                 .map(|status| (status.color(cx), status.breathes()))
                 .or_else(|| shows.unread.then(|| (cx.theme().primary, false))),
-            div().flex_none().debug_selector({
-                let name = name.clone();
-                move || format!("row-lamp-{name}")
-            }),
+            div().flex_none().dbg(format!("row-lamp-{name}")),
             window,
             cx,
             |(color, breathes), _, _| {
@@ -449,10 +439,7 @@ impl SessionsSidebar {
             shown.fold_across(
                 div()
                     .flex_none()
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("row-status-verb-{name}")
-                    })
+                    .dbg(format!("row-status-verb-{name}"))
                     .child(word),
             )
         });
@@ -520,10 +507,7 @@ impl SessionsSidebar {
                 div()
                     .flex_auto()
                     .clip_min()
-                    .debug_selector({
-                        let name = name.clone();
-                        move || format!("row-model-{name}")
-                    })
+                    .dbg(format!("row-model-{name}"))
                     .child(model)
             )
         );

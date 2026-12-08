@@ -493,10 +493,7 @@ impl PluginsSettingsPanel {
         } else {
             v_flex().items_center().gap_0p5()
         };
-        let lines = lines.debug_selector({
-            let cell_id = cell_id.clone();
-            move || cell_id.clone()
-        });
+        let lines = lines.dbg(cell_id.clone());
         let Some(catalog) = account.user.as_ref() else {
             return lines
                 .child(Spinner::new().small().color(muted))
@@ -547,9 +544,8 @@ impl PluginsSettingsPanel {
             let on = scope_enabled(entry, scope);
             let (account_id, entry_id) = (account.id.clone(), entry.id.clone());
             let action = if on { disable } else { enable };
-            let switch_id = format!("plugin-switch-{}-{}", account.id, entry.id);
             div()
-                .debug_selector(move || switch_id.clone())
+                .dbg(format!("plugin-switch-{}-{}", account.id, entry.id))
                 .child(
                     Switch::new(ss!("plugin-switch-{}-{}", account.id, entry.id))
                         .checked(on)
@@ -571,9 +567,7 @@ impl PluginsSettingsPanel {
             .into_any_element()
         } else if offers(entry, PluginAction::Install { scope }) {
             let (account_id, entry_id) = (account.id.clone(), entry.id.clone());
-            let id = format!("plugin-install-{}-{}", account.id, entry.id);
-            Button::new(SharedString::from(id.clone()))
-                .debug_selector(move || id.clone())
+            Button::new_dbg(ss!("plugin-install-{}-{}", account.id, entry.id))
                 .outline()
                 .small()
                 .disabled(busy)

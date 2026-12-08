@@ -683,10 +683,7 @@ impl SessionsSidebar {
                 tr!("sidebar.host", name = parts.title.clone()),
                 cx,
             )
-            .debug_selector({
-                let id = id.clone();
-                move || format!("compact-host-{id}")
-            })
+            .dbg(format!("compact-host-{id}"))
             .w_full()
             .items_center()
             .gap(spacing.sm)
@@ -760,7 +757,7 @@ impl SessionsSidebar {
                 this.toggle_project(&project, cx);
             }))
             .text_caption(cx)
-            .when_some(
+            .child_opt(
                 self.store_of(&row.project.host).and_then(|store| {
                     let store = store.read(cx);
                     let project = store.project(&row.project.project_id)?;
@@ -770,14 +767,11 @@ impl SessionsSidebar {
                         14.,
                     ))
                 }),
-                |el, artwork| el.child(artwork),
+                |artwork| artwork,
             ),
             div()
                 .grow_min()
-                .debug_selector({
-                    let name = row.name.clone();
-                    move || format!("compact-group-{name}")
-                })
+                .dbg(format!("compact-group-{}", row.name))
                 .overflow_hidden()
                 .child(fade_text(row.name.clone())),
             ..self.shared_badge(&row.project, window, cx),
@@ -838,10 +832,7 @@ impl SessionsSidebar {
             .into_any_element();
         let lines = self.row_lines(&store, meta, state, &shows, time, true, window, cx);
         let row = crate::material::list_row(cached.row_id.clone(), label.into(), cx)
-            .debug_selector({
-                let name = name.clone();
-                move || format!("compact-row-{name}")
-            })
+            .dbg(format!("compact-row-{name}"))
             .h(px(row::PHONE_ROW_HEIGHT))
             .px(px(row::PHONE_ROW_INSET))
             .py_0()

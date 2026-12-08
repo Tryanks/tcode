@@ -118,10 +118,7 @@ impl ToolView for Search<'_> {
         });
         let list = v_flex()
             .full_min()
-            .debug_selector({
-                let id = call.id().to_owned();
-                move || format!("tool-links-{id}")
-            })
+            .dbg(format!("tool-links-{}", call.id()))
             .children(rows)
             .into_any_element();
         let raw = call

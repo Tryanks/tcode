@@ -1605,9 +1605,7 @@ fn render_scroll_table(
                             view,
                             cx,
                         ))
-                        .debug_selector(move || {
-                            format!("markdown-table-cell-content-{row_ix}-{ix}")
-                        });
+                        .dbg(format!("markdown-table-cell-content-{row_ix}-{ix}"));
                     div()
                         .id(("table-cell", ix))
                         .flex_basis(px(width))

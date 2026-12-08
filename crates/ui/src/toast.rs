@@ -60,11 +60,7 @@ pub fn notification(
                     content.child(kids!(
                         h_flex().gap(spacing.md).text_body(false, cx),
                         Spinner::new(),
-                        div()
-                            .debug_selector(
-                                clone_move!(title => move || format!("toast-says-{title}"))
-                            )
-                            .child(title)
+                        div().dbg(format!("toast-says-{title}")).child(title)
                     ))
                 });
             if let Some(value) = progress {

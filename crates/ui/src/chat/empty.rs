@@ -219,10 +219,7 @@ impl ChatView {
                         .w_full()
                         .gap_3()
                         .cursor_pointer()
-                        .debug_selector({
-                            let id = meta.id.clone();
-                            move || format!("new-thread-recent-{id}")
-                        }),
+                        .dbg(format!("new-thread-recent-{}", meta.id)),
                     ss!("new-thread-recent-{}", meta.id),
                     Role::Button,
                     meta.title.clone(),

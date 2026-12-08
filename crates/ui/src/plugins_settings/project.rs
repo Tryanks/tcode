@@ -237,10 +237,7 @@ impl PluginsSettingsPanel {
         div()
             .w(px(MENU_WIDTH))
             .flex_none()
-            .debug_selector({
-                let id = id.clone();
-                move || id.clone()
-            })
+            .dbg(id.clone())
             .child(
                 Button::new(SharedString::from(id))
                     .ghost_xs()

@@ -572,23 +572,23 @@ impl Composer {
                     .w_full()
                     .p_1()
                     .gap_0p5()
-                    .when(photos, |menu| {
-                        menu.child(row(
+                    .child_if(photos, || {
+                        row(
                             "attach-photo-library",
                             Icon::empty().path("icons/image.svg"),
                             tr!("attach.photo_library"),
                             Composer::pick_images_from_library,
                             cx,
-                        ))
+                        )
                     })
-                    .when(files, |menu| {
-                        menu.child(row(
+                    .child_if(files, || {
+                        row(
                             "attach-files",
                             Icon::new(IconName::File),
                             tr!("attach.files"),
                             Composer::pick_files,
                             cx,
-                        ))
+                        )
                     })
                     .into_any_element()
             })
@@ -1005,7 +1005,7 @@ fn render_model_pane(
         .child(content)
         .into_any_element();
 
-    let mut pane = kids!(
+    let pane = kids!(
         v_flex().grow_min().min_h_0(),
         h_flex()
             .items_center()
@@ -1022,26 +1022,24 @@ fn render_model_pane(
                         .appearance(false),
                 ),
             )
-            .when(writes_collaborations, |header| {
+            .child_if(writes_collaborations, || {
                 let p = p.clone();
-                header.child(
-                    Button::new_dbg("collaboration-new")
-                        .ghost_xs()
-                        .touch(compact)
-                        .icon(IconName::Plus)
-                        .aria_tooltip(tr!("collaborations.new"))
-                        .on_click(move |_, window, cx| {
-                            p.dismiss(window, cx);
-                            crate::collaboration_settings::open_plan(&p.store, None, window, cx);
-                        }),
-                )
+                Button::new_dbg("collaboration-new")
+                    .ghost_xs()
+                    .touch(compact)
+                    .icon(IconName::Plus)
+                    .aria_tooltip(tr!("collaborations.new"))
+                    .on_click(move |_, window, cx| {
+                        p.dismiss(window, cx);
+                        crate::collaboration_settings::open_plan(&p.store, None, window, cx);
+                    })
             }),
         list
-    );
-    if let Some(note) = selected.note.clone() {
-        pane = pane.child(footer_note_bar(note, compact, cx));
-    }
-    pane = pane.child(folding_note(
+    )
+    .child_opt(selected.note.clone(), |note| {
+        footer_note_bar(note, compact, cx)
+    })
+    .child(folding_note(
         "model-restart-note",
         pending_restart,
         move |cx| footer_note_bar(ts!("restart_note"), compact, cx).into_any_element(),
@@ -1198,16 +1196,10 @@ fn render_model_row(
     let name = row.name.clone();
     let provider = row.provider;
     let favorite = row.favorite.zip(row.model.clone());
-    let fav_profile_id = row.profile_id.clone();
-    let fav_acp_agent_id = row.acp_agent_id.clone();
     let fav_collaboration = row.collaboration_id().map(str::to_owned);
     let edited = fav_collaboration
         .clone()
         .filter(|_| p.store(cx).may_operate());
-    let selection = row.clone();
-    let p_select = p.clone();
-    let p_fav = p.clone();
-    let p_edit = p.clone();
     let compact = p.compact;
 
     let accessible_label = ts!("model_option", model = name.clone());
@@ -1223,13 +1215,13 @@ fn render_model_row(
         .items_center()
         .cursor_pointer()
         .when(is_current, |row| row.bg(cx.theme().list_active))
-        .on_click(move |_, window, cx| {
+        .on_click(clone_move!(selection = row, p => move |_, window, cx| {
             let selection = selection.clone();
-            p_select.store.update(cx, |store, _| {
-                selection.select(store, p_select.session.clone().unwrap_or_default())
+            p.store.update(cx, |store, _| {
+                selection.select(store, p.session.clone().unwrap_or_default())
             });
-            p_select.dismiss(window, cx);
-        }), v_flex()
+            p.dismiss(window, cx);
+        })), v_flex()
                 .grow_min()
                 .child(
                     kids!(h_flex()
@@ -1241,7 +1233,7 @@ fn render_model_row(
                                 cx,
                             )),
                 )
-                .when(show_source || row.collaboration.is_some(), |this| {
+                .child_if(show_source || row.collaboration.is_some(), || {
                     let store = p.store(cx);
                     let glyph = profile_glyph(store, row.provider, row.profile_id.as_deref());
                     let label = match (&row.collaboration, &row.acp_agent_id, &row.profile_id) {
@@ -1256,89 +1248,85 @@ fn render_model_row(
                             gpui::SharedString::from(provider_label(row.provider))
                         }
                     };
-                    this.child(
-                        kids!(h_flex()
-                            .gap_1()
-                            .items_center()
-                            .text_secondary(compact, cx), glyph, fade_text(label)),
-                    )
+                    kids!(h_flex()
+                        .gap_1()
+                        .items_center()
+                        .text_secondary(compact, cx), glyph, fade_text(label))
                 }), if index < 9 && !compact => crate::widgets::kbd::Kbd::new(gpui::Keystroke {
                     modifiers: gpui::Modifiers::secondary_key(cx),
                     key: (index + 1).to_string(),
                     key_char: None,
                 })
                 .outline())
-        .when_some(favorite, |this, (is_fav, fav_id)| {
-            this.child(
-                Button::new(("model-fav", index))
-                    .dbg(format!("model-fav-{index}"))
-                    .ghost_xs()
-                    .touch(compact)
-                    .aria_label(t_if!(is_fav, "remove_favorite", "add_favorite"))
-                    .icon(
-                        Icon::new(if is_fav {
-                            IconName::StarFill
-                        } else {
-                            IconName::Star
-                        })
-                        .text_color(if is_fav {
-                            rgb(tcode_core::settings::builtin_provider_color(
-                                ProviderKind::ClaudeCode,
-                            )
-                            .expect("Claude has a brand color"))
-                            .into()
-                        } else {
-                            muted
-                        }),
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        let fav_id = fav_id.clone();
-                        let fav_profile_id = fav_profile_id.clone();
-                        let fav_acp_agent_id = fav_acp_agent_id.clone();
-                        p_fav.store.update(cx, |store, cx| match &fav_collaboration {
-                            Some(id) => store.toggle_favorite_collaboration(id),
-                            None => store.toggle_favorite_model(
-                                provider,
-                                fav_profile_id,
-                                fav_acp_agent_id,
-                                fav_id,
-                                cx,
-                            ),
-                        });
-                        if let Some(popover) = &p_fav.popover {
-                            popover.update(cx, |_, cx| cx.notify());
-                        }
+        .child_opt(favorite, |(is_fav, fav_id)| {
+            let fav_profile_id = row.profile_id.clone();
+            let fav_acp_agent_id = row.acp_agent_id.clone();
+            Button::new(("model-fav", index))
+                .dbg(format!("model-fav-{index}"))
+                .ghost_xs()
+                .touch(compact)
+                .aria_label(t_if!(is_fav, "remove_favorite", "add_favorite"))
+                .icon(
+                    Icon::new(if is_fav {
+                        IconName::StarFill
+                    } else {
+                        IconName::Star
+                    })
+                    .text_color(if is_fav {
+                        rgb(tcode_core::settings::builtin_provider_color(
+                            ProviderKind::ClaudeCode,
+                        )
+                        .expect("Claude has a brand color"))
+                        .into()
+                    } else {
+                        muted
                     }),
-            )
-        })
-        .when_some(edited, |this, id| {
-            this.child(
-                Button::new(("collaboration-edit", index))
-                    .dbg(format!("collaboration-edit-{index}"))
-                    .ghost_xs()
-                    .touch(compact)
-                    .aria_tooltip(tr!("collaborations.dialog.edit"))
-                    .icon(Icon::new(IconName::Pencil).text_color(muted))
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        let Some(collaboration) = p_edit
-                            .store(cx)
-                            .settings_ref()
-                            .collaboration(&id)
-                            .cloned()
-                        else {
-                            return;
-                        };
-                        p_edit.dismiss(window, cx);
-                        crate::collaboration_settings::open_plan(
-                            &p_edit.store,
-                            Some(collaboration),
-                            window,
+                )
+                .on_click(clone_move!(p => move |_, _, cx| {
+                    cx.stop_propagation();
+                    let fav_id = fav_id.clone();
+                    let fav_profile_id = fav_profile_id.clone();
+                    let fav_acp_agent_id = fav_acp_agent_id.clone();
+                    p.store.update(cx, |store, cx| match &fav_collaboration {
+                        Some(id) => store.toggle_favorite_collaboration(id),
+                        None => store.toggle_favorite_model(
+                            provider,
+                            fav_profile_id,
+                            fav_acp_agent_id,
+                            fav_id,
                             cx,
-                        );
-                    }),
-            )
+                        ),
+                    });
+                    if let Some(popover) = &p.popover {
+                        popover.update(cx, |_, cx| cx.notify());
+                    }
+                }))
+        })
+        .child_opt(edited, |id| {
+            Button::new(("collaboration-edit", index))
+                .dbg(format!("collaboration-edit-{index}"))
+                .ghost_xs()
+                .touch(compact)
+                .aria_tooltip(tr!("collaborations.dialog.edit"))
+                .icon(Icon::new(IconName::Pencil).text_color(muted))
+                .on_click(clone_move!(p => move |_, window, cx| {
+                    cx.stop_propagation();
+                    let Some(collaboration) = p
+                        .store(cx)
+                        .settings_ref()
+                        .collaboration(&id)
+                        .cloned()
+                    else {
+                        return;
+                    };
+                    p.dismiss(window, cx);
+                    crate::collaboration_settings::open_plan(
+                        &p.store,
+                        Some(collaboration),
+                        window,
+                        cx,
+                    );
+                }))
         })
         .into_any_element()
 }
