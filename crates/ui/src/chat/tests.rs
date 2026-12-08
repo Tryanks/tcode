@@ -1,6 +1,6 @@
 use super::ChatView;
 use crate::store::WorkspaceStore;
-use crate::test_client::ScriptedHost;
+use crate::test_client::{LiveHost, ScriptedHost};
 use crate::test_frames::{draw, draw_settled};
 use crate::window_state::WindowState;
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
@@ -23,57 +23,56 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
         context_window: Some(200_000),
         ..Default::default()
     });
-    let disk = chat_store(cx);
-    disk.save_models(
-        agent::ProviderKind::Codex,
-        &[agent::ModelSpec {
-            id: "effort-layout".into(),
-            display_name: "A model with a long display name".into(),
-            is_default: true,
-            options: vec![agent::OptionDescriptor::Select {
-                id: "reasoningEffort".into(),
-                label: "Reasoning effort".into(),
-                options: vec![agent::SelectOption {
-                    value: "xhigh".into(),
-                    label: "Extra High".into(),
-                    description: None,
-                    unavailable: None,
-                    speed: None,
-                    summary: None,
-                    approval: None,
-                    apply: None,
-                }],
-                default_value: Some("xhigh".into()),
-                role: agent::OptionRole::Effort,
-                apply: Default::default(),
-                recommended: None,
-                permissive: None,
-                minimum: None,
-            }],
-        }],
-    )
-    .unwrap();
     let mut meta = thread_meta(None);
     meta.provider = agent::ProviderKind::Codex;
     meta.model = Some("effort-layout".into());
-    record_thread(&disk, &meta, log_of(&timeline));
-    let session_id = meta.id;
-    let host = spawn_chat_host(disk, Default::default());
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
+    let session_id = meta.id.clone();
+    cx.update(crate::markdown::init);
+    let mut host = LiveHost::bare(cx, "chat-residency-test", |disk, _| {
+        disk.save_models(
+            agent::ProviderKind::Codex,
+            &[agent::ModelSpec {
+                id: "effort-layout".into(),
+                display_name: "A model with a long display name".into(),
+                is_default: true,
+                options: vec![agent::OptionDescriptor::Select {
+                    id: "reasoningEffort".into(),
+                    label: "Reasoning effort".into(),
+                    options: vec![agent::SelectOption {
+                        value: "xhigh".into(),
+                        label: "Extra High".into(),
+                        description: None,
+                        unavailable: None,
+                        speed: None,
+                        summary: None,
+                        approval: None,
+                        apply: None,
+                    }],
+                    default_value: Some("xhigh".into()),
+                    role: agent::OptionRole::Effort,
+                    apply: Default::default(),
+                    recommended: None,
+                    permissive: None,
+                    minimum: None,
+                }],
+            }],
+        )
+        .unwrap();
+        record_thread(disk, &meta, log_of(&timeline));
+    });
+    let store = host.store.clone();
+    host.wait_until(cx, "model catalog", |cx| {
         store.read_with(cx, |store, _| {
-            store.baseline_ready()
-                && store
-                    .provider_model_catalog(agent::ProviderKind::Codex)
-                    .iter()
-                    .any(|model| model.id == "effort-layout")
+            store
+                .provider_model_catalog(agent::ProviderKind::Codex)
+                .iter()
+                .any(|model| model.id == "effort-layout")
         })
     });
     store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-    driver.wait_until(cx, "selected conversation", |cx| {
+    host.wait_until(cx, "selected conversation", |cx| {
         store.read_with(cx, |store, cx| {
-            store.baseline_ready() && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
+            !store.chat_loading_for(store.sole_thread().as_deref(), cx)
         })
     });
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
@@ -96,7 +95,7 @@ fn a_compact_composer_shows_effort_approval_and_context(cx: &mut TestAppContext)
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{what}");
     }
-    driver.shutdown(cx, &host);
+    host.shutdown(cx);
 }
 
 pub(crate) fn add_chat_window(
@@ -205,8 +204,9 @@ pub(in crate::chat) fn seed_chat(
     cx: &mut TestAppContext,
     timeline: Timeline,
 ) -> (Entity<WorkspaceStore>, Entity<WindowState>, String) {
-    let (store, window_state, session_id, _, _) =
+    let (store, window_state, session_id, live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
+    cx.on_quit(move || drop(live));
     (store, window_state, session_id)
 }
 
@@ -338,25 +338,28 @@ pub(crate) fn running_thread(
     events: Vec<agent::AgentEvent>,
     arrived: impl Fn(&WorkspaceStore, &gpui::App) -> bool,
 ) -> RunningThread {
-    let disk = chat_store(cx);
     let meta = thread_meta(None);
-    record_thread(&disk, &meta, []);
     let scripts = tcode_runtime::app::Scripts::default();
-    let host = spawn_chat_host(disk, scripts.launcher());
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    cx.update(crate::markdown::init);
+    let mut live = LiveHost::with_services(
+        cx,
+        "chat-residency-test",
+        tcode_runtime::pipe::HostServices {
+            provider_launcher: scripts.launcher(),
+            ..Default::default()
+        },
+        |disk, _| record_thread(disk, &meta, []),
+    );
+    let store = live.store.clone();
     store.update(cx, |store, cx| store.show_alone(meta.id.clone(), cx));
-    driver.wait_until(cx, "selected conversation", |cx| {
+    live.wait_until(cx, "selected conversation", |cx| {
         store.read_with(cx, |store, cx| {
             !store.chat_loading_for(store.sole_thread().as_deref(), cx)
         })
     });
     let provider = scripted_turn(
         &scripts,
-        &mut driver,
+        &mut live.driver,
         &meta.id,
         agent::ProviderKind::ClaudeCode,
         cx,
@@ -364,7 +367,7 @@ pub(crate) fn running_thread(
     for event in events {
         provider.1.try_send(event).unwrap();
     }
-    driver.wait_until(cx, "the provider's events", |cx| {
+    live.wait_until(cx, "the provider's events", |cx| {
         store.read_with(cx, |store, cx| {
             arrived(store, cx)
                 && store
@@ -372,6 +375,7 @@ pub(crate) fn running_thread(
                     .is_some_and(|status| status.activity.turn_running)
         })
     });
+    cx.on_quit(move || drop(live));
     RunningThread {
         store,
         session_id: meta.id,
@@ -407,27 +411,29 @@ pub(crate) fn scripted_turn(
     }
 }
 
-pub(crate) fn chat_store(cx: &mut TestAppContext) -> tcode_services::store::SessionStore {
-    cx.update(crate::test_client::init);
-    cx.update(crate::markdown::init);
-    tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
-        "chat-residency-test",
-    ))
-    .expect("test session store")
-}
-
-pub(crate) fn spawn_chat_host(
-    store: tcode_services::store::SessionStore,
+pub(crate) fn seeded_store(
+    cx: &mut TestAppContext,
+    log: impl IntoIterator<Item = agent::AgentEvent>,
+    paged: bool,
+    provider: Option<agent::ProviderKind>,
     launcher: tcode_runtime::app::ProviderLauncher,
-) -> tcode_runtime::pipe::SpawnedHost {
-    tcode_runtime::pipe::spawn_host(
-        store,
+) -> (LiveHost, String) {
+    let meta = thread_meta(provider);
+    let warnings = (0..if paged { 2000 } else { 0 }).map(|_| agent::AgentEvent::Warning {
+        message: "short".into(),
+    });
+    let log: Vec<_> = warnings.chain(log).collect();
+    cx.update(crate::markdown::init);
+    let live = LiveHost::with_services(
+        cx,
+        "chat-residency-test",
         tcode_runtime::pipe::HostServices {
             provider_launcher: launcher,
             ..Default::default()
         },
-    )
-    .expect("spawn test host")
+        |disk, _| record_thread(disk, &meta, log),
+    );
+    (live, meta.id)
 }
 
 pub(in crate::chat) fn seeded_chat_host_on(
@@ -437,19 +443,31 @@ pub(in crate::chat) fn seeded_chat_host_on(
     provider: Option<agent::ProviderKind>,
     launcher: tcode_runtime::app::ProviderLauncher,
 ) -> (tcode_runtime::pipe::SpawnedHost, String) {
-    let store = chat_store(cx);
+    cx.update(crate::test_client::init);
+    cx.update(crate::markdown::init);
+    let store = tcode_services::store::SessionStore::open_at(crate::store::tests::scratch_root(
+        "chat-residency-test",
+    ))
+    .expect("test session store");
     let meta = thread_meta(provider);
     let warnings = (0..if paged { 2000 } else { 0 }).map(|_| agent::AgentEvent::Warning {
         message: "short".into(),
     });
     record_thread(&store, &meta, warnings.chain(log));
-    (spawn_chat_host(store, launcher), meta.id)
+    let host = tcode_runtime::pipe::spawn_host(
+        store,
+        tcode_runtime::pipe::HostServices {
+            provider_launcher: launcher,
+            ..Default::default()
+        },
+    )
+    .expect("spawn test host");
+    (host, meta.id)
 }
 
 pub(in crate::chat) struct TwoThreads {
     pub(in crate::chat) store: Entity<WorkspaceStore>,
-    pub(in crate::chat) driver: crate::store::tests::LocalHostDriver,
-    pub(in crate::chat) host: tcode_runtime::pipe::SpawnedHost,
+    pub(in crate::chat) live: LiveHost,
     pub(in crate::chat) scripts: tcode_runtime::app::Scripts,
     pub(in crate::chat) first: String,
     pub(in crate::chat) second: String,
@@ -460,27 +478,31 @@ pub(in crate::chat) fn seed_two_threads(
     first: Timeline,
     second: Timeline,
 ) -> TwoThreads {
-    let store = chat_store(cx);
     let (first_meta, second_meta) = (thread_meta(None), thread_meta(None));
-    record_thread(&store, &first_meta, log_of(&first));
-    record_thread(&store, &second_meta, log_of(&second));
     let scripts = tcode_runtime::app::Scripts::default();
-    let host = spawn_chat_host(store, scripts.launcher());
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    cx.update(crate::markdown::init);
+    let mut live = LiveHost::with_services(
+        cx,
+        "chat-residency-test",
+        tcode_runtime::pipe::HostServices {
+            provider_launcher: scripts.launcher(),
+            ..Default::default()
+        },
+        |disk, _| {
+            record_thread(disk, &first_meta, log_of(&first));
+            record_thread(disk, &second_meta, log_of(&second));
+        },
+    );
+    let store = live.store.clone();
     store.update(cx, |store, cx| store.show_alone(first_meta.id.clone(), cx));
-    driver.wait_until(cx, "chat baseline", |cx| {
+    live.wait_until(cx, "chat baseline", |cx| {
         store.read_with(cx, |store, cx| {
             !store.chat_loading_for(store.sole_thread().as_deref(), cx)
         })
     });
     TwoThreads {
         store,
-        driver,
-        host,
+        live,
         scripts,
         first: first_meta.id,
         second: second_meta.id,
@@ -499,7 +521,7 @@ impl TwoThreads {
         chat.update(cx, |chat, cx| {
             chat.set_session(Some(thread.to_string()), cx)
         });
-        self.driver
+        self.live
             .wait_until(cx, "the bound thread's history", |cx| {
                 store.read_with(cx, |store, cx| {
                     !store.chat_loading_for(store.sole_thread().as_deref(), cx)
@@ -507,8 +529,8 @@ impl TwoThreads {
             });
     }
 
-    pub(in crate::chat) fn shutdown(mut self, cx: &mut gpui::VisualTestContext) {
-        self.driver.shutdown(cx, &self.host);
+    pub(in crate::chat) fn shutdown(self, cx: &mut gpui::VisualTestContext) {
+        self.live.shutdown(cx);
     }
 }
 
@@ -527,7 +549,7 @@ pub(in crate::chat) fn seed_chat_scripted(
     Entity<WorkspaceStore>,
     Entity<WindowState>,
     String,
-    crate::store::tests::LocalHostDriver,
+    LiveHost,
     Option<ScriptedHandles>,
 ) {
     let scripted = provider
@@ -537,16 +559,12 @@ pub(in crate::chat) fn seed_chat_scripted(
         .as_ref()
         .map(|scripted| scripted.launcher.clone())
         .unwrap_or_default();
-    let (host, session_id) = seeded_chat_host_on(cx, log, paged, provider, launcher);
+    let (mut live, session_id) = seeded_store(cx, log, paged, provider, launcher);
     let scripted = scripted.map(|scripted| (scripted.commands.clone(), scripted.events.clone()));
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let workspace_store = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        workspace_store.read_with(cx, |store, _| store.baseline_ready())
-    });
+    let store = live.store.clone();
     if paged {
-        let link = driver.link.clone();
-        driver
+        let link = live.driver.link.clone();
+        live.driver
             .await_with_events(
                 cx,
                 link.query(tcode_protocol::Query::SessionHistoryPage {
@@ -557,38 +575,17 @@ pub(in crate::chat) fn seed_chat_scripted(
             )
             .expect("the seeded history is read");
     }
-    workspace_store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
-    driver.wait_until(cx, "selected conversation", |cx| {
-        workspace_store.read_with(cx, |store, cx| {
-            store.baseline_ready() && !store.chat_loading_for(store.sole_thread().as_deref(), cx)
-        })
-    });
-    driver.wait_until(cx, "Git status", |cx| {
-        workspace_store.read_with(cx, |store, cx| {
-            store
-                .chat_git_controls_for(store.sole_thread().as_deref(), cx)
-                .is_some()
+    store.update(cx, |store, cx| store.show_alone(session_id.clone(), cx));
+    live.wait_until(cx, "selected conversation", |cx| {
+        store.read_with(cx, |store, cx| {
+            !store.chat_loading_for(store.sole_thread().as_deref(), cx)
+                && store
+                    .chat_git_controls_for(store.sole_thread().as_deref(), cx)
+                    .is_some()
         })
     });
     let window_state = cx.new(|_| WindowState::default());
-    let link = driver.link.clone();
-    cx.on_quit(move || {
-        let events = link.events();
-        smol::block_on(smol::future::race(
-            link.pump(),
-            smol::future::race(
-                async { link.shutdown().await.expect("stop chat test host") },
-                async {
-                    while events.recv().await.is_ok() {}
-                    std::future::pending::<()>().await;
-                },
-            ),
-        ));
-        host.stopped
-            .recv_blocking()
-            .expect("chat test host stopped");
-    });
-    (workspace_store, window_state, session_id, driver, scripted)
+    (store, window_state, session_id, live, scripted)
 }
 
 pub(in crate::chat) struct ScriptedThread {

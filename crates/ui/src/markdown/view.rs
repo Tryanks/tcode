@@ -506,7 +506,8 @@ mod tests {
     ) {
         cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         draw_win(cx);
-        drag_to(cx, end);
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_win(cx);
         cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
         draw_win(cx);
     }
@@ -603,8 +604,10 @@ mod tests {
         (view, cx)
     }
 
-    fn drag_to(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
-        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::default());
+    fn right_click_menu(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        cx.run_until_parked();
         draw_win(cx);
     }
 
@@ -707,9 +710,7 @@ mod tests {
         cx.update(crate::widgets::menu::init);
         let (view, cx) = right_click_window(cx);
         cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        draw_win(cx);
 
         let link_pos = view.read_with(cx, |root, cx| {
             let link = root
@@ -720,12 +721,7 @@ mod tests {
                 .unwrap();
             point(px(5.), link.center().y)
         });
-        cx.simulate_mouse_down(link_pos, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(link_pos, MouseButton::Right, Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| {
-            let _ = window.draw(cx);
-        });
+        right_click_menu(cx, link_pos);
 
         cx.simulate_keystrokes("down down enter");
         cx.run_until_parked();
@@ -818,25 +814,16 @@ mod tests {
             })
         });
         cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        draw_win(cx);
         let line = cx.debug_bounds("markdown-code-line-0").unwrap();
         let (start, end) = (
             point(line.left() + px(1.), line.center().y),
             point(line.right() - px(1.), line.center().y),
         );
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
-        cx.update(|window, cx| _ = window.draw(cx));
-        assert_eq!(copied(cx), "first line");
+        assert_eq!(copy_after_drag(cx, start, end), "first line");
 
         let inside = point(line.left() + px(20.), line.center().y);
-        cx.simulate_mouse_down(inside, MouseButton::Right, Modifiers::default());
-        cx.simulate_mouse_up(inside, MouseButton::Right, Modifiers::default());
-        cx.run_until_parked();
-        cx.update(|window, cx| _ = window.draw(cx));
+        right_click_menu(cx, inside);
         let copy = cx.debug_bounds("menu-item-0").expect("menu opens").center();
         cx.simulate_click(copy, Modifiers::default());
         cx.run_until_parked();
@@ -862,10 +849,7 @@ mod tests {
         draw_win(cx);
         let formula = cx.debug_bounds("math-glyph-0").unwrap().center();
         let menu = |keys: &str, cx: &mut VisualTestContext| {
-            cx.simulate_mouse_down(formula, MouseButton::Right, Modifiers::default());
-            cx.simulate_mouse_up(formula, MouseButton::Right, Modifiers::default());
-            cx.run_until_parked();
-            draw_win(cx);
+            right_click_menu(cx, formula);
             cx.simulate_keystrokes(keys);
             cx.run_until_parked();
             draw_win(cx);

@@ -154,7 +154,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     cx.update(|cx| cx.set_reduce_motion(true));
     let turn = scripted_turn(
         &threads.scripts,
-        &mut threads.driver,
+        &mut threads.live.driver,
         &threads.first.clone(),
         agent::ProviderKind::ClaudeCode,
         cx,
@@ -179,13 +179,12 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     }
     let TwoThreads {
         store,
-        mut driver,
-        host,
+        mut live,
         first: session_id,
         second: other_id,
         ..
     } = threads;
-    driver.wait_until(cx, "the running command", |cx| {
+    live.wait_until(cx, "the running command", |cx| {
         store.read_with(cx, |store, cx| {
             store
                 .with_timeline_for(
@@ -209,7 +208,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(1_024.), px(900.)));
 
-    let link = driver.link.clone();
+    let link = live.driver.link.clone();
     let output_topics = || {
         link.subscribed_topics()
             .into_iter()
@@ -239,7 +238,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
     };
     let mut settle =
         |cx: &mut VisualTestContext, what: &str, ready: &dyn Fn(&mut VisualTestContext) -> bool| {
-            driver.settle_until(cx, what, ready);
+            live.driver.settle_until(cx, what, ready);
         };
     settle(cx, "the command row", &|cx| {
         cx.debug_bounds("activity-row-run").is_some()
@@ -293,7 +292,7 @@ fn a_running_command_subscribes_to_the_screen_at_its_width_until_closed(cx: &mut
 
     store.update(cx, |store, cx| store.show_alone(other_id, cx));
     settle(cx, "leaving the thread", &|_| output_topics().is_empty());
-    driver.shutdown(cx, &host);
+    live.shutdown(cx);
 }
 
 fn two_turn_timeline(
@@ -390,6 +389,31 @@ fn shown_rewind_modes(window: &mut gpui::VisualTestContext) -> Vec<agent::Rewind
     .collect()
 }
 
+fn scripted_rewind_thread(
+    cx: &mut TestAppContext,
+    provider: agent::ProviderKind,
+    events: Vec<agent::AgentEvent>,
+) -> ScriptedThread {
+    let mut thread = ScriptedThread::new(cx, events, 0, false);
+    thread.status.provider = provider;
+    thread.status.rewind = provider
+        .caps()
+        .rewind
+        .map(|c| tcode_protocol::RewindStatus {
+            modes: c.modes.to_vec(),
+            first_turn_conversation: c.first_turn_conversation,
+            steer_targets: c.steer_targets,
+            later_history: c.later_history,
+            preview: c.preview,
+            restores_command_edits: c.restores_command_edits,
+            blocked: None,
+            pending: None,
+        });
+    thread.host.seed_status(thread.status.clone());
+    cx.run_until_parked();
+    thread
+}
+
 #[gpui::test]
 fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppContext) {
     use agent::{ProviderKind, RewindMode};
@@ -414,9 +438,10 @@ fn the_rewind_panel_offers_exactly_the_harness_rewind_modes(cx: &mut TestAppCont
         ),
     ] {
         let timeline = two_turn_timeline(2, "msg_checkpoint", None);
-        let (store, window_state, session_id, _driver, _scripted) =
-            seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), true);
-        let (_view, window) = open_rewind_panel(cx, store.clone(), window_state, session_id, turn);
+        let thread = scripted_rewind_thread(cx, provider, log_of(&timeline));
+        let window_state = cx.new(|_| WindowState::default());
+        let (_view, window) =
+            open_rewind_panel(cx, thread.store.clone(), window_state, THREAD.into(), turn);
         assert!(window.debug_bounds("rewind-panel").is_some());
         assert_eq!(
             shown_rewind_modes(window),
@@ -445,7 +470,7 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
         ),
     ] {
         let timeline = two_turn_timeline(1, "checkpoint", None);
-        let (store, window_state, session_id, mut driver, scripted) = seed_chat_scripted(
+        let (store, window_state, session_id, mut live, scripted) = seed_chat_scripted(
             cx,
             log_of(&timeline),
             false,
@@ -461,7 +486,7 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
             if let SessionCommand::PreviewRewind {
                 checkpoint_id,
                 mode,
-            } = driver.recv(window, &commands)
+            } = live.driver.recv(window, &commands)
             {
                 asked.push((checkpoint_id, mode));
             }
@@ -484,10 +509,11 @@ fn the_rewind_panel_drops_file_scopes_the_preview_finds_nothing_for(cx: &mut Tes
                 })
                 .unwrap();
         }
-        driver.settle_until(window, "the previews' answers", |window| {
-            window.debug_bounds("rewind-preview-checking").is_none()
-                && shown_rewind_modes(window) == offered
-        });
+        live.driver
+            .settle_until(window, "the previews' answers", |window| {
+                window.debug_bounds("rewind-preview-checking").is_none()
+                    && shown_rewind_modes(window) == offered
+            });
         assert_eq!(
             window.debug_bounds("rewind-preview-files").is_some(),
             !files.is_empty(),
@@ -501,7 +527,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     use gpui::{Modifiers, VisualTestContext, px, size};
 
     cx.update(|cx| cx.set_reduce_motion(true));
-    let (store, window_state, session_id, mut driver, scripted) = seed_chat_scripted(
+    let (store, window_state, session_id, mut live, scripted) = seed_chat_scripted(
         cx,
         log_of(&Timeline::default()),
         false,
@@ -509,7 +535,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
         true,
     );
     let (commands, events) = scripted.expect("the provider is scripted");
-    driver.command(
+    live.command(
         cx,
         tcode_protocol::Command::SendTurn {
             session_id: session_id.clone(),
@@ -518,7 +544,7 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
         },
     );
     while !matches!(
-        driver.recv(cx, &commands),
+        live.driver.recv(cx, &commands),
         agent::SessionCommand::SendTurn { .. }
     ) {}
     let (chat, cx) = crate::chat::tests::add_chat_window(cx, |window, cx| {
@@ -581,9 +607,10 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
     };
 
     propose("plan-1", "decide-1");
-    driver.settle_until(cx, "the first plan's decision", |cx| {
-        cx.debug_bounds("plan-decision").is_some()
-    });
+    live.driver
+        .settle_until(cx, "the first plan's decision", |cx| {
+            cx.debug_bounds("plan-decision").is_some()
+        });
     assert!(
         cx.debug_bounds("approval-header").is_none(),
         "a plan is decided on its block, not in the composer"
@@ -593,25 +620,27 @@ fn a_plan_is_decided_on_its_block_and_answered_in_words_from_the_composer(cx: &m
         .expect("approve button");
     cx.simulate_click(approve.center(), Modifiers::default());
     assert_eq!(
-        decided(&mut driver, cx),
+        decided(&mut live.driver, cx),
         (
             "decide-1".to_string(),
             agent::ApprovalDecision::Option("allow".into())
         )
     );
-    driver.settle_until(cx, "the first plan answered", |cx| {
-        cx.debug_bounds("plan-decision").is_none()
-    });
+    live.driver
+        .settle_until(cx, "the first plan answered", |cx| {
+            cx.debug_bounds("plan-decision").is_none()
+        });
 
     propose("plan-2", "decide-2");
-    driver.settle_until(cx, "the second plan's decision", |cx| {
-        cx.debug_bounds("plan-decision").is_some()
-    });
+    live.driver
+        .settle_until(cx, "the second plan's decision", |cx| {
+            cx.debug_bounds("plan-decision").is_some()
+        });
     chat.update_in(cx, |chat, window, cx| chat.focus_composer(window, cx));
     cx.simulate_input("Split step one");
     cx.simulate_keystrokes("enter");
     assert_eq!(
-        decided(&mut driver, cx),
+        decided(&mut live.driver, cx),
         (
             "decide-2".to_string(),
             agent::ApprovalDecision::Feedback("Split step one".into())
@@ -841,17 +870,17 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
             "checkpoint",
             Some(TurnStatus::Completed),
         );
-        let (store, window_state, session_id, mut driver, scripted) =
+        let (store, window_state, session_id, mut live, scripted) =
             seed_chat_scripted(cx, log_of(&timeline), false, Some(provider), running);
         let mut user = "user-1".to_owned();
         if let Some((commands, events)) = &scripted {
-            driver.command(
+            live.command(
                 cx,
                 tcode_protocol::test_support::cmd::send(&session_id, "second"),
             );
             let delivery_id = loop {
                 if let agent::SessionCommand::SendTurn { delivery_id, .. } =
-                    driver.recv(cx, commands)
+                    live.driver.recv(cx, commands)
                 {
                     break delivery_id;
                 }
@@ -885,7 +914,7 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
                         .flatten()
                 })
             };
-            driver.wait_until(cx, "the running turn", |cx| sent(cx).is_some());
+            live.wait_until(cx, "the running turn", |cx| sent(cx).is_some());
             user = sent(cx).unwrap();
         }
         let (_view, window) = open_chat(
@@ -927,13 +956,14 @@ fn a_finished_turn_offers_its_fork_beside_the_answer(cx: &mut TestAppContext) {
                 .find(|meta| meta.fork_origin.is_some())
                 .map(|meta| meta.id.clone())
         };
-        driver.wait_until(window, "the fork", |cx| cx.update(|cx| fork(cx).is_some()));
+        live.wait_until(window, "the fork", |cx| cx.update(|cx| fork(cx).is_some()));
         let fork_id = window.update(|_, cx| fork(cx)).unwrap();
         window.update(|_, cx| store.update(cx, |store, cx| store.show_alone(fork_id.clone(), cx)));
         let (_view, window) = open_chat(cx, false, store.clone(), window_state, fork_id);
-        driver.settle_until(window, "the fork's source", |window| {
-            window.debug_bounds("fork-origin").is_some()
-        });
+        live.driver
+            .settle_until(window, "the fork's source", |window| {
+                window.debug_bounds("fork-origin").is_some()
+            });
     }
 }
 
@@ -995,10 +1025,16 @@ fn a_rewind_divider_offers_what_its_harness_keeps(cx: &mut TestAppContext) {
         if sent_after {
             events.push(ev::completed(item::user("user-after", "sent after")));
         }
-        let (workspace_store, window_state, session_id, _driver, _) =
-            seed_chat_scripted(cx, events, false, Some(ProviderKind::OpenCode), false);
-        let (_view, window) =
-            open_chat(cx, false, workspace_store.clone(), window_state, session_id);
+        let thread = scripted_rewind_thread(cx, ProviderKind::OpenCode, events);
+        let workspace_store = thread.store.clone();
+        let window_state = cx.new(|_| WindowState::default());
+        let (_view, window) = open_chat(
+            cx,
+            false,
+            workspace_store.clone(),
+            window_state,
+            THREAD.into(),
+        );
         let divider = workspace_store
             .read_with(window, |store, cx| {
                 store.with_timeline_for(

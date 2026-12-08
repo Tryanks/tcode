@@ -1,10 +1,7 @@
 use gpui::{TestAppContext, VisualTestContext};
 use tcode_protocol::{
-    ClientPayload, Command, CommandResponse, Query, QueryResponse, ServerEvent, SettingsPatch,
-    Topic,
+    ClientPayload, Command, CommandResponse, Query, QueryResponse, ServerEvent, Topic,
 };
-use tcode_runtime::pipe::{HostServices, spawn_host};
-use tcode_services::store::SessionStore;
 
 use super::*;
 use crate::test_client::{ScratchDir, ScriptedHost};
@@ -333,15 +330,8 @@ impl Render for CompactSettingsProbe {
 
 #[gpui::test]
 fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut TestAppContext) {
-    cx.update(crate::test_client::init);
-    let root = ScratchDir::new("settings-sections");
-    let host = spawn_host(
-        SessionStore::open_at(root.0.clone()).unwrap(),
-        HostServices::default(),
-    )
-    .expect("spawn settings test host");
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
+    let host = ScriptedHost::local(cx);
+    let store = host.store.clone();
     let window_state = cx.new(|_| WindowState::default().with_compact(true));
     let (probe, cx) = cx.add_window_view(|window, cx| {
         let page = cx.new(|cx| {
@@ -458,8 +448,6 @@ fn compact_list_groups_sections_omits_inapplicable_and_folds_advanced(cx: &mut T
         window_state.read_with(cx, |state, _| state.destination()),
         crate::window_state::Destination::Settings
     );
-
-    driver.shutdown(cx, &host);
 }
 
 #[gpui::test]
@@ -549,26 +537,12 @@ fn the_activity_list_pages_and_filters_through_the_host(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut TestAppContext) {
-    let root = ScratchDir::new("settings-hydration");
-    std::fs::create_dir_all(&root.0).unwrap();
-    let mut settings = tcode_core::settings::Settings::default();
-    settings.browser.home_url = Some("https://host.example".into());
-    tcode_services::settings::SettingsStore::new(root.0.clone())
-        .save(&settings)
-        .expect("seed host settings");
-    let host = spawn_host(
-        SessionStore::open_at(root.0.clone()).unwrap(),
-        HostServices::default(),
-    )
-    .expect("spawn settings test host");
-
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
+    let host = ScriptedHost::local(cx);
+    let store = host.store.clone();
     let window_state = cx.new(|_| WindowState::default());
     let (page, cx) = cx.add_window_view(|window, cx| {
         SettingsPage::new(store.clone(), window_state.clone(), window, cx)
     });
-    let cx: &mut VisualTestContext = cx;
 
     page.read_with(cx, |page, cx| {
         assert_eq!(
@@ -578,10 +552,15 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
         );
     });
 
-    driver.wait_until(cx, "the field to show the host's value", |cx| {
-        page.read_with(cx, |page, cx| {
-            page.home_url_input.state.read(cx).value() == "https://host.example"
-        })
+    let mut settings = tcode_core::settings::Settings::default();
+    settings.browser.home_url = Some("https://host.example".into());
+    host.seed_settings(settings.clone());
+    cx.run_until_parked();
+    page.read_with(cx, |page, cx| {
+        assert_eq!(
+            page.home_url_input.state.read(cx).value(),
+            "https://host.example"
+        );
     });
 
     cx.update(|window, cx| {
@@ -593,20 +572,13 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
     });
     cx.run_until_parked();
 
-    let link = driver.link.clone();
-    driver
-        .await_with_events(
-            cx,
-            link.command(tcode_protocol::Command::PatchSettings {
-                patch: SettingsPatch::BrowserHomeUrl(Some("https://elsewhere.example".into())),
-            }),
-        )
-        .expect("patch settings");
-    driver.wait_until(cx, "the later settings snapshot", |cx| {
-        store.read_with(cx, |store, _| {
-            store.settings().browser.home_url.as_deref() == Some("https://elsewhere.example")
-        })
-    });
+    settings.browser.home_url = Some("https://elsewhere.example".into());
+    host.seed_settings(settings);
+    cx.run_until_parked();
+    assert_eq!(
+        store.read_with(cx, |store, _| store.settings().browser.home_url.clone()),
+        Some("https://elsewhere.example".into())
+    );
 
     page.read_with(cx, |page, cx| {
         assert_eq!(
@@ -615,8 +587,6 @@ fn editable_settings_wait_for_the_host_and_then_keep_the_user_edit(cx: &mut Test
             "a later snapshot must not clobber the field the user is editing"
         );
     });
-
-    driver.shutdown(cx, &host);
 }
 
 #[gpui::test]

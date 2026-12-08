@@ -29,42 +29,37 @@ fn host_with_index(cx: &mut TestAppContext, index: IndexSnapshot) -> ScriptedHos
     host
 }
 
-#[gpui::test]
-fn a_settled_child_without_reported_activity_is_settled(cx: &mut TestAppContext) {
-    let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
-    let mut settled = thread("settled", Some("lead"));
-    settled.settled_at = Some(1);
-    let host = host_with_index(
-        cx,
-        IndexSnapshot {
-            projects: Vec::new(),
-            sessions: vec![
-                thread("lead", None),
-                settled,
-                thread("unsettled", Some("lead")),
-            ],
-            summary: Default::default(),
-        },
-    );
-    cx.run_until_parked();
-
-    host.store.read_with(cx, |store, cx| {
-        let agents = Agents::of(store, "lead", cx);
-        let keys =
-            |rows: &[super::AgentRow]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
-        assert_eq!(keys(&agents.settled), ["settled"]);
-        assert_eq!(keys(&agents.running), ["unsettled"]);
-        assert_eq!(agents.count(), 1);
-    });
-    host.link.close();
+fn child_activity(
+    execution: tcode_core::settlement::AgentExecution,
+    delivery: tcode_core::settlement::AgentDelivery,
+    report: tcode_core::settlement::AgentReport,
+    approval: bool,
+    latest_activity: Option<tcode_core::session::LatestActivity>,
+) -> tcode_protocol::SessionActivity {
+    tcode_protocol::SessionActivity {
+        agent: Some(tcode_protocol::AgentStatus {
+            execution,
+            delivery,
+            report,
+            run_started_at: None,
+            run_completed_at: None,
+        }),
+        working: approval || latest_activity.is_some(),
+        turn_running: approval || latest_activity.is_some(),
+        waiting_for_approval: approval,
+        latest_activity,
+        ..session_activity()
+    }
 }
 
 #[gpui::test]
-fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
+fn child_rows_report_settlement_and_approval_priority(cx: &mut TestAppContext) {
     use tcode_core::project::WorktreeInfo;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
-    use tcode_protocol::{AgentStatus, SessionActivity};
+
     let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
+    let mut settled = thread("settled", Some("lead"));
+    settled.settled_at = Some(1);
     let mut asking = thread("asking", Some("lead"));
     asking.model = Some("gpt-6".into());
     asking.worktree = Some(WorktreeInfo {
@@ -73,24 +68,24 @@ fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
         branch: "tcode/asking".into(),
     });
     let mut index = IndexSnapshot {
-        sessions: vec![thread("lead", None), asking],
-        projects: vec![],
+        projects: Vec::new(),
+        sessions: vec![
+            thread("lead", None),
+            settled,
+            thread("unsettled", Some("lead")),
+            asking,
+        ],
         summary: Default::default(),
     };
     index.summary.activity.insert(
         "asking".into(),
-        SessionActivity {
-            agent: Some(AgentStatus {
-                execution: AgentExecution::Waiting,
-                delivery: AgentDelivery::Running,
-                report: AgentReport::Expected,
-                run_started_at: None,
-                run_completed_at: None,
-            }),
-            turn_running: true,
-            waiting_for_approval: true,
-            ..session_activity()
-        },
+        child_activity(
+            AgentExecution::Waiting,
+            AgentDelivery::Running,
+            AgentReport::Expected,
+            true,
+            None,
+        ),
     );
     let host = host_with_index(cx, index);
     let mut driver = crate::store::tests::LocalHostDriver::from_link(host.link.clone());
@@ -101,19 +96,28 @@ fn a_child_awaiting_approval_says_so_first(cx: &mut TestAppContext) {
 
     host.store.read_with(cx, |store, cx| {
         let agents = Agents::of(store, "lead", cx);
-        let lines = agents.lines();
+        let keys =
+            |rows: &[super::AgentRow]| rows.iter().map(|row| row.key.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&agents.settled), ["settled"]);
+        assert_eq!(keys(&agents.running), ["unsettled", "asking"]);
+        assert_eq!(agents.count(), 2);
+        let asking = agents
+            .lines()
+            .into_iter()
+            .find(|line| line.key == "asking")
+            .unwrap();
         assert_eq!(
-            lines[0].state,
+            asking.state,
             Some(super::AgentState::Attention(super::Attention::Approval))
         );
-        assert_eq!(lines[0].model.as_deref(), Some("gpt-6"));
-        assert_eq!(lines[0].branch.as_deref(), Some("tcode/asking"));
+        assert_eq!(asking.model.as_deref(), Some("gpt-6"));
+        assert_eq!(asking.branch.as_deref(), Some("tcode/asking"));
         assert_eq!(
             agents.summary(),
             Some(format!(
                 "{} · {}",
                 crate::tr!("agents.summary_approval_one"),
-                crate::tr!("agents.summary_running_one")
+                crate::tr!("agents.summary_running", count = 2)
             ))
         );
     });
@@ -125,26 +129,12 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
     use agent::ItemStatus;
     use tcode_core::session::LatestActivity;
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
-    use tcode_protocol::{AgentStatus, SessionActivity};
+    use tcode_protocol::SessionActivity;
     let host = ScriptedHost::manual(WorkspaceAttachment::Local, cx);
     let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut mirror = thread("mirror", Some("lead"));
     mirror.native_subagent = Some("spawn".into());
-    let activity =
-        |agent: Option<AgentStatus>, latest_activity: Option<LatestActivity>| SessionActivity {
-            agent,
-            working: latest_activity.is_some(),
-            turn_running: latest_activity.is_some(),
-            latest_activity,
-            ..session_activity()
-        };
-    let status = |execution, delivery, report| AgentStatus {
-        execution,
-        delivery,
-        report,
-        run_started_at: None,
-        run_completed_at: None,
-    };
+    let activity = |ex, del, rep, act| child_activity(ex, del, rep, false, act);
     let command = LatestActivity::Command {
         text: "cargo test".into(),
     };
@@ -156,17 +146,20 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
     index.summary.activity.insert(
         "worker".into(),
         activity(
-            Some(status(
-                AgentExecution::Working,
-                AgentDelivery::Running,
-                AgentReport::Expected,
-            )),
+            AgentExecution::Working,
+            AgentDelivery::Running,
+            AgentReport::Expected,
             Some(command.clone()),
         ),
     );
     index.summary.activity.insert(
         "mirror".into(),
-        activity(None, Some(LatestActivity::Thinking)),
+        SessionActivity {
+            working: true,
+            turn_running: true,
+            latest_activity: Some(LatestActivity::Thinking),
+            ..session_activity()
+        },
     );
     host.push(Topic::Index, ServerEvent::IndexSnapshot(index));
     host.poll();
@@ -245,11 +238,9 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
             upserts: [(
                 "worker".to_owned(),
                 activity(
-                    Some(status(
-                        AgentExecution::Finished,
-                        AgentDelivery::AwaitingSettle,
-                        AgentReport::Reported,
-                    )),
+                    AgentExecution::Finished,
+                    AgentDelivery::AwaitingSettle,
+                    AgentReport::Reported,
                     None,
                 ),
             )]
@@ -276,7 +267,7 @@ fn a_running_agents_activity_gives_way_to_its_result(cx: &mut TestAppContext) {
 #[gpui::test]
 fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
     use tcode_core::settlement::{AgentDelivery, AgentExecution, AgentReport};
-    use tcode_protocol::{AgentStatus, Command, SessionActivity};
+    use tcode_protocol::Command;
     let thread = |id: &str, parent: Option<&str>| thread_meta_p(ProviderKind::Codex, id, parent);
     let mut index = IndexSnapshot {
         sessions: vec![thread("lead", None), thread("finished", Some("lead"))],
@@ -285,16 +276,13 @@ fn settle_all_button_sends_the_lead_command(cx: &mut TestAppContext) {
     };
     index.summary.activity.insert(
         "finished".into(),
-        SessionActivity {
-            agent: Some(AgentStatus {
-                execution: AgentExecution::Finished,
-                delivery: AgentDelivery::AwaitingSettle,
-                report: AgentReport::Reported,
-                run_started_at: None,
-                run_completed_at: None,
-            }),
-            ..session_activity()
-        },
+        child_activity(
+            AgentExecution::Finished,
+            AgentDelivery::AwaitingSettle,
+            AgentReport::Reported,
+            false,
+            None,
+        ),
     );
     let host = host_with_index(cx, index);
     let mut driver = crate::store::tests::LocalHostDriver::from_link(host.link.clone());

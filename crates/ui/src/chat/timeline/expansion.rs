@@ -357,7 +357,7 @@ mod tests {
     ) -> ScriptedHandles {
         let turn = scripted_turn(
             &threads.scripts,
-            &mut threads.driver,
+            &mut threads.live.driver,
             thread,
             agent::ProviderKind::ClaudeCode,
             cx,
@@ -380,7 +380,7 @@ mod tests {
         let (id, content) = (item.id.clone(), item.content.clone());
         turn.1.try_send(event).unwrap();
         let store = threads.store.clone();
-        threads.driver.wait_until(cx, "the item", |cx| {
+        threads.live.driver.wait_until(cx, "the item", |cx| {
             store.read_with(cx, |store, cx| {
                 store
                     .with_timeline_for(

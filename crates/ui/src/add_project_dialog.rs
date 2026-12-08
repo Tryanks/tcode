@@ -1189,8 +1189,7 @@ mod tests {
 
     use gpui::{TestAppContext, VisualTestContext};
     use tcode_protocol::{ClientPayload, Command, Query, QueryResponse, ServerEvent, Topic};
-    use tcode_runtime::pipe::{HostServices, spawn_host};
-    use tcode_services::store::SessionStore;
+    use tcode_runtime::pipe::HostServices;
     use tcode_services::user_files::UserDirectories;
 
     use super::*;
@@ -1532,8 +1531,9 @@ mod tests {
         let root = scratch.as_path().to_path_buf();
         let workspace = root.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
-        let host = spawn_host(
-            SessionStore::open_at(root.join("data")).unwrap(),
+        let mut live = crate::test_client::LiveHost::attach(
+            cx,
+            "add-project-remote",
             HostServices {
                 user_directories: UserDirectories {
                     home: Some(root),
@@ -1541,25 +1541,15 @@ mod tests {
                 },
                 ..HostServices::default()
             },
-        )
-        .expect("spawn add-project test host");
-        let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-        let store = cx.new(|cx| {
-            WorkspaceStore::new_attached(
-                driver.link.clone(),
-                WorkspaceAttachment::Remote {
-                    host_id: "build-box".into(),
-                    host_name: "build-box".into(),
-                },
-                None,
-                None,
-                cx,
-            )
-        });
-        crate::store::tests::place_shown_threads(&store, cx);
-        driver.wait_until(cx, "host baseline", |cx| {
-            store.read_with(cx, |store, _| store.baseline_ready())
-        });
+            WorkspaceAttachment::Remote {
+                host_id: "build-box".into(),
+                host_name: "build-box".into(),
+            },
+            false,
+            true,
+            |_, _| {},
+        );
+        let store = live.store.clone();
         let store_for_view = store.clone();
         let (dialog, cx) = crate::test_client::add_root_view(cx, move |window, cx| {
             cx.new(|cx| AddProjectDialog::new(store_for_view.clone(), window, cx))
@@ -1575,7 +1565,7 @@ mod tests {
 
         retype(cx, r"C:\Users\dev\src");
         cx.simulate_keystrokes("enter");
-        driver.wait_until(cx, "host path refusal", |cx| {
+        live.wait_until(cx, "host path refusal", |cx| {
             dialog.read_with(cx, |dialog, _| dialog.error.is_some())
         });
         assert!(
@@ -1584,7 +1574,7 @@ mod tests {
                 .is_some_and(|e| e.contains(r"C:\Users\dev\src")),
             "the dialog must show the host's reason for refusing the path"
         );
-        driver.round_trip(cx);
+        live.round_trip(cx);
         assert_eq!(
             store.read_with(cx, |store, _| store.projects()),
             Vec::new(),
@@ -1592,14 +1582,15 @@ mod tests {
         );
 
         retype(cx, "~/work");
-        driver.settle_until(cx, "the host's folder listing", |cx| {
-            cx.debug_bounds("add-project-folder-workspace").is_some()
-        });
+        live.driver
+            .settle_until(cx, "the host's folder listing", |cx| {
+                cx.debug_bounds("add-project-folder-workspace").is_some()
+            });
         assert!(cx.debug_bounds("add-project-folder-data").is_none());
 
         retype(cx, "~/workspace/");
         cx.simulate_keystrokes(SECONDARY_ENTER);
-        driver.wait_until(cx, "host project draft", |cx| {
+        live.wait_until(cx, "host project draft", |cx| {
             store.read_with(cx, |store, _| store.sole_thread().is_some())
         });
         assert_eq!(dialog.read_with(cx, |dialog, _| dialog.error.clone()), None);
@@ -1613,6 +1604,6 @@ mod tests {
             "the project is the host's directory, as the host wrote it down"
         );
 
-        driver.shutdown(cx, &host);
+        live.shutdown(cx);
     }
 }

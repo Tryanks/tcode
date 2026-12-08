@@ -176,15 +176,11 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
         events
     };
     let rows = events.len() as u64;
-    let (host, session_id) = seeded_chat_host_on(cx, events, false, None, Default::default());
+    let (mut live, session_id) = seeded_store(cx, events, false, None, Default::default());
     cx.update(|cx| cx.set_reduce_motion(true));
-    let mut driver = crate::store::tests::LocalHostDriver::new(&host);
-    let store = driver.attach_local(cx);
-    driver.wait_until(cx, "workspace baseline", |cx| {
-        store.read_with(cx, |store, _| store.baseline_ready())
-    });
-    let link = driver.link.clone();
-    let page = driver.await_with_events(
+    let store = live.store.clone();
+    let link = live.driver.link.clone();
+    let page = live.driver.await_with_events(
         cx,
         link.query(tcode_protocol::Query::SessionHistoryPage {
             session_id: session_id.clone(),
@@ -211,7 +207,6 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
     });
     let cx: &mut VisualTestContext = cx;
     cx.simulate_resize(size(px(1_024.), px(700.)));
-    crate::store::tests::place_shown_threads(&store, cx);
     chat.update(cx, |chat, cx| {
         chat.set_session(Some(session_id.clone()), cx)
     });
@@ -259,11 +254,11 @@ fn an_anchor_link_opens_its_thread_at_the_anchored_turn(cx: &mut TestAppContext)
             let position = turn * (DELTAS + 5) + 1;
             store.show_thread_at_position(session_id.clone(), position, cx);
         });
-        driver.settle_until(cx, &expected, |cx| {
+        live.driver.settle_until(cx, &expected, |cx| {
             opened(cx).as_deref() == Some(expected.as_str())
         });
     }
-    driver.shutdown(cx, &host);
+    live.shutdown(cx);
 }
 
 #[gpui::test]
@@ -420,7 +415,7 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         path.display(),
         "Text after the screenshot.\n\n".repeat(80)
     ));
-    let (store, window_state, session_id, mut driver, _) =
+    let (store, window_state, session_id, mut live, _) =
         seed_chat_scripted(cx, log_of(&timeline), false, None, false);
     cx.update(|cx| cx.set_reduce_motion(true));
     struct LoadedImageChat {
@@ -483,7 +478,8 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
             .clone()
     });
     cx.simulate_resize(gpui::size(px(393.), px(600.)));
-    driver.settle_until(cx, "the inline host image to load", |_| ready.get());
+    live.driver
+        .settle_until(cx, "the inline host image to load", |_| ready.get());
     let list = view.read_with(cx, |chat, _| chat.list_state.clone());
     let row = cx.debug_bounds("timeline-row-89").unwrap_or_else(|| {
         panic!(
@@ -509,9 +505,10 @@ fn scroll_pill_over_inline_image_does_not_open_lightbox(cx: &mut TestAppContext)
         draw_settled(cx);
     };
     click(point(pill.center().x, pill.top() - px(40.)), cx);
-    driver.settle_until(cx, "the exposed image's explicit read", |cx| {
-        cx.debug_bounds("image-viewer-image").is_some()
-    });
+    live.driver
+        .settle_until(cx, "the exposed image's explicit read", |cx| {
+            cx.debug_bounds("image-viewer-image").is_some()
+        });
     cx.simulate_keystrokes("escape");
     draw_settled(cx);
     assert!(cx.debug_bounds("image-viewer-image").is_none());
