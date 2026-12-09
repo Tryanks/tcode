@@ -12,6 +12,9 @@ pub const LILEX_ITALIC: &[u8] = include_bytes!("../../../assets/fonts/lilex/Lile
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub const LILEX_BOLD_ITALIC: &[u8] =
     include_bytes!("../../../assets/fonts/lilex/Lilex-BoldItalic.ttf");
+#[cfg(target_os = "ios")]
+pub const NOTO_SANS_SC: &[u8] =
+    include_bytes!("../../../assets/fonts/noto-sans-sc/NotoSansSC-GB2312.otf");
 #[cfg(target_family = "wasm")]
 pub const TERMINAL_SYMBOLS: &[u8] =
     include_bytes!("../../../assets/fonts/nerd-symbols/TcodeTerminalSymbols.ttf");

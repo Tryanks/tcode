@@ -487,9 +487,9 @@ fn decode(
     renderer: gpui::SvgRenderer,
     expiry: Option<Expiry>,
 ) -> Read {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     if format == gpui::ImageFormat::Svg {
-        return match crate::html::raster::android::rasterize_svg(
+        return match crate::html::raster::mobile::rasterize_svg(
             &bytes,
             gpui::SMOOTH_SVG_SCALE_FACTOR,
         ) {
