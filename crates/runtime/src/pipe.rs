@@ -937,8 +937,17 @@ pub(crate) mod tests {
         }
 
         pub(crate) fn sub(&self, topic: Topic) {
-            self.link.subscribe(Subscription::new(topic)).unwrap();
-            self.query(Query::Ping).unwrap();
+            self.link
+                .subscribe(Subscription::new(topic.clone()))
+                .unwrap();
+            if matches!(topic, Topic::SessionEvents { .. }) {
+                next_event(&self.events, |event| {
+                    event.topic == topic
+                        && matches!(event.event, ServerEvent::SessionSnapshot { .. })
+                });
+            } else {
+                self.query(Query::Ping).unwrap();
+            }
         }
 
         pub(super) fn next(&self, predicate: impl Fn(&ServerEvent) -> bool) -> ServerEvent {
@@ -1310,7 +1319,6 @@ pub(crate) mod tests {
         );
         let s_topic = session_topic("command-output-session");
         pipe.sub(s_topic.clone());
-        pipe.next(|e| matches!(e, ServerEvent::SessionSnapshot { .. }));
 
         let topic = |item_id: &str, cols: u16| Topic::CommandOutput {
             session_id: "command-output-session".into(),
