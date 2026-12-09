@@ -70,7 +70,7 @@ core-foundation = { version = "0.10", optional = true }
 system-configuration-sys = { version = "0.6", optional = true }
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "=0.62.2", features = [
+windows = { version = "=0.101.0", features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
     "Win32_System_SystemInformation",

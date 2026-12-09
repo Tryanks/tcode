@@ -39,6 +39,8 @@ uiautomation = { version = "0.25", default-features = false, features = [
     "screenshot",
     "png",
 ] }
+# The `windows` release uiautomation binds: its pattern and element types
+# convert from this crate's IUnknown, so the two must be one type.
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

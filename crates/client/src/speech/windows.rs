@@ -7,6 +7,7 @@
 use async_channel::{Receiver, Sender, unbounded};
 use std::{
     future::Future,
+    ops::Deref,
     pin::Pin,
     task::{Context, Poll},
 };
@@ -30,7 +31,7 @@ type SpeechSink = Sender<SpeechEvent>;
 const PRIVACY_POLICY_NOT_ACCEPTED: HRESULT = HRESULT(0x80045509_u32 as i32);
 const NO_CAPTURE_DEVICES: HRESULT = HRESULT(0xC00DABE0_u32 as i32);
 const AUTO_STOP_SILENCE: TimeSpan = TimeSpan {
-    Duration: 10 * 60 * 10_000_000,
+    duration: 10 * 60 * 10_000_000,
 };
 
 pub struct SystemRecognizer {
@@ -139,11 +140,14 @@ impl SpeechRecognizer for SystemRecognizer {
 
 fn forward<S: RuntimeType + 'static, A: RuntimeType + 'static>(
     messages: &Sender<Message>,
-    read: impl Fn(&A) -> windows::core::Result<Message> + Send + 'static,
-) -> TypedEventHandler<S, A> {
+    read: impl Fn(&A) -> windows::core::Result<Message> + Send + Sync + 'static,
+) -> TypedEventHandler<S, A>
+where
+    for<'a> Ref<'a, A>: Deref<Target = Option<A>>,
+{
     let messages = messages.clone();
     TypedEventHandler::new(move |_, args: Ref<A>| {
-        if let Some(args) = args.as_ref() {
+        if let Some(args) = &*args {
             _ = messages.try_send(read(args)?);
         }
         Ok(())
