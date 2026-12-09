@@ -20,9 +20,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, CursorStyle, DevicePixels, DispatchEventResult, DispatchPhase, Element,
-    ElementId, Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Modifiers,
-    MouseButton, MouseDownEvent, NavigationDirection, Pixels, PlatformInput, Point, Render,
-    ScrollDelta, Size, Style, Window, WindowCompositionSurface,
+    Entity, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Modifiers, MouseButton,
+    MouseDownEvent, NavigationDirection, Pixels, PlatformInput, Point, Render, ScrollDelta, Size,
+    Style, Window, WindowCompositionSurface,
 };
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{

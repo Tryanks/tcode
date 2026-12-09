@@ -493,11 +493,6 @@ fn project_fixture_over(
     (pipe, project_id, project)
 }
 
-fn project_fixture() -> (PipeHost, String) {
-    let (pipe, project_id, _) = project_fixture_over("p4b", |_, _| {}, HostServices::default());
-    (pipe, project_id)
-}
-
 fn claude_thread(dir: &Path, id: &str, text: &str) -> ExternalThread {
     let file = dir.join(format!("{id}.jsonl"));
     std::fs::create_dir_all(dir).unwrap();
@@ -538,7 +533,7 @@ fn import_status(event: &ServerEvent) -> Option<&ExternalImportStatus> {
 #[cfg(unix)]
 #[test]
 fn a_running_import_refuses_another_for_its_project() {
-    let (pipe, project_id) = project_fixture();
+    let (pipe, project_id, _) = project_fixture_over("p4b", |_, _| {}, HostServices::default());
     pipe.sub(Topic::ExternalImport {
         project_id: project_id.clone(),
     });
