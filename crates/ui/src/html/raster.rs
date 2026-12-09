@@ -22,13 +22,13 @@ pub(crate) fn rasterize(
     scale: f32,
     renderer: &SvgRenderer,
 ) -> Result<(Arc<RenderImage>, Size<Pixels>), String> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = renderer;
-        android::rasterize_svg(svg, scale)
+        mobile::rasterize_svg(svg, scale)
     }
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let image = renderer
             .render_single_frame(svg, scale / gpui::SMOOTH_SVG_SCALE_FACTOR)
@@ -42,17 +42,14 @@ pub(crate) fn rasterize(
     }
 }
 
-#[cfg(target_os = "android")]
-pub(crate) mod android {
-    use std::path::Path;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub(crate) mod mobile {
     use std::sync::{Arc, LazyLock};
 
     use gpui::{Pixels, RenderImage, Size};
     use resvg::usvg::{self, fontdb};
 
     const MAX_SIZE: f32 = 8192.0;
-
-    const FONT_DIRS: [&str; 3] = ["/system/fonts", "/product/fonts", "/system_ext/fonts"];
 
     pub(crate) fn rasterize_svg(
         svg: &[u8],
@@ -92,13 +89,7 @@ pub(crate) mod android {
     }
 
     fn options() -> usvg::Options<'static> {
-        let mut db = fontdb::Database::new();
-        for dir in FONT_DIRS {
-            db.load_fonts_dir(Path::new(dir));
-        }
-        db.load_font_data(crate::assets::DM_SANS.to_vec());
-        db.load_font_data(crate::assets::LILEX_REGULAR.to_vec());
-        set_generic_families(&mut db);
+        let db = fonts();
 
         let default_family = db
             .query(&fontdb::Query {
@@ -129,6 +120,28 @@ pub(crate) mod android {
         }
     }
 
+    #[cfg(target_os = "android")]
+    fn fonts() -> fontdb::Database {
+        let mut db = fontdb::Database::new();
+        for dir in ["/system/fonts", "/product/fonts", "/system_ext/fonts"] {
+            db.load_fonts_dir(dir);
+        }
+        db.load_font_data(crate::assets::DM_SANS.to_vec());
+        db.load_font_data(crate::assets::LILEX_REGULAR.to_vec());
+        set_generic_families(&mut db);
+        db
+    }
+
+    #[cfg(target_os = "ios")]
+    fn fonts() -> fontdb::Database {
+        let mut db = fontdb::Database::new();
+        // upstream: #1242
+        db.load_font_data(crate::assets::NOTO_SANS_SC.to_vec());
+        db.load_system_fonts();
+        db
+    }
+
+    #[cfg(target_os = "android")]
     fn set_generic_families(db: &mut fontdb::Database) {
         let first = |db: &fontdb::Database, names: &[&str]| {
             names.iter().find_map(|name| {
