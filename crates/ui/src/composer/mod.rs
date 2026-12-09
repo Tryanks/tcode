@@ -68,7 +68,6 @@ use crate::composer_trigger::{
     serialize_composer_thread_link,
 };
 use crate::context_meter;
-use crate::fuzzy::fuzzy_score;
 use crate::provider_card::profile_glyph;
 use crate::settings::provider_label;
 use crate::shortcut::format_secondary_shortcut;
@@ -77,6 +76,7 @@ use crate::workspace_walk::filter_entries;
 use tcode_core::attachments::{
     is_image_attachment, mime_from_path, text_with_file_paths, validate_attachment,
 };
+use tcode_core::fuzzy::fuzzy_score;
 use tcode_core::provider_models::{FastLevel, FastMode};
 use tcode_core::ui::WorkspaceMode;
 use tcode_protocol::WorkspaceListing;

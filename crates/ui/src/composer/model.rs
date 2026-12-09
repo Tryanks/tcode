@@ -5,7 +5,7 @@ use agent::{
 };
 use chrono::{DateTime, Local, LocalResult, NaiveTime, TimeZone as _};
 
-use crate::fuzzy::fuzzy_score;
+use tcode_core::fuzzy::fuzzy_score;
 
 pub(super) enum SlashIntent {
     Model,

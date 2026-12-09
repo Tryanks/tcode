@@ -4,12 +4,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::fuzzy::fuzzy_score;
 use crate::widgets::input::{Input, InputEvent, InputState};
 use agent::ProviderKind;
 use gpui::{
     FocusHandle, Focusable, KeyDownEvent, ListAlignment, ListState, Role, Subscription, Task, list,
 };
+use tcode_core::fuzzy::fuzzy_score;
 use tcode_protocol::{SessionContentHits, ThreadExportFormat};
 
 use crate::provider_card::profile_glyph;

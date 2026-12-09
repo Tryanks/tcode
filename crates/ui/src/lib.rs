@@ -21,7 +21,6 @@ pub(crate) use dsl::*;
 pub(crate) use i18n::{counted, tr_scope};
 mod edge_back;
 mod env_editor;
-mod fuzzy;
 pub(crate) mod git;
 mod haptics;
 mod harness_dialog;

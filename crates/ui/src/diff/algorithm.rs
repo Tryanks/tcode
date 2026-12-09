@@ -9,32 +9,23 @@ pub struct LineHunk {
 }
 
 pub fn line_diff(old: &str, new: &str, ignore_whitespace: bool) -> Vec<LineHunk> {
-    if ignore_whitespace {
-        let old = imara_diff::sources::lines(old)
-            .map(|line| {
-                line.chars()
-                    .filter(|ch| !ch.is_whitespace())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>();
-        let new = imara_diff::sources::lines(new)
-            .map(|line| {
-                line.chars()
-                    .filter(|ch| !ch.is_whitespace())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>();
-        let mut input = InternedInput::default();
-        input.update_before(old.into_iter());
-        input.update_after(new.into_iter());
-        compute_line_hunks(&input)
-    } else {
-        let input = InternedInput::new(
+    if !ignore_whitespace {
+        return compute_line_hunks(&InternedInput::new(
             imara_diff::sources::lines(old),
             imara_diff::sources::lines(new),
-        );
-        compute_line_hunks(&input)
+        ));
     }
+    let strip = |text| {
+        imara_diff::sources::lines(text).map(|line| {
+            line.chars()
+                .filter(|ch| !ch.is_whitespace())
+                .collect::<String>()
+        })
+    };
+    let mut input = InternedInput::default();
+    input.update_before(strip(old));
+    input.update_after(strip(new));
+    compute_line_hunks(&input)
 }
 
 fn compute_line_hunks<T: AsRef<[u8]>>(input: &InternedInput<T>) -> Vec<LineHunk> {

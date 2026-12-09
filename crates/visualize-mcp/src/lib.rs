@@ -36,8 +36,6 @@ pub struct VisualizeInput {
 pub type Service = StreamableHttpService<VisualizeTools, LocalSessionManager>;
 pub type TokenRegistry = mcp_host::TokenRegistry<Service>;
 
-/// Whether threads are given the tool, as the host's settings say now. The server outlives
-/// any one reading of them, so the host writes each change here.
 #[derive(Clone)]
 pub struct Offered(Arc<AtomicBool>);
 
@@ -86,9 +84,6 @@ pub struct VisualizeTools {
 
 #[tool_router]
 impl VisualizeTools {
-    /// A thread registered while the setting was on keeps its endpoint when it is turned
-    /// off: a connection opened then lists no tool, and one opened before is refused its
-    /// calls.
     fn new(offered: Offered) -> Self {
         let mut tool_router = Self::tool_router();
         if !offered.get() {
@@ -154,15 +149,12 @@ fn render_response(input: &VisualizeInput) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(payload.to_string())])
 }
 
-/// The page in the file at `path`. The client reads the file itself to draw it; it is read
-/// here so the model is told now when there would be nothing to draw.
 fn read_page(path: &std::path::Path) -> Result<String, String> {
     use std::io::Read as _;
 
     if !path.is_absolute() {
         return Err("path must be an absolute file path".into());
     }
-    // Before it is opened: opening a FIFO waits for a writer, and a device has no end.
     let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
     if !metadata.is_file() {
         return Err("not a regular file".into());
@@ -186,9 +178,6 @@ fn read_page(path: &std::path::Path) -> Result<String, String> {
 fn contains_script_tag(html: &str) -> bool {
     let bytes = html.as_bytes();
     let needle = b"<script";
-    if bytes.len() < needle.len() {
-        return false;
-    }
     bytes.windows(needle.len()).enumerate().any(|(i, window)| {
         window.eq_ignore_ascii_case(needle)
             && bytes
@@ -197,21 +186,19 @@ fn contains_script_tag(html: &str) -> bool {
     })
 }
 
-/// Every tool's name and description in router order.
 pub fn tool_descriptions() -> Vec<(String, String)> {
     VisualizeTools::tool_router()
         .list_all()
         .into_iter()
         .map(|tool| {
             (
-                tool.name.to_string(),
-                tool.description.as_deref().unwrap_or_default().to_owned(),
+                tool.name.into_owned(),
+                tool.description.unwrap_or_default().into_owned(),
             )
         })
         .collect()
 }
 
-/// The server's `instructions`, which the client reads at initialization.
 pub const INSTRUCTIONS: &str = "\
 Proactively call `tcode_visualize` (`visualize`) whenever a chart, metric dashboard, \
 architecture overview, comparison matrix, timeline, or visual explainer communicates \
@@ -234,113 +221,94 @@ impl ServerHandler for VisualizeTools {
 mod tests {
     use super::*;
 
-    #[test]
-    fn rejects_empty_title_or_html() {
-        let empty_title = render_response(&VisualizeInput {
-            title: "  ".into(),
-            html: Some("<div>ok</div>".into()),
-            path: None,
-        });
-        assert_eq!(empty_title.is_error, Some(true));
+    fn input(title: &str, html: Option<&str>, path: Option<&std::path::Path>) -> VisualizeInput {
+        VisualizeInput {
+            title: title.into(),
+            html: html.map(Into::into),
+            path: path.map(|path| path.to_string_lossy().into_owned()),
+        }
+    }
 
-        let empty_html = render_response(&VisualizeInput {
-            title: "Chart".into(),
-            html: Some("   ".into()),
-            path: None,
-        });
-        assert_eq!(empty_html.is_error, Some(true));
+    fn payload(result: &CallToolResult) -> serde_json::Value {
+        assert_ne!(result.is_error, Some(true), "{result:?}");
+        serde_json::from_str(result.content[0].as_text().unwrap().text.as_str()).unwrap()
     }
 
     #[test]
-    fn accepts_valid_html_and_warns_when_script_present() {
-        let ok = render_response(&VisualizeInput {
-            title: "Overview".into(),
-            html: Some("<div class=\"card\">hello</div>".into()),
-            path: None,
-        });
-        assert_ne!(ok.is_error, Some(true));
-        let text = ok.content[0].as_text().unwrap().text.as_str();
-        let value: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(value["rendered"], true);
-        assert!(value.get("note").is_none());
-        assert!(value.get("html").is_none());
+    fn renders_html_and_file_pages_without_returning_them() {
+        let dir = scratch("accepted");
+        let page = dir.join("page.html");
+        std::fs::write(&page, "<div>from file</div>").unwrap();
+        let from_file = render_response(&input("File Visual", None, Some(&page)));
+        std::fs::remove_dir_all(&dir).unwrap();
 
-        let scripted = render_response(&VisualizeInput {
-            title: "With Script".into(),
-            html: Some("<div>hi</div><SCRIPT>alert(1)</SCRIPT>".into()),
-            path: None,
-        });
-        assert_ne!(scripted.is_error, Some(true));
-        let text = scripted.content[0].as_text().unwrap().text.as_str();
-        let value: serde_json::Value = serde_json::from_str(text).unwrap();
-        assert_eq!(value["rendered"], true);
-        assert!(value["note"].as_str().unwrap().contains("JavaScript"));
+        for (result, expected) in [
+            (
+                render_response(&input(
+                    "Overview",
+                    Some("<div class=\"card\">hello</div>"),
+                    None,
+                )),
+                serde_json::json!({ "rendered": true, "title": "Overview" }),
+            ),
+            (
+                from_file,
+                serde_json::json!({ "rendered": true, "title": "File Visual" }),
+            ),
+        ] {
+            assert_eq!(payload(&result), expected);
+        }
+
+        let scripted = payload(&render_response(&input(
+            "With Script",
+            Some("<div>hi</div><SCRIPT>alert(1)</SCRIPT>"),
+            None,
+        )));
+        assert_eq!(scripted["rendered"], true);
+        assert!(scripted["note"].as_str().unwrap().contains("JavaScript"));
     }
 
-    /// A thread that started with the tool keeps its connection when the setting is turned
-    /// off; from then on its calls are refused.
+    #[test]
+    fn refuses_an_empty_title_or_page_and_a_path_that_is_no_readable_page() {
+        let dir = scratch("refused");
+        let oversized = dir.join("oversized.html");
+        std::fs::write(&oversized, "a".repeat(MAX_HTML_BYTES + 1)).unwrap();
+        let refused = [
+            ("an empty title", input("  ", Some("<div>ok</div>"), None)),
+            ("empty html", input("Chart", Some("   "), None)),
+            ("a directory", input("File Visual", None, Some(&dir))),
+            (
+                "a missing file",
+                input("File Visual", None, Some(&dir.join("missing.html"))),
+            ),
+            (
+                "an oversized file",
+                input("File Visual", None, Some(&oversized)),
+            ),
+        ]
+        .map(|(what, input)| (what, render_response(&input)));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        for (what, result) in refused {
+            assert_eq!(result.is_error, Some(true), "{what} was accepted");
+        }
+    }
+
     #[test]
     fn a_call_made_once_the_setting_is_off_is_refused() {
         let offered = Offered(Arc::new(AtomicBool::new(true)));
         let tools = VisualizeTools::new(offered.clone());
-        let input = VisualizeInput {
-            title: "Overview".into(),
-            html: Some("<div>hello</div>".into()),
-            path: None,
-        };
+        let input = input("Overview", Some("<div>hello</div>"), None);
         assert_ne!(tools.answer(&input).is_error, Some(true));
 
         offered.set(false);
         assert_eq!(tools.answer(&input).is_error, Some(true));
     }
 
-    /// A directory of the test's own.
     fn scratch(name: &str) -> std::path::PathBuf {
         let dir =
             std::env::temp_dir().join(format!("tcode-visualize-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    fn from_file(path: &std::path::Path) -> CallToolResult {
-        render_response(&VisualizeInput {
-            title: "File Visual".into(),
-            html: None,
-            path: Some(path.to_string_lossy().into_owned()),
-        })
-    }
-
-    /// A page passed as a file is for the reader: none of it goes back to the model.
-    #[test]
-    fn a_file_page_is_accepted_without_returning_its_contents() {
-        let dir = scratch("accepted");
-        let page = dir.join("page.html");
-        std::fs::write(&page, "<div>from file</div>").unwrap();
-        let result = from_file(&page);
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        assert_ne!(result.is_error, Some(true));
-        let text = result.content[0].as_text().unwrap().text.as_str();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(text).unwrap(),
-            serde_json::json!({ "rendered": true, "title": "File Visual" })
-        );
-    }
-
-    #[test]
-    fn a_path_that_is_no_readable_page_is_refused() {
-        let dir = scratch("refused");
-        let oversized = dir.join("oversized.html");
-        std::fs::write(&oversized, "a".repeat(MAX_HTML_BYTES + 1)).unwrap();
-        let refused = [
-            ("a directory", from_file(&dir)),
-            ("a missing file", from_file(&dir.join("missing.html"))),
-            ("an oversized file", from_file(&oversized)),
-        ];
-        std::fs::remove_dir_all(&dir).unwrap();
-
-        for (what, result) in refused {
-            assert_eq!(result.is_error, Some(true), "{what} was accepted");
-        }
     }
 }

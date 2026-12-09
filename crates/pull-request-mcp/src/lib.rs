@@ -42,16 +42,13 @@ pub struct PullRequestMcpServer {
     pub hosts: HostNames,
 }
 
-/// The hosts the tool descriptions name, as the host's settings have them now; a registration's
-/// tools are described with the names current when it is made.
 #[derive(Clone)]
 pub struct HostNames(Arc<RwLock<String>>);
 
 impl Default for HostNames {
     fn default() -> Self {
-        let github = tcode_core::pull_request::hosts_in([]);
         Self(Arc::new(RwLock::new(tcode_core::pull_request::host_names(
-            &github,
+            &tcode_core::pull_request::hosts_in([]),
         ))))
     }
 }
@@ -75,8 +72,6 @@ pub fn start(host: &mut mcp_host::Host) -> PullRequestMcpServer {
     );
     let hosts = HostNames::default();
     let named = hosts.clone();
-    // A registration's tools name the hosts current when it was made, however settings change
-    // while its thread runs.
     let tokens = TokenRegistry::new(move |session_id| {
         let broker = broker.clone();
         let hosts = named.get();
@@ -115,7 +110,6 @@ impl PullRequestTools {
             tool_router: named_router(hosts),
         }
     }
-    /// A call the harness cancels drops its request.
     async fn invoke(&self, ct: &CancellationToken, operation: Operation) -> CallToolResult {
         let reply = ct.run_until_cancelled(self.broker.invoke(|reply| BrokerRequest {
             session_id: self.session_id.clone(),
@@ -178,7 +172,6 @@ impl PullRequestTools {
     }
 }
 
-/// The tools, with each description naming `hosts` where it says `{hosts}`.
 fn named_router(hosts: &str) -> ToolRouter<PullRequestTools> {
     let mut router = PullRequestTools::tool_router();
     for route in router.map.values_mut() {
@@ -189,21 +182,18 @@ fn named_router(hosts: &str) -> ToolRouter<PullRequestTools> {
     router
 }
 
-/// Every tool's name and the description its model reads naming `hosts`, in the order they
-/// are listed.
 pub fn tool_descriptions(hosts: &str) -> Vec<(String, String)> {
     named_router(hosts)
         .list_all()
         .into_iter()
         .map(|tool| {
             (
-                tool.name.to_string(),
-                tool.description.as_deref().unwrap_or_default().to_owned(),
+                tool.name.into_owned(),
+                tool.description.unwrap_or_default().into_owned(),
             )
         })
         .collect()
 }
-/// The server's `instructions`, which the client reads at initialization.
 pub const INSTRUCTIONS: &str = "Link every PR and every stack layer you create or work on immediately. \
                  List and link missing PRs before finishing. Do not link background mentions. \
                  Report linking failures.";
