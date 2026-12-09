@@ -1912,7 +1912,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uiautomation",
- "windows 0.62.2",
+ "windows 0.101.0",
 ]
 
 [[package]]
@@ -4032,7 +4032,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.62.2",
+ "windows 0.57.0",
 ]
 
 [[package]]
@@ -5546,7 +5546,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -12213,7 +12213,7 @@ dependencies = [
  "web-time",
  "webkit2gtk",
  "webview2-com",
- "windows 0.62.2",
+ "windows 0.101.0",
  "windows-core 0.62.2",
  "wry",
 ]
@@ -14995,8 +14995,8 @@ dependencies = [
  "log",
  "serde",
  "thiserror 2.0.21",
- "windows 0.62.2",
- "windows-core 0.62.2",
+ "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

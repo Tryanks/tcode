@@ -177,7 +177,7 @@ tempfile = { version = "3", optional = true }
 # so the portal's visual crosses between them as the same type.
 webview2-com = { version = "0.39", optional = true }
 windows-core = { version = "0.62", optional = true }
-windows = { version = "0.62", optional = true, features = [
+windows = { version = "0.101", optional = true, features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Direct2D_Common",
