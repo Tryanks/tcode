@@ -48,7 +48,7 @@ pub fn rfc3339(time: SystemTime) -> String {
 
 impl Server {
     pub async fn spawn(config: Config, updated_at: SystemTime) -> io::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         std::fs::create_dir_all(&config.data_dir)?;
         let tls = Tls::load(&config).await?.map(Arc::new);
 
