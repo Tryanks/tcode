@@ -12062,7 +12062,6 @@ dependencies = [
  "futures-lite",
  "ignore",
  "image",
- "imara-diff",
  "jpeg-decoder",
  "libc",
  "log",
