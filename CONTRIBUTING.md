@@ -81,8 +81,11 @@ is derived from it. **Process** is how to build, check and submit work.
    kind is written in Tcode, and Tcode never re-derives a primitive's rules
    locally. Where gpui-base demonstrably cannot meet the need, Tcode builds
    what is missing — a primitive reimplemented, a behaviour default
-   overridden, or an element gpui-base does not have — and the site names
-   that gap; it is removed once gpui-base closes it. How the interface looks
+   overridden, or an element gpui-base does not have — and the site carries
+   an upstream marker naming that gap: a one-line `// upstream: #<issue>`
+   comment pointing at an issue in this repository that describes it. A site
+   without one gets one when it is next touched. The site and its marker are
+   removed once gpui-base closes the gap. How the interface looks
    is Tcode's to design and develop, not gpui-base's defaults: its type
    scale, spacing, radii, elevation, colours and motion timing, the
    components it composes from those primitives, and which form each kind of
@@ -94,10 +97,14 @@ is derived from it. **Process** is how to build, check and submit work.
 
 7. **Code and tests are the only source of truth.** This section is the only
    maintainer-authored text; comments, issues and other documents are derived
-   from it and are corrected when they disagree with it or with the code. A
-   comment is kept only when it states a constraint the code cannot express or
-   the reason an obvious alternative was rejected; narrated steps, history and
-   "mirrors X" notes are deleted when touched. A constraint drafted by an AI is
+   from it and are corrected when they disagree with it or with the code. Code
+   carries four kinds of comment and no others: a `SAFETY` note (or `# Safety`
+   doc) for an `unsafe` block or function, a licence or attribution notice,
+   text that becomes part of what a model sees (a tool or schema
+   description), and an upstream marker (Principle 6, and step 5 of handling
+   a dependency's problem). What else a comment would say is said by names,
+   types and tests, or in the pull request; any other comment is deleted when
+   touched. A constraint drafted by an AI is
    not a requirement until it appears here. Rules and conventions written into
    audits, hand-offs, briefs or agent instructions bind no one: they are
    notes, never cited as requirements or used to send work back, and where
@@ -133,16 +140,21 @@ is derived from it. **Process** is how to build, check and submit work.
    the pull request that changes the wire. Between releases, `main` may
    change the wire freely under the same number: every client and host are
    built from one tree, and compatibility is promised between releases, not
-   between commits. A wire change notes itself in the version-history comment
-   above the constant; cutting a release that has such notes bumps the number
-   once and folds the notes into one line for that version.
+   between commits. A pull request that changes the wire says so in its
+   description; cutting a release whose wire differs from the previous one
+   bumps the number once and lists those changes, read from the merged pull
+   requests since that release, in the release notes for that version.
 
 10. **An intermittently failing test is historical debt.** A test that both
     passes and fails on the same code is deleted as soon as it is met,
     wherever that is; it is not fixed, retried, quarantined or ignored. The
     deletion follows the other principles: whatever code existed only to
     satisfy that test goes with it, and the pull request names the test and
-    where its contract is still covered, or that none is.
+    where its contract is still covered, or that none is. The one exception
+    is a cause shown to lie in the test's own driver — a race in how the
+    harness waits, not in the code under test: the driver is fixed, and the
+    pull request names the cause and shows it gone with a stress run on the
+    platform where the test failed.
 
 11. **A feature is delivered whole, in one pull request.** Work is not
     planned in stages or carried out step by step. When a goal names ten
@@ -309,8 +321,8 @@ Work through these in order; each step ends before the next begins.
    repository when it outlives one — the cause, the evidence and the impact
    from step 2. Principle 8 governs anything beyond this repository.
 5. **Carry it.** Handle the problem inside Tcode at the owner of the affected
-   behaviour, with a comment naming the dependency behaviour it works around,
-   or leave it in place when step 2 found no real impact.
+   behaviour, with an upstream marker (Principle 6) pointing at the issue from
+   step 4, or leave it in place when step 2 found no real impact.
 
 ### When a test fails, or is met on the way
 
@@ -325,7 +337,8 @@ sake.
 
 1. **Reproduce it as the app would.** For a failure, run the case alone and
    inside the suite. A test that both passes and fails on the same code is
-   deleted under Principle 10, and that settles it. A failure that reproduces
+   settled by Principle 10: deleted, unless its cause is shown to be its
+   driver's race, which is fixed. A failure that reproduces
    every time but depends on the suite's timing, on the wall clock, or on a
    frame the platform would have drawn differently is the test driver's
    fault, however the assertion reads: make the driver behave like the running

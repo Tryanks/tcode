@@ -245,8 +245,8 @@ From the rounds over the UI and across the layers:
 - **A second owner of one timing**: a timer run beside the one that already
   counts the same thing down.
 - **A catch for panics nothing showed**, written with the feature.
-- **A gap comment whose reason does not hold**: a local primitive justified
-  by a cost the dependency does not have.
+- **An upstream marker whose gap does not hold**: a local primitive whose
+  issue names a cost the dependency does not have.
 - **A builder option nothing sets**, and the branch behind its default.
 - **A version gate as a capability switch**, with an unread version taken
   for an old one.

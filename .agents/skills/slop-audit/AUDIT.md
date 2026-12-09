@@ -54,9 +54,9 @@ question the maintainer asks out of curiosity is a question.
 5. **Across the layers.** What a lane could not do inside its files (a
    contract, the host and the UI changed together) is written down as it is
    met and done afterwards by **theme**, one agent following one thing
-   through every crate it needs. A wire change goes in the note above
-   `PROTOCOL_VERSION`; stored data a released version wrote still reads,
-   with a test that says so.
+   through every crate it needs. A wire change is named in the pull
+   request's description (Principle 9); stored data a released version
+   wrote still reads, with a test that says so.
    Before the themes are cut, count the written-down items against the
    code: some were done by a later lane and some never held. Each that is
    still there gets one of three words: do, leave with the reason, or ask.
